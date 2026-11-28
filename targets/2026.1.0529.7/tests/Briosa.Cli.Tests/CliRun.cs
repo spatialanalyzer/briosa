@@ -36,16 +36,94 @@ internal sealed class CliRun
 
     public JsonObject Execution => Envelope["execution"]!.AsObject();
 
+    /// <summary>
+    /// The longest one run may take before its test fails. The CLI sets no default
+    /// deadline on an MP call, so a run whose fake server never answered would otherwise
+    /// wait, and hold the whole assembly, forever. A run here takes well under a second;
+    /// the longest bounded wait inside one is two 15-second discovery deadlines and a
+    /// 5-second connect timeout.
+    /// </summary>
+    internal const int BoundSeconds = 60;
+
+    /// <summary>
+    /// How long a run that missed <see cref="BoundSeconds"/> gets, from the moment it is
+    /// cancelled, for the cancellation callbacks and the run itself to end.
+    /// </summary>
+    internal const int CleanupSeconds = 30;
+
+    private const string Holds = "An MP call has no default deadline, so a fake server that never answers holds the run.";
+
+    // Runs abandoned still running after a timeout, so that a later failure says so.
+    private static int _abandonedRuns;
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The streams and the token source are disposed when the run ends, which can be after this returns.")]
     public static async Task<CliRun> RunAsync(IReadOnlyList<string> arguments, BridgeEnvironment? environment = null,
         CancellationToken cancellationToken = default)
     {
-        using var output = new MemoryStream();
-        using var error = new StringWriter();
-        var exitCode = await CliApplication.RunAsync(arguments,
-            new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment),
-            cancellationToken).ConfigureAwait(true);
-        return new CliRun(exitCode, output.ToArray(), error.ToString());
+        var output = new MemoryStream();
+        var error = new StringWriter();
+        // The CLI sees the caller's token through a test-owned one, which is cancelled
+        // only after the run has missed its bound; until then the run is unchanged.
+        var harness = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var cancelled = Task.CompletedTask;
+        // On the thread pool, so the bound also covers synchronous work before the CLI's first await.
+        var run = Task.Run(() => CliApplication.RunAsync(arguments,
+            new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment), harness.Token),
+            CancellationToken.None);
+        try
+        {
+            var exitCode = await run.WaitAsync(TimeSpan.FromSeconds(BoundSeconds), CancellationToken.None)
+                .ConfigureAwait(true);
+            return new CliRun(exitCode, output.ToArray(), error.ToString());
+        }
+        catch (TimeoutException exception)
+        {
+            // The timeout stays the test's failure. One deadline, started before the
+            // cancellation, covers both its callbacks and the run's end, so neither a callback
+            // blocked on a lock nor a stalled synchronous step, such as a file flush, holds
+            // the test past it.
+            var deadline = Task.Delay(TimeSpan.FromSeconds(CleanupSeconds), CancellationToken.None);
+            cancelled = harness.CancelAsync();
+            var cleanup = Task.WhenAll(cancelled, run);
+            if (await Task.WhenAny(cleanup, deadline).ConfigureAwait(true) == cleanup)
+            {
+                throw new TimeoutException($"A CLI run did not finish within {BoundSeconds} seconds; it was cancelled " +
+                    $"and then ended.{StillRunning(Volatile.Read(ref _abandonedRuns))} {Holds}", exception);
+            }
+
+            // In process the run cannot be stopped: only a process boundary, a child process
+            // to end and wait for, would guarantee that it releases what it holds. It is left
+            // running, and this failure and every later timeout say so.
+            var abandoned = Interlocked.Increment(ref _abandonedRuns);
+            _ = run.ContinueWith(static _ => Interlocked.Decrement(ref _abandonedRuns), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw new TimeoutException($"A CLI run did not finish within {BoundSeconds} seconds and had not ended " +
+                $"{CleanupSeconds} seconds after it was cancelled. It was abandoned still running and may still hold files " +
+                "it created, such as an --output or spill file, so a later failure in this assembly may come from it." +
+                $"{StillRunning(abandoned)} {Holds}", exception);
+        }
+        finally
+        {
+            // Whenever the run and its cancellation end, their outcomes are observed and only
+            // then are the streams and the token source disposed, so a late reply never
+            // writes to a disposed stream.
+            var cancellation = cancelled;
+            _ = Task.WhenAll(run, cancellation).ContinueWith(ended =>
+            {
+                _ = ended.Exception;
+                _ = run.Exception;
+                _ = cancellation.Exception;
+                output.Dispose();
+                error.Dispose();
+                harness.Dispose();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
     }
+
+    private static string StillRunning(int abandoned) => abandoned == 0
+        ? string.Empty
+        : $" {abandoned} abandoned CLI run(s) in this assembly are still running and may still hold files.";
 }
 
 /// <summary>A per-test spill directory and file system.</summary>

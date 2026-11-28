@@ -496,6 +496,7 @@ public sealed class CallerRestrictionGrpcTests
                 builder.Logging.AddProvider(logs);
             }
 
+            builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
                 listener => listener.Protocols = HttpProtocols.Http2));
             builder.Services.AddBriosaGrpc();

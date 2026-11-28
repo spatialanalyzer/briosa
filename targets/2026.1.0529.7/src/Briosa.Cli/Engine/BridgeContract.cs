@@ -48,6 +48,22 @@ internal static class BridgeContract
     /// </summary>
     public const int ClientReceiveLimitBytes = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// The HTTP/2 stream receive window the CLI grants each response: more than the
+    /// largest response it accepts, one message of at most
+    /// <see cref="ClientReceiveLimitBytes"/> with its 5-byte length prefix. The server
+    /// then never waits on the stream window for a unary response the CLI accepts, which
+    /// keeps the CLI clear of an ASP.NET Core defect in the 10.0.15 runtime the server
+    /// ships (dotnet/aspnetcore#70124, fixed by dotnet/aspnetcore#70100 but in no
+    /// released runtime yet): when the tail
+    /// of a response waits on the client's stream window and a window update races its
+    /// final write, the next response on a reused stream of that connection is never
+    /// sent. A <c>call</c> sends its MP call right after the capability listing, which
+    /// is larger than the 65,535-byte default window, and an MP call has no default
+    /// deadline, so the call could wait until it is interrupted or the connection ends.
+    /// </summary>
+    public const int ClientStreamWindowBytes = ClientReceiveLimitBytes + 64 * 1024;
+
     /// <summary>The bound on each discovery RPC. MP calls have no default deadline.</summary>
     public static readonly TimeSpan DiscoveryDeadline = TimeSpan.FromSeconds(15);
 

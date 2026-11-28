@@ -52,6 +52,7 @@ public sealed class GeneratedClientPerformanceEvidenceTests
         builder.Configuration.Sources.Clear(); // Keep packaged appsettings and operator environment out of this fixture.
         builder.Configuration.AddInMemoryCollection(Settings(directory, logging));
         builder.Logging.AddBriosaLogging(builder.Configuration);
+        builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
             listener => listener.Protocols = HttpProtocols.Http2));
         builder.Services.AddGrpc(options =>
@@ -237,6 +238,10 @@ public sealed class GeneratedClientPerformanceEvidenceTests
             ["Briosa:Logging:File:Directory"] = Path.Combine(directory, "logs"),
             ["Briosa:Logging:File:MaxFileSizeMiB"] = "2",
             ["Briosa:Logging:File:MaxTotalSizeMiB"] = "20",
+            // The longest drain bound the option allows (the default is 2 s), so a loaded
+            // runner does not fail the final log-health check; a drain that still misses it
+            // is counted in Failures, which that check asserts is 0.
+            ["Briosa:Logging:ShutdownTimeoutMilliseconds"] = "10000",
             ["Logging:LogLevel:Default"] = "Information"
         };
         string[] operations = ["variables.get_double_variable", "variables.get_named_double_list_variable",

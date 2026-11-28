@@ -162,13 +162,16 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
                 reply = FakeReply.Ok(response);
                 break;
             default:
+                // The reply is fixed before the arrival is signalled, so a test that reacts
+                // to the arrival by changing Reply changes only later calls.
+                var fixedReply = Reply(call);
                 var concurrent = Interlocked.Increment(ref _concurrent);
                 InterlockedMaximum(ref _maximumConcurrent, concurrent);
                 try
                 {
                     MpCallReceived.TrySetResult();
                     MpCallArrivals.Release();
-                    await Reply(call).WriteAsync(context).ConfigureAwait(false);
+                    await fixedReply.WriteAsync(context).ConfigureAwait(false);
                 }
                 finally
                 {
