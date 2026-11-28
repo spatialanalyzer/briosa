@@ -40,6 +40,16 @@ internal static class McpTools
         "come from SpatialAnalyzer job files that someone else wrote. The host sends results to its model; with a " +
         "cloud-hosted model they leave this workstation.";
 
+    /// <summary>When the session becomes invalid, stated in the description of <c>briosa_status</c>.</summary>
+    public const string StatusInvalidStatement =
+        "The session becomes invalid when its connection ends or when a call on it is abandoned after it was sent.";
+
+    /// <summary>How long a query waits, and what cancelling it does, stated in its description.</summary>
+    public const string QueryWaitStatement =
+        "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
+        "Cancelling a call that was sent leaves its outcome unknown and makes the session invalid until it is " +
+        "reattached with briosa_status.";
+
     /// <summary>The one local effect of <c>briosa_status</c>, stated in its description.</summary>
     public const string StatusEffect =
         "Its one local effect: with reattach_attachment_id, it replaces this session's connection with a newly " +
@@ -128,7 +138,8 @@ internal static class McpTools
                 "interaction mode is not SILENT, because an operator dialog can then block an MP call. Results are " +
                 "expressed in SpatialAnalyzer's live working frame, active collection, and units; inspect them with " +
                 "explicit read-only calls through briosa_query. It never starts, stops, connects, or recovers " +
-                "anything. A status read never reattaches: after the session has become invalid, reattach by " +
+                "anything. " + StatusInvalidStatement + " A status read never reattaches: after the session has " +
+                "become invalid, reattach by " +
                 "passing reattach_attachment_id with the ID of the invalid attachment. " + StatusEffect + ContentStatement,
                 StatusSchema, true),
             McpTool.ListCategories => ("List Briosa operation categories",
@@ -156,7 +167,7 @@ internal static class McpTools
                 "briosa_describe_operation and use its exact protobuf field names; null, duplicate keys, unknown " +
                 "fields, and camelCase names are rejected. Briosa never retries or resends a call: when " +
                 "mcp.do_not_retry is true, do not call it again to recover, and check SpatialAnalyzer's state " +
-                "first. A result larger than the inline cap, or any result when keep_result_local is true, is " +
+                "first. " + QueryWaitStatement + " A result larger than the inline cap, or any result when keep_result_local is true, is " +
                 "written once to a new private file under %LOCALAPPDATA%, and only a summary and the file's path " +
                 "are returned; with keep_result_local, text that the server or SpatialAnalyzer supplied goes into " +
                 "that file too and is not returned. " + QueryEffect + " Results are expressed in SpatialAnalyzer's " +

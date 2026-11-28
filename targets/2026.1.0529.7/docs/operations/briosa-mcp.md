@@ -360,11 +360,30 @@ One server process is one session, and a session has at most one attachment:
   while it uses it; it then reports `server_unreachable` with
   `server-connection-replaced`, sends nothing to any server, and leaves the session
   invalid.
+- **Invalid after an abandoned call.** A request that was sent and then abandoned
+  before its response was read to the end makes the session `invalid` in the same way,
+  for the reason under [cancellation](#cancellation-and-concurrency): a cancelled call,
+  a deadline that passed, a response larger than the receive limit or one that cannot
+  be read, or a stream the server reset. The connection itself records it, for every
+  request on it, so no tool can miss it. The call's own outcome is reported as before.
+  Its result shows the session `invalid` with its `attachment_id`, carries the warning
+  `session-invalidated`, and its notice ends, before the data statement, with: `This
+  session is now invalid: a request this call sent was abandoned before its response
+  was read in full, and the Briosa server may not answer another call on this
+  connection. Reattach with briosa_status and reattach_attachment_id "…" before the
+  next call.` A later call is refused with `session-invalid`; its notice then says
+  `this session is invalid because a request on its verified connection was abandoned
+  after it was sent, before its response was read in full, and the Briosa server may
+  not answer another call on that connection.` A first attachment whose server was
+  verified before such a request is made, and invalid at once, so that it too continues
+  only through the explicit reattachment.
 
 ### Reattaching
 
-Reattachment is explicit: call `briosa_status` with `reattach_attachment_id` set to the
-invalid attachment's ID, from `mcp.session.attachment_id` of any refused result. An
+Reattachment is explicit, whatever made the session invalid: call `briosa_status`
+with `reattach_attachment_id` set to the invalid attachment's ID, from
+`mcp.session.attachment_id` of any refused result or of the result that made the
+session invalid. A reattachment always opens a new connection. An
 ordinary status read, without that argument, never reattaches, and no other tool can.
 Requiring the ID means a model can only reattach by naming the attachment it was told
 is invalid, not by habit.
@@ -385,16 +404,32 @@ is invalid, not by habit.
 
 ## Cancellation and concurrency
 
+**No time limit.** `briosa_query` sets no deadline on its MP call: it waits until the
+server answers, the connection ends, or the host cancels it. The discovery RPCs have
+15-second deadlines.
+
 **Cancellation.** A host's `notifications/cancelled` for a tool call stops waiting for
 it, the same as the CLI's first `Ctrl+C`:
 
-- A call still waiting for its turn is dropped without anything being sent.
-- A `briosa_query` already sent has its gRPC call cancelled. Its outcome is then
-  unknown (`completion_evidence_unavailable`, `client-cancelled`): SpatialAnalyzer may
-  still run the read. Briosa never sends it again, and standard error records the
-  outcome in one value-free line.
-- As MCP asks, a cancelled request gets no response. The session stays attached, and
-  the next call proceeds; it may wait behind the cancelled work on the Briosa server.
+- A call still waiting for its turn is dropped without anything being sent, and the
+  session stays as it was.
+- A call already sent has its gRPC call cancelled. For a `briosa_query` its outcome is
+  then unknown (`completion_evidence_unavailable`, `client-cancelled`):
+  SpatialAnalyzer may still run the read. Briosa never sends it again, and standard
+  error records the outcome in one value-free line, followed by
+  `session invalid: a call was abandoned after it was sent`.
+- As MCP asks, a cancelled request gets no response. The session is now `invalid`:
+  the next call is refused with `session-invalid` and sends nothing, and only the
+  explicit [reattachment](#reattaching), on a new connection, continues.
+
+The reason is observed behaviour of the server's runtime, not a guarantee in either
+direction: in ASP.NET Core 10.0.15, which the Briosa server ships, the next response on
+an HTTP/2 connection can be left unsent after a response on it was aborted
+([dotnet/aspnetcore#70124](https://github.com/dotnet/aspnetcore/issues/70124)), and an MP
+call, which has no deadline, would then wait until it is cancelled or the connection
+ends. A new connection avoids it. Any other way a request is abandoned after it was
+sent makes the session invalid for the same reason; see
+[session and attachment](#session-and-attachment).
 
 This was chosen over letting a cancelled call finish and discarding its result, which
 would avoid the unknown outcome for a read but hold the session, and every call behind

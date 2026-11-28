@@ -132,6 +132,82 @@ public sealed class SubmissionGuardTests
         Assert.False(guard.TryOpenStream());
     }
 
+    [Fact]
+    public void ARequestThatFailsAfterItsStreamOpenedIsAbandonedAndOneThatFailsBeforeIsNot()
+    {
+        var guard = new SubmissionGuard();
+        var queued = guard.Permit();
+        guard.RequestFailed(queued);
+        guard.RetireUnused();
+        Assert.False(guard.Abandoned);
+
+        var sent = guard.Permit();
+        Assert.True(guard.TryOpenStream());
+        guard.RequestFailed(sent);
+        Assert.True(guard.Abandoned);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void ACallThatFailsIsAbandonedOnlyWhenItsStreamOpenedAndItsResponseWasNotReadToTheEnd(bool opened,
+        bool readToEnd, bool abandoned)
+    {
+        var guard = new SubmissionGuard();
+        var startedBefore = guard.Started;
+        var request = guard.Permit();
+        if (opened)
+        {
+            Assert.True(guard.TryOpenStream());
+        }
+
+        if (readToEnd)
+        {
+            request.Complete();
+        }
+
+        guard.CallFailed(startedBefore);
+
+        Assert.Equal(abandoned, guard.Abandoned);
+    }
+
+    [Fact]
+    public void AFailureIsJudgedOnlyByTheRequestTheFailingCallStarted()
+    {
+        var guard = new SubmissionGuard();
+        var earlier = guard.Permit();
+        Assert.True(guard.TryOpenStream());
+        earlier.Complete();
+        var startedBefore = guard.Started;
+
+        // The failing call never reached the HTTP stack: the earlier request is not its own.
+        guard.CallFailed(startedBefore);
+
+        Assert.False(guard.Abandoned);
+    }
+
+    [Theory]
+    [InlineData((byte)0x3, true)]
+    [InlineData((byte)0x0, false)]
+    [InlineData((byte)0x4, false)]
+    [InlineData((byte)0x6, false)]
+    public async Task AnRstStreamFrameTheClientWritesMarksTheConnection(byte frameType, bool abandoned)
+    {
+        var guard = new SubmissionGuard();
+        using var sink = new MemoryStream();
+        await using var stream = new SubmissionGuardStream(sink, guard);
+        // The 24-byte HTTP/2 connection preface, which the guard passes over.
+        byte[] preface = new byte[24];
+        byte[] frame = [0x00, 0x00, 0x04, frameType, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08];
+
+        await stream.WriteAsync(preface);
+        await stream.WriteAsync(frame);
+
+        Assert.Equal(abandoned, guard.Abandoned);
+        Assert.Equal(preface.Length + frame.Length, sink.Length);
+    }
+
     private static async Task<HttpResponseMessage> Send(HttpMessageInvoker invoker, bool synchronous,
         CancellationToken cancellationToken)
     {

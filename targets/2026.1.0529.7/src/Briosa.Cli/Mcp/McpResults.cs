@@ -253,8 +253,8 @@ internal static class McpResults
                 AttachmentSession.InvalidCode => "Nothing was sent: this session is invalid because " + session.Reason switch
                 {
                     InvalidReason.CallAbandoned =>
-                        "a call on its verified connection was abandoned after it was sent, before its response was read " +
-                        "in full, and the Briosa server may not answer another call on that connection.",
+                        "a request on its verified connection was abandoned after it was sent, before its response was " +
+                        "read in full, and the Briosa server may not answer another call on that connection.",
                     InvalidReason.Fault => "Briosa could not record the outcome of an earlier call.",
                     _ => "its verified connection to the Briosa server ended."
                 } + " Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
@@ -288,8 +288,8 @@ internal static class McpResults
     public static string AbandonedNotice(SessionSnapshot session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return "This session is now invalid: the call was abandoned before its response was read in full, and the " +
-            "Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
+        return "This session is now invalid: a request this call sent was abandoned before its response was read in " +
+            "full, and the Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
             "reattach_attachment_id \"" + session.AttachmentId + "\" before the next call.";
     }
 }

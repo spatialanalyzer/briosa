@@ -87,6 +87,16 @@ internal static class McpWire
         "The arguments do not fit the tool's input schema, so nothing was sent. mcp.argument_error names the rule they " +
         "broke and, when the schema defines it, the argument. Correct the arguments and call the tool again.";
 
+    /// <summary>When the session becomes invalid, in the description of briosa_status.</summary>
+    public const string StatusInvalidStatement =
+        "The session becomes invalid when its connection ends or when a call on it is abandoned after it was sent.";
+
+    /// <summary>How long a query waits, and what cancelling it does, in the description of briosa_query.</summary>
+    public const string QueryWaitStatement =
+        "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
+        "Cancelling a call that was sent leaves its outcome unknown and makes the session invalid until it is " +
+        "reattached with briosa_status.";
+
     /// <summary>The one local effect each of two tools states in its description.</summary>
     public const string StatusEffect =
         "Its one local effect: with reattach_attachment_id, it replaces this session's connection with a newly " +
@@ -107,14 +117,14 @@ internal static class McpWire
 
     /// <summary>What the notice of such a call adds before the data statement.</summary>
     public static string AbandonedNotice(string attachmentId) =>
-        "This session is now invalid: the call was abandoned before its response was read in full, and the Briosa " +
-        "server may not answer another call on this connection. Reattach with briosa_status and " +
+        "This session is now invalid: a request this call sent was abandoned before its response was read in full, " +
+        "and the Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
         "reattach_attachment_id \"" + attachmentId + "\" before the next call.";
 
     /// <summary>The notice of a call refused because an earlier call was abandoned, before the data statement.</summary>
     public static string AbandonedInvalidNotice(string attachmentId) =>
-        "Nothing was sent: this session is invalid because a call on its verified connection was abandoned after it " +
-        "was sent, before its response was read in full, and the Briosa server may not answer another call on that " +
+        "Nothing was sent: this session is invalid because a request on its verified connection was abandoned after " +
+        "it was sent, before its response was read in full, and the Briosa server may not answer another call on that " +
         "connection. Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
         attachmentId + "\".";
 

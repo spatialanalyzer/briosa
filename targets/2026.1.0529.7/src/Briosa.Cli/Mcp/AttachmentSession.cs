@@ -121,8 +121,8 @@ internal sealed class AttachmentSession : IDisposable
         "frame, active collection, and units again, because they may have changed.";
 
     private const string AbandonedGuidance =
-        "A call on this session's verified connection was abandoned after it was sent, before its response was read " +
-        "in full: it was cancelled, timed out, or its response could not be read. The Briosa server's runtime can fail " +
+        "A request on this session's verified connection was abandoned after it was sent, before its response was " +
+        "read in full: it was cancelled, timed out, or its response could not be read. The Briosa server's runtime can fail " +
         "to answer the next call on such a connection, so the session sends nothing more until it is reattached, and " +
         "nothing was sent now: call briosa_status with reattach_attachment_id set to mcp.session.attachment_id. " +
         "Reattaching opens a new connection and verifies the server again. Then inspect SpatialAnalyzer's working " +
@@ -137,7 +137,7 @@ internal sealed class AttachmentSession : IDisposable
     public const string SessionInvalidatedCode = "session-invalidated";
 
     public const string SessionInvalidatedMessage =
-        "This call was abandoned after it was sent, before its response was read in full, so this session is now " +
+        "A request this call sent was abandoned before its response was read in full, so this session is now " +
         "invalid; see mcp.session. The Briosa server's runtime can fail to answer the next call on a connection after " +
         "an aborted response. Reattach with briosa_status and reattach_attachment_id before the next call.";
 

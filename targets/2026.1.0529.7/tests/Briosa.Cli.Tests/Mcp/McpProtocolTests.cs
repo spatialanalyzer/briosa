@@ -78,6 +78,9 @@ public sealed class McpProtocolTests
         // The read-only hint describes the effect on SpatialAnalyzer; each local effect is stated.
         Assert.Contains(" " + McpWire.StatusEffect + " ", status, StringComparison.Ordinal);
         Assert.Contains(" " + McpWire.QueryEffect + " ", query, StringComparison.Ordinal);
+        // No time limit, and a cancelled call invalidates the session.
+        Assert.Contains(" " + McpWire.QueryWaitStatement + " ", query, StringComparison.Ordinal);
+        Assert.Contains(" " + McpWire.StatusInvalidStatement + " ", status, StringComparison.Ordinal);
         foreach (var other in new[] { tools[1]!, tools[2]!, tools[3]! })
         {
             Assert.DoesNotContain("local effect", other["description"]!.GetValue<string>(), StringComparison.Ordinal);
