@@ -61,11 +61,14 @@ it does not modify protection for other repositories.
   `artifacts/test-results`, and that directory is uploaded after the last test
   step. A hang's sequence file holds each test's fully qualified name, display
   name, the absolute path of its assembly on the runner, and whether it
-  completed. Theory display names include argument values. Every theory in both
-  targets takes compile-time constants or rows built from literals, enumerations,
-  sizes and the committed operation registry; none reads a path, the
-  environment, the user, the clock, a GUID or random data, so the names hold only
-  fixed test data. No hang dump is collected (`--blame-hang-dump-type none`),
+  completed. Theory display names include argument values. In a review of all
+  474 theories in both targets (2026-11-28), 415 take only compile-time
+  constants. The member data of the other 59 is built from literals,
+  enumerations, sizes and the committed operation registry. A scan of those
+  sources, with each one it flagged checked by hand, found none that reads a
+  path, the environment, the user, the clock, a GUID or random data, so the names
+  hold fixed test data. A new theory should keep to that. No hang dump is
+  collected (`--blame-hang-dump-type none`),
   because a test host's memory is not shown to hold no secrets, and the upload
   excludes any `*.dmp` file in case one is ever written.
 - `codeql.yml` manually builds each target's C# solution and separately analyzes
