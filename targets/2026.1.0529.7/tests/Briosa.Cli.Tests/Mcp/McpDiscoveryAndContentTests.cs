@@ -102,13 +102,16 @@ public sealed class McpDiscoveryAndContentTests
         Assert.Equal("briosa.GetIthPointFromGroupRequest", described.Data["request_message"]!.GetValue<string>());
         Assert.NotNull(described.Data["request_schema"]!["$defs"]);
         Assert.True(described.Data["operation"]!["served_by_call"]!.GetValue<bool>());
-        foreach (var (result, code) in new[] { (unknown, "operation-unknown"), (invalid, "operation-id-invalid") })
-        {
-            Assert.Equal("rejected_locally", result.Outcome);
-            Assert.Equal(code, result.DiagnosticCode);
-            Assert.True(result.IsError);
-            Assert.Equal(McpQueryOutcomeTests.QueryNotices["rejected_locally"] + " " + McpWire.DataStatement, result.Notice);
-        }
+        Assert.Equal("rejected_locally", unknown.Outcome);
+        Assert.Equal("operation-unknown", unknown.DiagnosticCode);
+        Assert.True(unknown.IsError);
+        Assert.Equal(McpQueryOutcomeTests.QueryNotices["rejected_locally"] + " " + McpWire.DataStatement, unknown.Notice);
+
+        // An ID that breaks the input schema's pattern is refused as an argument, before
+        // the session is touched.
+        Assert.Equal("usage_error", invalid.Outcome);
+        Assert.Equal(McpWire.ArgumentsInvalidCode, invalid.DiagnosticCode);
+        Assert.Equal("pattern", invalid.Mcp["argument_error"]!["rule"]!.GetValue<string>());
     }
 
     [Fact]
