@@ -440,6 +440,14 @@ What it prints is bounded instead:
 - With `--output`, the result always goes to that file and never to standard
   output.
 
+The CLI also grants each response an HTTP/2 stream window larger than the 4 MiB
+receive allowance, so the server never has to wait for that window in the middle
+of a response. In the ASP.NET Core 10.0.15 runtime the server ships, such a wait
+can leave the next response on the connection unsent
+([dotnet/aspnetcore#70124](https://github.com/dotnet/aspnetcore/issues/70124)),
+and an MP call, which `call` sends right after the capability listing and which
+has no default deadline, would then wait forever.
+
 The spill directory is `%LOCALAPPDATA%\Briosa\cli\2026.1.0529.7\results`. The
 CLI manages every directory below `%LOCALAPPDATA%`:
 
