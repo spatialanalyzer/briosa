@@ -139,6 +139,8 @@ public sealed class McpStdioTests
         }
 
         using var process = Process.Start(start)!;
+        // A failed assertion never leaves the server running.
+        using var stop = new ProcessStop(process);
         var error = process.StandardError.ReadToEndAsync();
         var lines = new List<string>();
         var responses = new Dictionary<string, TaskCompletionSource<JsonObject>>
@@ -187,8 +189,26 @@ public sealed class McpStdioTests
         Assert.Equal(3, lines.Count);
         Assert.All(lines, line => Assert.Equal("2.0", JsonNode.Parse(line)!["jsonrpc"]!.GetValue<string>()));
         Assert.Equal("briosa-cli mcp: attached\nbriosa-cli mcp: briosa_query: not_started (operation-policy-denied)\n",
-            (await error).Replace("\r\n", "\n", StringComparison.Ordinal));
+            (await error.WaitAsync(TimeSpan.FromSeconds(30))).Replace("\r\n", "\n", StringComparison.Ordinal));
         CallOutcomeTests.AssertOneRestrictedMpCall(server);
+    }
+
+    private sealed class ProcessStop(Process process) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // It has already exited.
+            }
+        }
     }
 
     private static OperationError PolicyDenial()

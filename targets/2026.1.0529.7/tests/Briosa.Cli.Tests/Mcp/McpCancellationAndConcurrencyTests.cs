@@ -105,9 +105,10 @@ public sealed class McpCancellationAndConcurrencyTests
         }
 
         var status = run.ToolAsync(50, "briosa_status", "{}");
-        var results = (await Task.WhenAll(responses)).Select(response => new McpToolResult(response["result"]!.AsObject())).ToArray();
+        var results = (await Task.WhenAll(responses).WaitAsync(TimeSpan.FromSeconds(60)))
+            .Select(response => new McpToolResult(response["result"]!.AsObject())).ToArray();
 
-        Assert.Equal("succeeded", (await status).Outcome);
+        Assert.Equal("succeeded", (await status.WaitAsync(TimeSpan.FromSeconds(60))).Outcome);
         Assert.Equal(0, await run.CloseAsync());
         Assert.All(results, result => Assert.Equal("succeeded", result.Outcome));
         Assert.Equal(1, server.MaximumConcurrentMpCalls);
