@@ -250,21 +250,25 @@ public sealed class SpillDirectoryTests
             CreateNoWindow = true
         })!;
         // Both redirected streams are drained, so a full pipe cannot stop the child, and the
-        // wait is bounded: a child that does not exit is ended and fails this test instead
-        // of holding the whole assembly.
+        // wait is bounded at 40 seconds in all: 30 for the child to exit, then one 10-second
+        // deadline for its output to end, or, after a timeout, for the ended child to exit
+        // and its output to end. A child that does not exit fails this test instead of
+        // holding the whole assembly.
         Task[] pipes = [process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync()];
         if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
         {
-            // Kill only starts the termination: wait, within a bound, for the exit and for
-            // both pipes to end, so the test's files are released before it fails.
+            // Kill only starts the termination, so the test waits for the exit and both
+            // pipes before it fails, letting the child release the test's files.
             process.Kill(entireProcessTree: true);
+            var deadline = Stopwatch.StartNew();
             var exited = process.WaitForExit(TimeSpan.FromSeconds(10));
-            var drained = Task.WaitAll(pipes, TimeSpan.FromSeconds(10));
-            Assert.Fail("mklink did not exit within 30 seconds and was ended; " +
-                (exited && drained ? "it then exited." : "10 seconds later it had not exited, or its output had not ended."));
+            var remaining = TimeSpan.FromSeconds(10) - deadline.Elapsed;
+            var drained = Task.WaitAll(pipes, remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            Assert.Fail("mklink did not exit within 30 seconds and was ended; within 10 more seconds it " +
+                (exited ? "exited" : "had not exited") + " and its output " + (drained ? "ended." : "had not ended."));
         }
 
-        Assert.True(Task.WaitAll(pipes, TimeSpan.FromSeconds(10)), "mklink's output did not end within 10 seconds of its exit.");
+        Assert.True(Task.WaitAll(pipes, TimeSpan.FromSeconds(10)), "mklink exited, but its output did not end within 10 seconds.");
         Assert.Equal(0, process.ExitCode);
         Assert.True(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
     }
