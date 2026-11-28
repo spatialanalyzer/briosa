@@ -15,9 +15,10 @@ namespace Briosa.Cli.Mcp;
 /// error, and no others. Anything else is dropped and reported on standard error without
 /// its content, so standard output never carries anything but JSON-RPC messages, not even
 /// part of one that failed to serialize. An error's message is passed on only if it is
-/// one of this server's fixed messages; any other, which can repeat what the client sent,
-/// is replaced by a fixed text for its code, and its data is dropped except for the list
-/// of supported protocol versions. Once input has ended, a write that nobody reads is
+/// one of this server's fixed messages, in an error with no other member; any other, which
+/// can repeat what the client sent, is replaced by a fixed text for its code. Its data is
+/// dropped except for the list of supported protocol revisions of an unsupported-version
+/// error, when every entry is a revision this server supports. Once input has ended, a write that nobody reads is
 /// abandoned after a grace period, so the process can end.
 /// </summary>
 internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnostic) : Stream
@@ -29,6 +30,8 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
     {
         "jsonrpc", "id", "method", "params", "result", "error"
     };
+
+    private static readonly HashSet<string> ErrorMembers = new(StringComparer.Ordinal) { "code", "message", "data" };
 
     private readonly MemoryStream _pending = new();
     private readonly Lock _pendingLock = new();
@@ -257,18 +260,27 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
             return false;
         }
 
+        // An error is always rebuilt from its checked parts. Its message is kept only when it
+        // is one of the server's fixed messages in an error with no member but code and
+        // message, each once; any other message is replaced by the fixed text for the code.
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        var plain = error.EnumerateObject().All(member => ErrorMembers.Contains(member.Name) && members.Add(member.Name));
         var text = message.GetString();
-        var hasData = error.TryGetProperty("data", out var data);
-        if (text is not null && McpProtocolMessages.Ours.Contains(text) && !hasData)
+        var hasData = members.Contains("data");
+        var fixedError = new JsonObject
         {
-            return true;
-        }
-
-        var replacement = JsonNode.Parse(line)!.AsObject();
-        var fixedError = new JsonObject { ["code"] = number, ["message"] = McpProtocolMessages.ForCode(number) };
-        if (hasData && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("supported", out var supported) &&
-            supported.ValueKind == JsonValueKind.Array &&
-            supported.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && IsProtocolVersion(item.GetString()!)))
+            ["code"] = number,
+            ["message"] = plain && !hasData && text is not null && McpProtocolMessages.Ours.Contains(text)
+                ? text
+                : McpProtocolMessages.ForCode(number)
+        };
+        // Data is kept only for an unsupported protocol version: its list of supported
+        // revisions, when every entry is one this server supports.
+        if (plain && hasData && number == McpProtocolMessages.UnsupportedProtocolVersionCode &&
+            error.GetProperty("data") is { ValueKind: JsonValueKind.Object } data &&
+            data.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.Array &&
+            supported.EnumerateArray().All(item =>
+                item.ValueKind == JsonValueKind.String && McpProtocolMessages.SupportedRevisions.Contains(item.GetString()!)))
         {
             fixedError["data"] = new JsonObject
             {
@@ -276,15 +288,14 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
             };
         }
 
-        replacement["error"] = fixedError;
-        output = BridgeEnvelope.Serialize(replacement);
+        output = BridgeEnvelope.Serialize(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = JsonNode.Parse(id.GetRawText()),
+            ["error"] = fixedError
+        });
         return true;
     }
-
-    // A protocol revision, such as 2025-11-25.
-    private static bool IsProtocolVersion(string text) =>
-        text.Length == 10 && text[4] == '-' && text[7] == '-' &&
-        text.Where((character, index) => index is not (4 or 7)).All(char.IsAsciiDigit);
 
     // Every complete, well-formed line written since the last flush. Whatever follows the
     // last newline is part of a message that was never finished, and is dropped.

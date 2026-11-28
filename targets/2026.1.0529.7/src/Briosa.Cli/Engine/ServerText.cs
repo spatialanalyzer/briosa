@@ -36,10 +36,15 @@ namespace Briosa.Cli.Engine;
 /// above that does not resolve or does not match.
 /// </para>
 /// <para>
+/// <b>Stays only when it is exactly a compiled method's.</b> The operation's
+/// <c>grpc_service</c>, <c>rpc</c>, and <c>fully_qualified_method</c> from the listing,
+/// on every path, refusals included; and <c>transport.method</c>, which is otherwise a
+/// discovery method.
+/// </para>
+/// <para>
 /// Everything else in the envelope is the CLI's own: fixed codes, messages, and enum
-/// names; numbers; the endpoint and attachment the caller configured; and the operation
-/// ID, category, service, RPC, and method, which the CLI checked against the operation ID
-/// the caller gave and its own compiled protocol before it sent anything. The result
+/// names; numbers; the endpoint and attachment the caller configured; the operation ID,
+/// which equals the one the caller gave, and its category, derived from it. The result
 /// itself is only in the file.
 /// </para>
 /// </summary>
@@ -108,10 +113,21 @@ internal static class ServerText
             }
         }
 
+        if (envelope.Transport is { } transport)
+        {
+            pass.KeepIf(transport, "method", "transport.method", Schema.IsKnownMethod);
+        }
+
         if (envelope.Data?["operation"] is JsonObject operation)
         {
             pass.Take(operation, "mp_step", "data.operation.mp_step");
             pass.Denial(operation["policy_denial"] as JsonObject, "data.operation.policy_denial");
+            // The listing's service, RPC, and method stay only when they are exactly a
+            // compiled method's; a refused call can reach here with names that are not.
+            pass.KeepIf(operation, "grpc_service", "data.operation.grpc_service", _ => pass.Schema.ExactMethod);
+            pass.KeepIf(operation, "rpc", "data.operation.rpc", _ => pass.Schema.ExactMethod);
+            pass.KeepIf(operation, "fully_qualified_method", "data.operation.fully_qualified_method",
+                _ => pass.Schema.ExactMethod);
         }
 
         moved = pass.Moved;
@@ -170,20 +186,36 @@ internal static class ServerText
     /// The operation's own schema, from the CLI's compiled descriptors, and what this
     /// call's restriction header sent; empty when the call did not get that far.
     /// </summary>
-    internal sealed record Schema(MessageDescriptor? Request, MessageDescriptor? Result, string? Profile, string[] Denied)
+    internal sealed record Schema(MessageDescriptor? Request, MessageDescriptor? Result, string? Profile, string[] Denied,
+        bool ExactMethod)
     {
+        private static readonly string[] DiscoveryMethods =
+            ["/briosa.DiscoveryService/GetServerInfo", "/briosa.DiscoveryService/ListCapabilities"];
+
         public static Schema Of(BridgeEnvelope envelope)
         {
-            var method = envelope.Data?["operation"]?["fully_qualified_method"] is JsonValue value &&
-                value.TryGetValue<string>(out var name)
-                    ? ProtocolCatalog.Instance.FindMethod(name)
-                    : null;
-            var (profile, denied) = envelope.Execution?["caller_restriction"] is JsonValue sent &&
-                sent.TryGetValue<string>(out var restriction)
-                    ? EvidenceConsistency.ReadRestriction(restriction)
-                    : (null, []);
-            return new Schema(method?.InputType, method?.OutputType, profile, denied);
+            var operation = envelope.Data?["operation"];
+            var method = Text(operation?["fully_qualified_method"]) is { } name
+                ? ProtocolCatalog.Instance.FindMethod(name)
+                : null;
+            // The method is the operation's only when the listing named it exactly.
+            var exact = method is not null &&
+                string.Equals(Text(operation?["grpc_service"]), method.Service.FullName, StringComparison.Ordinal) &&
+                string.Equals(Text(operation?["rpc"]), method.Name, StringComparison.Ordinal);
+            var (profile, denied) = Text(envelope.Execution?["caller_restriction"]) is { } restriction
+                ? EvidenceConsistency.ReadRestriction(restriction)
+                : (null, []);
+            return exact
+                ? new Schema(method!.InputType, method.OutputType, profile, denied, true)
+                : new Schema(null, null, profile, denied, false);
         }
+
+        /// <summary>A discovery method, or a method of the CLI's compiled protocol.</summary>
+        public static bool IsKnownMethod(string name) =>
+            DiscoveryMethods.Contains(name, StringComparer.Ordinal) || ProtocolCatalog.Instance.FindMethod(name) is not null;
+
+        private static string? Text(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
         /// <summary>Every dot-separated segment is, in order, a field of the request message.</summary>
         public bool InRequest(string path)
@@ -239,7 +271,8 @@ internal static class ServerText
         // A server diagnostic code: kept when reviewed, otherwise replaced. Recorded either way.
         public void Code(JsonObject owner, string name, string place)
         {
-            if (owner[name] is JsonValue value && value.TryGetValue<string>(out var code) && code.Length > 0)
+            // A code that is present is recorded and checked, even an empty one.
+            if (owner[name] is JsonValue value && value.TryGetValue<string>(out var code))
             {
                 if (DiagnosticVocabulary.Printable("server", code) == code)
                 {

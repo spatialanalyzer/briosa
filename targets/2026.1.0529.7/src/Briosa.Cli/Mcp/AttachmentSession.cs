@@ -236,8 +236,19 @@ internal sealed class AttachmentSession : IDisposable
 
             var connection = _connection!;
             connection.BeginCommand();
-            var envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
-                .ConfigureAwait(false);
+            BridgeEnvelope envelope;
+            try
+            {
+                envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // A command that throws may have sent something; the connection is not used again.
+                MarkInvalid(InvalidReason.Fault);
+                throw;
+            }
+
             // A test fault point outside the bookkeeping's guard, for the dispatcher's own.
             _hooks.Fault?.Invoke("session-returning");
             var abandonedNow = false;
@@ -298,15 +309,28 @@ internal sealed class AttachmentSession : IDisposable
     {
         var candidateId = _newAttachmentId();
         var connection = new BriosaConnection(_endpoint, _connectionOptions);
+        var first = reattachedFrom is null;
         BridgeEnvelope envelope;
         try
         {
             envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
                 .ConfigureAwait(false);
+            // A test fault point: a command that fails after its server was verified.
+            _hooks.Fault?.Invoke("attach-returning");
         }
         catch
         {
-            connection.Dispose();
+            // A first attachment whose server was verified before the command failed stays
+            // bound to that server, invalid; any other connection is closed.
+            if (first && connection.Verified)
+            {
+                Install(connection, candidateId, connection.CallAbandoned ? InvalidReason.CallAbandoned : InvalidReason.Fault);
+            }
+            else
+            {
+                connection.Dispose();
+            }
+
             throw;
         }
 
@@ -314,43 +338,46 @@ internal sealed class AttachmentSession : IDisposable
         var abandoned = false;
         var outcome = Settle(envelope, () =>
         {
-            // A server verified in full on a connection that then carried an abandoned
-            // call is committed as invalid, so that only the explicit reattachment
-            // continues; anything else short of a usable connection is not committed.
+            // A usable, verified connection is committed. A first attachment whose server
+            // was verified is committed even when its connection is not usable, as invalid,
+            // so that only the explicit reattachment continues; a reattachment that is not
+            // usable is not committed.
             abandoned = envelope.ServerVerifiedInFull && connection.CallAbandoned;
-            if (!envelope.ServerVerifiedInFull || (connection.Unusable && !abandoned))
+            if (!envelope.ServerVerifiedInFull || (connection.Unusable && !first))
             {
                 return;
             }
 
-            BriosaConnection? lost;
-            lock (_stateLock)
+            if (connection.Unusable)
             {
-                lost = _connection;
-                _connection = connection;
-                _attachmentId = candidateId;
-                _state = abandoned ? AttachmentState.Invalid : AttachmentState.Attached;
-                if (abandoned)
-                {
-                    _reason = InvalidReason.CallAbandoned;
-                }
+                Install(connection, candidateId, abandoned ? InvalidReason.CallAbandoned : ReasonOf(connection));
+            }
+            else
+            {
+                Install(connection, candidateId, null);
             }
 
             committed = true;
-            lost?.Dispose();
-            Report(reattachedFrom is null ? "attached" : "reattached");
-            if (abandoned)
-            {
-                Report("session invalid: a call was abandoned after it was sent");
-            }
         }, reattachedFrom);
+        // The bookkeeping can fail before it commits. A verified first attachment is
+        // committed all the same, as invalid under its prepared ID, so that no failure after
+        // a verified server was used leaves the session unattached.
+        if (!committed && first && envelope.ServerVerifiedInFull)
+        {
+            abandoned = connection.CallAbandoned;
+            Install(connection, candidateId, abandoned ? InvalidReason.CallAbandoned : InvalidReason.Fault);
+            committed = true;
+        }
+
         if (!committed)
         {
             connection.Dispose();
             return outcome with { Session = Snapshot(null) };
         }
 
-        return abandoned ? Invalidated(outcome with { Session = Snapshot(null) }) : outcome;
+        var attachedNow = Snapshot(null).State == AttachmentState.Attached;
+        var settled = outcome with { Session = Snapshot(attachedNow ? reattachedFrom : null) };
+        return abandoned ? Invalidated(settled) : settled;
     }
 
     // The command's envelope stands whatever the bookkeeping after it does. A failure there
@@ -366,20 +393,76 @@ internal sealed class AttachmentSession : IDisposable
         }
         catch (Exception)
         {
-            lock (_stateLock)
-            {
-                if (_state == AttachmentState.Attached)
-                {
-                    _state = AttachmentState.Invalid;
-                    _reason = InvalidReason.Fault;
-                }
-            }
-
+            MarkInvalid(InvalidReason.Fault);
             reattachedFrom = null;
         }
 
         return new SessionOutcome(envelope, Snapshot(reattachedFrom));
     }
+
+    // Binds the session to a verified connection under its prepared ID: attached when no
+    // reason is given, otherwise invalid for that reason. Only assignments under the lock
+    // and fault-proof calls, so it cannot fail; the connection it replaces is closed.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Closing the replaced connection must not undo the commit.")]
+    private void Install(BriosaConnection connection, string attachmentId, InvalidReason? invalid)
+    {
+        BriosaConnection? lost;
+        var reattached = false;
+        lock (_stateLock)
+        {
+            reattached = _attachmentId is not null;
+            lost = _connection;
+            _connection = connection;
+            _attachmentId = attachmentId;
+            _state = invalid is null ? AttachmentState.Attached : AttachmentState.Invalid;
+            if (invalid is { } reason)
+            {
+                _reason = reason;
+            }
+        }
+
+        try
+        {
+            lost?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        Report(reattached ? "reattached" : "attached");
+        if (invalid is { } why)
+        {
+            Report(Line(why));
+        }
+    }
+
+    // Makes an attached session invalid; an unattached or invalid one is left as it is.
+    private void MarkInvalid(InvalidReason reason)
+    {
+        bool changed;
+        lock (_stateLock)
+        {
+            changed = _state == AttachmentState.Attached;
+            if (changed)
+            {
+                _state = AttachmentState.Invalid;
+                _reason = reason;
+            }
+        }
+
+        if (changed)
+        {
+            Report(Line(reason));
+        }
+    }
+
+    private static string Line(InvalidReason reason) => reason switch
+    {
+        InvalidReason.CallAbandoned => "session invalid: a call was abandoned after it was sent",
+        InvalidReason.Fault => "session invalid: the outcome of a call could not be recorded",
+        _ => "session invalid: the verified connection ended"
+    };
 
     // The result of the call that made the session invalid by being abandoned: its own
     // outcome stands, and a fixed warning says why the session is now invalid.
@@ -407,9 +490,7 @@ internal sealed class AttachmentSession : IDisposable
 
         if (changed)
         {
-            Report(reason == InvalidReason.CallAbandoned
-                ? "session invalid: a call was abandoned after it was sent"
-                : "session invalid: the verified connection ended");
+            Report(Line(reason));
         }
 
         return changed;

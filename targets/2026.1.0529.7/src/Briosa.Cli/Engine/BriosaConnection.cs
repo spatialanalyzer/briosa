@@ -45,6 +45,7 @@ internal sealed class BriosaConnection : IDisposable
     private readonly ReceiveEvidence _received = new();
     private int _connectAttempts;
     private int _lost;
+    private int _verified;
 
     public BriosaConnection(LoopbackEndpoint endpoint)
         : this(endpoint, ConnectionOptions.Command)
@@ -122,6 +123,12 @@ internal sealed class BriosaConnection : IDisposable
     /// connection; see <see cref="SubmissionGuard"/>.
     /// </summary>
     public bool CallAbandoned => _submissions.Abandoned;
+
+    /// <summary>A command verified the server on this connection in full: identity, target, compatibility, and listing.</summary>
+    public bool Verified => Volatile.Read(ref _verified) != 0;
+
+    /// <summary>Records that a command verified the server on this connection in full.</summary>
+    public void MarkVerified() => Interlocked.Exchange(ref _verified, 1);
 
     /// <summary>
     /// Whether this channel can no longer carry a call to the server it verified: its

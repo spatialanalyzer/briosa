@@ -55,6 +55,18 @@ internal static class McpProtocolMessages
         UnknownTool, MalformedToolCall, ArgumentsNotAnObject, ArgumentsUnreadable, NotInitialized
     };
 
+    /// <summary>The JSON-RPC code of an unsupported protocol version.</summary>
+    public const int UnsupportedProtocolVersionCode = -32022;
+
+    /// <summary>
+    /// The protocol revisions this server supports: the four with a handshake, and the
+    /// first one without. Only these may appear in an unsupported-version error's data.
+    /// </summary>
+    public static IReadOnlySet<string> SupportedRevisions { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"
+    };
+
     /// <summary>The fixed message for an error code whose message is not one of ours.</summary>
     public static string ForCode(int code) => code switch
     {
@@ -151,9 +163,10 @@ internal static class McpServerHost
     /// <list type="bullet">
     /// <item>On the protocol versions with a handshake, a request other than
     /// <c>initialize</c> or <c>ping</c> that arrives before an <c>initialize</c> request
-    /// is refused with JSON-RPC <c>-32600</c>. A request that carries the per-request
-    /// protocol metadata of revision 2026-07-28, which has no handshake, is left to the
-    /// SDK.</item>
+    /// is refused with JSON-RPC <c>-32600</c>. Only a request whose per-request protocol
+    /// version is a revision without a handshake, 2026-07-28 or later, is left to the
+    /// SDK, which also answers a later revision it does not support; any other value,
+    /// including <c>null</c>, a number, or an older revision, is refused.</item>
     /// <item>A <c>tools/call</c> whose parameters are not an object with a string name and
     /// an arguments object, or contain a string that is not valid Unicode, is refused with
     /// JSON-RPC <c>-32602</c>. Without this, the SDK answers some of them with an internal
@@ -173,7 +186,7 @@ internal static class McpServerHost
                     Volatile.Write(ref _initializeSeen, 1);
                 }
                 else if (!string.Equals(request.Method, "ping", StringComparison.Ordinal) &&
-                    Volatile.Read(ref _initializeSeen) == 0 && !HasPerRequestMetadata(request.Params))
+                    Volatile.Read(ref _initializeSeen) == 0 && !HasHandshakeFreeVersion(request.Params))
                 {
                     throw new McpProtocolException(McpProtocolMessages.NotInitialized, McpErrorCode.InvalidRequest);
                 }
@@ -187,20 +200,31 @@ internal static class McpServerHost
             await next(context, token).ConfigureAwait(false);
         };
 
+        // The first revision whose requests carry their protocol version and need no handshake.
+        private const string FirstHandshakeFreeRevision = "2026-07-28";
+
         [SuppressMessage("Design", "CA1031:Do not catch general exception types",
             Justification = "Parameters that cannot be read carry no per-request metadata.")]
-        private static bool HasPerRequestMetadata(JsonNode? parameters)
+        private static bool HasHandshakeFreeVersion(JsonNode? parameters)
         {
             try
             {
                 return parameters is JsonObject members && members["_meta"] is JsonObject meta &&
-                    meta.ContainsKey("io.modelcontextprotocol/protocolVersion");
+                    meta["io.modelcontextprotocol/protocolVersion"] is JsonValue value &&
+                    value.GetValueKind() == JsonValueKind.String &&
+                    value.GetValue<string>() is var version && IsRevision(version) &&
+                    string.CompareOrdinal(version, FirstHandshakeFreeRevision) >= 0;
             }
             catch (Exception)
             {
                 return false;
             }
         }
+
+        // A protocol revision is a date, such as 2026-07-28.
+        private static bool IsRevision(string text) =>
+            text.Length == 10 && text[4] == '-' && text[7] == '-' &&
+            text.Where((character, index) => index is not (4 or 7)).All(char.IsAsciiDigit);
 
         // An object with a string name and, if present, an arguments object, every string
         // of which, names included, is valid Unicode.

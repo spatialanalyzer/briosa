@@ -85,14 +85,22 @@ public sealed class McpSendBoundaryTests
         }
     }
 
+    // briosa_query's fallback is checked under AFaultAfterTheRequestWasSentNeverReportsItAsUnsent.
     [Theory]
     [InlineData("briosa_status", "{}", "status")]
     [InlineData("briosa_list_categories", "{}", "ops categories")]
-    public async Task TheFallbackResultHasTheDocumentedShapeForEveryTool(string tool, string arguments, string command)
+    [InlineData("briosa_search_operations", "{}", "ops search")]
+    [InlineData("briosa_describe_operation", """{"operation_id":"file_operations.get_working_directory"}""", "ops describe")]
+    public async Task TheFallbackResultHasTheDocumentedShapeForEachDiscoveryTool(string tool, string arguments, string command)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        await using var run = McpRun.Start(server.Endpoint,
-            hooks: new McpTestHooks(Fault: at => throw new InvalidOperationException(at)));
+        await using var run = McpRun.Start(server.Endpoint, hooks: new McpTestHooks(Fault: at =>
+        {
+            if (at != "attach-returning")
+            {
+                throw new InvalidOperationException(at);
+            }
+        }));
         await run.InitializeAsync();
 
         var result = await run.ToolAsync(112, tool, arguments);
@@ -105,8 +113,10 @@ public sealed class McpSendBoundaryTests
         Assert.Null(result.Structured["execution"]);
         Assert.True(result.DoNotRetry);
         Assert.Null(result.Mcp["argument_error"]);
-        // The fault in the session's bookkeeping kept the first attachment from being made.
-        Assert.Equal("unattached", result.SessionState);
+        // The fault in the session's bookkeeping came after the server was verified: the
+        // first attachment is kept, invalid.
+        Assert.Equal("invalid", result.SessionState);
+        Assert.Matches(McpWire.AttachmentIdPattern, result.AttachmentId!);
     }
 
     [Fact]

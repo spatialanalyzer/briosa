@@ -82,7 +82,12 @@ public sealed class McpLocalServerTextTests
             ["execution.mp_execution.output_retrievals[0].field_name"] = "complete_point_name",
             ["execution.mp_execution.output_retrievals[1].field_name"] = "point_name_only",
             ["execution.mp_execution.output_retrievals[2].field_name"] = "vector_in_working",
-            ["data.operation.mp_step"] = Sentinel + " MP step"
+            // The method names the CLI verified exactly, also kept in the envelope.
+            ["transport.method"] = CallOutcomeTests.Method,
+            ["data.operation.mp_step"] = Sentinel + " MP step",
+            ["data.operation.grpc_service"] = "briosa.AnalysisOperations",
+            ["data.operation.rpc"] = "GetIthPointFromGroup",
+            ["data.operation.fully_qualified_method"] = CallOutcomeTests.Method
         }, stored["server_text"]), stored["server_text"]!.ToJsonString());
     }
 

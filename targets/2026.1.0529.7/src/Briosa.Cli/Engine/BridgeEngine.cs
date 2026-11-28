@@ -672,6 +672,7 @@ internal sealed partial class BridgeEngine
         // The listing is read only after GetServerInfo verified the server, so the
         // server is now verified in full: identity, target, compatibility, and listing.
         envelope.ServerVerifiedInFull = true;
+        connection.MarkVerified();
         return capabilities;
     }
 
