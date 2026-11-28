@@ -22,6 +22,8 @@ namespace Briosa.Cli.Tests;
 internal sealed class FakeBriosaServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private int _concurrent;
+    private int _maximumConcurrent;
 
     private FakeBriosaServer(WebApplication app, string endpoint)
     {
@@ -48,6 +50,15 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     /// <summary>Completes when an MP call has been received, before it is answered.</summary>
     public TaskCompletionSource MpCallReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Released once for each MP call received, before it is answered.</summary>
+    public SemaphoreSlim MpCallArrivals { get; } = new(0);
+
+    /// <summary>The most MP calls this server was answering at the same time.</summary>
+    public int MaximumConcurrentMpCalls => Volatile.Read(ref _maximumConcurrent);
+
+    /// <summary>The distinct connections that carried at least one RPC.</summary>
+    public int Connections => Calls.Select(call => call.ConnectionId).Distinct(StringComparer.Ordinal).Count();
 
     public static GetServerInfoResponse DefaultServerInfo(uint revision = 2) => new()
     {
@@ -80,12 +91,24 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
         ConfiguredSpatialAnalyzerInteractionMode = ConfiguredSpatialAnalyzerInteractionMode.Silent
     };
 
-    public static async Task<FakeBriosaServer> StartAsync(int port = 0)
+    /// <summary>
+    /// Starts the fake on a loopback port. <paramref name="keepAliveTimeout"/> replaces
+    /// Kestrel's default 130 seconds after which it closes an HTTP/2 connection that
+    /// carried no frame.
+    /// </summary>
+    public static async Task<FakeBriosaServer> StartAsync(int port = 0, TimeSpan? keepAliveTimeout = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port,
-            listener => listener.Protocols = HttpProtocols.Http2));
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            if (keepAliveTimeout is { } timeout)
+            {
+                options.Limits.KeepAliveTimeout = timeout;
+            }
+
+            options.Listen(IPAddress.Loopback, port, listener => listener.Protocols = HttpProtocols.Http2);
+        });
         var app = builder.Build();
         FakeBriosaServer? server = null;
         app.Run(context => server!.HandleAsync(context));
@@ -99,6 +122,7 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
     {
         await _app.StopAsync().ConfigureAwait(true);
         await _app.DisposeAsync().ConfigureAwait(true);
+        MpCallArrivals.Dispose();
     }
 
     private async Task HandleAsync(HttpContext context)
@@ -112,7 +136,8 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
             path,
             context.Request.Headers[Wire.CallerRestrictionHeader].Select(value => value ?? string.Empty).ToArray(),
             context.Request.Headers.ContainsKey(Wire.CallerRestrictionHeader + "-bin"),
-            payload);
+            payload,
+            context.Connection.Id);
         Calls.Enqueue(call);
         FakeReply reply;
         switch (path)
@@ -139,17 +164,39 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
             default:
                 // The reply is fixed before the arrival is signalled, so a test that reacts
                 // to the arrival by changing Reply changes only later calls.
-                reply = Reply(call);
-                MpCallReceived.TrySetResult();
-                break;
+                var fixedReply = Reply(call);
+                var concurrent = Interlocked.Increment(ref _concurrent);
+                InterlockedMaximum(ref _maximumConcurrent, concurrent);
+                try
+                {
+                    MpCallReceived.TrySetResult();
+                    MpCallArrivals.Release();
+                    await fixedReply.WriteAsync(context).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _concurrent);
+                }
+
+                return;
         }
 
         await reply.WriteAsync(context).ConfigureAwait(false);
     }
+
+    private static void InterlockedMaximum(ref int target, int value)
+    {
+        int current;
+        while (value > (current = Volatile.Read(ref target)) &&
+            Interlocked.CompareExchange(ref target, value, current) != current)
+        {
+        }
+    }
 }
 
 /// <summary>One RPC as the fake received it.</summary>
-internal sealed record ReceivedCall(string Path, string[] RestrictionValues, bool BinaryRestrictionPresent, byte[] Payload);
+internal sealed record ReceivedCall(string Path, string[] RestrictionValues, bool BinaryRestrictionPresent, byte[] Payload,
+    string ConnectionId = "");
 
 /// <summary>How the fake answers one RPC.</summary>
 internal sealed class FakeReply
@@ -245,10 +292,42 @@ internal sealed class FakeReply
         }
     });
 
+    /// <summary>Waits, then answers as <paramref name="reply"/> does.</summary>
+    public static FakeReply Delayed(TimeSpan delay, FakeReply reply) => new(async context =>
+    {
+        await Task.Delay(delay, context.RequestAborted).ConfigureAwait(false);
+        await reply.WriteAsync(context).ConfigureAwait(false);
+    });
+
     /// <summary>Drops the stream after the request arrived, with no status and no trailers.</summary>
     public static FakeReply Drop() => new(context =>
     {
         context.Abort();
         return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// Starts the response, sends only its first <paramref name="bytes"/> bytes of the framed
+    /// message, signals <paramref name="sent"/>, and then holds the call open until the
+    /// client gives up: a response that starts and then stalls.
+    /// </summary>
+    public static FakeReply Stall(IMessage message, int bytes, TaskCompletionSource? sent = null) => new(async context =>
+    {
+        context.Response.ContentType = "application/grpc";
+        await context.Response.StartAsync().ConfigureAwait(false);
+        var payload = message.ToByteArray();
+        var framed = new byte[5 + payload.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(framed.AsSpan(1), (uint)payload.Length);
+        payload.CopyTo(framed, 5);
+        await context.Response.Body.WriteAsync(framed.AsMemory(0, Math.Min(bytes, framed.Length))).ConfigureAwait(false);
+        await context.Response.Body.FlushAsync().ConfigureAwait(false);
+        sent?.TrySetResult();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     });
 }

@@ -7,7 +7,11 @@ using Briosa.Cli.Engine;
 namespace Briosa.Cli.CommandLine;
 
 /// <summary>Where the CLI writes, and the engine environment it runs with.</summary>
-internal sealed record CliHost(Stream StandardOutput, TextWriter StandardError, BridgeEnvironment Environment);
+internal sealed record CliHost(Stream StandardOutput, TextWriter StandardError, BridgeEnvironment Environment)
+{
+    /// <summary>Opens standard input. Only <c>mcp</c> reads it.</summary>
+    public Func<Stream>? OpenStandardInput { get; init; }
+}
 
 /// <summary>
 /// The JSON command line. It only turns arguments into engine requests and an
@@ -28,10 +32,12 @@ internal static class CliApplication
             "  ops describe OPERATION_ID [--endpoint URL]",
             "  call OPERATION_ID (--json TEXT | --input FILE) [--output FILE] [--max-inline-bytes N]",
             "       [--deadline-seconds N] [--endpoint URL]",
+            "  mcp [--max-inline-bytes N] [--endpoint URL]",
             "  version",
             "  help",
             "The endpoint defaults to " + LoopbackEndpoint.DefaultText + " and must be an IP loopback address.",
-            "Standard output is one JSON envelope; see docs/operations/briosa-cli.md for its members and exit codes."
+            "Standard output is one JSON envelope; see docs/operations/briosa-cli.md for its members and exit codes.",
+            "mcp runs a stdio MCP server instead; see docs/operations/briosa-mcp.md."
         ];
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -40,6 +46,13 @@ internal static class CliApplication
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(arguments);
+        if (arguments is ["mcp", ..])
+        {
+            // Standard output then carries JSON-RPC only, never an envelope.
+            return await Mcp.McpCommand.RunAsync(arguments, host, cancellationToken).ConfigureAwait(false);
+        }
+
         BridgeEnvelope envelope;
         try
         {
@@ -209,7 +222,7 @@ internal static class CliApplication
             deadlineSeconds == 0 ? null : TimeSpan.FromSeconds(deadlineSeconds));
     }
 
-    private static bool TryReadInteger(string? text, int minimum, int maximum, int fallback, out int value)
+    internal static bool TryReadInteger(string? text, int minimum, int maximum, int fallback, out int value)
     {
         if (text is null)
         {

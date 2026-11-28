@@ -126,7 +126,7 @@ internal sealed class ResultDelivery
     /// <remarks>
     /// Everything that can fail without touching a file runs first: formatting the
     /// result, summarizing it, and computing its SHA-256. A formatting failure is
-    /// reported before any file exists; a SHA-256 that cannot be computed only leaves
+    /// reported before any result bytes are written; a SHA-256 that cannot be computed only leaves
     /// that field empty. Once a file exists, the writes and the spill catch every
     /// failure, and the report is built in memory from one record per file this call
     /// wrote: what reading it back showed, whether a later step reported an error, and
@@ -135,9 +135,9 @@ internal sealed class ResultDelivery
     /// delivery invariants on the operations page across those combinations.
     /// </remarks>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A result that cannot be formatted is reported as such, before any file exists.")]
+        Justification = "A result that cannot be formatted is reported as such, before any result bytes are written.")]
     public bool Deliver(IMessage result, string operationId, ResultFile? output, int maximumInlineBytes,
-        bool completionEstablished, BridgeEnvelope envelope, JsonObject data)
+        bool completionEstablished, BridgeEnvelope envelope, JsonObject data, JsonObject? serverText = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(envelope);
@@ -148,8 +148,15 @@ internal sealed class ResultDelivery
         try
         {
             var json = ProtocolJson.Format(result);
+            // Text the server supplied that is kept local is written with the result,
+            // and such a result is never returned inline.
+            if (serverText is not null)
+            {
+                json = ServerText.WithResult(json, serverText);
+            }
+
             bytes = Encoding.UTF8.GetBytes(json);
-            if (output is null && bytes.Length <= maximumInlineBytes)
+            if (output is null && serverText is null && bytes.Length <= maximumInlineBytes)
             {
                 inline = JsonNode.Parse(json);
             }

@@ -239,7 +239,7 @@ internal static class EvidenceConsistency
 
     // The profile and the denied flags of a restriction header in the server's syntax,
     // for example "profile=read-only; deny=interactive_ui".
-    private static (string? Profile, string[] Denied) ReadRestriction(string restriction)
+    internal static (string? Profile, string[] Denied) ReadRestriction(string restriction)
     {
         string? profile = null;
         string[] denied = [];
@@ -323,6 +323,14 @@ internal static class EvidenceConsistency
         }
 
         return true;
+    }
+
+    /// <summary>Whether an output row's name names an output field of the result, as the server writes the rows.</summary>
+    internal static bool NamesOutput(string name, MessageDescriptor result)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(result);
+        return OutputFields(result).Any(field => Names(name, field));
     }
 
     private static IEnumerable<FieldDescriptor> OutputFields(MessageDescriptor result) =>

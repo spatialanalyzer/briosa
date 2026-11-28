@@ -3,7 +3,8 @@
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer
 session through a Briosa server that is already running on the same machine,
 without writing a program. It writes one JSON document per command to standard
-output.
+output. `Briosa.Cli.exe mcp` runs the same engine as a local stdio MCP server for AI
+hosts; see [Briosa MCP server](briosa-mcp.md).
 
 This page describes the CLI as it stands in this release. It is built from source
 only so far; see [what is not here yet](#what-is-not-here-yet).
@@ -26,7 +27,9 @@ dotnet run --project src/Briosa.Cli -c Release -- status
   no proxy.
 - **One verified connection.** Each command opens one TCP connection, checks the
   server on it, and never opens another. If the connection drops, a server that
-  took over the port, for example an older one, never receives the call.
+  took over the port, for example an older one, never receives the call. The MCP
+  server keeps one such connection for a whole
+  [attachment](briosa-mcp.md#session-and-attachment).
 - **Read-only execution.** `call` runs only operations in the
   [read-only tier](#bridge-tiers), and the server enforces that promise (see
   [what the read-only promise rests on](#what-the-read-only-promise-rests-on)).
@@ -69,6 +72,7 @@ warning naming what an older server does not report.
 | `call OPERATION_ID` | Runs one read-only operation. |
 | `version` | This build's version and target. Sends nothing. |
 | `help` | The usage lines. Sends nothing. |
+| `mcp` | Runs the [stdio MCP server](briosa-mcp.md) until standard input closes. Standard output then carries JSON-RPC only, never an envelope. |
 
 Every command except `version` and `help` accepts `--endpoint URL`.
 
@@ -599,12 +603,13 @@ Otherwise it names the first failure, the `--output` file's whenever there is on
 | `spill-verify-failed` | The spill file could not be read back. |
 | `spill-write-failed` | No spill file could be created, a new one failed its checks before anything was written to it, or it read back shorter or different. |
 | `spill-permissions-unsupported` | The volume keeps no file permissions, so nothing was spilled. |
-| `result-format-failed` | The result could not be formatted as JSON or summarized. This is found before any file exists, so nothing was written. |
+| `result-format-failed` | The result could not be formatted as JSON or summarized. This is found before result bytes are written, so no file holds any part of the result. |
 | `result-report-failed` | A defect in the CLI while it reported the delivery. Whatever `data.result_file` names is still on disk; check any other file the call may have written. |
 
 Warnings name each event: `result-spilled` for a `matched` spill of a result over
 the cap; `result-file-unconfirmed` and `result-file-unverified` for a file in those
-states; `output-write-failed` and `spill-write-failed` for a failed write;
+states; `output-write-failed` and `spill-write-failed` for a failed write, or a write
+whose bytes differ from the result when read back;
 `spill-refused`; `incomplete-file-left` for an incomplete file left on disk;
 `output-reservation-left`, with the file's path, for an unused `--output` file that
 could not be removed, which calls it empty only when its size was read;
@@ -727,8 +732,6 @@ invalid input, and a server it could not verify or that is too old.
 
 ## What is not here yet
 
-- The local stdio MCP server (`Briosa.Cli.exe mcp`), which will use the same
-  engine and envelope.
 - Mutating operations; the `mutating` tier is reserved for a later release.
 - `Briosa.Cli.exe` in the signed Windows package, with its notices and packaged
   conformance tests.
