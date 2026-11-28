@@ -140,23 +140,31 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             throw new McpProtocolException("Unknown tool.", McpErrorCode.InvalidParams);
         }
 
-        var arguments = ToolArguments.Read(tool, request.JsonRpcRequest.Params, request.Params?.Arguments);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown);
+        var arguments = ToolArguments.Read(tool, request.JsonRpcRequest.Params, request.Params?.Arguments, out var violation);
         SessionOutcome outcome;
-        try
+        if (arguments is null)
         {
-            outcome = await session.RunAsync(tool, Command(tool, arguments), arguments.ReattachAttachmentId, stop.Token)
-                .ConfigureAwait(false);
+            // Nothing is sent and the session is not touched: the call never reaches it.
+            outcome = new SessionOutcome(McpResults.ArgumentsRefused(tool, settings.Endpoint.Text), session.Current);
         }
-        catch (Exception)
+        else
         {
-            // The engine never throws once it has sent a request; it reports every
-            // fault after that in the envelope. So nothing was sent.
-            outcome = new SessionOutcome(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.InternalError)
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown);
+            try
             {
-                Failure = BridgeEngine.Failure("cli", "client-internal-error"),
-                Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
-            }, session.Current);
+                outcome = await session.RunAsync(tool, Command(tool, arguments), arguments.ReattachAttachmentId, stop.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The engine never throws once it has sent a request; it reports every
+                // fault after that in the envelope. So nothing was sent.
+                outcome = new SessionOutcome(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.InternalError)
+                {
+                    Failure = BridgeEngine.Failure("cli", "client-internal-error"),
+                    Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
+                }, session.Current);
+            }
         }
 
         if (outcome.Envelope.Outcome != BridgeOutcome.Succeeded)
@@ -170,7 +178,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
 
         try
         {
-            return McpResults.Build(tool, outcome);
+            return McpResults.Build(tool, outcome, violation);
         }
         catch (Exception)
         {

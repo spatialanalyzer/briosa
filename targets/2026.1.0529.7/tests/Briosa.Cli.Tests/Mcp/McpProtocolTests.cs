@@ -97,72 +97,16 @@ public sealed class McpProtocolTests
         Assert.Empty(server.Calls);
     }
 
-    public static TheoryData<string, string, string> MalformedArguments() => new()
-    {
-        { "briosa_status", "[1,2]", "Invalid params: " },
-        { "briosa_status", "\"text\"", "Invalid params: " },
-        { "briosa_status", """{"reattach":"zz-marker"}""", "Invalid arguments: this tool has no argument with that name." },
-        { "briosa_status", """{"reattach_attachment_id":"zz-marker"}""",
-            "Invalid arguments: reattach_attachment_id must be 16 lowercase hexadecimal characters." },
-        { "briosa_status", """{"reattach_attachment_id":null}""", "Invalid arguments: null is not accepted; omit the argument instead." },
-        { "briosa_list_categories", """{"zz_marker":true}""", "Invalid arguments: this tool has no argument with that name." },
-        { "briosa_search_operations", """{"limit":26}""", "Invalid arguments: limit must be an integer from 1 to 25." },
-        { "briosa_search_operations", """{"limit":1.0}""", "Invalid arguments: limit must be an integer from 1 to 25." },
-        { "briosa_search_operations", """{"limit":"5"}""", "Invalid arguments: limit must be an integer from 1 to 25." },
-        { "briosa_search_operations", """{"offset":-1}""", "Invalid arguments: offset must be an integer from 0 to 2147483647." },
-        { "briosa_search_operations", """{"query":""}""", "Invalid arguments: query must be 1 to 200 characters." },
-        { "briosa_search_operations", """{"effect":"zz-marker"}""", "Invalid arguments: effect must be one of read_only, mutating, unknown." },
-        { "briosa_search_operations", """{"tier":"zz-marker"}""",
-            "Invalid arguments: tier must be one of read_only, read_only_restricted, mutating, excluded." },
-        { "briosa_search_operations", """{"risk_flags":["interactive_ui","interactive_ui"]}""",
-            "Invalid arguments: risk_flags must be a list of distinct risk flag names." },
-        { "briosa_search_operations", """{"risk_flags":["zz-marker"]}""",
-            "Invalid arguments: risk_flags must be a list of distinct risk flag names." },
-        { "briosa_search_operations", """{"include_denied":"yes"}""", "Invalid arguments: include_denied must be true or false." },
-        { "briosa_search_operations", """{"category":"Zz-Marker"}""",
-            "Invalid arguments: category must be an operation category, for example file_operations." },
-        { "briosa_describe_operation", "{}", "Invalid arguments: operation_id is required." },
-        { "briosa_describe_operation", """{"operation_id":7}""", "Invalid arguments: operation_id must be a string." },
-        { "briosa_query", """{"operation_id":"file_operations.get_working_directory"}""", "Invalid arguments: request is required." },
-        { "briosa_query", """{"request":{}}""", "Invalid arguments: operation_id is required." },
-        { "briosa_query", """{"operation_id":"file_operations.get_working_directory","request":"{}"}""",
-            "Invalid arguments: request must be a JSON object." },
-        { "briosa_query", """{"operation_id":"file_operations.get_working_directory","request":{},"keep_result_local":1}""",
-            "Invalid arguments: keep_result_local must be true or false." },
-        // The SDK keeps the last of two arguments with the same name; the raw text keeps both.
-        { "briosa_query", """{"operation_id":"zz_marker.one","operation_id":"file_operations.get_working_directory","request":{}}""",
-            "Invalid arguments: an argument appears more than once." },
-        { "briosa_query", """{"operation_id":"file_operations.get_working_directory","request":{},"zz-marker":{}}""",
-            "Invalid arguments: this tool has no argument with that name." }
-    };
-
-    [Theory]
-    [MemberData(nameof(MalformedArguments))]
-    public async Task MalformedArgumentsAreAProtocolErrorAndSendNothing(string tool, string arguments, string message)
-    {
-        await using var server = await FakeBriosaServer.StartAsync();
-        await using var run = McpRun.Start(server.Endpoint);
-        await run.InitializeAsync();
-
-        var response = await run.CallAsync(4, tool, arguments);
-
-        Assert.Null(response["result"]);
-        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
-        var text = response["error"]!["message"]!.GetValue<string>();
-        Assert.StartsWith(message, text, StringComparison.Ordinal);
-        Assert.DoesNotContain("zz", text, StringComparison.OrdinalIgnoreCase);
-        Assert.Null(response["error"]!["data"]);
-        Assert.Equal(0, await run.CloseAsync());
-        Assert.DoesNotContain("zz", run.StandardError, StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(server.Calls);
-    }
-
     [Theory]
     [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"arguments":{}}}""")]
     [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":7,"arguments":{}}}""")]
     [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"briosa_status","arguments":null}}""")]
     [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"briosa_status","name":"briosa_query","arguments":{}}}""")]
     [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":[]}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"briosa_status","arguments":[1,2]}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"briosa_status","arguments":"zz-marker"}}""")]
+    // A malformed envelope stays a protocol error; arguments that break a tool's schema are
+    // a tool result (McpArgumentTests).
     public async Task MalformedToolCallParametersAreInvalidParams(string request)
     {
         await using var server = await FakeBriosaServer.StartAsync();
@@ -171,8 +115,12 @@ public sealed class McpProtocolTests
 
         var response = await run.RequestAsync(request);
 
+        Assert.Null(response["result"]);
         Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.StartsWith("Invalid params: ", response["error"]!["message"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.DoesNotContain("zz", response["error"]!["message"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, await run.CloseAsync());
+        Assert.DoesNotContain("zz", run.StandardError, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(server.Calls);
     }
 

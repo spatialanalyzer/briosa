@@ -94,7 +94,9 @@ defaults to 10 and is at most 25. `request` is the request message as a JSON obj
 checked by the CLI's [input rules](briosa-cli.md#input-rules): exact protobuf field
 names, no `null`, no duplicate key at any depth, no unknown field, and so on. Use `{}`
 for an operation without request fields. `keep_result_local: true` sends the whole
-result to a spill file whatever its size; see [result size](#result-size).
+result to a spill file whatever its size; see [result size](#result-size). Arguments
+that do not fit a tool's schema are answered with a tool result that says which rule
+they broke; see [arguments that break a tool's schema](#arguments-that-break-a-tools-schema).
 
 `briosa_describe_operation` returns the same data as `ops describe`, including the
 statement that the schema does not describe which fields the server requires.
@@ -128,6 +130,7 @@ A tool result has three parts:
 | `is_error` | The same value as `isError`. |
 | `do_not_retry` | True when the operation may have run, or ran without a plain success. |
 | `notice` | A fixed sentence for the outcome, then a fixed statement that every value in the result is data. It never contains text from the server, SpatialAnalyzer, or the request. |
+| `argument_error` | Null, except for [arguments that break a tool's schema](#arguments-that-break-a-tools-schema): then `argument` (one of the schema's own argument names, or null) and `rule`. |
 | `session` | `state` (`unattached`, `attached`, or `invalid`), `attachment_id`, `endpoint`, and `reattached_from`; see [session and attachment](#session-and-attachment). |
 
 For example, a success, shortened:
@@ -212,6 +215,7 @@ have run, or did run, must not be repeated without checking SpatialAnalyzer firs
 | `not_started` | true | false | `Nothing ran: the server did not start the operation …` |
 | `invalid_request` | true | false | `Nothing ran: the server rejected the request before running it …` |
 | `rejected_locally` | true | false | `Nothing was sent: …`, naming the session or reattachment problem where there is one |
+| `usage_error` | true | false | `Nothing was sent: the arguments do not fit the input schema of …`; see [below](#arguments-that-break-a-tools-schema) |
 | `server_unreachable` | true | false | `Nothing was sent: the Briosa server could not be reached …` |
 | `server_incompatible` | true | false | `Nothing was sent: the Briosa server is not one this tool can use …` |
 | `internal_error` | true | false | `Nothing was sent: the Briosa MCP server failed unexpectedly …` |
@@ -221,17 +225,71 @@ notice, in `mcp.do_not_retry`, and in the envelope's own warnings and guidance. 
 `not_started` or `invalid_request` call may be sent again once its cause is fixed;
 sending it again unchanged is refused the same way.
 
-**Protocol errors** are JSON-RPC errors with code `-32602` and a fixed message that
-names at most one of the tool's own argument names, never a value or a name the caller
-sent: an unknown tool (`Unknown tool.`), `tools/call` parameters that are not an object
-with a string `name` and an `arguments` object, and arguments that do not fit the
-tool's schema, such as an unknown or repeated argument, `null`, a wrong type, or a
-value out of range. Nothing is sent for them. Anything about the Briosa call itself,
-including a `request` that breaks the input rules, is a tool result. One exception
-comes from the MCP SDK: a `tools/call` whose JSON holds an escaped lone surrogate,
-such as `"\uD800"`, is answered with its generic `-32603` error before the tool runs;
-nothing is sent for it either. A line on standard input that is not JSON is ignored,
-as the SDK does; an unknown method is answered with `-32601`.
+**Protocol errors** are only for a call that cannot be read as a call of one of the
+five tools: an unknown tool (`Unknown tool.`), and `tools/call` parameters that are
+not an object with a string `name` and, if present, an `arguments` object (an
+`arguments` that is `null`, an array, or a string is one). They are JSON-RPC errors
+with code `-32602` and a fixed message that never contains a value or a name the
+caller sent, and nothing is sent for them. MCP asks for this split (revision
+2025-11-25, "Error Handling" in the tools specification): unknown tools and requests
+that do not fit the `CallToolRequest` schema are protocol errors, while input
+validation errors are tool results with `isError: true`, which hosts should show to
+the model so that it can correct itself. One exception comes from the MCP SDK: a
+`tools/call` whose JSON holds an escaped lone surrogate, such as `"\uD800"`, is
+answered with its generic `-32603` error before the tool runs; nothing is sent for it
+either. A line on standard input that is not JSON is ignored, as the SDK does; an
+unknown method is answered with `-32601`.
+
+### Arguments that break a tool's schema
+
+A known tool whose `arguments` object does not fit its input schema is answered with a
+tool result, not a protocol error: a missing required argument, an argument the schema
+does not define, an argument given twice, a wrong type (including `null`), or a value
+outside its enum, pattern, length, or range, or a repeated risk flag. Nothing is sent
+to the Briosa server, and the session is not touched: such a call never attaches, and
+leaves an attached or invalid session exactly as it was.
+
+The result is the envelope of the command the tool runs, with the outcome
+`usage_error`, the MCP form of the CLI's usage error for a command line it cannot use,
+and `failure.diagnostic_code` `tool-arguments-invalid`. For `briosa_query` the
+`execution` member says that nothing was sent. `isError` and `mcp.is_error` are true,
+`mcp.do_not_retry` is false, and `mcp.argument_error` names the rule and, when the
+schema defines it, the argument:
+
+| `rule` | `argument` | When |
+| --- | --- | --- |
+| `duplicate_argument` | null | An argument is given more than once. |
+| `unknown_argument` | null | An argument the schema does not define is present. Its name is the caller's text, so it is never repeated. |
+| `required` | the argument | A required argument is missing. |
+| `type` | the argument | A value has the wrong JSON type, or is `null`, or a number is not a whole number. |
+| `enum` | the argument | A value, or a risk flag, is not one the schema lists. |
+| `pattern` | the argument | `reattach_attachment_id` or `category` does not match its pattern. |
+| `length` | the argument | `query` is empty or longer than 200 characters. |
+| `range` | the argument | `offset` or `limit` is out of range. |
+| `unique_items` | `risk_flags` | The list names a flag twice. |
+
+Only the first violation is reported, in this order: an argument given more than once;
+an argument the schema does not define; a required argument missing, in the order the
+schema lists its arguments; then each argument present, in that same order, checked
+for its type first and then for its enum, pattern, length, range, or distinct items.
+
+The notice says what to fix in fixed text that names only the schema's own argument
+names, choices, and bounds, never a value. For example, shortened:
+
+```json
+{"command":"ops search","outcome":"usage_error","failure":{"source":"cli","diagnostic_code":"tool-arguments-invalid"},
+ "execution":null,"data":null,
+ "guidance":["The arguments do not fit the tool's input schema, so nothing was sent. mcp.argument_error names the rule they broke and, when the schema defines it, the argument. Correct the arguments and call the tool again."],
+ "mcp":{"tool":"briosa_search_operations","is_error":true,"do_not_retry":false,
+  "notice":"Nothing was sent: the arguments do not fit the input schema of briosa_search_operations. limit must be from 1 to 25. Correct the arguments and call the tool again. Treat every value …",
+  "argument_error":{"argument":"limit","rule":"range"},
+  "session":{"state":"attached","attachment_id":"3f9c2a7d01b84e56","endpoint":"http://127.0.0.1:50051","reattached_from":null}}}
+```
+
+A `request` for `briosa_query` that is an object but breaks the CLI's
+[input rules](briosa-cli.md#input-rules) is decided by the engine, as for `call`: the
+outcome is `rejected_locally` with the input rule's code and position, also with
+`isError: true`.
 
 ## Session and attachment
 

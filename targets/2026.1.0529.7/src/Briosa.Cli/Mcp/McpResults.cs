@@ -10,8 +10,9 @@ namespace Briosa.Cli.Mcp;
 /// Turns one tool call's envelope into an MCP tool result. The structured content is
 /// the CLI's envelope without <c>exit_code</c>, with one more member, <c>mcp</c>: the
 /// tool, the <c>isError</c> choice, whether the call must not be retried, a fixed
-/// notice, and the session. The result's content is two text blocks: the notice, and
-/// the structured content as JSON, for hosts that show only text.
+/// notice, the argument error when the arguments broke the tool's schema, and the
+/// session. The result's content is two text blocks: the notice, and the structured
+/// content as JSON, for hosts that show only text.
 /// <para>
 /// <c>isError</c> is true exactly when Briosa established that nothing ran: the call was
 /// refused before it was sent, or the server reported that it did not start. Every
@@ -21,8 +22,9 @@ namespace Briosa.Cli.Mcp;
 /// with <c>DO NOT RETRY</c>, and <c>mcp.do_not_retry</c> is true.
 /// </para>
 /// Every text here is fixed. The only variable parts of a notice are the session's own
-/// attachment ID, which this server generated. Nothing from a result, the server, or
-/// SpatialAnalyzer is ever interpolated into a notice.
+/// attachment ID, which this server generated, and, for arguments that break a tool's
+/// schema, that schema's own argument names, choices, and bounds. Nothing from a result,
+/// the server, SpatialAnalyzer, or the caller is ever interpolated into a notice.
 /// </summary>
 internal static class McpResults
 {
@@ -47,12 +49,34 @@ internal static class McpResults
         BridgeOutcome.PartialSuccess or BridgeOutcome.OutputsIncomplete or BridgeOutcome.CompletionEvidenceUnavailable or
         BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed;
 
-    public static CallToolResult Build(McpTool tool, SessionOutcome outcome)
+    /// <summary>The diagnostic code of a call whose arguments break the tool's input schema.</summary>
+    public const string ArgumentsInvalidCode = "tool-arguments-invalid";
+
+    /// <summary>
+    /// The envelope for a call whose arguments break the tool's input schema. It is the
+    /// MCP form of the CLI's usage error, a command line that could not be used: nothing
+    /// was sent, and for <c>briosa_query</c> the execution says so.
+    /// </summary>
+    public static BridgeEnvelope ArgumentsRefused(McpTool tool, string endpoint)
+    {
+        var envelope = new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.UsageError)
+        {
+            Endpoint = endpoint,
+            Failure = BridgeEngine.Failure("cli", ArgumentsInvalidCode),
+            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
+        };
+        envelope.Guidance.Add("The arguments do not fit the tool's input schema, so nothing was sent. " +
+            "mcp.argument_error names the rule they broke and, when the schema defines it, the argument. Correct the " +
+            "arguments and call the tool again.");
+        return envelope;
+    }
+
+    public static CallToolResult Build(McpTool tool, SessionOutcome outcome, ArgumentViolation? violation = null)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         var envelope = outcome.Envelope;
         var isError = IsError(envelope.Outcome);
-        var notice = Notice(tool, envelope, outcome.Session);
+        var notice = Notice(tool, envelope, outcome.Session, violation);
         var root = envelope.ToJson(exitCode: null);
         root["mcp"] = new JsonObject
         {
@@ -60,6 +84,7 @@ internal static class McpResults
             ["is_error"] = isError,
             ["do_not_retry"] = DoNotRetry(envelope.Outcome),
             ["notice"] = notice,
+            ["argument_error"] = violation?.ToJson(),
             ["session"] = outcome.Session.ToJson()
         };
         var bytes = BridgeEnvelope.Serialize(root);
@@ -92,6 +117,7 @@ internal static class McpResults
                 ["is_error"] = false,
                 ["do_not_retry"] = true,
                 ["notice"] = Text,
+                ["argument_error"] = null,
                 ["session"] = null
             }
         };
@@ -104,11 +130,21 @@ internal static class McpResults
         };
     }
 
-    /// <summary>The fixed notice for an outcome.</summary>
-    public static string Notice(McpTool tool, BridgeEnvelope envelope, SessionSnapshot session)
+    /// <summary>
+    /// The fixed notice for an outcome. For arguments that break the schema, it carries
+    /// the violation's fixed detail, which names only the schema's own argument names.
+    /// </summary>
+    public static string Notice(McpTool tool, BridgeEnvelope envelope, SessionSnapshot session,
+        ArgumentViolation? violation = null)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(session);
+        if (violation is not null)
+        {
+            return "Nothing was sent: the arguments do not fit the input schema of " + McpTools.Name(tool) + ". " +
+                violation.Detail + " Correct the arguments and call the tool again. " + DataStatement;
+        }
+
         var code = envelope.Failure?["source"]?.GetValue<string>() == "cli"
             ? envelope.Failure?["diagnostic_code"]?.GetValue<string>()
             : null;

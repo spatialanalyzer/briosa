@@ -73,7 +73,19 @@ internal static class McpWire
         ["envelope_version", "command", "outcome", "endpoint", "server", "transport", "failure", "execution", "data",
             "warnings", "guidance", "mcp"];
 
-    public static readonly string[] McpMembers = ["tool", "is_error", "do_not_retry", "notice", "session"];
+    public static readonly string[] McpMembers = ["tool", "is_error", "do_not_retry", "notice", "argument_error", "session"];
+
+    /// <summary>The diagnostic code of a call whose arguments break the tool's input schema.</summary>
+    public const string ArgumentsInvalidCode = "tool-arguments-invalid";
+
+    /// <summary>The notice of such a call, around the rule's fixed detail.</summary>
+    public static string ArgumentsNotice(string tool, string detail) =>
+        "Nothing was sent: the arguments do not fit the input schema of " + tool + ". " + detail +
+        " Correct the arguments and call the tool again. " + DataStatement;
+
+    public const string ArgumentsGuidance =
+        "The arguments do not fit the tool's input schema, so nothing was sent. mcp.argument_error names the rule they " +
+        "broke and, when the schema defines it, the argument. Correct the arguments and call the tool again.";
 
     public static readonly string[] SessionMembers = ["state", "attachment_id", "endpoint", "reattached_from"];
 
