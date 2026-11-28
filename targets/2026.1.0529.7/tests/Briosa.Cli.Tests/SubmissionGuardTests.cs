@@ -132,6 +132,88 @@ public sealed class SubmissionGuardTests
         Assert.False(guard.TryOpenStream());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheHandlerRecordsARequestThatFailsAfterItsStreamOpened(bool opened)
+    {
+        var guard = new SubmissionGuard();
+        using var inner = new ScriptedHandler();
+        using var handler = new SubmissionHandler(guard, inner);
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+        inner.Behaviour = _ =>
+        {
+            if (opened)
+            {
+                Assert.True(guard.TryOpenStream());
+            }
+
+            throw new HttpRequestException("The response never came.");
+        };
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Send(invoker, synchronous: false, CancellationToken.None));
+
+        Assert.Equal(opened, guard.Abandoned);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AResponseIsReadToItsEndWhenItsStatusIsInItsHeadersOrItsBodyIsReadToTheEnd(bool trailersOnly,
+        bool readBody)
+    {
+        var guard = new SubmissionGuard();
+        using var inner = new ScriptedHandler();
+        using var handler = new SubmissionHandler(guard, inner);
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+        inner.Behaviour = _ =>
+        {
+            Assert.True(guard.TryOpenStream());
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+            if (trailersOnly)
+            {
+                response.Headers.TryAddWithoutValidation("grpc-status", "5");
+            }
+
+            return response;
+        };
+        var startedBefore = guard.Started;
+        using var response = await Send(invoker, synchronous: false, CancellationToken.None);
+        if (readBody)
+        {
+            await using var body = await response.Content.ReadAsStreamAsync();
+            await body.CopyToAsync(Stream.Null);
+        }
+
+        guard.CallFailed(startedBefore);
+
+        Assert.False(guard.Abandoned);
+    }
+
+    [Fact]
+    public async Task AResponseWhoseBodyWasNotReadToTheEndIsAbandonedWhenItsCallFails()
+    {
+        var guard = new SubmissionGuard();
+        using var inner = new ScriptedHandler();
+        using var handler = new SubmissionHandler(guard, inner);
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+        inner.Behaviour = _ =>
+        {
+            Assert.True(guard.TryOpenStream());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+        };
+        var startedBefore = guard.Started;
+        using var response = await Send(invoker, synchronous: false, CancellationToken.None);
+        await using (var body = await response.Content.ReadAsStreamAsync())
+        {
+            Assert.Equal(1, await body.ReadAsync(new byte[1]));
+        }
+
+        guard.CallFailed(startedBefore);
+
+        Assert.True(guard.Abandoned);
+    }
+
     [Fact]
     public void ARequestThatFailsAfterItsStreamOpenedIsAbandonedAndOneThatFailsBeforeIsNot()
     {
