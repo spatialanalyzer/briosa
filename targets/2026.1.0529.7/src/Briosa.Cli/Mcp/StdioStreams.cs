@@ -1,25 +1,48 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Unicode;
+using Briosa.Cli.Engine;
 
 namespace Briosa.Cli.Mcp;
 
 /// <summary>
 /// Standard output of the MCP server. It holds what the SDK writes until the SDK
 /// flushes, which it does after each complete message and its newline, and then writes
-/// to the real standard output only complete lines that are each one well-formed
-/// JSON-RPC 2.0 object in UTF-8 without a byte order mark, in one write. Bytes without a
-/// newline at a flush, and any line that is not such an object, are dropped and reported
-/// on standard error without their content. So standard output never carries anything
-/// but JSON-RPC messages, not even part of one that failed to serialize.
+/// to the real standard output only complete lines that are each one JSON-RPC 2.0
+/// message: valid UTF-8 without a byte order mark, one JSON object with
+/// <c>"jsonrpc":"2.0"</c>, and the members of a request, a notification, a result, or an
+/// error, and no others. Anything else is dropped and reported on standard error without
+/// its content, so standard output never carries anything but JSON-RPC messages, not even
+/// part of one that failed to serialize. An error's message is passed on only if it is
+/// one of this server's fixed messages; any other, which can repeat what the client sent,
+/// is replaced by a fixed text for its code, and its data is dropped except for the list
+/// of supported protocol versions. Once input has ended, a write that nobody reads is
+/// abandoned after a grace period, so the process can end.
 /// </summary>
 internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnostic) : Stream
 {
     private static readonly JsonDocumentOptions LineOptions = new() { MaxDepth = 256 };
     private static readonly byte[] ByteOrderMark = [0xEF, 0xBB, 0xBF];
 
+    private static readonly HashSet<string> Members = new(StringComparer.Ordinal)
+    {
+        "jsonrpc", "id", "method", "params", "result", "error"
+    };
+
     private readonly MemoryStream _pending = new();
     private readonly Lock _pendingLock = new();
+    // Neither is disposed: a write abandoned at shutdown may still hold the semaphore and
+    // wait on the token, and the process ends soon after.
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
+        Justification = "An abandoned write may still use it; see above.")]
     private readonly SemaphoreSlim _writing = new(1, 1);
-    private int _disposed;
+
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
+        Justification = "An abandoned write may still use it; see above.")]
+    private readonly CancellationTokenSource _abandon = new();
+    private int _abandonArmed;
+    private int _abandonReported;
 
     public override bool CanRead => false;
 
@@ -33,6 +56,24 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
     {
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// From now on, a write to the real standard output that has not finished within
+    /// <paramref name="grace"/> is abandoned, and every later write too.
+    /// </summary>
+    public void AbandonAfter(TimeSpan grace)
+    {
+        if (Interlocked.Exchange(ref _abandonArmed, 1) == 0)
+        {
+            try
+            {
+                _abandon.CancelAfter(grace);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 
     public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
@@ -63,37 +104,33 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
         return ValueTask.CompletedTask;
     }
 
-    public override void Flush()
-    {
-        _writing.Wait();
-        try
-        {
-            var ready = TakeMessages();
-            if (ready.Length > 0)
-            {
-                inner.Write(ready);
-            }
-
-            inner.Flush();
-        }
-        finally
-        {
-            _writing.Release();
-        }
-    }
+    public override void Flush() => FlushAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     public override async Task FlushAsync(CancellationToken cancellationToken)
     {
-        await _writing.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        var abandon = _abandon.Token;
+        try
+        {
+            await _writing.WaitAsync(abandon).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw Abandoned();
+        }
+
         try
         {
             var ready = TakeMessages();
             if (ready.Length > 0)
             {
-                await inner.WriteAsync(ready, CancellationToken.None).ConfigureAwait(false);
+                await inner.WriteAsync(ready, abandon).AsTask().WaitAsync(abandon).ConfigureAwait(false);
             }
 
-            await inner.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            await inner.FlushAsync(abandon).WaitAsync(abandon).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (abandon.IsCancellationRequested)
+        {
+            throw Abandoned();
         }
         finally
         {
@@ -101,42 +138,158 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
         }
     }
 
-    // Writes what is complete; the real standard output stays open for its owner.
+    /// <summary>Writes what is complete, unless the write is abandoned; never throws.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Finishing at shutdown must not fail the process; a lost line is reported.")]
+    public async Task FinishAsync()
+    {
+        try
+        {
+            await FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    // The real standard output stays open for its owner; nothing is flushed here, because
+    // every complete message was flushed when it was written.
     protected override void Dispose(bool disposing)
     {
-        if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
+        if (disposing)
         {
-            Flush();
-            _writing.Dispose();
-            _pending.Dispose();
+            lock (_pendingLock)
+            {
+                _pending.SetLength(0);
+            }
         }
 
         base.Dispose(disposing);
     }
 
-    /// <summary>Whether one line, without its newline, is a single JSON-RPC 2.0 object.</summary>
-    internal static bool IsJsonRpcMessage(ReadOnlySpan<byte> line)
+    private IOException Abandoned()
     {
-        if (line.IsEmpty || line.StartsWith(ByteOrderMark) || line[^1] == (byte)'\r')
+        if (Interlocked.Exchange(ref _abandonReported, 1) == 0)
         {
-            return false;
+            diagnostic("abandoned writing to standard output: nobody read it after input ended");
         }
 
+        return new IOException("Standard output is no longer read.");
+    }
+
+    /// <summary>Whether one line, without its newline, is a single JSON-RPC 2.0 message.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Anything that cannot be read as a message is not one.")]
+    internal static bool IsJsonRpcMessage(ReadOnlySpan<byte> line)
+    {
         try
         {
-            using var document = JsonDocument.Parse(line.ToArray(), LineOptions);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("jsonrpc", out var version) &&
-                version.ValueKind == JsonValueKind.String && version.ValueEquals("2.0");
+            return Inspect(line.ToArray(), out _);
         }
-        catch (JsonException)
+        catch (Exception)
         {
             return false;
         }
     }
 
+    // Checks one line and returns the bytes to write for it: the line itself, or the line
+    // with its error message replaced by a fixed one.
+    private static bool Inspect(byte[] line, out byte[] output)
+    {
+        output = line;
+        if (line.Length == 0 || line.AsSpan().StartsWith(ByteOrderMark) || line[^1] == (byte)'\r' || !Utf8.IsValid(line))
+        {
+            return false;
+        }
+
+        using var document = JsonDocument.Parse(line, LineOptions);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in root.EnumerateObject())
+        {
+            if (!Members.Contains(member.Name) || !names.Add(member.Name))
+            {
+                return false;
+            }
+        }
+
+        if (!root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String ||
+            !version.ValueEquals("2.0"))
+        {
+            return false;
+        }
+
+        var hasId = root.TryGetProperty("id", out var id);
+        if (hasId && id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Null))
+        {
+            return false;
+        }
+
+        if (root.TryGetProperty("method", out var method))
+        {
+            // A request or a notification.
+            return method.ValueKind == JsonValueKind.String && !names.Contains("result") && !names.Contains("error") &&
+                (!hasId || id.ValueKind != JsonValueKind.Null) &&
+                (!root.TryGetProperty("params", out var parameters) ||
+                    parameters.ValueKind is JsonValueKind.Object or JsonValueKind.Array);
+        }
+
+        // A response: an id, and exactly one of result and error.
+        if (!hasId || names.Contains("params") || names.Contains("result") == names.Contains("error"))
+        {
+            return false;
+        }
+
+        if (!root.TryGetProperty("error", out var error))
+        {
+            return true;
+        }
+
+        if (error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("code", out var code) ||
+            code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var number) ||
+            !error.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var text = message.GetString();
+        var hasData = error.TryGetProperty("data", out var data);
+        if (text is not null && McpProtocolMessages.Ours.Contains(text) && !hasData)
+        {
+            return true;
+        }
+
+        var replacement = JsonNode.Parse(line)!.AsObject();
+        var fixedError = new JsonObject { ["code"] = number, ["message"] = McpProtocolMessages.ForCode(number) };
+        if (hasData && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("supported", out var supported) &&
+            supported.ValueKind == JsonValueKind.Array &&
+            supported.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && IsProtocolVersion(item.GetString()!)))
+        {
+            fixedError["data"] = new JsonObject
+            {
+                ["supported"] = new JsonArray(supported.EnumerateArray().Select(item => (JsonNode)item.GetString()!).ToArray())
+            };
+        }
+
+        replacement["error"] = fixedError;
+        output = BridgeEnvelope.Serialize(replacement);
+        return true;
+    }
+
+    // A protocol revision, such as 2025-11-25.
+    private static bool IsProtocolVersion(string text) =>
+        text.Length == 10 && text[4] == '-' && text[7] == '-' &&
+        text.Where((character, index) => index is not (4 or 7)).All(char.IsAsciiDigit);
+
     // Every complete, well-formed line written since the last flush. Whatever follows the
     // last newline is part of a message that was never finished, and is dropped.
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A line that cannot be checked is dropped like any other that is not a message.")]
     private byte[] TakeMessages()
     {
         byte[] pending;
@@ -157,10 +310,22 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
         while (start <= end)
         {
             var newline = Array.IndexOf(pending, (byte)'\n', start);
-            var line = pending.AsSpan(start, newline - start);
-            if (IsJsonRpcMessage(line))
+            var line = pending[start..newline];
+            bool accepted;
+            byte[] output;
+            try
             {
-                ready.Write(line);
+                accepted = Inspect(line, out output);
+            }
+            catch (Exception)
+            {
+                accepted = false;
+                output = [];
+            }
+
+            if (accepted)
+            {
+                ready.Write(output);
                 ready.WriteByte((byte)'\n');
             }
             else

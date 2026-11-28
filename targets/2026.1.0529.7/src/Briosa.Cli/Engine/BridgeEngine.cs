@@ -9,14 +9,16 @@ namespace Briosa.Cli.Engine;
 /// <summary>
 /// Where result files go, and the clock that names them. Spill files go in the
 /// directory <see cref="SpillComponents"/> names below <see cref="SpillBase"/>; every
-/// component below the base is managed and verified by the CLI.
+/// component below the base is managed and verified by the CLI. Tests may replace the
+/// SHA-256 computation, and may inject a fault right after an MP request was sent.
 /// </summary>
 internal sealed record BridgeEnvironment(
     IResultFileSystem Files,
     string SpillBase,
     IReadOnlyList<string> SpillComponents,
     TimeProvider Time,
-    Func<byte[], byte[]>? Sha256 = null)
+    Func<byte[], byte[]>? Sha256 = null,
+    Action? AfterSend = null)
 {
     public static BridgeEnvironment Default { get; } = new(ResultFileSystem.Instance, ResultFileSystem.DefaultSpillBase,
         ResultFileSystem.DefaultSpillComponents, TimeProvider.System);
@@ -38,14 +40,19 @@ internal sealed record OperationQuery(
     public const int MaximumLimit = 100;
 }
 
-/// <summary>One read-only call. Exactly one of the two input sources is set.</summary>
+/// <summary>
+/// One read-only call. Exactly one of the two input sources is set. <paramref name="Sending"/>
+/// runs just before the MP request is handed to the transport, so a caller learns that
+/// it may have been sent even if something later fails.
+/// </summary>
 internal sealed record CallRequest(
     string OperationId,
     string? InputText,
     string? InputFile,
     string? OutputPath,
     int MaximumInlineBytes,
-    TimeSpan? Deadline);
+    TimeSpan? Deadline,
+    Action? Sending = null);
 
 /// <summary>
 /// The shared engine behind the JSON CLI and the stdio MCP server. It attaches to an
@@ -70,6 +77,7 @@ internal sealed partial class BridgeEngine
     private readonly LoopbackEndpoint _endpoint;
     private readonly ResultDelivery _delivery;
     private readonly BriosaConnection? _attachment;
+    private readonly Action? _afterSend;
 
     /// <summary>
     /// One engine serves one attached loopback endpoint. Without an
@@ -81,6 +89,7 @@ internal sealed partial class BridgeEngine
         ArgumentNullException.ThrowIfNull(environment);
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
         _attachment = attachment;
+        _afterSend = environment.AfterSend;
         _delivery = new ResultDelivery(environment.Files, environment.SpillBase, environment.SpillComponents,
             environment.Time, environment.Sha256);
     }
@@ -434,12 +443,16 @@ internal sealed partial class BridgeEngine
             cancellationToken).ConfigureAwait(false);
     }
 
+    // Sends the MP request and reads its outcome. Nothing after the hand-off to the
+    // transport may throw: a failure from then on can only make the outcome unknown,
+    // never report the request as unsent.
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Once the request is sent, every failure must still produce an envelope that says so.")]
     private async Task<BridgeEnvelope> SendAsync(BridgeEnvelope envelope, BriosaConnection connection,
         MpCallContext call, Google.Protobuf.Reflection.MethodDescriptor method, Google.Protobuf.IMessage message,
         CallRequest request, ResultFile? output, JsonObject data, CancellationToken cancellationToken)
     {
+        request.Sending?.Invoke();
         MpCallObservation observation;
         try
         {
@@ -449,13 +462,25 @@ internal sealed partial class BridgeEngine
         }
         catch (Exception)
         {
-            envelope.Outcome = MpOutcome.Classify(
-                new MpCallObservation(null, StatusCode.Unknown, null, cancellationToken.IsCancellationRequested, false),
-                call, envelope);
-            envelope.Failure!["diagnostic_code"] = "client-fault-after-send";
-            return envelope;
+            return MpOutcome.FaultAfterSend(envelope, call.CallerRestriction, call.FullyQualifiedMethod);
         }
 
+        try
+        {
+            _afterSend?.Invoke();
+            return Conclude(envelope, connection, call, observation, request, output, data);
+        }
+        catch (Exception)
+        {
+            return MpOutcome.FaultAfterSend(envelope, call.CallerRestriction, call.FullyQualifiedMethod);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Delivery reports its own failures; a defect in it is still a failed delivery.")]
+    private BridgeEnvelope Conclude(BridgeEnvelope envelope, BriosaConnection connection, MpCallContext call,
+        MpCallObservation observation, CallRequest request, ResultFile? output, JsonObject data)
+    {
         observation = observation with
         {
             ResendBlocked = connection.ResendBlocked,
@@ -625,6 +650,9 @@ internal sealed partial class BridgeEngine
             return null;
         }
 
+        // The listing is read only after GetServerInfo verified the server, so the
+        // server is now verified in full: identity, target, compatibility, and listing.
+        envelope.ServerVerifiedInFull = true;
         return capabilities;
     }
 

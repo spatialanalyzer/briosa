@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -102,33 +103,101 @@ internal static class McpResults
     }
 
     /// <summary>
-    /// The result when the result itself could not be built, which only a defect
-    /// causes. The command has ended, and an operation it sent may have run.
+    /// The envelope when something failed after the call's MP request may have been sent:
+    /// sent, outcome unknown, do not retry.
     /// </summary>
-    public static CallToolResult Unreportable(McpTool tool)
-    {
-        const string Text = "DO NOT RETRY. Briosa could not report this call's result. If the call sent an operation, " +
-            "it may have run; check SpatialAnalyzer's state before calling it again.";
-        var root = new JsonObject
+    public static BridgeEnvelope FaultAfterSend(McpTool tool, string endpoint) =>
+        MpOutcome.FaultAfterSend(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.CompletionEvidenceUnavailable)
         {
-            ["mcp"] = new JsonObject
-            {
-                ["tool"] = McpTools.Name(tool),
-                ["is_error"] = false,
-                ["do_not_retry"] = true,
-                ["notice"] = Text,
-                ["argument_error"] = null,
-                ["session"] = null
-            }
+            Endpoint = endpoint
+        }, BridgeContract.ReadOnlyCallerRestriction, method: null);
+
+    /// <summary>The envelope when the server failed before it sent anything.</summary>
+    public static BridgeEnvelope InternalError(McpTool tool, string endpoint) =>
+        new(McpTools.Command(tool), BridgeOutcome.InternalError)
+        {
+            Endpoint = endpoint,
+            Failure = BridgeEngine.Failure("cli", "client-internal-error"),
+            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
         };
-        using var document = JsonDocument.Parse(BridgeEnvelope.Serialize(root));
+
+    /// <summary>
+    /// The result when the result itself could not be built, which only a defect causes.
+    /// It has the documented shape, the envelope members and <c>mcp</c> as structured
+    /// content and the notice and the same JSON as text, built from fixed parts and the
+    /// outcome's enum alone, so that it cannot fail itself. What it reports is no less
+    /// cautious than the outcome: a command that completed becomes
+    /// <c>output_write_failed</c>, because its result was not delivered; one whose request
+    /// was, or may have been, sent says so; and the data is not repeated.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The fallback result must be returned whatever else failed.")]
+    public static CallToolResult Unreportable(McpTool tool, SessionOutcome outcome, bool sent)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        var original = outcome.Envelope.Outcome;
+        var reported = original is BridgeOutcome.Succeeded or BridgeOutcome.PartialSuccess or
+            BridgeOutcome.OutputsIncomplete ? BridgeOutcome.OutputWriteFailed : original;
+        var isError = IsError(reported);
+        var doNotRetry = DoNotRetry(reported);
+        // A request the server answered, or a call that went further, was sent.
+        var requestSent = sent || original is not (BridgeOutcome.RejectedLocally or BridgeOutcome.UsageError or
+            BridgeOutcome.ServerUnreachable or BridgeOutcome.ServerIncompatible or BridgeOutcome.InternalError);
+        var notice = (doNotRetry
+            ? "DO NOT RETRY. Briosa could not report this call's result in full. If the call sent an operation, it " +
+              "may have run; check SpatialAnalyzer's state before you decide on a new call."
+            : "Nothing ran, but Briosa could not report this call's result in full; see outcome and " +
+              "failure.diagnostic_code.") + " " + DataStatement;
+        var session = outcome.Session;
+        var json = new StringBuilder()
+            .Append("{\"envelope_version\":").Append(BridgeEnvelope.Version)
+            .Append(",\"command\":").Append(Quote(McpTools.Command(tool)))
+            .Append(",\"outcome\":").Append(Quote(BridgeOutcomes.Name(reported)))
+            .Append(",\"endpoint\":").Append(Quote(session.Endpoint))
+            .Append(",\"server\":null,\"transport\":null")
+            .Append(",\"failure\":{\"source\":\"cli\",\"kind\":null,\"diagnostic_code\":\"result-report-failed\",")
+            .Append("\"policy_denial\":null,\"request_validation\":null,\"input\":null}")
+            .Append(",\"execution\":").Append(tool == McpTool.Query
+                ? "{\"request_sent\":" + (requestSent ? "true" : "false") + ",\"caller_restriction\":null," +
+                  "\"disposition\":null,\"disposition_source\":null,\"completion_evidence\":null," +
+                  "\"recovery_guidance\":null,\"replay_guidance\":null,\"replay_safety\":null," +
+                  "\"worker_generation\":null,\"mp_execution\":null}"
+                : "null")
+            .Append(",\"data\":null,\"warnings\":[],\"guidance\":[]")
+            .Append(",\"mcp\":{\"tool\":").Append(Quote(McpTools.Name(tool)))
+            .Append(",\"is_error\":").Append(isError ? "true" : "false")
+            .Append(",\"do_not_retry\":").Append(doNotRetry ? "true" : "false")
+            .Append(",\"notice\":").Append(Quote(notice))
+            .Append(",\"argument_error\":null")
+            .Append(",\"session\":{\"state\":").Append(Quote(SessionSnapshot.StateName(session.State)))
+            .Append(",\"attachment_id\":").Append(session.AttachmentId is null ? "null" : Quote(session.AttachmentId))
+            .Append(",\"endpoint\":").Append(Quote(session.Endpoint))
+            .Append(",\"reattached_from\":null}}}")
+            .ToString();
+        JsonElement structured;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            structured = document.RootElement.Clone();
+        }
+        catch (Exception)
+        {
+            json = "{\"mcp\":{\"tool\":" + Quote(McpTools.Name(tool)) + ",\"is_error\":false,\"do_not_retry\":true}}";
+            using var document = JsonDocument.Parse(json);
+            structured = document.RootElement.Clone();
+        }
+
         return new CallToolResult
         {
-            Content = [new TextContentBlock { Text = Text }],
-            StructuredContent = document.RootElement.Clone(),
-            IsError = false
+            Content = [new TextContentBlock { Text = notice }, new TextContentBlock { Text = json }],
+            StructuredContent = structured,
+            IsError = isError
         };
     }
+
+    // A JSON string of fixed ASCII text: the tool and command names, outcome names, the
+    // normalized loopback endpoint, attachment IDs, and fixed notices.
+    private static string Quote(string text) => JsonSerializer.Serialize(text);
 
     /// <summary>
     /// The fixed notice for an outcome. For arguments that break the schema, it carries

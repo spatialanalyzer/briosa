@@ -110,7 +110,7 @@ public sealed class McpStdioTests
 
         var code = await CliApplication.RunAsync(["mcp", "--max-inline-bytes", "0", "--endpoint", "http://127.0.0.1:1"],
             new CliHost(output, error, TestEnvironment.Shared.Environment) { OpenStandardInput = () => new MemoryStream() },
-            CancellationToken.None);
+            CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal(0, code);
         Assert.Equal(0, output.Length);

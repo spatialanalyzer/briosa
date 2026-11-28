@@ -140,10 +140,11 @@ public sealed class McpQueryOutcomeTests
                 break;
         }
 
-        if (label != "wrong-target")
-        {
-            Assert.Equal("attached", result.SessionState);
-        }
+        // An attachment is made only when the server was verified in full, which includes
+        // its capability list; a server too old to list them, or for another target, is not
+        // attached.
+        Assert.Equal(label is "wrong-target" or "revision-0" or "revision-1" ? "unattached" : "attached",
+            result.SessionState);
     }
 
     // Every strict input rule the CLI tests whose request is a JSON object; a request that
@@ -188,8 +189,9 @@ public sealed class McpQueryOutcomeTests
         Assert.DoesNotContain("MARKER", run.StandardError, StringComparison.Ordinal);
     }
 
-    // The SDK refuses a tools/call whose JSON holds a lone surrogate escape with a JSON-RPC
-    // error of its own, before the tool runs. It is refused either way, and nothing is sent.
+    // A tools/call whose JSON holds a lone surrogate escape is refused as invalid
+    // parameters, with a fixed message, before the tool runs; the SDK alone would answer it
+    // with an internal error.
     [Fact]
     public async Task ALoneSurrogateEscapeIsRefusedBeforeTheToolRuns()
     {
@@ -202,7 +204,9 @@ public sealed class McpQueryOutcomeTests
 
         Assert.Equal(0, await run.CloseAsync());
         Assert.Null(response["result"]);
-        Assert.InRange(response["error"]!["code"]!.GetValue<int>(), -32603, -32602);
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(McpWire.MalformedToolCall, response["error"]!["message"]!.GetValue<string>());
+        Assert.Null(response["error"]!["data"]);
         Assert.Empty(server.Calls);
     }
 

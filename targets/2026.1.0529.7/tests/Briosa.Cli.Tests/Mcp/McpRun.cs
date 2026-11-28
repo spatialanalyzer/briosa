@@ -49,12 +49,12 @@ internal sealed class McpRun : IAsyncDisposable
     public Task<int> Completion => _run;
 
     public static McpRun Start(string endpoint, BridgeEnvironment? environment = null, int? maximumInlineBytes = null,
-        ConnectionOptions? connection = null, Func<string>? attachmentIds = null)
+        ConnectionOptions? connection = null, Func<string>? attachmentIds = null, McpTestHooks? hooks = null)
     {
         Assert.True(LoopbackEndpoint.TryParse(endpoint, out var parsed));
         var run = new McpRun();
         var settings = new McpServerSettings(parsed!, environment ?? TestEnvironment.Shared.Environment,
-            maximumInlineBytes ?? McpWire.DefaultInlineCap, connection ?? ConnectionOptions.Attachment, attachmentIds);
+            maximumInlineBytes ?? McpWire.DefaultInlineCap, connection ?? ConnectionOptions.Attachment, attachmentIds, hooks);
         var input = run._input.Reader.AsStream();
         var output = run._output.Writer.AsStream();
         run._run = Task.Run(async () =>
@@ -104,8 +104,24 @@ internal sealed class McpRun : IAsyncDisposable
     /// <summary>Writes one line, exactly as given, and a newline.</summary>
     public async Task SendAsync(string json)
     {
-        await _input.Writer.WriteAsync(Encoding.UTF8.GetBytes(json + "\n")).ConfigureAwait(false);
-        await _input.Writer.FlushAsync().ConfigureAwait(false);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await _input.Writer.WriteAsync(Encoding.UTF8.GetBytes(json + "\n"), limit.Token).ConfigureAwait(false);
+        await _input.Writer.FlushAsync(limit.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits, within a limit, until standard error holds <paramref name="text"/>.</summary>
+    public async Task UntilStandardErrorContainsAsync(string text, TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(30));
+        while (!StandardError.Contains(text, StringComparison.Ordinal))
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException("Standard error never held the expected line; it holds: " + StandardError);
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20)).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Sends a request and waits for the response with its <c>id</c>.</summary>

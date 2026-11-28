@@ -87,6 +87,12 @@ internal static class McpWire
         "The arguments do not fit the tool's input schema, so nothing was sent. mcp.argument_error names the rule they " +
         "broke and, when the schema defines it, the argument. Correct the arguments and call the tool again.";
 
+    /// <summary>The fixed messages of the server's own protocol errors.</summary>
+    public const string MalformedToolCall =
+        "Invalid params: tools/call needs an object with a string name and an arguments object.";
+
+    public const string NotInitialized = "Invalid request: initialize the session first.";
+
     public static readonly string[] SessionMembers = ["state", "attachment_id", "endpoint", "reattached_from"];
 
     public const string AttachmentIdPattern = @"\A[0-9a-f]{16}\z";

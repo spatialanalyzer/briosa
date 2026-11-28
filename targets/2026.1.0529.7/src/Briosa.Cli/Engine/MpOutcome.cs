@@ -58,6 +58,26 @@ internal static class MpOutcome
             : ClassifyFailure(observation, call, execution, envelope);
     }
 
+    /// <summary>The diagnostic code of a fault after the request may have been sent.</summary>
+    public const string FaultAfterSendCode = "client-fault-after-send";
+
+    /// <summary>
+    /// The outcome when something failed after the request was handed to the transport:
+    /// the request counts as sent, nothing about how it ended is relied on, and the
+    /// outcome is unknown. Built from fixed parts only, so that it cannot fail itself.
+    /// </summary>
+    public static BridgeEnvelope FaultAfterSend(BridgeEnvelope envelope, string callerRestriction, string? method)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        envelope.Transport = method is null
+            ? null
+            : new JsonObject { ["method"] = method, ["status"] = ProtocolJson.StatusName(StatusCode.Unknown) };
+        var execution = Members(requestSent: true, callerRestriction);
+        envelope.Execution = execution;
+        envelope.Outcome = EvidenceUnavailable(execution, envelope, "cli", FaultAfterSendCode);
+        return envelope;
+    }
+
     /// <summary>The execution member for a call the CLI never sent: provably not started.</summary>
     public static JsonObject NotSent()
     {

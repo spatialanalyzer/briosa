@@ -25,15 +25,17 @@ internal sealed record SessionSnapshot(AttachmentState State, string? Attachment
 {
     public JsonObject ToJson() => new()
     {
-        ["state"] = State switch
-        {
-            AttachmentState.Unattached => "unattached",
-            AttachmentState.Attached => "attached",
-            _ => "invalid"
-        },
+        ["state"] = StateName(State),
         ["attachment_id"] = AttachmentId,
         ["endpoint"] = Endpoint,
         ["reattached_from"] = ReattachedFrom
+    };
+
+    public static string StateName(AttachmentState state) => state switch
+    {
+        AttachmentState.Unattached => "unattached",
+        AttachmentState.Attached => "attached",
+        _ => "invalid"
     };
 }
 
@@ -41,23 +43,36 @@ internal sealed record SessionSnapshot(AttachmentState State, string? Attachment
 internal sealed record SessionOutcome(BridgeEnvelope Envelope, SessionSnapshot Session);
 
 /// <summary>
+/// Points where tests make the MCP server fail or report its progress. Production code
+/// runs with none of them set.
+/// </summary>
+internal sealed record McpTestHooks(Action<string>? Fault = null, Action? WaitingForTurn = null)
+{
+    public static McpTestHooks None { get; } = new();
+}
+
+/// <summary>
 /// The MCP server's one attachment to a Briosa server.
 /// <list type="bullet">
 /// <item><b>Lazy.</b> Nothing is sent until the first tool call. That call opens one
-/// connection, and the session is attached when the server verifies on it as the CLI
-/// verifies one. A call that cannot verify a server leaves the session unattached and
-/// closes the connection, so the next call tries again.</item>
+/// connection, and the session is attached when the command verified the server on it in
+/// full, its identity, target, compatibility, and listing, and the connection is still
+/// open. Anything less leaves the session as it was, unattached or invalid with the same
+/// ID, and closes the new connection; an unattached session tries again on the next call.</item>
 /// <item><b>One connection.</b> Every later call uses the verified connection, which never
 /// reconnects. When it ends, the session is invalid: every tool call is refused without
 /// sending anything until the caller reattaches explicitly, by naming the invalid
-/// attachment's ID to <c>briosa_status</c>. A failed reattachment leaves the session
-/// invalid with the same ID.</item>
-/// <item><b>One call at a time.</b> Tool calls run one after another, in the order they
-/// reach the gate. The connection's single-submission guard counts streams per
-/// connection, so two calls in flight at once could let one call's resend use the
+/// attachment's ID to <c>briosa_status</c>.</item>
+/// <item><b>One call at a time.</b> Tool calls run one after another; which waiting call
+/// goes next is not promised. The connection's single-submission guard counts streams
+/// per connection, so two calls in flight at once could let one call's resend use the
 /// other's permit; serializing them keeps every request to exactly one stream, and keeps
 /// spill writes and state changes single-threaded. The Briosa server runs MP work one
 /// call at a time in any case.</item>
+/// <item><b>Nothing fallible after a send.</b> Everything that can fail and does not depend
+/// on the outcome, such as a new attachment ID, is prepared before the command runs. Once
+/// the command has returned its envelope, that envelope is what the call reports: a
+/// failure in the bookkeeping that follows cannot replace it.</item>
 /// </list>
 /// The session never starts, stops, connects, or recovers anything.
 /// </summary>
@@ -80,28 +95,53 @@ internal sealed class AttachmentSession : IDisposable
     private readonly ConnectionOptions _connectionOptions;
     private readonly Func<string> _newAttachmentId;
     private readonly Action<string> _diagnostic;
+    private readonly McpTestHooks _hooks;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _stateLock = new();
     private BriosaConnection? _connection;
     private string? _attachmentId;
     private AttachmentState _state = AttachmentState.Unattached;
     private bool _disposed;
 
     public AttachmentSession(LoopbackEndpoint endpoint, BridgeEnvironment environment,
-        ConnectionOptions connectionOptions, Action<string> diagnostic, Func<string>? newAttachmentId = null)
+        ConnectionOptions connectionOptions, Action<string> diagnostic, Func<string>? newAttachmentId = null,
+        McpTestHooks? hooks = null)
     {
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _connectionOptions = connectionOptions ?? throw new ArgumentNullException(nameof(connectionOptions));
         _diagnostic = diagnostic ?? throw new ArgumentNullException(nameof(diagnostic));
         _newAttachmentId = newAttachmentId ?? NewAttachmentId;
+        _hooks = hooks ?? McpTestHooks.None;
     }
 
     /// <summary>A new attachment ID: 16 lowercase hexadecimal characters from a random source.</summary>
     public static string NewAttachmentId() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
 
     /// <summary>
+    /// The session as one consistent state and attachment ID, read without waiting for
+    /// the call in progress. An attached session whose connection has already ended reads
+    /// as invalid, although the change is recorded only by the next call that runs.
+    /// </summary>
+    public SessionSnapshot Current
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                var state = _state == AttachmentState.Attached && _connection is { Unusable: true }
+                    ? AttachmentState.Invalid
+                    : _state;
+                return new SessionSnapshot(state, _attachmentId, _endpoint.Text, null);
+            }
+        }
+    }
+
+    /// <summary>
     /// Runs one engine command for a tool, after the calls before it. A cancellation
     /// that arrives while the call waits for its turn ends it without sending anything.
+    /// It throws only before the command has returned; once the command returned its
+    /// envelope, that envelope is the outcome.
     /// </summary>
     public async Task<SessionOutcome> RunAsync(McpTool tool, Func<BridgeEngine, CancellationToken, Task<BridgeEnvelope>> command,
         string? reattachAttachmentId, CancellationToken cancellationToken)
@@ -109,7 +149,11 @@ internal sealed class AttachmentSession : IDisposable
         ArgumentNullException.ThrowIfNull(command);
         try
         {
-            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!_gate.Wait(0, cancellationToken))
+            {
+                _hooks.WaitingForTurn?.Invoke();
+                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -124,11 +168,7 @@ internal sealed class AttachmentSession : IDisposable
                 return await ReattachAsync(tool, command, reattachAttachmentId, cancellationToken).ConfigureAwait(false);
             }
 
-            if (_state == AttachmentState.Attached && _connection!.Unusable)
-            {
-                Invalidate();
-            }
-
+            InvalidateIfLost();
             switch (_state)
             {
                 case AttachmentState.Invalid:
@@ -137,24 +177,17 @@ internal sealed class AttachmentSession : IDisposable
                     return await AttachAsync(command, reattachedFrom: null, cancellationToken).ConfigureAwait(false);
             }
 
-            _connection!.BeginCommand();
-            var envelope = await command(new BridgeEngine(_endpoint, _environment, _connection), cancellationToken)
+            var connection = _connection!;
+            connection.BeginCommand();
+            var envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
                 .ConfigureAwait(false);
-            if (_connection.Unusable)
-            {
-                Invalidate();
-            }
-
-            return new SessionOutcome(envelope, Snapshot(null));
+            return Settle(envelope, InvalidateIfLost, null);
         }
         finally
         {
             _gate.Release();
         }
     }
-
-    /// <summary>The session state, read between calls.</summary>
-    public SessionSnapshot Current => Snapshot(null);
 
     public void Dispose()
     {
@@ -173,11 +206,7 @@ internal sealed class AttachmentSession : IDisposable
         Func<BridgeEngine, CancellationToken, Task<BridgeEnvelope>> command, string attachmentId,
         CancellationToken cancellationToken)
     {
-        if (_state == AttachmentState.Attached && _connection!.Unusable)
-        {
-            Invalidate();
-        }
-
+        InvalidateIfLost();
         if (_state != AttachmentState.Invalid)
         {
             return new SessionOutcome(Refuse(tool, ReattachNotApplicableCode,
@@ -192,20 +221,20 @@ internal sealed class AttachmentSession : IDisposable
                 "Nothing was sent, and the session stays invalid."), Snapshot(null));
         }
 
-        // The lost connection can carry nothing more; it is released before a new one opens.
-        _connection?.Dispose();
-        _connection = null;
         return await AttachAsync(command, reattachedFrom: _attachmentId, cancellationToken).ConfigureAwait(false);
     }
 
-    // Opens a new connection and runs the command on it. The session is attached when
-    // the server verified on that connection; otherwise the connection is closed and the
-    // state stays as it was: unattached, or invalid with the same ID for a reattachment.
+    // Opens a new connection and runs the command on it. The session commits to that
+    // connection, with the new ID prepared before anything was sent, only when the command
+    // verified the server in full and the connection is still open. Otherwise the new
+    // connection is closed and the session stays as it was: unattached, or invalid with
+    // the same ID and the lost connection, which carries nothing more.
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
         Justification = "The connection becomes the session's, or is disposed here.")]
     private async Task<SessionOutcome> AttachAsync(Func<BridgeEngine, CancellationToken, Task<BridgeEnvelope>> command,
         string? reattachedFrom, CancellationToken cancellationToken)
     {
+        var candidateId = _newAttachmentId();
         var connection = new BriosaConnection(_endpoint, _connectionOptions);
         BridgeEnvelope envelope;
         try
@@ -219,32 +248,101 @@ internal sealed class AttachmentSession : IDisposable
             throw;
         }
 
-        if (envelope.Server?["verified"]?.GetValue<bool>() != true)
+        var committed = false;
+        var outcome = Settle(envelope, () =>
+        {
+            if (!envelope.ServerVerifiedInFull || connection.Unusable)
+            {
+                return;
+            }
+
+            BriosaConnection? lost;
+            lock (_stateLock)
+            {
+                lost = _connection;
+                _connection = connection;
+                _attachmentId = candidateId;
+                _state = AttachmentState.Attached;
+            }
+
+            committed = true;
+            lost?.Dispose();
+            Report(reattachedFrom is null ? "attached" : "reattached");
+        }, reattachedFrom);
+        if (!committed)
         {
             connection.Dispose();
-            return new SessionOutcome(envelope, Snapshot(null));
+            return outcome with { Session = Snapshot(null) };
         }
 
-        _connection = connection;
-        _attachmentId = _newAttachmentId();
-        _state = AttachmentState.Attached;
-        _diagnostic(reattachedFrom is null ? "attached" : "reattached");
-        if (connection.Unusable)
+        return outcome;
+    }
+
+    // The command's envelope stands whatever the bookkeeping after it does. A failure there
+    // leaves the session as conservative as it can be: invalid, if it was attached.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The envelope of a command that has run must survive any failure in the bookkeeping after it.")]
+    private SessionOutcome Settle(BridgeEnvelope envelope, Action bookkeeping, string? reattachedFrom)
+    {
+        try
         {
-            Invalidate();
+            _hooks.Fault?.Invoke("after-command");
+            bookkeeping();
+        }
+        catch (Exception)
+        {
+            lock (_stateLock)
+            {
+                if (_state == AttachmentState.Attached)
+                {
+                    _state = AttachmentState.Invalid;
+                }
+            }
+
+            reattachedFrom = null;
         }
 
         return new SessionOutcome(envelope, Snapshot(reattachedFrom));
     }
 
-    private void Invalidate()
+    private void InvalidateIfLost()
     {
-        _state = AttachmentState.Invalid;
-        _diagnostic("session invalid: the verified connection ended");
+        bool changed;
+        lock (_stateLock)
+        {
+            changed = _state == AttachmentState.Attached && _connection!.Unusable;
+            if (changed)
+            {
+                _state = AttachmentState.Invalid;
+            }
+        }
+
+        if (changed)
+        {
+            Report("session invalid: the verified connection ended");
+        }
     }
 
-    private SessionSnapshot Snapshot(string? reattachedFrom) =>
-        new(_state, _attachmentId, _endpoint.Text, reattachedFrom);
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A diagnostic line that cannot be written must not change the outcome.")]
+    private void Report(string message)
+    {
+        try
+        {
+            _diagnostic(message);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private SessionSnapshot Snapshot(string? reattachedFrom)
+    {
+        lock (_stateLock)
+        {
+            return new SessionSnapshot(_state, _attachmentId, _endpoint.Text, reattachedFrom);
+        }
+    }
 
     // A refusal before anything is sent: rejected locally, with nothing sent.
     private BridgeEnvelope Refuse(McpTool tool, string code, string? guidance)

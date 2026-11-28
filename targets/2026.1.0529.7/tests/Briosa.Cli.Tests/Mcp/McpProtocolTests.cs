@@ -136,6 +136,8 @@ public sealed class McpProtocolTests
         var after = await run.RequestAsync("""{"jsonrpc":"2.0","id":7,"method":"ping"}""");
 
         Assert.Equal(-32601, unknown["error"]!["code"]!.GetValue<int>());
+        // A fixed message: the SDK's own names the method the client sent.
+        Assert.Equal("Method not found.", unknown["error"]!["message"]!.GetValue<string>());
         Assert.NotNull(after["result"]);
         Assert.Equal(0, await run.CloseAsync());
         // The unreadable line is answered with nothing at all.
@@ -168,6 +170,32 @@ public sealed class McpProtocolTests
         Assert.Equal(McpWire.ToolNames,
             response["result"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.GetValue<string>()).ToArray());
         Assert.Equal(0, await run.CloseAsync());
+    }
+
+    [Theory]
+    [InlineData("""{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"briosa_status","arguments":{}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":20,"method":"tools/list"}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"briosa_query","arguments":{"operation_id":"zz.zz","request":{}}}}""")]
+    public async Task ARequestBeforeTheHandshakeIsRefusedAndSendsNothing(string request)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        await using var run = McpRun.Start(server.Endpoint);
+
+        var early = await run.RequestAsync(request);
+        var ping = await run.RequestAsync("""{"jsonrpc":"2.0","id":21,"method":"ping"}""");
+        await run.InitializeAsync();
+        var status = await run.ToolAsync(22, "briosa_status", "{}");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Null(early["result"]);
+        Assert.Equal(-32600, early["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(McpWire.NotInitialized, early["error"]!["message"]!.GetValue<string>());
+        Assert.NotNull(ping["result"]);
+        Assert.Equal("succeeded", status.Outcome);
+        // Only the call after the handshake reached the server.
+        Assert.Equal(["/briosa.DiscoveryService/GetServerInfo", "/briosa.DiscoveryService/ListCapabilities"],
+            server.Calls.Select(call => call.Path).ToArray());
+        Assert.DoesNotContain(Lines(run), line => line.Contains("zz", StringComparison.Ordinal));
     }
 
     private static string[] Lines(McpRun run) => run.Lines.Select(line => Encoding.UTF8.GetString(line)).ToArray();

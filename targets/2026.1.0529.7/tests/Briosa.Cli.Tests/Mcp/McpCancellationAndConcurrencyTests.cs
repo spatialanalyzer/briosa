@@ -1,3 +1,4 @@
+using Briosa.Cli.Mcp;
 using Grpc.Core;
 
 namespace Briosa.Cli.Tests.Mcp;
@@ -20,14 +21,15 @@ public sealed class McpCancellationAndConcurrencyTests
     public async Task ACancelledQueryIsNotAnsweredNotResentAndLeavesTheSessionUsable()
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        server.Reply = _ => FakeReply.Hang();
+        // The first MP call hangs; the reply is chosen by count, not by swapping it later.
+        server.Reply = HangFirst();
         await using var run = McpRun.Start(server.Endpoint);
         await run.InitializeAsync();
 
         await run.SendAsync(QueryRequest(30));
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(Cancel(30));
-        server.Reply = _ => FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
+        await run.UntilStandardErrorContainsAsync("briosa_query: completion_evidence_unavailable (client-cancelled)");
         var status = await run.ToolAsync(31, "briosa_status", "{}");
 
         Assert.Equal(0, await run.CloseAsync());
@@ -45,15 +47,16 @@ public sealed class McpCancellationAndConcurrencyTests
     {
         await using var server = await FakeBriosaServer.StartAsync();
         server.Reply = _ => FakeReply.Hang();
-        await using var run = McpRun.Start(server.Endpoint);
+        using var waiting = new SemaphoreSlim(0);
+        await using var run = McpRun.Start(server.Endpoint, hooks: new McpTestHooks(WaitingForTurn: () => waiting.Release()));
         await run.InitializeAsync();
 
         await run.SendAsync(QueryRequest(32));
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(QueryRequest(33));
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.True(await waiting.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(Cancel(33));
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await run.UntilStandardErrorContainsAsync("briosa_query: rejected_locally (client-cancelled-before-send)");
         await run.SendAsync(Cancel(32));
         var status = await run.ToolAsync(34, "briosa_status", "{}");
 
@@ -123,6 +126,15 @@ public sealed class McpCancellationAndConcurrencyTests
         Assert.Equal(3, environment.SpilledFiles().Length);
         Assert.All(results.Where(result => result.Data["result_file"] is not null),
             result => Assert.Equal("matched", result.Data["result_file"]!["verification"]!.GetValue<string>()));
+    }
+
+    // The first MP call hangs and every later one succeeds.
+    private static Func<ReceivedCall, FakeReply> HangFirst()
+    {
+        var count = 0;
+        return _ => Interlocked.Increment(ref count) == 1
+            ? FakeReply.Hang()
+            : FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
     }
 
     [Fact]

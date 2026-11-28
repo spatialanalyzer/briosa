@@ -55,6 +55,13 @@ internal sealed class BridgeEnvelope
 
     public List<BridgeNotice> Warnings { get; } = [];
 
+    /// <summary>
+    /// Not written: whether this command verified the server in full on its connection,
+    /// its identity, target, and compatibility from <c>GetServerInfo</c> and its listing
+    /// from <c>ListCapabilities</c>. The MCP session attaches only to such a server.
+    /// </summary>
+    internal bool ServerVerifiedInFull { get; set; }
+
     public List<string> Guidance { get; } = [];
 
     public JsonObject ToJson(int? exitCode)
