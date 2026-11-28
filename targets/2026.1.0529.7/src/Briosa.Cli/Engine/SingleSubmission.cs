@@ -12,9 +12,20 @@ namespace Briosa.Cli.Engine;
 /// frame by frame, and a HEADERS frame that would open a stream beyond the permits
 /// is never written. The write fails instead, the connection is torn down, and the
 /// call fails without the server receiving a second request.
+/// <para>
+/// <b>Invariant:</b> a permit is granted to one logical request and never outlives it.
+/// When a request ends without a response (it was cancelled before its stream opened,
+/// cancelled between the grant and the send, or failed in any other way), every permit
+/// that no stream has used is retired. Only one request is in flight on a connection at a
+/// time, in the CLI (one RPC after another) and in the MCP session (one tool call after
+/// another), so the unused permits are that request's own. Were two requests ever in
+/// flight at once, retiring could take the other's permit too; that only refuses a
+/// stream, and never lets one more open than requests were granted.
+/// </para>
 /// </summary>
 internal sealed class SubmissionGuard
 {
+    private readonly Lock _lock = new();
     private int _permitted;
     private int _opened;
     private int _blocked;
@@ -22,34 +33,72 @@ internal sealed class SubmissionGuard
     /// <summary>A stream was refused because its request had already opened one.</summary>
     public bool ResendBlocked => Volatile.Read(ref _blocked) > 0;
 
-    public void Permit() => Interlocked.Increment(ref _permitted);
+    public void Permit()
+    {
+        lock (_lock)
+        {
+            _permitted++;
+        }
+    }
+
+    /// <summary>Retires every permit that no stream has used, when a request ended without a response.</summary>
+    public void RetireUnused()
+    {
+        lock (_lock)
+        {
+            _permitted = _opened;
+        }
+    }
 
     public bool TryOpenStream()
     {
-        if (Volatile.Read(ref _opened) >= Volatile.Read(ref _permitted))
+        lock (_lock)
         {
-            Interlocked.Increment(ref _blocked);
-            return false;
-        }
+            if (_opened >= _permitted)
+            {
+                _blocked++;
+                return false;
+            }
 
-        Interlocked.Increment(ref _opened);
-        return true;
+            _opened++;
+            return true;
+        }
     }
 }
 
-/// <summary>Grants one stream to each request the gRPC channel sends.</summary>
+/// <summary>
+/// Grants one stream to each request the gRPC channel sends, and retires the grant if
+/// the request ends without a response.
+/// </summary>
 internal sealed class SubmissionHandler(SubmissionGuard guard, HttpMessageHandler inner) : DelegatingHandler(inner)
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+        CancellationToken cancellationToken)
     {
         guard.Permit();
-        return base.SendAsync(request, cancellationToken);
+        try
+        {
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            guard.RetireUnused();
+            throw;
+        }
     }
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         guard.Permit();
-        return base.Send(request, cancellationToken);
+        try
+        {
+            return base.Send(request, cancellationToken);
+        }
+        catch
+        {
+            guard.RetireUnused();
+            throw;
+        }
     }
 }
 
