@@ -18,12 +18,14 @@ namespace Briosa.Cli.Mcp;
 /// <c>isError</c> is true exactly when Briosa established that nothing ran: the call was
 /// refused before it was sent, or the server reported that it did not start. Every
 /// outcome after which the operation may have run, or did run, is <c>isError: false</c>,
-/// because hosts and models commonly retry a tool call that reports an error, and such a
-/// call must not be repeated without checking SpatialAnalyzer first; its notice starts
-/// with <c>DO NOT RETRY</c>, and <c>mcp.do_not_retry</c> is true.
+/// because hosts and models commonly retry a tool call that reports an error. The six
+/// after which it may have run without a plain success must not be repeated without
+/// checking SpatialAnalyzer first: their notice starts with <c>DO NOT RETRY</c>, and
+/// <c>mcp.do_not_retry</c> is true. A plain success has neither.
 /// </para>
 /// Every text here is fixed. The only variable parts of a notice are the session's own
-/// attachment ID, which this server generated, and, for arguments that break a tool's
+/// attachment ID, which this server generated, the name of a discovery RPC from a fixed
+/// pair, and, for arguments that break a tool's
 /// schema, that schema's own argument names, choices, and bounds. Nothing from a result,
 /// the server, SpatialAnalyzer, or the caller is ever interpolated into a notice.
 /// </summary>
@@ -204,10 +206,12 @@ internal static class McpResults
     /// how many requests it wrote to a connection (<see cref="SessionOutcome.RequestsWritten"/>)
     /// and which request it abandoned (<see cref="SessionOutcome.AbandonedRequest"/>); what
     /// its result returns, such as whether a validation's field path is there; and whether
-    /// this call itself made the session invalid. "Nothing was sent" is said only when the
-    /// call wrote no request at all; a call that wrote only discovery requests says so. For
-    /// arguments that break the schema, it carries the violation's fixed detail, which names
-    /// only the schema's own argument names.
+    /// this call itself made the session invalid. A request counts as written once its
+    /// opening frame was let through to the transport, before its bytes are known to have
+    /// gone out, so a written request that was abandoned is only said to have been begun;
+    /// delivery is claimed only for requests that were answered. "Nothing was sent" is said
+    /// only when the call wrote no request at all. For arguments that break the schema, it
+    /// carries the violation's fixed detail, which names only the schema's own argument names.
     /// </summary>
     public static string Notice(McpTool tool, SessionOutcome outcome, ArgumentViolation? violation = null)
     {
@@ -218,8 +222,8 @@ internal static class McpResults
                 violation.Detail + " Correct the arguments and call the tool again. " + DataStatement;
         }
 
-        // A discovery request that was sent and abandoned is reported as such whatever the
-        // session did: it stays unattached, stays invalid, or became invalid now.
+        // A discovery request that Briosa began sending and abandoned is reported as such
+        // whatever the session did: it stays unattached, stays invalid, or became invalid now.
         var first = IsError(outcome.Envelope.Outcome) && DiscoveryRpc(outcome.AbandonedRequest) is { } rpc
             ? DiscoveryAbandonedNotice(rpc)
             : FirstSentence(tool, outcome);
@@ -254,8 +258,8 @@ internal static class McpResults
                 "unknown. Briosa never resends a call. Check SpatialAnalyzer's state with explicit read-only calls " +
                 "before you decide on a new call.",
             BridgeOutcome.CompletionEvidenceUnavailable =>
-                "DO NOT RETRY. The request was sent, and no trustworthy evidence of how it ended came back: the " +
-                "operation may have run. Briosa never resends a call. Check SpatialAnalyzer's state with explicit " +
+                "DO NOT RETRY. Briosa began sending the request, and no trustworthy evidence of how it ended came " +
+                "back: the operation may have run. Briosa never resends a call. Check SpatialAnalyzer's state with explicit " +
                 "read-only calls before you decide on a new call.",
             BridgeOutcome.NotStarted =>
                 "Nothing ran: the server did not start the operation. See failure.kind, failure.policy_denial, and " +
@@ -266,8 +270,8 @@ internal static class McpResults
                 AttachmentSession.InvalidCode => "Nothing was sent: this session is invalid because " + session.Reason switch
                 {
                     InvalidReason.CallAbandoned =>
-                        "a request on its verified connection was abandoned after it was sent, before its response was " +
-                        "read in full, and the Briosa server may not answer another call on that connection.",
+                        "a request that Briosa began sending on its verified connection was abandoned before a complete " +
+                        "response was read, and the Briosa server may not answer another call on that connection.",
                     InvalidReason.CommandFailed => "an earlier call on it failed inside Briosa.",
                     InvalidReason.BookkeepingFailed => "Briosa could not update it after an earlier call returned its result.",
                     _ => "its verified connection to the Briosa server ended."
@@ -300,6 +304,9 @@ internal static class McpResults
 
     // What a call that submitted no operation sent: nothing at all, only discovery
     // requests, or, when the connection's evidence is not known, at least no operation.
+    // "Only discovery requests were sent" is said only when no request was abandoned (an
+    // abandoned discovery request takes the notice above), so each request this call wrote
+    // was read to the end of its answer and so reached the server.
     private static string Sent(SessionOutcome outcome) => outcome.RequestsWritten switch
     {
         0 => "Nothing was sent",
@@ -325,12 +332,12 @@ internal static class McpResults
                 "with the Control Center or the application that owns it.";
         }
 
-        // A discovery request that was written and failed without being abandoned was
-        // answered with a status this CLI reads as the server being unavailable.
+        // The failing discovery request was not abandoned: it was answered with a status this
+        // CLI reads as the server being unavailable, or it never had a stream of its own.
         var method = envelope.Transport?["method"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         return Sent(outcome) + ": " + (DiscoveryRpc(method) is { } rpc
-            ? "the Briosa server answered the discovery request " + rpc + " with a failure; see failure.diagnostic_code."
-            : "the Briosa server answered a discovery request with a failure; see failure.diagnostic_code.");
+            ? "the discovery request " + rpc + " failed; see failure.diagnostic_code."
+            : "a discovery request failed; see failure.diagnostic_code.");
     }
 
     private static string InvalidRequestSentence(BridgeEnvelope envelope)
@@ -377,17 +384,21 @@ internal static class McpResults
             ? method[DiscoveryPrefix.Length..]
             : null;
 
-    /// <summary>The first sentence for a call whose abandoned request was a discovery read.</summary>
+    /// <summary>
+    /// The first sentence for a call whose abandoned request was a discovery read. The
+    /// request counts from when its opening frame was let through to the transport, so its
+    /// delivery is not established: it is said to have been begun.
+    /// </summary>
     public static string DiscoveryAbandonedNotice(string rpc) =>
-        "No operation was submitted: the discovery request " + rpc + " was sent to the Briosa server and abandoned " +
-        "before its response was read in full.";
+        "No operation was submitted: Briosa began sending the discovery request " + rpc + ", which may or may not " +
+        "have reached the Briosa server, and abandoned it before a complete response was read.";
 
     /// <summary>What the notice of a call that made the session invalid by being abandoned adds.</summary>
     public static string AbandonedNotice(SessionSnapshot session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return "This session is now invalid: a request this call sent was abandoned before its response was read in " +
-            "full, and the Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
-            "reattach_attachment_id \"" + session.AttachmentId + "\" before the next call.";
+        return "This session is now invalid: a request this call began sending was abandoned before a complete " +
+            "response was read, and the Briosa server may not answer another call on this connection. Reattach with " +
+            "briosa_status and reattach_attachment_id \"" + session.AttachmentId + "\" before the next call.";
     }
 }

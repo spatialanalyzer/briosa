@@ -42,16 +42,17 @@ internal static class McpTools
 
     /// <summary>When the session becomes invalid, stated in the description of <c>briosa_status</c>.</summary>
     public const string StatusInvalidStatement =
-        "The session becomes invalid when its connection ends, when a call on it is abandoned after it was sent, or " +
-        "when a call on it fails inside Briosa.";
+        "The session becomes invalid when its connection ends, when a request on it is abandoned after Briosa began " +
+        "sending it, or when a call on it fails inside Briosa.";
 
     /// <summary>How long a query waits, and what cancelling it does, stated in its description.</summary>
     public const string QueryWaitStatement =
-        "The MP request has no time limit: once sent, it waits until the server answers, the connection ends, or the " +
-        "host cancels the call or ends this server; the two discovery requests before it have 15-second deadlines. " +
-        "Cancelling the call after the MP request was sent, before its response has been read in full, leaves its " +
-        "outcome unknown. Once a server was verified in full, any request that is sent and then abandoned before its " +
-        "response has been read in full leaves the session invalid until it is reattached with briosa_status.";
+        "The MP request has no time limit: once Briosa begins sending it, the call waits until the server answers, the " +
+        "connection ends, or the host cancels the call or ends this server; the two discovery requests before it have " +
+        "15-second deadlines. Cancelling the call after Briosa began sending the MP request, before a complete response " +
+        "has been read, leaves its outcome unknown. Once a server was verified in full, any request that Briosa begins " +
+        "sending and then abandons before a complete response has been read leaves the session invalid until it is " +
+        "reattached with briosa_status.";
 
     /// <summary>The one local effect of <c>briosa_status</c>, stated in its description.</summary>
     public const string StatusEffect =

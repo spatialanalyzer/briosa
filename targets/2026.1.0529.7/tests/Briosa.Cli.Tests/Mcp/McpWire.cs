@@ -89,16 +89,17 @@ internal static class McpWire
 
     /// <summary>When the session becomes invalid, in the description of briosa_status.</summary>
     public const string StatusInvalidStatement =
-        "The session becomes invalid when its connection ends, when a call on it is abandoned after it was sent, or " +
-        "when a call on it fails inside Briosa.";
+        "The session becomes invalid when its connection ends, when a request on it is abandoned after Briosa began " +
+        "sending it, or when a call on it fails inside Briosa.";
 
     /// <summary>How long a query waits, and what cancelling it does, in the description of briosa_query.</summary>
     public const string QueryWaitStatement =
-        "The MP request has no time limit: once sent, it waits until the server answers, the connection ends, or the " +
-        "host cancels the call or ends this server; the two discovery requests before it have 15-second deadlines. " +
-        "Cancelling the call after the MP request was sent, before its response has been read in full, leaves its " +
-        "outcome unknown. Once a server was verified in full, any request that is sent and then abandoned before its " +
-        "response has been read in full leaves the session invalid until it is reattached with briosa_status.";
+        "The MP request has no time limit: once Briosa begins sending it, the call waits until the server answers, the " +
+        "connection ends, or the host cancels the call or ends this server; the two discovery requests before it have " +
+        "15-second deadlines. Cancelling the call after Briosa began sending the MP request, before a complete response " +
+        "has been read, leaves its outcome unknown. Once a server was verified in full, any request that Briosa begins " +
+        "sending and then abandons before a complete response has been read leaves the session invalid until it is " +
+        "reattached with briosa_status.";
 
     /// <summary>What the description of briosa_describe_operation says about validation detail.</summary>
     public const string DescribeValidationStatement =
@@ -125,23 +126,23 @@ internal static class McpWire
 
     /// <summary>The first sentence of a call whose abandoned request was a discovery read.</summary>
     public static string DiscoveryAbandonedNotice(string rpc) =>
-        "No operation was submitted: the discovery request " + rpc + " was sent to the Briosa server and abandoned " +
-        "before its response was read in full.";
+        "No operation was submitted: Briosa began sending the discovery request " + rpc + ", which may or may not " +
+        "have reached the Briosa server, and abandoned it before a complete response was read.";
 
     /// <summary>The warning on the result of a call that made the session invalid by being abandoned.</summary>
     public const string SessionInvalidated = "session-invalidated";
 
     /// <summary>What the notice of such a call adds before the data statement.</summary>
     public static string AbandonedNotice(string attachmentId) =>
-        "This session is now invalid: a request this call sent was abandoned before its response was read in full, " +
-        "and the Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
+        "This session is now invalid: a request this call began sending was abandoned before a complete response was " +
+        "read, and the Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
         "reattach_attachment_id \"" + attachmentId + "\" before the next call.";
 
     /// <summary>The notice of a call refused because an earlier call was abandoned, before the data statement.</summary>
     public static string AbandonedInvalidNotice(string attachmentId) =>
-        "Nothing was sent: this session is invalid because a request on its verified connection was abandoned after " +
-        "it was sent, before its response was read in full, and the Briosa server may not answer another call on that " +
-        "connection. Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
+        "Nothing was sent: this session is invalid because a request that Briosa began sending on its verified " +
+        "connection was abandoned before a complete response was read, and the Briosa server may not answer another " +
+        "call on that connection. Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
         attachmentId + "\".";
 
     /// <summary>How a notice of a call that submitted no operation says what it sent.</summary>
@@ -208,7 +209,7 @@ internal static class McpWire
 
     public const string ReattachedLine = "reattached";
 
-    public const string AbandonedLine = "session invalid: a call was abandoned after it was sent";
+    public const string AbandonedLine = "session invalid: a request was abandoned after Briosa began sending it";
 
     public const string EndedLine = "session invalid: the verified connection ended";
 

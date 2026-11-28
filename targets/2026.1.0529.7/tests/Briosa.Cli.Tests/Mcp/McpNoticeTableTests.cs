@@ -30,6 +30,7 @@ public sealed class McpNoticeTableTests
     private const string EndToEnd = "end to end";
     private const string Session = "through the session";
     private const string Constructed = "constructed";
+    private const string Guard = "through the transport guard";
     private const string Id = "<id>";
 
     private static readonly string Completed = McpQueryOutcomeTests.QueryNotices["succeeded"];
@@ -51,11 +52,11 @@ public sealed class McpNoticeTableTests
             McpQueryOutcomeTests.QueryNotices["output_write_failed"]),
         new("outcome-unknown", "started_outcome_unknown, from the server", EndToEnd,
             McpQueryOutcomeTests.QueryNotices["started_outcome_unknown"]),
-        new("evidence-unavailable", "completion_evidence_unavailable: the MP request was sent, its response read in full, " +
-            "no trustworthy evidence; the session stays attached", EndToEnd, EvidenceUnavailable),
-        new("fault-after-send", "completion_evidence_unavailable (client-fault-after-send): the MP request was sent and the " +
-            "command then failed inside Briosa", EndToEnd, EvidenceUnavailable),
-        new("abandoned-now", "the MP request was sent and abandoned, and this call made the session invalid", EndToEnd,
+        new("evidence-unavailable", "completion_evidence_unavailable: the MP request was handed to the transport, its " +
+            "response read in full, no trustworthy evidence; the session stays attached", EndToEnd, EvidenceUnavailable),
+        new("fault-after-send", "completion_evidence_unavailable (client-fault-after-send): the MP request was handed to the " +
+            "transport and the command then failed inside Briosa", EndToEnd, EvidenceUnavailable),
+        new("abandoned-now", "the MP request was begun and abandoned, and this call made the session invalid", EndToEnd,
             EvidenceUnavailable + " " + McpWire.AbandonedNotice(Id)),
         new("not-started", "not_started: the server did not start the operation", EndToEnd,
             McpQueryOutcomeTests.QueryNotices["not_started"]),
@@ -96,8 +97,8 @@ public sealed class McpNoticeTableTests
             "Nothing was sent: the Briosa server could not be reached. Briosa never starts a server; start it with the " +
             "Control Center or the application that owns it."),
         new("unreachable-answered", "server_unreachable; discovery requests written, the failing one answered in full with " +
-            "UNAVAILABLE, nothing abandoned", EndToEnd, McpWire.OnlyDiscoverySent + ": the Briosa server answered the " +
-            "discovery request ListCapabilities with a failure; see failure.diagnostic_code."),
+            "UNAVAILABLE, nothing abandoned", EndToEnd, McpWire.OnlyDiscoverySent + ": the discovery request " +
+            "ListCapabilities failed; see failure.diagnostic_code."),
         new("unreachable-connection-ended", "server_unreachable (server-connection-replaced); no request written (the verified " +
             "connection ended between the session's check and the first request: a race)", Constructed,
             "Nothing was sent: this session's verified connection to the Briosa server had ended, and Briosa does not open " +
@@ -114,6 +115,9 @@ public sealed class McpNoticeTableTests
             "invalid with the same ID", Session, McpWire.DiscoveryAbandonedNotice("ListCapabilities")),
         new("discovery-abandoned-attached", "a discovery request written and abandoned on an attached session, which this " +
             "call made invalid", Session, McpWire.DiscoveryAbandonedNotice("ListCapabilities") + " " + McpWire.AbandonedNotice(Id)),
+        new("discovery-write-failed", "a discovery request's opening frame counted as written, and the write under it " +
+            "failed before any byte reached the connection; the request is abandoned", Guard,
+            McpWire.DiscoveryAbandonedNotice("GetServerInfo")),
         new("discovery-abandoned-too-large", "server_incompatible (discovery-response-too-large): the listing is over the " +
             "client's receive limit and abandoned", EndToEnd, McpWire.DiscoveryAbandonedNotice("ListCapabilities")),
         new("incompatible-after-discovery", "server_incompatible after GetServerInfo was answered (the wrong target)", EndToEnd,
@@ -156,8 +160,11 @@ public sealed class McpNoticeTableTests
         { "could not be reached", "unreachable-nothing-sent", "unreachable-answered" },
         { "could not be reached", "unreachable-nothing-sent", "discovery-abandoned-deadline" },
         { "could not be reached", "unreachable-nothing-sent", "unreachable-connection-ended" },
-        { "was sent to the Briosa server and abandoned", "discovery-abandoned-first", "unreachable-answered" },
-        { "was sent to the Briosa server and abandoned", "discovery-abandoned-too-large", "incompatible-after-discovery" },
+        { "Briosa began sending the discovery request", "discovery-abandoned-first", "unreachable-answered" },
+        { "Briosa began sending the discovery request", "discovery-abandoned-too-large", "incompatible-after-discovery" },
+        { "Briosa began sending the discovery request", "discovery-write-failed", "unreachable-nothing-sent" },
+        { "may or may not have reached the Briosa server", "discovery-write-failed", "unreachable-answered" },
+        { "only discovery requests were sent", "unreachable-answered", "discovery-write-failed" },
         { "This session is now invalid", "abandoned-now", "evidence-unavailable" },
         { "This session is now invalid", "discovery-abandoned-attached", "discovery-abandoned-reattach" },
         { "This session is now invalid", "discovery-abandoned-attached", "discovery-abandoned-first" },
@@ -170,7 +177,7 @@ public sealed class McpNoticeTableTests
         { "Nothing ran", "invalid-named", "evidence-unavailable" },
         { "Nothing ran", "unreportable-nothing-ran", "unreportable-do-not-retry" },
         { "every output was retrieved", "succeeded-query", "outputs-incomplete" },
-        { "The request was sent", "evidence-unavailable", "internal-error" },
+        { "Briosa began sending the request", "evidence-unavailable", "internal-error" },
         { "its verified connection to the Briosa server ended", "refused-session-ended", "refused-session-abandoned" },
         { "failed inside Briosa", "refused-session-command-failed", "refused-session-bookkeeping" },
         { "could not update it after an earlier call returned its result", "refused-session-bookkeeping",
@@ -208,6 +215,11 @@ public sealed class McpNoticeTableTests
             ["dropped an outgoing message that was not well-formed JSON-RPC"]),
         ("command-unknown-option", "a command line with an option mcp does not define", EndToEnd,
             ["usage_error (usage-unknown-option)"]),
+        ("command-missing-value", "an option given without its value, such as --endpoint at the end", EndToEnd,
+            ["usage_error (usage-missing-value)"]),
+        ("command-duplicate-option", "an option given twice", EndToEnd, ["usage_error (usage-duplicate-option)"]),
+        ("command-unexpected-argument", "an argument, which mcp takes none of", EndToEnd,
+            ["usage_error (usage-unexpected-argument)"]),
         ("command-invalid-value", "--max-inline-bytes that is not an integer from 0 to 4,194,304", EndToEnd,
             ["usage_error (usage-invalid-value)"]),
         ("command-not-loopback", "--endpoint that is not a loopback IP endpoint", EndToEnd,
@@ -248,7 +260,7 @@ public sealed class McpNoticeTableTests
         foreach (var row in Notices)
         {
             Assert.False(string.IsNullOrWhiteSpace(row.Evidence));
-            Assert.StartsWith(row.Produced is Constructed or Session ? row.Produced : EndToEnd, row.Produced,
+            Assert.StartsWith(row.Produced is Constructed or Session or Guard ? row.Produced : EndToEnd, row.Produced,
                 StringComparison.Ordinal);
         }
     }
@@ -281,6 +293,20 @@ public sealed class McpNoticeTableTests
     {
         Assert.Contains(line, ErrorLines.Single(row => row.Id == holds).Lines);
         Assert.DoesNotContain(line, ErrorLines.Single(row => row.Id == fails).Lines);
+    }
+
+    [Fact]
+    public void EveryUsageCodeTheParserCanGiveForMcpHasARow()
+    {
+        // CommandParser's codes for a command line that starts with mcp, which takes no
+        // positional argument, two options with values, and no switch: the command-name
+        // codes and usage-missing-argument cannot occur; McpCommand adds usage-invalid-value.
+        string[] reachable = ["usage-unknown-option", "usage-missing-value", "usage-duplicate-option",
+            "usage-unexpected-argument", "usage-invalid-value"];
+        var tabled = ErrorLines.SelectMany(row => row.Lines)
+            .Where(line => line.StartsWith("usage_error (", StringComparison.Ordinal))
+            .Select(line => line["usage_error (".Length..^1]);
+        Assert.Equal(reachable.Order(StringComparer.Ordinal), tabled.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -374,6 +400,8 @@ public sealed class McpNoticeTableTests
                     written: 1);
             case "discovery-abandoned-first" or "discovery-abandoned-attached" or "discovery-abandoned-reattach":
                 return await AbandonedListingAsync(id);
+            case "discovery-write-failed":
+                return await FailedFirstWriteAsync();
             case "discovery-abandoned-too-large":
                 return Last(await RunAsync(server => server.CapabilitiesReply = () => FakeReply.Ok(new ListCapabilitiesResponse
                 {
@@ -465,6 +493,40 @@ public sealed class McpNoticeTableTests
     private static (string Notice, string? AttachmentId) Of(McpTool tool, BridgeEnvelope envelope, int written) =>
         (McpResults.Notice(tool, new SessionOutcome(envelope,
             new SessionSnapshot(AttachmentState.Unattached, null, "http://127.0.0.1:50051", null)) { RequestsWritten = written }), null);
+
+    // The fourth review's case: the guard lets a request's opening frame through and counts
+    // it, and the write under it fails before one byte reaches the connection. The calls
+    // after it are the ones SubmissionHandler and AbandonmentInterceptor make when the
+    // request and its call fail.
+    private static async Task<(string Notice, string? AttachmentId)> FailedFirstWriteAsync()
+    {
+        const string Method = "/briosa.DiscoveryService/GetServerInfo";
+        var guard = new SubmissionGuard();
+        using var connection = new MemoryStream();
+        await using var stream = new SubmissionGuardStream(connection, guard);
+        await stream.WriteAsync(new byte[24]);
+        var startedBefore = guard.Started;
+        var request = guard.Permit();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        byte[] headers = [0, 0, 0, 1, 5, 0, 0, 0, 1];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stream.WriteAsync(headers, cancelled.Token).AsTask());
+        Assert.Equal(24, connection.Length);
+        guard.RequestFailed(request);
+        guard.RetireUnused();
+        guard.CallFailed(startedBefore);
+        guard.NameAbandoned(Method);
+        Assert.Equal(1, guard.Opened);
+        Assert.True(guard.Abandoned);
+        var envelope = new BridgeEnvelope(McpTools.Command(McpTool.Query), BridgeOutcome.RejectedLocally)
+        {
+            Endpoint = "http://127.0.0.1:50051",
+            Failure = BridgeEngine.Failure("cli", AttachmentSession.CancelledBeforeSendCode)
+        };
+        var outcome = new SessionOutcome(envelope, new SessionSnapshot(AttachmentState.Unattached, null,
+            "http://127.0.0.1:50051", null)) { RequestsWritten = guard.Opened, AbandonedRequest = guard.AbandonedMethod };
+        return (McpResults.Notice(McpTool.Query, outcome), null);
+    }
 
     private static async Task<(string Notice, string? AttachmentId)> CancelledBeforeAnythingAsync()
     {
@@ -615,10 +677,17 @@ public sealed class McpNoticeTableTests
                 return await GuardLinesAsync("""{"jsonrpc":"2.0","id":1,"result":{},"extra":1}""" + "\n");
             case "command-unknown-option":
                 return await CommandLinesAsync(["mcp", "--bogus"]);
+            case "command-missing-value":
+                return await CommandLinesAsync(["mcp", "--endpoint"]);
+            case "command-duplicate-option":
+                return await CommandLinesAsync(["mcp", "--endpoint", "http://127.0.0.1:50051", "--endpoint",
+                    "http://127.0.0.1:50051"]);
+            case "command-unexpected-argument":
+                return await CommandLinesAsync(["mcp", "extra"]);
             case "command-invalid-value":
                 return await CommandLinesAsync(["mcp", "--max-inline-bytes", "x"]);
             case "command-not-loopback":
-                return await CommandLinesAsync(["mcp", "--endpoint", "http://10.0.0.1:50051"]);
+                return await CommandLinesAsync(["mcp", "--endpoint", "http://10.0.0.1:50051"], exitCode: 3);
             case "command-failed":
                 return await FailedCommandLinesAsync();
             default:
@@ -663,11 +732,11 @@ public sealed class McpNoticeTableTests
         return [.. lines];
     }
 
-    private static async Task<string[]> CommandLinesAsync(string[] arguments)
+    private static async Task<string[]> CommandLinesAsync(string[] arguments, int exitCode = 2)
     {
         await using var run = McpRun.StartCommand(arguments);
         var exit = await run.Completion.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.NotEqual(0, exit);
+        Assert.Equal(exitCode, exit);
         Assert.Empty(run.Lines);
         return McpWire.ErrorLines(run.StandardError);
     }

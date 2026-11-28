@@ -13,7 +13,7 @@ namespace Briosa.Cli.Tests.Mcp;
 /// </summary>
 public sealed class McpAbandonedCallTests
 {
-    private const string Reason = "briosa-cli mcp: session invalid: a call was abandoned after it was sent";
+    private const string Reason = "briosa-cli mcp: " + McpWire.AbandonedLine;
 
     public static TheoryData<string> ReportedPaths() => new() { "receive-limit", "unreadable-response", "server-reset" };
 
@@ -78,7 +78,7 @@ public sealed class McpAbandonedCallTests
         Assert.Equal("invalid", abandoned.SessionState);
         Assert.Equal(attachment, abandoned.AttachmentId);
         Assert.Contains(McpWire.SessionInvalidated, abandoned.Warnings);
-        // The request was sent and abandoned: not "nothing was sent".
+        // Briosa began sending the request and abandoned it: not "nothing was sent".
         Assert.Equal(McpWire.DiscoveryAbandonedNotice("ListCapabilities") + " " + McpWire.AbandonedNotice(attachment) + " " +
             McpWire.DataStatement, abandoned.Notice);
         Assert.Empty(server.MpCalls);

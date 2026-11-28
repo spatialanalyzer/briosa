@@ -32,8 +32,8 @@ public sealed class McpQueryOutcomeTests
         ["started_outcome_unknown"] = "DO NOT RETRY. The server reports that the operation may have started and that " +
             "its outcome is unknown. Briosa never resends a call. Check SpatialAnalyzer's state with explicit " +
             "read-only calls before you decide on a new call.",
-        ["completion_evidence_unavailable"] = "DO NOT RETRY. The request was sent, and no trustworthy evidence of how " +
-            "it ended came back: the operation may have run. Briosa never resends a call. Check SpatialAnalyzer's " +
+        ["completion_evidence_unavailable"] = "DO NOT RETRY. Briosa began sending the request, and no trustworthy " +
+            "evidence of how it ended came back: the operation may have run. Briosa never resends a call. Check SpatialAnalyzer's " +
             "state with explicit read-only calls before you decide on a new call.",
         ["not_started"] = "Nothing ran: the server did not start the operation. See failure.kind, " +
             "failure.policy_denial, and execution.recovery_guidance; calling it again unchanged is refused the same " +

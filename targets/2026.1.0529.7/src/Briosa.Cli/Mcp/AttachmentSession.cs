@@ -134,8 +134,8 @@ internal sealed class AttachmentSession : IDisposable
         "frame, active collection, and units again, because they may have changed.";
 
     private const string AbandonedGuidance =
-        "A request on this session's verified connection was abandoned after it was sent, before its response was " +
-        "read in full: it was cancelled, timed out, or its response could not be read. The Briosa server's runtime can fail " +
+        "A request that Briosa began sending on this session's verified connection was abandoned before a complete " +
+        "response was read: it was cancelled, it timed out, or what came back could not be read. The Briosa server's runtime can fail " +
         "to answer the next call on such a connection, so the session sends nothing more until it is reattached, and " +
         "nothing was sent now: call briosa_status with reattach_attachment_id set to mcp.session.attachment_id. " +
         "Reattaching opens a new connection and verifies the server again. Then inspect SpatialAnalyzer's working " +
@@ -156,7 +156,7 @@ internal sealed class AttachmentSession : IDisposable
     public const string SessionInvalidatedCode = "session-invalidated";
 
     public const string SessionInvalidatedMessage =
-        "A request this call sent was abandoned before its response was read in full, so this session is now " +
+        "A request this call began sending was abandoned before a complete response was read, so this session is now " +
         "invalid; see mcp.session. The Briosa server's runtime can fail to answer the next call on a connection after " +
         "an aborted response. Reattach with briosa_status and reattach_attachment_id before the next call.";
 
@@ -494,7 +494,7 @@ internal sealed class AttachmentSession : IDisposable
     /// <summary>The standard error line of a session that became invalid for this reason.</summary>
     public static string Line(InvalidReason reason) => reason switch
     {
-        InvalidReason.CallAbandoned => "session invalid: a call was abandoned after it was sent",
+        InvalidReason.CallAbandoned => "session invalid: a request was abandoned after Briosa began sending it",
         InvalidReason.CommandFailed => "session invalid: a call failed inside Briosa",
         InvalidReason.BookkeepingFailed => "session invalid: the session could not be updated after a call returned its result",
         _ => "session invalid: the verified connection ended"

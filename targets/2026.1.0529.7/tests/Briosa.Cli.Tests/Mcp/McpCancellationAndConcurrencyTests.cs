@@ -32,7 +32,7 @@ public sealed class McpCancellationAndConcurrencyTests
         await run.SendAsync(QueryRequest(30));
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(Cancel(30));
-        await run.UntilStandardErrorContainsAsync("session invalid: a call was abandoned after it was sent");
+        await run.UntilStandardErrorContainsAsync(McpWire.AbandonedLine);
         var refused = await run.ToolAsync(31, "briosa_status", "{}");
         var callsBefore = server.Calls.Count;
         var reattached = await run.ToolAsync(32, "briosa_status",
