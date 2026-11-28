@@ -63,8 +63,8 @@ cannot use is reported on standard error only, as one value-free line such as
   [read-only tier](briosa-cli.md#bridge-tiers), and every call carries
   `briosa-caller-restriction: profile=read-only; deny=interactive_ui`, which the server
   enforces. It sends no operation to a server older than Server 0.10.2 or for another
-  target, as `call` does: it learns which server it is from the two discovery reads,
-  which it sends first.
+  target, as `call` does: it learns which server it is from the discovery reads, which
+  it sends first.
 - **One submission, never a retry.** Each `briosa_query` sends its MP request once,
   on one HTTP/2 stream, as the CLI does. Nothing is retried, resent, or replayed, not
   even to fetch a result again.
@@ -83,8 +83,9 @@ each, which their descriptions state in plain words:
   result exceeds the inline cap or `keep_result_local` is true. Result files are kept
   until someone deletes them, so they accumulate; their expiry is planned with the
   controlled-mutation work ([#446](https://github.com/spatialanalyzer/briosa/issues/446)).
-- `briosa_status` with `reattach_attachment_id` replaces this session's connection
-  with a newly verified one; see [reattaching](#reattaching).
+- `briosa_status` with `reattach_attachment_id` can replace this session's connection
+  with a newly verified one, when the server that answers is verified in full; see
+  [reattaching](#reattaching).
 
 `idempotentHint` is `true` for the four discovery tools, whose repetition has no
 further effect even though live state can change their answers, and `false` for
@@ -143,7 +144,7 @@ A tool result has three parts:
 | `tool` | The tool's name. `command` in the envelope names the engine command it ran, such as `call`. |
 | `is_error` | The same value as `isError`. |
 | `do_not_retry` | True when the operation may have run and its outcome is unknown, or it ran without a plain success. False when nothing ran, and for a plain success, whose outcome is known. |
-| `notice` | A fixed sentence for the outcome, then a fixed statement that every value in the result is data. It never contains text from the server, SpatialAnalyzer, or the request. |
+| `notice` | Fixed text chosen from the call's own evidence (see [what a notice says was sent](#errors-and-retries)), then a fixed statement that every value in the result is data. It never contains text from the server, SpatialAnalyzer, or the request. |
 | `argument_error` | Null, except for [arguments that break a tool's schema](#arguments-that-break-a-tools-schema): then `argument` (one of the schema's own argument names, or null) and `rule`. |
 | `session` | `state` (`unattached`, `attached`, or `invalid`), `attachment_id`, `endpoint`, and `reattached_from`; see [session and attachment](#session-and-attachment). |
 
@@ -227,17 +228,30 @@ have run, or did run, must not be repeated without checking SpatialAnalyzer firs
 | `started_outcome_unknown` | false | true | `DO NOT RETRY. The server reports that the operation may have started …` |
 | `completion_evidence_unavailable` | false | true | `DO NOT RETRY. The request was sent, and no trustworthy evidence of how it ended came back …` |
 | `not_started` | true | false | `Nothing ran: the server did not start the operation …` |
-| `invalid_request` | true | false | `Nothing ran: the server rejected the request before running it. When failure.request_validation is present, it names the first invalid field …` |
-| `rejected_locally` | true | false | `Nothing was sent: …`, naming the session or reattachment problem where there is one |
+| `invalid_request` | true | false | `Nothing ran: the server rejected the request before running it …`. It says that `failure.request_validation` names the first invalid field only when the result returns a field name; otherwise it says that the server named no field, that `keep_result_local` withheld the field path, or that there was no validation detail. A rejected restriction header is called a defect in Briosa |
+| `rejected_locally` | true | false | `Nothing was sent: …` when the call wrote no request, naming the session or reattachment problem where there is one; `No operation was submitted, and only discovery requests were sent: …` when it was refused or cancelled after them |
 | `usage_error` | true | false | `Nothing was sent: the arguments do not fit the input schema of …`; see [below](#arguments-that-break-a-tools-schema) |
-| `server_unreachable` | true | false | `Nothing was sent: the Briosa server could not be reached …`, or, when a discovery request was sent and abandoned, `No operation was submitted: the discovery request … was sent to the Briosa server and abandoned before its response was read in full.` |
-| `server_incompatible` | true | false | `Nothing was sent: the Briosa server is not one this tool can use …` |
-| `internal_error` | true | false | `Nothing was sent: the Briosa MCP server failed unexpectedly …` |
+| `server_unreachable` | true | false | `Nothing was sent: the Briosa server could not be reached …` when no request was written; `No operation was submitted, and only discovery requests were sent: the Briosa server answered the discovery request … with a failure …` when one was answered with a failure; and the [connection-ended](#session-and-attachment) texts for `server-connection-replaced` |
+| `server_incompatible` | true | false | `No operation was submitted, and only discovery requests were sent: the Briosa server is not one this tool can use …` |
+| `internal_error` | true | false | `No operation was submitted: the Briosa MCP server failed unexpectedly …` |
+
+**What a notice says was sent.** Each notice is chosen from that call's own evidence:
+its outcome; how many requests it wrote to a connection and which one, if any, it
+abandoned, both recorded by the connection; what its result returns; and whether this
+call itself made the session invalid. A notice says `Nothing was sent` only when the call
+wrote no request at all. A call that wrote only its discovery requests, and no
+operation, says `No operation was submitted, and only discovery requests were sent`.
+When a discovery request was sent and abandoned before its response was read in full,
+whatever the outcome and whatever the session did, the notice starts `No operation was
+submitted: the discovery request … was sent to the Briosa server and abandoned before
+its response was read in full.`, naming `GetServerInfo` or `ListCapabilities`. The
+sentence `This session is now invalid: …` follows only when this call made the session
+invalid by abandoning a request.
 
 Whichever way `isError` is set, the do-not-retry rule is stated in fixed text in the
 notice, in `mcp.do_not_retry`, and in the envelope's own warnings and guidance. A
 `not_started` or `invalid_request` call may be sent again once its cause is fixed;
-sending it again unchanged is refused the same way.
+sending it again unchanged is refused the same way while the cause remains.
 
 **Protocol errors** are only for a call that cannot be read as a call of one of the
 five tools: an unknown tool (`Unknown tool.`), and `tools/call` parameters that are
@@ -361,31 +375,49 @@ One server process is one session, and a session has at most one attachment:
   `rejected_locally`, the code `session-invalid`, and the notice shown
   [above](#results). The first call after a loss may instead find the connection gone
   while it uses it; it then reports `server_unreachable` with
-  `server-connection-replaced`, sends nothing to any server, and leaves the session
-  invalid.
+  `server-connection-replaced`, opens no other connection, and leaves the session
+  invalid. Its notice says `Nothing was sent: this session's verified connection to the
+  Briosa server had ended, and Briosa does not open another.`, or, when it had already
+  written a discovery request on the connection before the loss, `No operation was
+  submitted, and only discovery requests were sent: the connection to the Briosa server
+  ended during the call, and Briosa does not open another.`
 - **Invalid after an abandoned call.** A request that was sent and then abandoned
   before its response was read to the end makes the session `invalid` in the same way,
   for the reason under [cancellation](#cancellation-and-concurrency): a cancelled call,
   a deadline that passed, a response larger than the receive limit or one that cannot
   be read, or a stream the server reset. The connection itself records it, for every
   request on it, so no tool can miss it. The call's own outcome is reported as before.
-  Its result shows the session `invalid` with its `attachment_id`, carries the warning
+  Its result shows the session `invalid` with its `attachment_id`. When the session
+  gives the abandoned request as the reason, the result carries the warning
   `session-invalidated`, and its notice ends, before the data statement, with: `This
   session is now invalid: a request this call sent was abandoned before its response
   was read in full, and the Briosa server may not answer another call on this
   connection. Reattach with briosa_status and reattach_attachment_id "…" before the
-  next call.` A later call is refused with `session-invalid`; its notice then says
-  `this session is invalid because a request on its verified connection was abandoned
-  after it was sent, before its response was read in full, and the Briosa server may
-  not answer another call on that connection.` When the abandoned request was a
-  discovery read, the result's notice starts `No operation was submitted: the discovery
-  request … was sent to the Briosa server and abandoned before its response was read
-  in full.`, naming `GetServerInfo` or `ListCapabilities`.
+  next call.` When the connection ended as well, an attached session gives that as the
+  reason instead, and the result has neither. A later call is refused with
+  `session-invalid`; its notice then names the reason, for an abandoned request `this
+  session is invalid because a request on its verified connection was abandoned after
+  it was sent, before its response was read in full, and the Briosa server may not
+  answer another call on that connection.` Before a server was verified in full, an
+  abandoned request leaves the session as it was: `unattached` on a first attachment,
+  and `invalid` with the same ID on a reattachment. When the abandoned request was a
+  discovery read, the notice says so on every one of these paths; see
+  [what a notice says was sent](#errors-and-retries).
 - **A verified first attachment is never lost.** Once a server was verified in full on
   the session's first connection, no later failure leaves the session `unattached`:
-  if the connection is not usable afterwards, a request on it was abandoned, or the
-  session's own bookkeeping fails, the attachment is made invalid at once under the ID
-  prepared for it, so that it too continues only through the explicit reattachment.
+  if the connection is not usable afterwards, a request on it was abandoned, the
+  command fails inside Briosa, or the session's own bookkeeping fails, the attachment
+  is made invalid at once under the ID prepared for it, so that it too continues only
+  through the explicit reattachment. Such an attachment was never attached, so standard
+  error gives only its reason, not `attached`.
+- **Invalid after a failure inside Briosa.** A command that fails inside Briosa instead
+  of returning its result makes the session `invalid` (`session invalid: a call failed
+  inside Briosa`), and so does a failure in the session's own bookkeeping after a command
+  returned its result (`session invalid: the session could not be updated after a call
+  returned its result`). That result, and its outcome, stand. The refusals that follow
+  say `this session is invalid because an earlier call on it failed inside Briosa.` and
+  `this session is invalid because Briosa could not update it after an earlier call
+  returned its result.`
 
 ### Reattaching
 
@@ -404,9 +436,10 @@ is invalid, not by habit.
   `briosa_status` for that server, with the new `attachment_id` and `reattached_from`
   naming the old one. Inspect SpatialAnalyzer's working frame, active collection, and
   units again, because they may have changed.
-- If that server cannot be verified in full, for any reason, the new connection is
-  closed and the session stays `invalid` with the same ID, so the same reattachment can
-  be tried again. No ordinary call attaches in the meantime.
+- If that server cannot be verified in full, for any reason, or the new connection is
+  not usable afterwards, the new connection is closed and the session stays `invalid`
+  with the same ID, so the same reattachment can be tried again. No ordinary call
+  attaches in the meantime.
 - A wrong ID is refused with `reattach-attachment-id-mismatch`; the argument while the
   session is attached or unattached is refused with `reattach-not-applicable`. Neither
   sends anything or changes the session.
@@ -422,18 +455,22 @@ it, the same as the CLI's first `Ctrl+C`:
 
 - A call still waiting for its turn is dropped without anything being sent, and the
   session stays as it was.
-- A call already sent, whose response has not been read in full, has its gRPC call
-  cancelled. For a `briosa_query` its outcome is then unknown
-  (`completion_evidence_unavailable`, `client-cancelled`): SpatialAnalyzer may still
-  run the read. Briosa never sends it again. Standard error records
-  `session invalid: a call was abandoned after it was sent`, then the outcome in one
-  value-free line.
-- As MCP asks, a cancelled request gets no response. The session is now `invalid`:
-  the next call is refused with `session-invalid` and sends nothing, and only the
-  explicit [reattachment](#reattaching), on a new connection, continues.
+- A request already sent, whose response has not been read in full, has its gRPC call
+  cancelled. When it is the MP request of a `briosa_query`, the outcome is then
+  unknown (`completion_evidence_unavailable`, `client-cancelled`): SpatialAnalyzer may
+  still run the read. When it is a discovery request, no operation was submitted
+  (`rejected_locally`, `client-cancelled-before-send`). Briosa never sends it again.
+  Once a server was verified in full, standard error records `session invalid: a call
+  was abandoned after it was sent`, then the outcome in one value-free line; before
+  that, only the outcome line.
+- As MCP asks, a cancelled request gets no response. Once a server was verified in
+  full, the session is now `invalid`: the next call is refused with `session-invalid`
+  and sends nothing, and only the explicit [reattachment](#reattaching), on a new
+  connection, continues. A first attachment whose discovery request was cancelled
+  stays `unattached`.
 - A cancellation that arrives after the response was read in full finds nothing to
-  abandon: the call's outcome is known, nothing is resent, and the session stays as it
-  was.
+  abandon: the call keeps its own outcome, nothing is resent, and the session stays as
+  it was.
 
 The reason is observed behaviour of the server's runtime, not a guarantee in either
 direction: in ASP.NET Core 10.0.15, which the Briosa server ships, the next response on
@@ -526,6 +563,8 @@ A warning says where the text went: `server-text-kept-local` when it is in the r
 file named by `data.result_file`, or `server-text-withheld` when no result file this
 call delivered holds it, because the call ended without a result or its delivery
 failed. The text is then dropped: it never falls back to the result.
+When a validation's `field_path` is withheld, the notice and the envelope's guidance
+say so, and neither tells the reader to correct a field that the result does not name.
 Without `keep_result_local` nothing changes, also for a result spilled for its size
 alone, and the CLI's envelope never changes.
 
@@ -578,16 +617,33 @@ When standard input closes, or the process is told to stop, a write to standard 
 that the host has not read one second later is abandoned, and so is every later one,
 so a host that stopped reading cannot keep the process alive. A call that did not
 succeed still reports its outcome on standard error, as always. A successful call
-writes nothing there, so a successful result that is lost this way shows only as the
-line that standard output was abandoned.
+writes no outcome line, though it can write a session line such as `attached`; so a
+successful result that is lost this way shows only as the line that standard output
+was abandoned, and any session line.
 
-Standard error carries value-free lines only, each starting `briosa-cli mcp:`: a session
-event (`attached`, `session invalid: the verified connection ended`, `reattached`),
-a tool call that did not succeed, such as
-`briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)`, or a
-dropped outgoing message. A diagnostic code is printed only when it is one of the CLI's
-own or one of the server's documented codes, as for the CLI; any other is shown as
-`server-diagnostic`.
+Standard error carries value-free lines only, each starting `briosa-cli mcp: `. These
+are all of them:
+
+- **Session events.** `attached`, when a first attachment is committed as attached;
+  `reattached`; and `session invalid: ` with the reason: `the verified connection
+  ended`, `a call was abandoned after it was sent`, `a call failed inside Briosa`, or
+  `the session could not be updated after a call returned its result`. A first
+  attachment committed as invalid writes only its reason.
+- **Tool calls.** For a call that did not succeed, the tool and its outcome, with its
+  diagnostic code in parentheses when it may be printed, such as
+  `briosa_query: completion_evidence_unavailable (client-cancelled)`; and
+  `<tool>: result-report-failed` when a result could not be built. A successful call
+  writes no outcome line.
+- **Standard output.** `dropped an incomplete outgoing message`, `dropped an outgoing
+  message that was not well-formed JSON-RPC`, and `abandoned writing to standard
+  output: a write was not finished within one second after the server began to shut
+  down`, once.
+- **The command line and the process.** `usage_error (…)` and
+  `rejected_locally (endpoint-not-loopback)` for a command line it cannot use, and
+  `internal_error (mcp-server-failed)` when the server fails unexpectedly.
+
+A diagnostic code is printed only when it is one of the CLI's own or one of the server's
+documented codes, as for the CLI; any other is shown as `server-diagnostic`.
 
 ## Protocol versions
 
@@ -601,9 +657,10 @@ Before `initialize`, a request is left to the SDK only when its per-request meta
 (`_meta` with `io.modelcontextprotocol/protocolVersion`) names `2026-07-28` or a later
 revision, which needs no handshake; the SDK serves `2026-07-28` and answers a later
 revision it does not support as an unsupported protocol version. A request whose
-per-request version is an older revision, `null`, or not a string is refused with
-`-32600` like any other; a string that is not a revision the SDK knows, the SDK itself
-refuses as an unsupported protocol version, before this server's checks run. The
+per-request version is one of the four revisions with a handshake, `null`, or not a
+string is refused with `-32600` like any other. Any other string, such as `2026-07-27`,
+which is no revision, the SDK itself refuses with `-32022` as an unsupported protocol
+version, before this server's checks run. The
 SDK advertises a `logging` capability; this server sends no log messages through it.
 
 ## What is not here yet
