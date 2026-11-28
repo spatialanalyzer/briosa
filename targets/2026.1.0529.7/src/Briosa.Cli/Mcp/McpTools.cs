@@ -170,7 +170,8 @@ internal static class McpTools
                 "first. " + QueryWaitStatement + " A result larger than the inline cap, or any result when keep_result_local is true, is " +
                 "written once to a new private file under %LOCALAPPDATA%, and only a summary and the file's path " +
                 "are returned; with keep_result_local, text that the server or SpatialAnalyzer supplied goes into " +
-                "that file too and is not returned. " + QueryEffect + " Results are expressed in SpatialAnalyzer's " +
+                "that file too, and is returned only when it can be verified against the operation's schema. " +
+                QueryEffect + " Results are expressed in SpatialAnalyzer's " +
                 "live working frame, active collection, and units." + ContentStatement,
                 QuerySchema, false),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
@@ -224,5 +225,5 @@ internal static class McpTools
 
     public const string QuerySchema =
         """{"type":"object","properties":{"operation_id":""" + OperationIdSchema +
-        ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too and is not returned."}},"required":["operation_id","request"],"additionalProperties":false}""";
+        ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when it can be verified against the operation's schema."}},"required":["operation_id","request"],"additionalProperties":false}""";
 }

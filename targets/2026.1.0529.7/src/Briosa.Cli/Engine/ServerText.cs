@@ -1,28 +1,39 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Google.Protobuf.Reflection;
 
 namespace Briosa.Cli.Engine;
 
 /// <summary>
 /// Keeps the free text that the server or SpatialAnalyzer supplied out of a call's
 /// envelope, for a caller that asked to keep its result local (the MCP server's
-/// <c>keep_result_local</c>). The text goes into the result file with the result, under
-/// <c>server_text</c>, keyed by where it stood in the envelope; when no result file can
-/// hold it, it is dropped. It never comes back in the envelope. The CLI never asks for
-/// this, so its envelope is unchanged.
+/// <c>keep_result_local</c>). Every text the server supplied goes into the result file
+/// with the result, under <c>server_text</c>, keyed by where it stood in the envelope;
+/// when no result file can hold it, it is dropped. In the envelope only what the CLI can
+/// verify stays. The CLI never asks for this, so its envelope is unchanged.
 /// <para>
-/// Withheld, set to null in the envelope: the server's identity claims
+/// <b>Stays, because it is verified.</b> A name stays only when it resolves in the
+/// operation's own schema, the request and result messages of the method the call
+/// named, from the CLI's compiled descriptors: a validation's
+/// <c>failure.request_validation.field_path</c> and a denial's
+/// <c>request_option_field</c> when every dot-separated segment is, in order, a field
+/// of the request message (exactly, case included); an output row's
+/// <c>execution.mp_execution.output_retrievals[].field_name</c> when it names a field of
+/// the result as the CLI's output rule reads it (a field, a dotted path into one, or the
+/// bare name of a field nested in one). A denial's <c>denied_flag</c> stays when it is
+/// one of the fixed risk flag names, and its <c>caller_admission_profile</c> and
+/// <c>caller_denied_flag</c> only when they equal what this call's own restriction
+/// header sent. A server diagnostic code (<c>failure.diagnostic_code</c> of source
+/// <c>server</c>, and each output row's <c>diagnostic_code</c>) stays only when it is one
+/// of the server's reviewed codes; any other is replaced by
+/// <see cref="DiagnosticVocabulary.ServerFallback"/>. Enum values always stay.
+/// </para>
+/// <para>
+/// <b>Withheld, null in the envelope.</b> The server's identity claims
 /// (<c>server.briosa_version</c>, <c>source_revision</c>, <c>protocol_package</c>,
 /// <c>spatial_analyzer_target</c>, <c>interop_fingerprint</c>), the operation's MP step
-/// (<c>data.operation.mp_step</c>), every text member of a policy denial
-/// (<c>failure.policy_denial</c> and <c>data.operation.policy_denial</c>), the field path
-/// of a request validation (<c>failure.request_validation.field_path</c>), and each output
-/// row's field name (<c>execution.mp_execution.output_retrievals[].field_name</c>). A
-/// diagnostic code the server sent (<c>failure.diagnostic_code</c> of source
-/// <c>server</c>, and each output row's <c>diagnostic_code</c>) stays only when it is one
-/// of the server's reviewed codes (<see cref="DiagnosticVocabulary"/>); any other is
-/// withheld and replaced by <see cref="DiagnosticVocabulary.ServerFallback"/>. A policy
-/// denial's flag stays only when it is one of the fixed risk flag names.
+/// (<c>data.operation.mp_step</c>), a denial's <c>admission_profile</c>, and any name
+/// above that does not resolve or does not match.
 /// </para>
 /// <para>
 /// Everything else in the envelope is the CLI's own: fixed codes, messages, and enum
@@ -39,36 +50,34 @@ internal static class ServerText
 
     public const string KeptMessage =
         "keep_result_local is set, so text that the server or SpatialAnalyzer supplied for this envelope is not " +
-        "returned: it is in the result file named by data.result_file, under server_text, keyed by where it stood " +
-        "here. Those members are null here, and a server diagnostic code that is not a reviewed one reads " +
-        "server-diagnostic.";
+        "returned unless it could be verified: it is in the result file named by data.result_file, under " +
+        "server_text, keyed by where it stood here. Members that could not be verified are null here, and a server " +
+        "diagnostic code that is not a reviewed one reads server-diagnostic.";
 
     public const string WithheldMessage =
         "keep_result_local is set, so text that the server or SpatialAnalyzer supplied for this envelope is not " +
-        "returned. No result file this call delivered holds it, so it was dropped. Those members are null here, and a " +
-        "server diagnostic code that is not a reviewed one reads server-diagnostic.";
+        "returned unless it could be verified. No result file this call delivered holds it, so it was dropped. " +
+        "Members that could not be verified are null here, and a server diagnostic code that is not a reviewed one " +
+        "reads server-diagnostic.";
 
     private static readonly string[] ServerClaims =
         ["briosa_version", "source_revision", "protocol_package", "spatial_analyzer_target", "interop_fingerprint"];
 
-    private static readonly string[] DenialTexts = ["request_option_field", "admission_profile", "caller_admission_profile"];
-
-    private static readonly string[] DenialFlags = ["denied_flag", "caller_denied_flag"];
-
     /// <summary>
-    /// Removes every withheld text from the envelope, and returns it keyed by its place
-    /// in the envelope; an empty object when there is none. Running it again finds nothing
-    /// more.
+    /// Removes every text that cannot be verified from the envelope, and returns every
+    /// text the server supplied, verified or not, keyed by its place in the envelope.
+    /// <paramref name="moved"/> counts the texts removed or replaced. Running it again
+    /// removes nothing more.
     /// </summary>
-    public static JsonObject Withhold(BridgeEnvelope envelope)
+    public static JsonObject Withhold(BridgeEnvelope envelope, out int moved)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        var withheld = new JsonObject();
+        var pass = new Pass(Schema.Of(envelope));
         if (envelope.Server is { } server)
         {
             foreach (var name in ServerClaims)
             {
-                Take(server, name, "server." + name, withheld);
+                pass.Take(server, name, "server." + name);
             }
         }
 
@@ -76,13 +85,13 @@ internal static class ServerText
         {
             if (failure["source"] is JsonValue source && source.TryGetValue<string>(out var origin) && origin == "server")
             {
-                Code(failure, "diagnostic_code", "failure.diagnostic_code", withheld);
+                pass.Code(failure, "diagnostic_code", "failure.diagnostic_code");
             }
 
-            Denial(failure["policy_denial"] as JsonObject, "failure.policy_denial", withheld);
+            pass.Denial(failure["policy_denial"] as JsonObject, "failure.policy_denial");
             if (failure["request_validation"] is JsonObject validation)
             {
-                Take(validation, "field_path", "failure.request_validation.field_path", withheld);
+                pass.KeepIf(validation, "field_path", "failure.request_validation.field_path", pass.Schema.InRequest);
             }
         }
 
@@ -93,33 +102,31 @@ internal static class ServerText
                 if (rows[index] is JsonObject row)
                 {
                     var place = "execution.mp_execution.output_retrievals[" + index + "]";
-                    Take(row, "field_name", place + ".field_name", withheld);
-                    Code(row, "diagnostic_code", place + ".diagnostic_code", withheld);
+                    pass.KeepIf(row, "field_name", place + ".field_name", pass.Schema.InResult);
+                    pass.Code(row, "diagnostic_code", place + ".diagnostic_code");
                 }
             }
         }
 
         if (envelope.Data?["operation"] is JsonObject operation)
         {
-            Take(operation, "mp_step", "data.operation.mp_step", withheld);
-            Denial(operation["policy_denial"] as JsonObject, "data.operation.policy_denial", withheld);
+            pass.Take(operation, "mp_step", "data.operation.mp_step");
+            pass.Denial(operation["policy_denial"] as JsonObject, "data.operation.policy_denial");
         }
 
-        return withheld;
+        moved = pass.Moved;
+        return pass.Recorded;
     }
 
     /// <summary>
-    /// The bytes of a result file that keeps server text: one JSON object with the
-    /// result, as the CLI formats it, and the withheld text.
-    /// </summary>
-    /// <summary>
-    /// Takes whatever text is still in the envelope out of it, and says once where the
-    /// text went: into the result file, or nowhere.
+    /// Takes whatever unverified text is still in the envelope out of it, and says once
+    /// where the text went: into the result file, or nowhere.
     /// </summary>
     public static void Finish(BridgeEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        if (Withhold(envelope).Count > 0)
+        Withhold(envelope, out var moved);
+        if (moved > 0)
         {
             envelope.ServerTextWithheld = true;
             envelope.ServerTextKeptInFile = false;
@@ -138,13 +145,17 @@ internal static class ServerText
         }
     }
 
-    public static string WithResult(string resultJson, JsonObject withheld)
+    /// <summary>
+    /// The bytes of a result file that keeps server text: one JSON object with the
+    /// result, as the CLI formats it, and every text the server supplied.
+    /// </summary>
+    public static string WithResult(string resultJson, JsonObject recorded)
     {
-        ArgumentNullException.ThrowIfNull(withheld);
+        ArgumentNullException.ThrowIfNull(recorded);
         var document = new JsonObject
         {
             ["result"] = JsonNode.Parse(resultJson),
-            ["server_text"] = withheld.DeepClone()
+            ["server_text"] = recorded.DeepClone()
         };
         return document.ToJsonString(FileOptions);
     }
@@ -155,45 +166,116 @@ internal static class ServerText
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private static void Denial(JsonObject? denial, string place, JsonObject withheld)
+    /// <summary>
+    /// The operation's own schema, from the CLI's compiled descriptors, and what this
+    /// call's restriction header sent; empty when the call did not get that far.
+    /// </summary>
+    internal sealed record Schema(MessageDescriptor? Request, MessageDescriptor? Result, string? Profile, string[] Denied)
     {
-        if (denial is null)
+        public static Schema Of(BridgeEnvelope envelope)
         {
-            return;
+            var method = envelope.Data?["operation"]?["fully_qualified_method"] is JsonValue value &&
+                value.TryGetValue<string>(out var name)
+                    ? ProtocolCatalog.Instance.FindMethod(name)
+                    : null;
+            var (profile, denied) = envelope.Execution?["caller_restriction"] is JsonValue sent &&
+                sent.TryGetValue<string>(out var restriction)
+                    ? EvidenceConsistency.ReadRestriction(restriction)
+                    : (null, []);
+            return new Schema(method?.InputType, method?.OutputType, profile, denied);
         }
 
-        foreach (var name in DenialTexts)
+        /// <summary>Every dot-separated segment is, in order, a field of the request message.</summary>
+        public bool InRequest(string path)
         {
-            Take(denial, name, place + "." + name, withheld);
-        }
-
-        foreach (var name in DenialFlags)
-        {
-            if (denial[name] is JsonValue value && value.TryGetValue<string>(out var flag) &&
-                !ProtocolJson.TryParseRiskFlag(flag, out _))
+            if (Request is null || path.Length == 0)
             {
-                Take(denial, name, place + "." + name, withheld);
+                return false;
+            }
+
+            MessageDescriptor? message = Request;
+            foreach (var segment in path.Split('.'))
+            {
+                if (message?.FindFieldByName(segment) is not { } field)
+                {
+                    return false;
+                }
+
+                message = field.FieldType == FieldType.Message ? field.MessageType : null;
+            }
+
+            return true;
+        }
+
+        /// <summary>The name names an output field of the result message.</summary>
+        public bool InResult(string name) => Result is not null && EvidenceConsistency.NamesOutput(name, Result);
+    }
+
+    // One pass over an envelope: what it recorded, and how many texts it removed or replaced.
+    private sealed class Pass(Schema schema)
+    {
+        public Schema Schema { get; } = schema;
+
+        public JsonObject Recorded { get; } = new();
+
+        public int Moved { get; private set; }
+
+        public void Denial(JsonObject? denial, string place)
+        {
+            if (denial is null)
+            {
+                return;
+            }
+
+            KeepIf(denial, "request_option_field", place + ".request_option_field", Schema.InRequest);
+            Take(denial, "admission_profile", place + ".admission_profile");
+            KeepIf(denial, "caller_admission_profile", place + ".caller_admission_profile",
+                profile => Schema.Profile is not null && string.Equals(profile, Schema.Profile, StringComparison.Ordinal));
+            KeepIf(denial, "denied_flag", place + ".denied_flag", flag => ProtocolJson.TryParseRiskFlag(flag, out _));
+            KeepIf(denial, "caller_denied_flag", place + ".caller_denied_flag",
+                flag => Schema.Denied.Contains(flag, StringComparer.Ordinal));
+        }
+
+        // A server diagnostic code: kept when reviewed, otherwise replaced. Recorded either way.
+        public void Code(JsonObject owner, string name, string place)
+        {
+            if (owner[name] is JsonValue value && value.TryGetValue<string>(out var code) && code.Length > 0)
+            {
+                if (DiagnosticVocabulary.Printable("server", code) == code)
+                {
+                    Recorded[place] = code;
+                    return;
+                }
+
+                Recorded[place] = code;
+                owner[name] = DiagnosticVocabulary.ServerFallback;
+                Moved++;
             }
         }
-    }
 
-    // A server diagnostic code: kept when reviewed, otherwise withheld and replaced.
-    private static void Code(JsonObject owner, string name, string place, JsonObject withheld)
-    {
-        if (owner[name] is JsonValue value && value.TryGetValue<string>(out var code) && code.Length > 0 &&
-            DiagnosticVocabulary.Printable("server", code) != code)
+        // A text that stays when it is verified, and is recorded either way.
+        public void KeepIf(JsonObject owner, string name, string place, Func<string, bool> verified)
         {
-            withheld[place] = code;
-            owner[name] = DiagnosticVocabulary.ServerFallback;
+            if (owner[name] is JsonValue value && value.TryGetValue<string>(out var text))
+            {
+                if (verified(text))
+                {
+                    Recorded[place] = text;
+                    return;
+                }
+
+                Take(owner, name, place);
+            }
         }
-    }
 
-    private static void Take(JsonObject owner, string name, string place, JsonObject withheld)
-    {
-        if (owner[name] is JsonValue value && value.TryGetValue<string>(out var text))
+        public void Take(JsonObject owner, string name, string place)
         {
-            withheld[place] = text;
-            owner[name] = null;
+            if (owner[name] is JsonValue value && value.TryGetValue<string>(out var text))
+            {
+                Recorded[place] = text;
+                owner[name] = null;
+                Moved++;
+            }
         }
     }
 }

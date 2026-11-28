@@ -26,7 +26,7 @@ internal static class McpWire
         ["briosa_describe_operation"] =
             """{"type":"object","properties":{"operation_id":""" + OperationId + """},"required":["operation_id"],"additionalProperties":false}""",
         ["briosa_query"] =
-            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too and is not returned."}},"required":["operation_id","request"],"additionalProperties":false}"""
+            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when it can be verified against the operation's schema."}},"required":["operation_id","request"],"additionalProperties":false}"""
     };
 
     /// <summary>Each tool's annotations, exactly, including the title.</summary>

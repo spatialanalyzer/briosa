@@ -510,15 +510,16 @@ internal sealed partial class BridgeEngine
         {
             // Text the server supplied that is kept local is written with the result, so
             // it is taken from the envelope first.
-            var serverText = request.KeepServerTextLocal ? ServerText.Withhold(envelope) : null;
-            if (serverText is { Count: > 0 })
+            var moved = 0;
+            var serverText = request.KeepServerTextLocal ? ServerText.Withhold(envelope, out moved) : null;
+            if (moved > 0)
             {
                 envelope.ServerTextWithheld = true;
             }
 
             delivered = _delivery.Deliver(observation.Response, call.OperationId, output, request.MaximumInlineBytes,
                 completionEstablished, envelope, data, serverText);
-            envelope.ServerTextKeptInFile = delivered && serverText is { Count: > 0 };
+            envelope.ServerTextKeptInFile = delivered && moved > 0;
         }
         catch (Exception)
         {

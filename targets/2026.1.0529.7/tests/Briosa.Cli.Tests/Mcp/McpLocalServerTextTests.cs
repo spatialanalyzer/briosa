@@ -58,6 +58,10 @@ public sealed class McpLocalServerTextTests
         Assert.True(result.Structured["server"]!["verified"]!.GetValue<bool>());
         Assert.Null(result.Data["operation"]!["mp_step"]);
         Assert.Equal(CallOutcomeTests.Operation, result.Data["operation"]!["operation_id"]!.GetValue<string>());
+        // Output names that resolve in the result message stay, and are in the file too.
+        Assert.Equal(["complete_point_name", "point_name_only", "vector_in_working"],
+            result.Execution["mp_execution"]!["output_retrievals"]!.AsArray()
+                .Select(row => row!["field_name"]!.GetValue<string>()).ToArray());
         Assert.Null(result.Data["result"]);
         Assert.Equal("file", result.Data["result_delivery"]!.GetValue<string>());
         var file = result.Data["result_file"]!;
@@ -85,7 +89,11 @@ public sealed class McpLocalServerTextTests
     public static TheoryData<string, bool> Failures()
     {
         var rows = new TheoryData<string, bool>();
-        foreach (var label in new[] { "policy-denial", "profile-denial", "caller-denial", "validation", "outputs-incomplete", "row-denied", "wrong-target", "no-trailer" })
+        foreach (var label in new[]
+        {
+            "policy-denial", "profile-denial", "option-verified", "caller-denial", "validation", "validation-verified",
+            "outputs-incomplete", "row-denied", "wrong-target", "no-trailer"
+        })
         {
             rows.Add(label, true);
             rows.Add(label, false);
@@ -141,8 +149,13 @@ public sealed class McpLocalServerTextTests
                     Assert.Equal("operation-policy-denied", result.DiagnosticCode);
                     Assert.Null(failure["policy_denial"]!["admission_profile"]);
                     break;
+                case "option-verified":
+                    // An option field that resolves in the request message stays; the profile does not.
+                    Assert.Equal("point_index", failure["policy_denial"]!["request_option_field"]!.GetValue<string>());
+                    Assert.Null(failure["policy_denial"]!["admission_profile"]);
+                    break;
                 case "caller-denial":
-                    // A reviewed code and a known risk flag stay.
+                    // A reviewed code, and the flag this session's own restriction sent, stay.
                     Assert.Equal("caller-restriction-option-denied", result.DiagnosticCode);
                     Assert.Equal("interactive_ui", failure["policy_denial"]!["caller_denied_flag"]!.GetValue<string>());
                     Assert.Null(failure["policy_denial"]!["request_option_field"]);
@@ -153,11 +166,18 @@ public sealed class McpLocalServerTextTests
                     Assert.Null(failure["request_validation"]!["field_path"]);
                     Assert.Equal("REQUEST_FIELD_CONSTRAINT_NOT_BLANK", failure["request_validation"]!["constraint"]!.GetValue<string>());
                     break;
+                case "validation-verified":
+                    // A path that resolves in the operation's request message stays.
+                    Assert.Equal("group_name.object_name", failure["request_validation"]!["field_path"]!.GetValue<string>());
+                    break;
                 case "outputs-incomplete":
                     Assert.Equal("outputs_incomplete", result.Outcome);
                     Assert.True(result.DoNotRetry);
                     var rows = result.Execution["mp_execution"]!["output_retrievals"]!.AsArray();
-                    Assert.All(rows, row => Assert.Null(row!["field_name"]));
+                    // The rows name the result's own fields, so their names stay; the
+                    // unreviewed code does not.
+                    Assert.Equal(["complete_point_name", "point_name_only", "vector_in_working"],
+                        rows.Select(row => row!["field_name"]!.GetValue<string>()).ToArray());
                     Assert.Equal("server-diagnostic", rows[1]!["diagnostic_code"]!.GetValue<string>());
                     break;
                 case "row-denied":
@@ -178,6 +198,40 @@ public sealed class McpLocalServerTextTests
                     break;
             }
         }
+    }
+
+    [Fact]
+    public async Task AnOutputNameThatDoesNotResolveStaysOnlyInTheFile()
+    {
+        using var environment = TestEnvironment.Create();
+        await using var server = await FakeBriosaServer.StartAsync();
+        // A result whose rows contradict a success: one failed row, named in a way the
+        // result message does not define. The CLI reports the conflict with the rows.
+        server.Reply = _ => FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2,
+            new OutputRetrievalDetails { FieldName = "complete_point_name", State = OutputRetrievalState.Retrieved },
+            new OutputRetrievalDetails { FieldName = "Point_name_only", State = OutputRetrievalState.Failed },
+            new OutputRetrievalDetails { FieldName = "vector_in_working.zz_extra", State = OutputRetrievalState.Retrieved }));
+        await using var run = McpRun.Start(server.Endpoint, environment.Environment);
+        await run.InitializeAsync();
+
+        var result = await run.ToolAsync(132, "briosa_query", LocalArguments());
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("completion_evidence_unavailable", result.Outcome);
+        var rows = result.Execution["mp_execution"]!["output_retrievals"]!.AsArray();
+        Assert.Equal("complete_point_name", rows[0]!["field_name"]!.GetValue<string>());
+        Assert.Null(rows[1]!["field_name"]);
+        Assert.Null(rows[2]!["field_name"]);
+        Assert.DoesNotContain(run.Lines, line => Encoding.UTF8.GetString(line).Contains("Point_name_only", StringComparison.Ordinal));
+        Assert.DoesNotContain(run.Lines, line => Encoding.UTF8.GetString(line).Contains("zz_extra", StringComparison.Ordinal));
+        Assert.Contains(McpWire.ServerTextKept, result.Warnings);
+        var stored = JsonNode.Parse(await File.ReadAllBytesAsync(result.Data["result_file"]!["path"]!.GetValue<string>()))!;
+        Assert.Equal("complete_point_name",
+            stored["server_text"]!["execution.mp_execution.output_retrievals[0].field_name"]!.GetValue<string>());
+        Assert.Equal("Point_name_only",
+            stored["server_text"]!["execution.mp_execution.output_retrievals[1].field_name"]!.GetValue<string>());
+        Assert.Equal("vector_in_working.zz_extra",
+            stored["server_text"]!["execution.mp_execution.output_retrievals[2].field_name"]!.GetValue<string>());
     }
 
     // Every free-text field the server reports for any call, planted with a sentinel.
@@ -212,6 +266,27 @@ public sealed class McpLocalServerTextTests
                     RequestOptionField = Sentinel + "_option"
                 };
                 server.Reply = _ => FakeReply.Error(StatusCode.PermissionDenied, denied);
+                break;
+            case "option-verified":
+                var option = CallOutcomeTests.Error(OperationFailureKind.PolicyDenied, "operation-option-denied",
+                    ExecutionDisposition.NotStarted, ReplayGuidance.DoNotReplay);
+                option.PolicyDenial = new PolicyDenialDetails
+                {
+                    Rule = PolicyDenialRule.Profile,
+                    AdmissionProfile = Sentinel + "-profile",
+                    RequestOptionField = "point_index"
+                };
+                server.Reply = _ => FakeReply.Error(StatusCode.PermissionDenied, option);
+                break;
+            case "validation-verified":
+                var resolvable = CallOutcomeTests.Error(OperationFailureKind.Validation, "request-validation-failed",
+                    ExecutionDisposition.NotStarted, ReplayGuidance.DoNotReplay);
+                resolvable.RequestValidation = new RequestValidationDetails
+                {
+                    FieldPath = "group_name.object_name",
+                    Constraint = RequestFieldConstraint.NotBlank
+                };
+                server.Reply = _ => FakeReply.Error(StatusCode.InvalidArgument, resolvable);
                 break;
             case "profile-denial":
                 var profile = CallOutcomeTests.Error(OperationFailureKind.PolicyDenied, "operation-policy-denied",

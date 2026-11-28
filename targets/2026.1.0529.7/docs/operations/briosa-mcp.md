@@ -478,20 +478,30 @@ files are not deleted automatically.
 ### Server text with `keep_result_local`
 
 With `keep_result_local`, the result carries no text that the server or SpatialAnalyzer
-supplied, only reviewed diagnostic codes, fixed text, and the CLI's own values. The
-file then holds one JSON object, `{"result":…,"server_text":{…}}`: the result as the
-CLI formats it, and each withheld text keyed by where it stood in the envelope, such
-as `"server.briosa_version"` or `"data.operation.mp_step"`. `data.result_json_bytes`,
-`bytes`, and `sha256` describe that whole file. In the envelope, in both copies:
+supplied unless the CLI can verify it: only names that resolve in the operation's own
+schema, values that equal what this session sent, enum values, reviewed diagnostic
+codes, fixed text, and the CLI's own values. Free-form text stays in the file alone.
+The file then holds one JSON object, `{"result":…,"server_text":{…}}`: the result as
+the CLI formats it, and every text the server supplied, verified or not, keyed by where
+it stood in the envelope, such as `"server.briosa_version"` or
+`"data.operation.mp_step"`, so the file stays complete. `data.result_json_bytes`,
+`bytes`, and `sha256` describe that whole file.
+
+A name resolves when it names a field of the operation's own request or result
+message, from the CLI's compiled descriptors, the ones `briosa_describe_operation`
+reads: exactly, case included, every dot-separated segment in order, with no extra
+segment and no character a field name cannot have. In the envelope, in both copies:
 
 | Member | From | In the result |
 | --- | --- | --- |
 | `server.briosa_version`, `source_revision`, `protocol_package`, `spatial_analyzer_target`, `interop_fingerprint` | `GetServerInfo` | null; `verified`, `verification_problems`, and the expected target and major stay |
 | `data.operation.mp_step` | the operation's `ListCapabilities` row | null |
-| `failure.policy_denial` and `data.operation.policy_denial`: `request_option_field`, `admission_profile`, `caller_admission_profile` | the server's denial, or the row's | null |
-| the same: `denied_flag`, `caller_denied_flag` | the same | kept when one of the fixed risk flag names, otherwise null |
-| `failure.request_validation.field_path` | the server's validation failure | null; `constraint` stays |
-| `execution.mp_execution.output_retrievals[].field_name` | the server's output rows | null; `state` stays |
+| `failure.request_validation.field_path` | the server's validation failure | kept when every segment resolves, in order, in the request message; otherwise null. `constraint`, an enum, stays |
+| `execution.mp_execution.output_retrievals[].field_name` | the server's output rows | kept when it names a field of the result message, as the CLI reads output rows (a field, a dotted path into one, or the bare name of a field nested in one); otherwise null. `state` stays |
+| `failure.policy_denial` and `data.operation.policy_denial`: `request_option_field` | the server's denial, or the row's | kept when it resolves in the request message; otherwise null |
+| the same: `caller_admission_profile`, `caller_denied_flag` | the same | kept when equal to the profile, or one of the denied flags, of the restriction header this call sent; otherwise null |
+| the same: `denied_flag` | the same | kept when one of the fixed risk flag names; otherwise null |
+| the same: `admission_profile` | the same | null |
 | `failure.diagnostic_code` from the server, and each output row's `diagnostic_code` | the server | kept when one of the server's reviewed codes, otherwise `server-diagnostic` |
 | `data.result` | SpatialAnalyzer | null, as for any spilled result |
 
@@ -526,13 +536,14 @@ most about 17 KB for a page of 25.
   description, the instructions, an error message, standard error, or a file name. The
   server does not try to filter content; it keeps the boundary in the result's
   structure and says in fixed text that the content is data. With `keep_result_local`
-  it is kept out of the result altogether; see
+  it is kept out of the result unless the CLI can verify it against the operation's
+  own schema or what the session sent; see
   [server text with `keep_result_local`](#server-text-with-keep_result_local).
 - **Data leaving the workstation.** Everything a tool returns is sent to the model the
   host uses. With a cloud-hosted model, geometry, names, and file paths leave the
   workstation. Use `keep_result_local` to keep a result's data, and the text the server
-  supplied, in a local file; the file's path, the summary's field names and counts, and
-  reviewed codes are still returned. A small `--max-inline-bytes` keeps large results'
+  supplied, in a local file; the file's path, the summary's field names and counts,
+  verified names, and reviewed codes are still returned. A small `--max-inline-bytes` keeps large results'
   data local, but not the server's text.
 
 ## Standard output and standard error
