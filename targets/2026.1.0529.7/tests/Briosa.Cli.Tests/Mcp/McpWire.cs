@@ -26,7 +26,7 @@ internal static class McpWire
         ["briosa_describe_operation"] =
             """{"type":"object","properties":{"operation_id":""" + OperationId + """},"required":["operation_id"],"additionalProperties":false}""",
         ["briosa_query"] =
-            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when it can be verified against the operation's schema."}},"required":["operation_id","request"],"additionalProperties":false}"""
+            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when Briosa can verify it: a name against the operation's schema, a caller value against what this session sent, or a diagnostic code against the reviewed list."}},"required":["operation_id","request"],"additionalProperties":false}"""
     };
 
     /// <summary>Each tool's annotations, exactly, including the title.</summary>
@@ -94,8 +94,8 @@ internal static class McpWire
     /// <summary>How long a query waits, and what cancelling it does, in the description of briosa_query.</summary>
     public const string QueryWaitStatement =
         "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
-        "Cancelling a call that was sent leaves its outcome unknown and makes the session invalid until it is " +
-        "reattached with briosa_status.";
+        "Cancelling a call that was sent, before its response has been read in full, leaves its outcome unknown and " +
+        "makes the session invalid until it is reattached with briosa_status.";
 
     /// <summary>The one local effect each of two tools states in its description.</summary>
     public const string StatusEffect =
@@ -111,6 +111,11 @@ internal static class McpWire
     public const string ServerTextKept = "server-text-kept-local";
 
     public const string ServerTextWithheld = "server-text-withheld";
+
+    /// <summary>The first sentence of a call whose abandoned request was a discovery read.</summary>
+    public static string DiscoveryAbandonedNotice(string rpc) =>
+        "No operation was submitted: the discovery request " + rpc + " was sent to the Briosa server and abandoned " +
+        "before its response was read in full.";
 
     /// <summary>The warning on the result of a call that made the session invalid by being abandoned.</summary>
     public const string SessionInvalidated = "session-invalidated";

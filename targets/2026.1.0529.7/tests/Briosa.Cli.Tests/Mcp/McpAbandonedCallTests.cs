@@ -78,8 +78,9 @@ public sealed class McpAbandonedCallTests
         Assert.Equal("invalid", abandoned.SessionState);
         Assert.Equal(attachment, abandoned.AttachmentId);
         Assert.Contains(McpWire.SessionInvalidated, abandoned.Warnings);
-        Assert.EndsWith(" " + McpWire.AbandonedNotice(attachment) + " " + McpWire.DataStatement, abandoned.Notice,
-            StringComparison.Ordinal);
+        // The request was sent and abandoned: not "nothing was sent".
+        Assert.Equal(McpWire.DiscoveryAbandonedNotice("ListCapabilities") + " " + McpWire.AbandonedNotice(attachment) + " " +
+            McpWire.DataStatement, abandoned.Notice);
         Assert.Empty(server.MpCalls);
         await AssertRefusedThenReattachedAsync(run, server, attachment);
     }

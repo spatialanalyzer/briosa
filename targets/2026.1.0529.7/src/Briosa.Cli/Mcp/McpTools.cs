@@ -47,8 +47,8 @@ internal static class McpTools
     /// <summary>How long a query waits, and what cancelling it does, stated in its description.</summary>
     public const string QueryWaitStatement =
         "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
-        "Cancelling a call that was sent leaves its outcome unknown and makes the session invalid until it is " +
-        "reattached with briosa_status.";
+        "Cancelling a call that was sent, before its response has been read in full, leaves its outcome unknown and " +
+        "makes the session invalid until it is reattached with briosa_status.";
 
     /// <summary>The one local effect of <c>briosa_status</c>, stated in its description.</summary>
     public const string StatusEffect =
@@ -157,8 +157,8 @@ internal static class McpTools
                 "Describes one operation: its classification, bridge tier, whether briosa_query runs it, its reviewed " +
                 "request options (including options that turn on operator UI when a field is omitted), the input " +
                 "rules, and a JSON Schema for its request with the exact protobuf field names. The schema does not " +
-                "say which fields the server requires; when the server rejects a request, the failure names the " +
-                "first invalid field." + ContentStatement,
+                "say which fields the server requires; when the server rejects a request with validation detail, " +
+                "failure.request_validation names the first invalid field." + ContentStatement,
                 DescribeSchema, true),
             McpTool.Query => ("Run a read-only Briosa operation",
                 "Runs one operation of the read_only tier in SpatialAnalyzer, once, and returns its outcome and " +
@@ -170,8 +170,9 @@ internal static class McpTools
                 "first. " + QueryWaitStatement + " A result larger than the inline cap, or any result when keep_result_local is true, is " +
                 "written once to a new private file under %LOCALAPPDATA%, and only a summary and the file's path " +
                 "are returned; with keep_result_local, text that the server or SpatialAnalyzer supplied goes into " +
-                "that file too, and is returned only when it can be verified against the operation's schema. " +
-                QueryEffect + " Results are expressed in SpatialAnalyzer's " +
+                "that file too, and is returned only when Briosa can verify it: a name against the operation's " +
+                "schema, a caller value against what this session sent, or a diagnostic code against the reviewed " +
+                "list. " + QueryEffect + " Results are expressed in SpatialAnalyzer's " +
                 "live working frame, active collection, and units." + ContentStatement,
                 QuerySchema, false),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
@@ -225,5 +226,5 @@ internal static class McpTools
 
     public const string QuerySchema =
         """{"type":"object","properties":{"operation_id":""" + OperationIdSchema +
-        ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when it can be verified against the operation's schema."}},"required":["operation_id","request"],"additionalProperties":false}""";
+        ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when Briosa can verify it: a name against the operation's schema, a caller value against what this session sent, or a diagnostic code against the reviewed list."}},"required":["operation_id","request"],"additionalProperties":false}""";
 }

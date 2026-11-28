@@ -39,7 +39,8 @@ public sealed class McpQueryOutcomeTests
             "failure.policy_denial, and execution.recovery_guidance; calling it again unchanged is refused the same " +
             "way while the cause remains.",
         ["invalid_request"] = "Nothing ran: the server rejected the request before running it. " +
-            "failure.request_validation names the first invalid field; correct it before calling again.",
+            "When failure.request_validation is present, it names the first invalid field; correct the request " +
+            "before calling again.",
         ["rejected_locally"] = "Nothing was sent: Briosa refused the call before sending it; see " +
             "failure.diagnostic_code and failure.input.",
         ["server_incompatible"] = "Nothing was sent: the Briosa server is not one this tool can use; see " +

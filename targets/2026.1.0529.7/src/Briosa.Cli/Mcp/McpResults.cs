@@ -246,8 +246,8 @@ internal static class McpResults
                 "Nothing ran: the server did not start the operation. See failure.kind, failure.policy_denial, and " +
                 "execution.recovery_guidance; calling it again unchanged is refused the same way while the cause remains.",
             BridgeOutcome.InvalidRequest =>
-                "Nothing ran: the server rejected the request before running it. failure.request_validation names " +
-                "the first invalid field; correct it before calling again.",
+                "Nothing ran: the server rejected the request before running it. When failure.request_validation is " +
+                "present, it names the first invalid field; correct the request before calling again.",
             BridgeOutcome.RejectedLocally => code switch
             {
                 AttachmentSession.InvalidCode => "Nothing was sent: this session is invalid because " + session.Reason switch
@@ -279,10 +279,29 @@ internal static class McpResults
                 "Nothing was sent: the Briosa MCP server failed unexpectedly before it sent any operation.",
             _ => "Nothing was sent: the tool call could not be read."
         };
-        return abandonedNow
-            ? first + " " + AbandonedNotice(session) + " " + DataStatement
-            : first + " " + DataStatement;
+        if (!abandonedNow)
+        {
+            return first + " " + DataStatement;
+        }
+
+        // A discovery read that was sent and abandoned is not "nothing sent": say which
+        // read it was, and that no operation was submitted.
+        if (envelope.Transport?["method"] is JsonValue method && method.TryGetValue<string>(out var path) &&
+            path.StartsWith(DiscoveryPrefix, StringComparison.Ordinal) &&
+            path[DiscoveryPrefix.Length..] is "GetServerInfo" or "ListCapabilities")
+        {
+            first = DiscoveryAbandonedNotice(path[DiscoveryPrefix.Length..]);
+        }
+
+        return first + " " + AbandonedNotice(session) + " " + DataStatement;
     }
+
+    private const string DiscoveryPrefix = "/briosa.DiscoveryService/";
+
+    /// <summary>The first sentence for a call whose abandoned request was a discovery read.</summary>
+    public static string DiscoveryAbandonedNotice(string rpc) =>
+        "No operation was submitted: the discovery request " + rpc + " was sent to the Briosa server and abandoned " +
+        "before its response was read in full.";
 
     /// <summary>What the notice of a call that made the session invalid by being abandoned adds.</summary>
     public static string AbandonedNotice(SessionSnapshot session)
