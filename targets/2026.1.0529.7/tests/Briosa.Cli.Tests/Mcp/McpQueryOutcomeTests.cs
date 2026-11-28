@@ -38,12 +38,12 @@ public sealed class McpQueryOutcomeTests
         ["not_started"] = "Nothing ran: the server did not start the operation. See failure.kind, " +
             "failure.policy_denial, and execution.recovery_guidance; calling it again unchanged is refused the same " +
             "way while the cause remains.",
-        ["invalid_request"] = "Nothing ran: the server rejected the request before running it. " +
-            "When failure.request_validation is present, it names the first invalid field; correct the request " +
-            "before calling again.",
-        ["rejected_locally"] = "Nothing was sent: Briosa refused the call before sending it; see " +
-            "failure.diagnostic_code and failure.input.",
-        ["server_incompatible"] = "Nothing was sent: the Briosa server is not one this tool can use; see " +
+        // The validation row names its field, so the notice says that it does.
+        ["invalid_request"] = McpWire.ValidationNamesField,
+        // Each refusal and incompatibility in the matrix comes after the discovery requests.
+        ["rejected_locally"] = McpWire.OnlyDiscoverySent + ": Briosa refused the call; see failure.diagnostic_code " +
+            "and failure.input.",
+        ["server_incompatible"] = McpWire.OnlyDiscoverySent + ": the Briosa server is not one this tool can use; see " +
             "failure.diagnostic_code and server.verification_problems.",
         ["server_unreachable"] = "Nothing was sent: the Briosa server could not be reached. Briosa never starts a " +
             "server; start it with the Control Center or the application that owns it."
@@ -321,7 +321,7 @@ public sealed class McpQueryOutcomeTests
     }
 
     // Sets up the fake for one row of the matrix and returns the tool arguments.
-    private static string Arrange(string label, FakeBriosaServer server)
+    internal static string Arrange(string label, FakeBriosaServer server)
     {
         switch (label)
         {

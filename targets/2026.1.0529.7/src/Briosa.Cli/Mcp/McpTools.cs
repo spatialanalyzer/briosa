@@ -42,17 +42,20 @@ internal static class McpTools
 
     /// <summary>When the session becomes invalid, stated in the description of <c>briosa_status</c>.</summary>
     public const string StatusInvalidStatement =
-        "The session becomes invalid when its connection ends or when a call on it is abandoned after it was sent.";
+        "The session becomes invalid when its connection ends, when a call on it is abandoned after it was sent, or " +
+        "when a call on it fails inside Briosa.";
 
     /// <summary>How long a query waits, and what cancelling it does, stated in its description.</summary>
     public const string QueryWaitStatement =
-        "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
-        "Cancelling a call that was sent, before its response has been read in full, leaves its outcome unknown and " +
-        "makes the session invalid until it is reattached with briosa_status.";
+        "The MP request has no time limit: once sent, it waits until the server answers, the connection ends, or the " +
+        "host cancels the call or ends this server; the two discovery requests before it have 15-second deadlines. " +
+        "Cancelling the call after the MP request was sent, before its response has been read in full, leaves its " +
+        "outcome unknown. Once a server was verified in full, any request that is sent and then abandoned before its " +
+        "response has been read in full leaves the session invalid until it is reattached with briosa_status.";
 
     /// <summary>The one local effect of <c>briosa_status</c>, stated in its description.</summary>
     public const string StatusEffect =
-        "Its one local effect: with reattach_attachment_id, it replaces this session's connection with a newly " +
+        "Its one local effect: with reattach_attachment_id, it can replace this session's connection with a newly " +
         "verified one. It never changes SpatialAnalyzer or the Briosa server.";
 
     /// <summary>The one local effect of <c>briosa_query</c>, stated in its description.</summary>
@@ -137,8 +140,9 @@ internal static class McpTools
                 "the admission profile and policy fingerprint, and the session in mcp.session. It warns when the " +
                 "interaction mode is not SILENT, because an operator dialog can then block an MP call. Results are " +
                 "expressed in SpatialAnalyzer's live working frame, active collection, and units; inspect them with " +
-                "explicit read-only calls through briosa_query. It never starts, stops, connects, or recovers " +
-                "anything. " + StatusInvalidStatement + " A status read never reattaches: after the session has " +
+                "explicit read-only calls through briosa_query. It never starts, stops, connects, or recovers the " +
+                "Briosa server, the SDK, or SpatialAnalyzer. " + StatusInvalidStatement + " A status read never " +
+                "reattaches: after the session has " +
                 "become invalid, reattach by " +
                 "passing reattach_attachment_id with the ID of the invalid attachment. " + StatusEffect + ContentStatement,
                 StatusSchema, true),
@@ -158,7 +162,8 @@ internal static class McpTools
                 "request options (including options that turn on operator UI when a field is omitted), the input " +
                 "rules, and a JSON Schema for its request with the exact protobuf field names. The schema does not " +
                 "say which fields the server requires; when the server rejects a request with validation detail, " +
-                "failure.request_validation names the first invalid field." + ContentStatement,
+                "failure.request_validation gives the constraint the request broke and, when the server named it " +
+                "and the result returns it, the first invalid field." + ContentStatement,
                 DescribeSchema, true),
             McpTool.Query => ("Run a read-only Briosa operation",
                 "Runs one operation of the read_only tier in SpatialAnalyzer, once, and returns its outcome and " +

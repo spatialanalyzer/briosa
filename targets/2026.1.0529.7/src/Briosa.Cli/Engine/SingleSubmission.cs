@@ -44,6 +44,7 @@ internal sealed class SubmissionGuard
     private int _blocked;
     private int _started;
     private int _abandoned;
+    private string? _abandonedMethod;
     private GuardedRequest? _current;
 
     /// <summary>A stream was refused because its request had already opened one.</summary>
@@ -54,6 +55,40 @@ internal sealed class SubmissionGuard
 
     /// <summary>How many requests have been started on this connection.</summary>
     public int Started => Volatile.Read(ref _started);
+
+    /// <summary>
+    /// How many requests have opened their stream on this connection: their HEADERS frame
+    /// was let through to be written. Evidence only; nothing is decided by it.
+    /// </summary>
+    public int Opened => Volatile.Read(ref _opened);
+
+    /// <summary>
+    /// The method of the first call that failed once a request on this connection had been
+    /// abandoned: with one request at a time, the abandoned call itself. Null when no failed
+    /// call has seen the connection abandoned. Evidence only; nothing is decided by it.
+    /// </summary>
+    public string? AbandonedMethod
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _abandonedMethod;
+            }
+        }
+    }
+
+    /// <summary>Names the call that failed, if this connection now carries an abandoned request.</summary>
+    public void NameAbandoned(string method)
+    {
+        lock (_lock)
+        {
+            if (Volatile.Read(ref _abandoned) != 0)
+            {
+                _abandonedMethod ??= method;
+            }
+        }
+    }
 
     /// <summary>Grants the next request its one stream and starts tracking it.</summary>
     public GuardedRequest Permit()

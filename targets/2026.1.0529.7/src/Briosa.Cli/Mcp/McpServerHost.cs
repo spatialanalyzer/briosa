@@ -308,6 +308,9 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         var outcome = arguments is null
             // Nothing is sent and the session is not touched: the call never reaches it.
             ? new SessionOutcome(McpResults.ArgumentsRefused(tool, settings.Endpoint.Text), session.Current)
+            {
+                RequestsWritten = 0
+            }
             : await RunAsync(tool, arguments, sent, cancellationToken).ConfigureAwait(false);
         Report(tool, outcome);
         try
@@ -337,11 +340,11 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         {
             // The session throws only before its command returned, and the engine never
             // throws once it has handed a request to the transport. The send signal says
-            // whether the call got that far all the same.
+            // whether the call got that far all the same. What else it wrote is not known.
             var envelope = sent.Sent
                 ? McpResults.FaultAfterSend(tool, settings.Endpoint.Text)
                 : McpResults.InternalError(tool, settings.Endpoint.Text);
-            return new SessionOutcome(envelope, session.Current);
+            return new SessionOutcome(envelope, session.Current) { RequestsWritten = null };
         }
     }
 

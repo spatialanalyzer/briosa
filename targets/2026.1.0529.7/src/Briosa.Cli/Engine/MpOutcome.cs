@@ -22,6 +22,11 @@ internal static class MpOutcome
     public const string ServerConnectionReplaced = "server-connection-replaced";
     public const string CallerRestrictionInvalid = "caller-restriction-invalid";
 
+    /// <summary>The guidance of a validation failure with detail, which names the field the server found.</summary>
+    public const string NamedFieldGuidance =
+        "The server rejected the request before running it. Correct the field named in failure.request_validation, " +
+        "which is the first invalid field the server found, and send it again.";
+
     private const string ReconcileGuidance =
         "Check SpatialAnalyzer's state before trying again. The CLI never retries or replays a call.";
 
@@ -198,8 +203,7 @@ internal static class MpOutcome
                           "the request. Nothing ran. Do not retry; report the defect."
                         : error.RequestValidation is null
                             ? "The server rejected the request before running it. Correct the request and send it again."
-                            : "The server rejected the request before running it. Correct the field named in " +
-                              "failure.request_validation, which is the first invalid field the server found, and send it again.");
+                            : NamedFieldGuidance);
                     return BridgeOutcome.InvalidRequest;
                 }
 

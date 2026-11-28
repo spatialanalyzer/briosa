@@ -124,6 +124,19 @@ internal sealed class BriosaConnection : IDisposable
     /// </summary>
     public bool CallAbandoned => _submissions.Abandoned;
 
+    /// <summary>
+    /// How many requests have been written on this connection, each on its own stream.
+    /// Evidence for the texts that say what a call sent; nothing is decided by it.
+    /// </summary>
+    public int RequestsWritten => _submissions.Opened;
+
+    /// <summary>
+    /// The full method name of the call that was abandoned on this connection, when a failed
+    /// call found it so, for example <c>/briosa.DiscoveryService/ListCapabilities</c>.
+    /// Evidence for the texts that report it; nothing is decided by it.
+    /// </summary>
+    public string? AbandonedMethod => _submissions.AbandonedMethod;
+
     /// <summary>A command verified the server on this connection in full: identity, target, compatibility, and listing.</summary>
     public bool Verified => Volatile.Read(ref _verified) != 0;
 

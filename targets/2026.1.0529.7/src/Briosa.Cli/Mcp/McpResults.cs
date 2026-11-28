@@ -77,7 +77,7 @@ internal static class McpResults
         ArgumentNullException.ThrowIfNull(outcome);
         var envelope = outcome.Envelope;
         var isError = IsError(envelope.Outcome);
-        var notice = Notice(tool, envelope, outcome.Session, violation, outcome.AbandonedNow);
+        var notice = Notice(tool, outcome, violation);
         var root = envelope.ToJson(exitCode: null);
         root["mcp"] = new JsonObject
         {
@@ -200,24 +200,39 @@ internal static class McpResults
     private static string Quote(string text) => JsonSerializer.Serialize(text);
 
     /// <summary>
-    /// The fixed notice for an outcome. For arguments that break the schema, it carries
-    /// the violation's fixed detail, which names only the schema's own argument names.
+    /// The fixed notice of one call, chosen from that call's own evidence: its outcome;
+    /// how many requests it wrote to a connection (<see cref="SessionOutcome.RequestsWritten"/>)
+    /// and which request it abandoned (<see cref="SessionOutcome.AbandonedRequest"/>); what
+    /// its result returns, such as whether a validation's field path is there; and whether
+    /// this call itself made the session invalid. "Nothing was sent" is said only when the
+    /// call wrote no request at all; a call that wrote only discovery requests says so. For
+    /// arguments that break the schema, it carries the violation's fixed detail, which names
+    /// only the schema's own argument names.
     /// </summary>
-    public static string Notice(McpTool tool, BridgeEnvelope envelope, SessionSnapshot session,
-        ArgumentViolation? violation = null, bool abandonedNow = false)
+    public static string Notice(McpTool tool, SessionOutcome outcome, ArgumentViolation? violation = null)
     {
-        ArgumentNullException.ThrowIfNull(envelope);
-        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(outcome);
         if (violation is not null)
         {
             return "Nothing was sent: the arguments do not fit the input schema of " + McpTools.Name(tool) + ". " +
                 violation.Detail + " Correct the arguments and call the tool again. " + DataStatement;
         }
 
-        var code = envelope.Failure?["source"]?.GetValue<string>() == "cli"
-            ? envelope.Failure?["diagnostic_code"]?.GetValue<string>()
-            : null;
-        var first = envelope.Outcome switch
+        // A discovery request that was sent and abandoned is reported as such whatever the
+        // session did: it stays unattached, stays invalid, or became invalid now.
+        var first = IsError(outcome.Envelope.Outcome) && DiscoveryRpc(outcome.AbandonedRequest) is { } rpc
+            ? DiscoveryAbandonedNotice(rpc)
+            : FirstSentence(tool, outcome);
+        return outcome.AbandonedNow
+            ? first + " " + AbandonedNotice(outcome.Session) + " " + DataStatement
+            : first + " " + DataStatement;
+    }
+
+    private static string FirstSentence(McpTool tool, SessionOutcome outcome)
+    {
+        var envelope = outcome.Envelope;
+        var session = outcome.Session;
+        return envelope.Outcome switch
         {
             BridgeOutcome.Succeeded => tool == McpTool.Query
                 ? "Completed: the operation returned MP code 2, and every output was retrieved."
@@ -245,17 +260,16 @@ internal static class McpResults
             BridgeOutcome.NotStarted =>
                 "Nothing ran: the server did not start the operation. See failure.kind, failure.policy_denial, and " +
                 "execution.recovery_guidance; calling it again unchanged is refused the same way while the cause remains.",
-            BridgeOutcome.InvalidRequest =>
-                "Nothing ran: the server rejected the request before running it. When failure.request_validation is " +
-                "present, it names the first invalid field; correct the request before calling again.",
-            BridgeOutcome.RejectedLocally => code switch
+            BridgeOutcome.InvalidRequest => InvalidRequestSentence(envelope),
+            BridgeOutcome.RejectedLocally => Code(envelope, "cli") switch
             {
                 AttachmentSession.InvalidCode => "Nothing was sent: this session is invalid because " + session.Reason switch
                 {
                     InvalidReason.CallAbandoned =>
                         "a request on its verified connection was abandoned after it was sent, before its response was " +
                         "read in full, and the Briosa server may not answer another call on that connection.",
-                    InvalidReason.Fault => "Briosa could not record the outcome of an earlier call.",
+                    InvalidReason.CommandFailed => "an earlier call on it failed inside Briosa.",
+                    InvalidReason.BookkeepingFailed => "Briosa could not update it after an earlier call returned its result.",
                     _ => "its verified connection to the Briosa server ended."
                 } + " Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
                     session.AttachmentId + "\".",
@@ -264,39 +278,104 @@ internal static class McpResults
                 AttachmentSession.ReattachMismatchCode =>
                     "Nothing was sent: reattach_attachment_id does not name this session's invalid attachment, which " +
                     "is \"" + session.AttachmentId + "\".",
-                AttachmentSession.CancelledBeforeSendCode =>
-                    "Nothing was sent: the call was cancelled before Briosa sent it.",
-                _ => "Nothing was sent: Briosa refused the call before sending it; see failure.diagnostic_code and " +
-                    "failure.input."
+                AttachmentSession.CancelledBeforeSendCode => outcome.RequestsWritten == 0
+                    ? "Nothing was sent: the call was cancelled before Briosa sent it."
+                    : Sent(outcome) + ": the call was cancelled before it finished.",
+                _ => outcome.RequestsWritten == 0
+                    ? "Nothing was sent: Briosa refused the call before sending it; see failure.diagnostic_code and " +
+                      "failure.input."
+                    : Sent(outcome) + ": Briosa refused the call; see failure.diagnostic_code and failure.input."
             },
-            BridgeOutcome.ServerUnreachable =>
-                "Nothing was sent: the Briosa server could not be reached. Briosa never starts a server; start it " +
-                "with the Control Center or the application that owns it.",
+            BridgeOutcome.ServerUnreachable => UnreachableSentence(outcome),
             BridgeOutcome.ServerIncompatible =>
-                "Nothing was sent: the Briosa server is not one this tool can use; see failure.diagnostic_code and " +
+                Sent(outcome) + ": the Briosa server is not one this tool can use; see failure.diagnostic_code and " +
                 "server.verification_problems.",
             BridgeOutcome.InternalError =>
-                "Nothing was sent: the Briosa MCP server failed unexpectedly before it sent any operation.",
-            _ => "Nothing was sent: the tool call could not be read."
+                "No operation was submitted: the Briosa MCP server failed unexpectedly; see failure.diagnostic_code.",
+            BridgeOutcome.UsageError =>
+                "Nothing was sent: the arguments do not fit the input schema of " + McpTools.Name(tool) + ".",
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         };
-        if (!abandonedNow)
-        {
-            return first + " " + DataStatement;
-        }
-
-        // A discovery read that was sent and abandoned is not "nothing sent": say which
-        // read it was, and that no operation was submitted.
-        if (envelope.Transport?["method"] is JsonValue method && method.TryGetValue<string>(out var path) &&
-            path.StartsWith(DiscoveryPrefix, StringComparison.Ordinal) &&
-            path[DiscoveryPrefix.Length..] is "GetServerInfo" or "ListCapabilities")
-        {
-            first = DiscoveryAbandonedNotice(path[DiscoveryPrefix.Length..]);
-        }
-
-        return first + " " + AbandonedNotice(session) + " " + DataStatement;
     }
 
+    // What a call that submitted no operation sent: nothing at all, only discovery
+    // requests, or, when the connection's evidence is not known, at least no operation.
+    private static string Sent(SessionOutcome outcome) => outcome.RequestsWritten switch
+    {
+        0 => "Nothing was sent",
+        null => "No operation was submitted",
+        _ => "No operation was submitted, and only discovery requests were sent"
+    };
+
+    private static string UnreachableSentence(SessionOutcome outcome)
+    {
+        var envelope = outcome.Envelope;
+        if (Code(envelope, "transport") == MpOutcome.ServerConnectionReplaced)
+        {
+            return outcome.RequestsWritten == 0
+                ? "Nothing was sent: this session's verified connection to the Briosa server had ended, and Briosa " +
+                  "does not open another."
+                : Sent(outcome) + ": the connection to the Briosa server ended during the call, and Briosa does not " +
+                  "open another.";
+        }
+
+        if (outcome.RequestsWritten == 0)
+        {
+            return "Nothing was sent: the Briosa server could not be reached. Briosa never starts a server; start it " +
+                "with the Control Center or the application that owns it.";
+        }
+
+        // A discovery request that was written and failed without being abandoned was
+        // answered with a status this CLI reads as the server being unavailable.
+        var method = envelope.Transport?["method"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        return Sent(outcome) + ": " + (DiscoveryRpc(method) is { } rpc
+            ? "the Briosa server answered the discovery request " + rpc + " with a failure; see failure.diagnostic_code."
+            : "the Briosa server answered a discovery request with a failure; see failure.diagnostic_code.");
+    }
+
+    private static string InvalidRequestSentence(BridgeEnvelope envelope)
+    {
+        const string Rejected = "Nothing ran: the server rejected the request before running it";
+        if (Code(envelope, "server") == MpOutcome.CallerRestrictionInvalid)
+        {
+            return "Nothing ran: the server rejected the restriction header that Briosa sent, which is a defect in " +
+                "Briosa, not in the request; do not call it again unchanged.";
+        }
+
+        if (envelope.Failure?["request_validation"] is not JsonObject validation)
+        {
+            return Rejected + ", without naming a field; see failure.diagnostic_code, and correct the request before " +
+                "calling again.";
+        }
+
+        // The server always writes a field path, possibly empty; only keep_result_local
+        // makes it null, when it cannot be verified against the operation's schema.
+        return validation["field_path"] is JsonValue path && path.TryGetValue<string>(out var name)
+            ? name.Length > 0
+                ? Rejected + ". failure.request_validation names the first invalid field the server found and the " +
+                  "constraint it broke; correct that field before calling again."
+                : Rejected + ". failure.request_validation gives the constraint the request broke, but the server " +
+                  "named no field; correct the request before calling again."
+            : Rejected + ". failure.request_validation gives the constraint the request broke; the field path the " +
+              "server gave could not be verified against the operation's schema, so it was withheld. Correct the " +
+              "request before calling again.";
+    }
+
+    // The failure's diagnostic code when the failure has this source.
+    private static string? Code(BridgeEnvelope envelope, string source) =>
+        envelope.Failure?["source"] is JsonValue origin && origin.TryGetValue<string>(out var text) && text == source &&
+        envelope.Failure["diagnostic_code"] is JsonValue code && code.TryGetValue<string>(out var value)
+            ? value
+            : null;
+
     private const string DiscoveryPrefix = "/briosa.DiscoveryService/";
+
+    // The RPC name of a discovery method, from the fixed pair, or null for any other method.
+    private static string? DiscoveryRpc(string? method) =>
+        method is not null && method.StartsWith(DiscoveryPrefix, StringComparison.Ordinal) &&
+        method[DiscoveryPrefix.Length..] is "GetServerInfo" or "ListCapabilities"
+            ? method[DiscoveryPrefix.Length..]
+            : null;
 
     /// <summary>The first sentence for a call whose abandoned request was a discovery read.</summary>
     public static string DiscoveryAbandonedNotice(string rpc) =>

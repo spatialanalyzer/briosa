@@ -174,7 +174,10 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
     {
         if (Interlocked.Exchange(ref _abandonReported, 1) == 0)
         {
-            diagnostic("abandoned writing to standard output: nobody read it after input ended");
+            // Shutdown begins when input ends, the process is told to stop, or the server ends
+            // for any other reason; the grace is armed once, by the first of them.
+            diagnostic("abandoned writing to standard output: a write was not finished within one second after the " +
+                "server began to shut down");
         }
 
         return new IOException("Standard output is no longer read.");

@@ -19,8 +19,8 @@ internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Intercepto
         ArgumentNullException.ThrowIfNull(continuation);
         var startedBefore = guard.Started;
         var call = continuation(request, context);
-        return new AsyncUnaryCall<TResponse>(ObserveAsync(call.ResponseAsync, startedBefore), call.ResponseHeadersAsync,
-            call.GetStatus, call.GetTrailers, call.Dispose);
+        return new AsyncUnaryCall<TResponse>(ObserveAsync(call.ResponseAsync, startedBefore, context.Method.FullName),
+            call.ResponseHeadersAsync, call.GetStatus, call.GetTrailers, call.Dispose);
     }
 
     public override TResponse BlockingUnaryCall<TRequest, TResponse>(TRequest request,
@@ -42,7 +42,9 @@ internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Intercepto
         AsyncDuplexStreamingCallContinuation<TRequest, TResponse> continuation) =>
         throw new NotSupportedException("Only asynchronous unary calls are observed on this channel.");
 
-    private async Task<TResponse> ObserveAsync<TResponse>(Task<TResponse> response, int startedBefore)
+    // The method name is recorded only as evidence of which call was abandoned, for the
+    // texts that report it; it is the client's own method name, never server text.
+    private async Task<TResponse> ObserveAsync<TResponse>(Task<TResponse> response, int startedBefore, string method)
     {
         try
         {
@@ -51,6 +53,7 @@ internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Intercepto
         catch
         {
             guard.CallFailed(startedBefore);
+            guard.NameAbandoned(method);
             throw;
         }
     }

@@ -216,7 +216,7 @@ public sealed class McpSendBoundaryTests
         await Assert.ThrowsAsync<IOException>(() => guard.FlushAsync().WaitAsync(TimeSpan.FromSeconds(30)));
 
         Assert.InRange(clock.Elapsed, TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(30));
-        Assert.Equal(["abandoned writing to standard output: nobody read it after input ended"], diagnostics);
+        Assert.Equal([McpWire.StandardOutputAbandonedLine], diagnostics);
     }
 
     private const string Initialize =
@@ -292,7 +292,7 @@ public sealed class McpSendBoundaryTests
     /// Standard output whose reader stops reading after the first write: every later
     /// write never completes and ignores cancellation, as a full pipe may.
     /// </summary>
-    private sealed class BlockingOutput : Stream
+    internal sealed class BlockingOutput : Stream
     {
         private readonly TaskCompletionSource _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);

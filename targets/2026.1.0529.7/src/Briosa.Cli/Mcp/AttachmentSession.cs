@@ -29,8 +29,11 @@ internal enum InvalidReason
     /// <summary>A call on the verified connection was abandoned after it was sent.</summary>
     CallAbandoned,
 
-    /// <summary>Briosa could not record the outcome of an earlier call.</summary>
-    Fault
+    /// <summary>A command failed inside Briosa: it threw instead of returning its envelope.</summary>
+    CommandFailed,
+
+    /// <summary>The session could not be updated after a command returned its envelope, which stands.</summary>
+    BookkeepingFailed
 }
 
 /// <summary>What a tool's result says about the session.</summary>
@@ -58,11 +61,21 @@ internal sealed record SessionSnapshot(AttachmentState State, string? Attachment
 /// <summary>
 /// One tool call's envelope and the session state after it. <see cref="AbandonedNow"/>
 /// says that this call itself made the session invalid, because it was abandoned after
-/// it was sent.
+/// it was sent. The other two members are evidence of what the call sent, from the
+/// connection it used, for the texts that report it; nothing is decided by them.
 /// </summary>
 internal sealed record SessionOutcome(BridgeEnvelope Envelope, SessionSnapshot Session)
 {
     public bool AbandonedNow { get; init; }
+
+    /// <summary>
+    /// How many requests this call wrote to a connection, each on its own stream: zero when
+    /// it was refused before using one, null when it is not known.
+    /// </summary>
+    public int? RequestsWritten { get; init; }
+
+    /// <summary>The full method name of the request this call abandoned, when a failed call found it so.</summary>
+    public string? AbandonedRequest { get; init; }
 }
 
 /// <summary>
@@ -128,10 +141,16 @@ internal sealed class AttachmentSession : IDisposable
         "Reattaching opens a new connection and verifies the server again. Then inspect SpatialAnalyzer's working " +
         "frame, active collection, and units again, because they may have changed.";
 
-    private const string FaultGuidance =
-        "Briosa could not record the outcome of an earlier call on this session, so the session sends nothing more " +
-        "until it is reattached, and nothing was sent now: call briosa_status with reattach_attachment_id set to " +
+    private const string CommandFailedGuidance =
+        "An earlier call on this session failed inside Briosa, so the session sends nothing more until it is " +
+        "reattached, and nothing was sent now: call briosa_status with reattach_attachment_id set to " +
         "mcp.session.attachment_id. Reattaching opens a new connection and verifies the server again.";
+
+    private const string BookkeepingFailedGuidance =
+        "Briosa could not update this session after an earlier call returned its result, so the session sends " +
+        "nothing more until it is reattached, and nothing was sent now: call briosa_status with " +
+        "reattach_attachment_id set to mcp.session.attachment_id. Reattaching opens a new connection and verifies " +
+        "the server again.";
 
     /// <summary>The warning on the result of a call that made the session invalid by being abandoned.</summary>
     public const string SessionInvalidatedCode = "session-invalidated";
@@ -214,7 +233,7 @@ internal sealed class AttachmentSession : IDisposable
         }
         catch (OperationCanceledException)
         {
-            return new SessionOutcome(Refuse(tool, CancelledBeforeSendCode, null), Snapshot(null));
+            return Refused(Refuse(tool, CancelledBeforeSendCode, null));
         }
 
         try
@@ -229,13 +248,16 @@ internal sealed class AttachmentSession : IDisposable
             switch (_state)
             {
                 case AttachmentState.Invalid:
-                    return new SessionOutcome(Refuse(tool, InvalidCode, Guidance(_reason)), Snapshot(null));
+                    return Refused(Refuse(tool, InvalidCode, Guidance(_reason)));
                 case AttachmentState.Unattached:
                     return await AttachAsync(command, reattachedFrom: null, cancellationToken).ConfigureAwait(false);
             }
 
             var connection = _connection!;
             connection.BeginCommand();
+            // An attached connection carries no abandoned request (it would be invalid), so
+            // what it records from here on is this call's.
+            var writtenBefore = connection.RequestsWritten;
             BridgeEnvelope envelope;
             try
             {
@@ -247,13 +269,17 @@ internal sealed class AttachmentSession : IDisposable
             catch
             {
                 // A command that throws may have sent something; the connection is not used again.
-                MarkInvalid(InvalidReason.Fault);
+                MarkInvalid(InvalidReason.CommandFailed);
                 throw;
             }
 
             var abandonedNow = false;
             var settled = Settle(envelope,
-                () => abandonedNow = InvalidateIfLost() && _reason == InvalidReason.CallAbandoned, null);
+                () => abandonedNow = InvalidateIfLost() && _reason == InvalidReason.CallAbandoned, null) with
+            {
+                RequestsWritten = connection.RequestsWritten - writtenBefore,
+                AbandonedRequest = connection.AbandonedMethod
+            };
             return abandonedNow ? Invalidated(settled) : settled;
         }
         finally
@@ -282,16 +308,16 @@ internal sealed class AttachmentSession : IDisposable
         InvalidateIfLost();
         if (_state != AttachmentState.Invalid)
         {
-            return new SessionOutcome(Refuse(tool, ReattachNotApplicableCode,
+            return Refused(Refuse(tool, ReattachNotApplicableCode,
                 "reattach_attachment_id is accepted only while the session is invalid. Nothing was sent, and the " +
-                "session is unchanged."), Snapshot(null));
+                "session is unchanged."));
         }
 
         if (!string.Equals(attachmentId, _attachmentId, StringComparison.Ordinal))
         {
-            return new SessionOutcome(Refuse(tool, ReattachMismatchCode,
+            return Refused(Refuse(tool, ReattachMismatchCode,
                 "reattach_attachment_id does not name this session's invalid attachment (mcp.session.attachment_id). " +
-                "Nothing was sent, and the session stays invalid."), Snapshot(null));
+                "Nothing was sent, and the session stays invalid."));
         }
 
         return await AttachAsync(command, reattachedFrom: _attachmentId, cancellationToken).ConfigureAwait(false);
@@ -324,7 +350,8 @@ internal sealed class AttachmentSession : IDisposable
             // bound to that server, invalid; any other connection is closed.
             if (first && connection.Verified)
             {
-                Install(connection, candidateId, connection.CallAbandoned ? InvalidReason.CallAbandoned : InvalidReason.Fault);
+                Install(connection, candidateId,
+                    connection.CallAbandoned ? InvalidReason.CallAbandoned : InvalidReason.CommandFailed);
             }
             else
             {
@@ -365,10 +392,16 @@ internal sealed class AttachmentSession : IDisposable
         if (!committed && first && envelope.ServerVerifiedInFull)
         {
             abandoned = connection.CallAbandoned;
-            Install(connection, candidateId, abandoned ? InvalidReason.CallAbandoned : InvalidReason.Fault);
+            Install(connection, candidateId, abandoned ? InvalidReason.CallAbandoned : InvalidReason.BookkeepingFailed);
             committed = true;
         }
 
+        // The connection is new, so everything it recorded is this call's.
+        outcome = outcome with
+        {
+            RequestsWritten = connection.RequestsWritten,
+            AbandonedRequest = connection.AbandonedMethod
+        };
         if (!committed)
         {
             connection.Dispose();
@@ -393,12 +426,16 @@ internal sealed class AttachmentSession : IDisposable
         }
         catch (Exception)
         {
-            MarkInvalid(InvalidReason.Fault);
+            MarkInvalid(InvalidReason.BookkeepingFailed);
             reattachedFrom = null;
         }
 
         return new SessionOutcome(envelope, Snapshot(reattachedFrom));
     }
+
+    // A call refused before it used any connection.
+    private SessionOutcome Refused(BridgeEnvelope envelope) =>
+        new(envelope, Snapshot(null)) { RequestsWritten = 0 };
 
     // Binds the session to a verified connection under its prepared ID: attached when no
     // reason is given, otherwise invalid for that reason. Only assignments under the lock
@@ -430,11 +467,8 @@ internal sealed class AttachmentSession : IDisposable
         {
         }
 
-        Report(reattached ? "reattached" : "attached");
-        if (invalid is { } why)
-        {
-            Report(Line(why));
-        }
+        // A connection committed as invalid was never attached, so only its reason is reported.
+        Report(invalid is { } why ? Line(why) : reattached ? "reattached" : "attached");
     }
 
     // Makes an attached session invalid; an unattached or invalid one is left as it is.
@@ -457,10 +491,12 @@ internal sealed class AttachmentSession : IDisposable
         }
     }
 
-    private static string Line(InvalidReason reason) => reason switch
+    /// <summary>The standard error line of a session that became invalid for this reason.</summary>
+    public static string Line(InvalidReason reason) => reason switch
     {
         InvalidReason.CallAbandoned => "session invalid: a call was abandoned after it was sent",
-        InvalidReason.Fault => "session invalid: the outcome of a call could not be recorded",
+        InvalidReason.CommandFailed => "session invalid: a call failed inside Briosa",
+        InvalidReason.BookkeepingFailed => "session invalid: the session could not be updated after a call returned its result",
         _ => "session invalid: the verified connection ended"
     };
 
@@ -505,7 +541,8 @@ internal sealed class AttachmentSession : IDisposable
     private static string Guidance(InvalidReason reason) => reason switch
     {
         InvalidReason.CallAbandoned => AbandonedGuidance,
-        InvalidReason.Fault => FaultGuidance,
+        InvalidReason.CommandFailed => CommandFailedGuidance,
+        InvalidReason.BookkeepingFailed => BookkeepingFailedGuidance,
         _ => InvalidGuidance
     };
 

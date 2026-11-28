@@ -65,6 +65,12 @@ internal static class ServerText
         "Members that could not be verified are null here, and a server diagnostic code that is not a reviewed one " +
         "reads server-diagnostic.";
 
+    /// <summary>The guidance of a validation failure whose field path was withheld.</summary>
+    public const string WithheldFieldGuidance =
+        "The server rejected the request before running it. failure.request_validation gives the constraint the " +
+        "request broke; the field path the server gave could not be verified against the operation's schema, so it " +
+        "was withheld. Correct the request and send it again.";
+
     private static readonly string[] ServerClaims =
         ["briosa_version", "source_revision", "protocol_package", "spatial_analyzer_target", "interop_fingerprint"];
 
@@ -146,6 +152,17 @@ internal static class ServerText
         {
             envelope.ServerTextWithheld = true;
             envelope.ServerTextKeptInFile = false;
+        }
+
+        // A validation's guidance names the field the server found; once that name is
+        // withheld, it says so instead of pointing at a field the envelope does not name.
+        if (envelope.Failure?["request_validation"] is JsonObject validation && validation["field_path"] is null)
+        {
+            var index = envelope.Guidance.IndexOf(MpOutcome.NamedFieldGuidance);
+            if (index >= 0)
+            {
+                envelope.Guidance[index] = WithheldFieldGuidance;
+            }
         }
 
         if (envelope.ServerTextWithheld)

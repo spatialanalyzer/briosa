@@ -75,12 +75,17 @@ public sealed class McpProtocolTests
         Assert.Contains("not SILENT", status, StringComparison.Ordinal);
         Assert.Contains("live working frame, active collection, and units", status, StringComparison.Ordinal);
         Assert.Contains("A status read never reattaches", status, StringComparison.Ordinal);
+        Assert.Contains(" It never starts, stops, connects, or recovers the Briosa server, the SDK, or SpatialAnalyzer. ",
+            status, StringComparison.Ordinal);
         // The read-only hint describes the effect on SpatialAnalyzer; each local effect is stated.
         Assert.Contains(" " + McpWire.StatusEffect + " ", status, StringComparison.Ordinal);
         Assert.Contains(" " + McpWire.QueryEffect + " ", query, StringComparison.Ordinal);
         // No time limit, and a cancelled call invalidates the session.
         Assert.Contains(" " + McpWire.QueryWaitStatement + " ", query, StringComparison.Ordinal);
         Assert.Contains(" " + McpWire.StatusInvalidStatement + " ", status, StringComparison.Ordinal);
+        // The field is named only when the server named it and the result returns it.
+        Assert.Contains("; " + McpWire.DescribeValidationStatement + " ", tools[3]!["description"]!.GetValue<string>(),
+            StringComparison.Ordinal);
         foreach (var other in new[] { tools[1]!, tools[2]!, tools[3]! })
         {
             Assert.DoesNotContain("local effect", other["description"]!.GetValue<string>(), StringComparison.Ordinal);

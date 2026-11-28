@@ -89,17 +89,25 @@ internal static class McpWire
 
     /// <summary>When the session becomes invalid, in the description of briosa_status.</summary>
     public const string StatusInvalidStatement =
-        "The session becomes invalid when its connection ends or when a call on it is abandoned after it was sent.";
+        "The session becomes invalid when its connection ends, when a call on it is abandoned after it was sent, or " +
+        "when a call on it fails inside Briosa.";
 
     /// <summary>How long a query waits, and what cancelling it does, in the description of briosa_query.</summary>
     public const string QueryWaitStatement =
-        "A call has no time limit: it waits until the server answers, the connection ends, or the host cancels it. " +
-        "Cancelling a call that was sent, before its response has been read in full, leaves its outcome unknown and " +
-        "makes the session invalid until it is reattached with briosa_status.";
+        "The MP request has no time limit: once sent, it waits until the server answers, the connection ends, or the " +
+        "host cancels the call or ends this server; the two discovery requests before it have 15-second deadlines. " +
+        "Cancelling the call after the MP request was sent, before its response has been read in full, leaves its " +
+        "outcome unknown. Once a server was verified in full, any request that is sent and then abandoned before its " +
+        "response has been read in full leaves the session invalid until it is reattached with briosa_status.";
+
+    /// <summary>What the description of briosa_describe_operation says about validation detail.</summary>
+    public const string DescribeValidationStatement =
+        "when the server rejects a request with validation detail, failure.request_validation gives the constraint " +
+        "the request broke and, when the server named it and the result returns it, the first invalid field.";
 
     /// <summary>The one local effect each of two tools states in its description.</summary>
     public const string StatusEffect =
-        "Its one local effect: with reattach_attachment_id, it replaces this session's connection with a newly " +
+        "Its one local effect: with reattach_attachment_id, it can replace this session's connection with a newly " +
         "verified one. It never changes SpatialAnalyzer or the Briosa server.";
 
     public const string QueryEffect =
@@ -135,6 +143,89 @@ internal static class McpWire
         "it was sent, before its response was read in full, and the Briosa server may not answer another call on that " +
         "connection. Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
         attachmentId + "\".";
+
+    /// <summary>How a notice of a call that submitted no operation says what it sent.</summary>
+    public const string NothingSent = "Nothing was sent";
+
+    public const string OnlyDiscoverySent = "No operation was submitted, and only discovery requests were sent";
+
+    /// <summary>The first sentence of an invalid_request notice, by what the result returns.</summary>
+    public const string ValidationNamesField =
+        "Nothing ran: the server rejected the request before running it. failure.request_validation names the first " +
+        "invalid field the server found and the constraint it broke; correct that field before calling again.";
+
+    public const string ValidationNamesNoField =
+        "Nothing ran: the server rejected the request before running it. failure.request_validation gives the " +
+        "constraint the request broke, but the server named no field; correct the request before calling again.";
+
+    public const string ValidationFieldWithheld =
+        "Nothing ran: the server rejected the request before running it. failure.request_validation gives the " +
+        "constraint the request broke; the field path the server gave could not be verified against the operation's " +
+        "schema, so it was withheld. Correct the request before calling again.";
+
+    public const string ValidationWithoutDetail =
+        "Nothing ran: the server rejected the request before running it, without naming a field; see " +
+        "failure.diagnostic_code, and correct the request before calling again.";
+
+    public const string ValidationRestrictionHeader =
+        "Nothing ran: the server rejected the restriction header that Briosa sent, which is a defect in Briosa, not " +
+        "in the request; do not call it again unchanged.";
+
+    /// <summary>The envelope guidance of a validation failure, by whether its field path is returned.</summary>
+    public const string NamedFieldGuidance =
+        "The server rejected the request before running it. Correct the field named in failure.request_validation, " +
+        "which is the first invalid field the server found, and send it again.";
+
+    public const string WithheldFieldGuidance =
+        "The server rejected the request before running it. failure.request_validation gives the constraint the " +
+        "request broke; the field path the server gave could not be verified against the operation's schema, so it " +
+        "was withheld. Correct the request and send it again.";
+
+    /// <summary>The notice of a call refused because the session is invalid, before the data statement.</summary>
+    public static string InvalidNotice(string reason, string attachmentId) =>
+        "Nothing was sent: this session is invalid because " + reason + " Briosa sends nothing more until you " +
+        "reattach: call briosa_status with reattach_attachment_id \"" + attachmentId + "\".";
+
+    public const string InvalidBecauseEnded = "its verified connection to the Briosa server ended.";
+
+    public const string InvalidBecauseCommandFailed = "an earlier call on it failed inside Briosa.";
+
+    public const string InvalidBecauseBookkeepingFailed = "Briosa could not update it after an earlier call returned its result.";
+
+    public const string BookkeepingFailedGuidance =
+        "Briosa could not update this session after an earlier call returned its result, so the session sends " +
+        "nothing more until it is reattached, and nothing was sent now: call briosa_status with " +
+        "reattach_attachment_id set to mcp.session.attachment_id. Reattaching opens a new connection and verifies " +
+        "the server again.";
+
+    public const string CommandFailedGuidance =
+        "An earlier call on this session failed inside Briosa, so the session sends nothing more until it is " +
+        "reattached, and nothing was sent now: call briosa_status with reattach_attachment_id set to " +
+        "mcp.session.attachment_id. Reattaching opens a new connection and verifies the server again.";
+
+    /// <summary>The session lines on standard error, after the <c>briosa-cli mcp: </c> prefix.</summary>
+    public const string AttachedLine = "attached";
+
+    public const string ReattachedLine = "reattached";
+
+    public const string AbandonedLine = "session invalid: a call was abandoned after it was sent";
+
+    public const string EndedLine = "session invalid: the verified connection ended";
+
+    public const string CommandFailedLine = "session invalid: a call failed inside Briosa";
+
+    public const string BookkeepingFailedLine =
+        "session invalid: the session could not be updated after a call returned its result";
+
+    public const string StandardOutputAbandonedLine =
+        "abandoned writing to standard output: a write was not finished within one second after the server began " +
+        "to shut down";
+
+    /// <summary>Every line on standard error, without the prefix, in order.</summary>
+    public static string[] ErrorLines(string standardError) =>
+        standardError.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.StartsWith("briosa-cli mcp: ", StringComparison.Ordinal) ? line["briosa-cli mcp: ".Length..] : "!" + line)
+            .ToArray();
 
     /// <summary>The fixed messages of the server's own protocol errors.</summary>
     public const string MalformedToolCall =
