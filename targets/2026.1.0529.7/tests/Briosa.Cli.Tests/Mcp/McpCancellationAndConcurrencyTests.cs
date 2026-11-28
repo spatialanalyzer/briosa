@@ -1,0 +1,142 @@
+using Grpc.Core;
+
+namespace Briosa.Cli.Tests.Mcp;
+
+/// <summary>
+/// A host's cancellation stops waiting for the server, never resends anything, and is
+/// answered with nothing, as MCP asks. Concurrent tool calls run one at a time on the
+/// session's one connection, each with exactly one MP request.
+/// </summary>
+public sealed class McpCancellationAndConcurrencyTests
+{
+    private static string QueryRequest(int id) =>
+        "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"briosa_query\",\"arguments\":" +
+        McpQueryOutcomeTests.Arguments + "}}";
+
+    private static string Cancel(int id) =>
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + id + ",\"reason\":\"test\"}}";
+
+    [Fact]
+    public async Task ACancelledQueryIsNotAnsweredNotResentAndLeavesTheSessionUsable()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Hang();
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        await run.SendAsync(QueryRequest(30));
+        Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
+        await run.SendAsync(Cancel(30));
+        server.Reply = _ => FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
+        var status = await run.ToolAsync(31, "briosa_status", "{}");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("succeeded", status.Outcome);
+        Assert.Equal("attached", status.SessionState);
+        Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "30");
+        CallOutcomeTests.AssertOneRestrictedMpCall(server);
+        Assert.Contains("briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)",
+            run.StandardError, StringComparison.Ordinal);
+        Assert.Equal(1, server.Connections);
+    }
+
+    [Fact]
+    public async Task ACallCancelledWhileItWaitsForItsTurnIsNeverSent()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Hang();
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        await run.SendAsync(QueryRequest(32));
+        Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
+        await run.SendAsync(QueryRequest(33));
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await run.SendAsync(Cancel(33));
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await run.SendAsync(Cancel(32));
+        var status = await run.ToolAsync(34, "briosa_status", "{}");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("succeeded", status.Outcome);
+        Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() is "32" or "33");
+        Assert.Single(server.MpCalls);
+        Assert.Contains("briosa-cli mcp: briosa_query: rejected_locally (client-cancelled-before-send)",
+            run.StandardError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ClosingStandardInputDuringAQueryEndsTheServerWithoutASecondRequest()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Hang();
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        await run.SendAsync(QueryRequest(35));
+        Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal(0, await run.CloseAsync(TimeSpan.FromSeconds(15)));
+        Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "35");
+        CallOutcomeTests.AssertOneRestrictedMpCall(server);
+        Assert.Contains("briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)",
+            run.StandardError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConcurrentCallsRunOneAtATimeEachWithOneRequest()
+    {
+        using var environment = TestEnvironment.Create();
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Delayed(TimeSpan.FromMilliseconds(150),
+            FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2)));
+        await using var run = McpRun.Start(server.Endpoint, environment.Environment);
+        await run.InitializeAsync();
+
+        // Every second query spills, so concurrent calls also write spill files.
+        var ids = Enumerable.Range(40, 6).ToArray();
+        var responses = ids.Select(id => run.Expect(id.ToString(System.Globalization.CultureInfo.InvariantCulture))).ToArray();
+        foreach (var id in ids)
+        {
+            await run.SendAsync(id % 2 == 0
+                ? QueryRequest(id)
+                : "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"briosa_query\",\"arguments\":" +
+                  McpQueryOutcomeTests.Arguments[..^1] + ",\"keep_result_local\":true}}}");
+        }
+
+        var status = run.ToolAsync(50, "briosa_status", "{}");
+        var results = (await Task.WhenAll(responses)).Select(response => new McpToolResult(response["result"]!.AsObject())).ToArray();
+
+        Assert.Equal("succeeded", (await status).Outcome);
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.All(results, result => Assert.Equal("succeeded", result.Outcome));
+        Assert.Equal(1, server.MaximumConcurrentMpCalls);
+        Assert.Equal(6, server.MpCalls.Count);
+        Assert.All(server.MpCalls, call => Assert.Equal([Wire.ReadOnlyRestriction], call.RestrictionValues));
+        CallOutcomeTests.AssertOnlyKnownRpcs(server);
+        Assert.Equal(1, server.Connections);
+        var files = results.Where(result => result.Data["result_delivery"]!.GetValue<string>() == "file")
+            .Select(result => result.Data["result_file"]!["path"]!.GetValue<string>()).ToArray();
+        Assert.Equal(3, files.Length);
+        Assert.Equal(3, files.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(3, environment.SpilledFiles().Length);
+        Assert.All(results.Where(result => result.Data["result_file"] is not null),
+            result => Assert.Equal("matched", result.Data["result_file"]!["verification"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task ADroppedCallIsNotRetriedByTheSession()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Status(StatusCode.Unavailable);
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        var first = await run.ToolAsync(51, "briosa_query", McpQueryOutcomeTests.Arguments);
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("completion_evidence_unavailable", first.Outcome);
+        Assert.True(first.DoNotRetry);
+        CallOutcomeTests.AssertOneRestrictedMpCall(server);
+    }
+}

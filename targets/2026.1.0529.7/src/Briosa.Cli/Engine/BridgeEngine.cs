@@ -48,12 +48,13 @@ internal sealed record CallRequest(
     TimeSpan? Deadline);
 
 /// <summary>
-/// The shared engine behind the JSON CLI and, in a later slice, the stdio MCP
-/// server. It attaches to an existing loopback server, verifies it, and observes:
-/// it never starts, stops, connects, or recovers the server, the SDK, or
-/// SpatialAnalyzer, and the only RPCs it sends are two discovery reads and the
-/// one MP call a <c>call</c> asks for. Every method returns one envelope and never
-/// throws for an outcome.
+/// The shared engine behind the JSON CLI and the stdio MCP server. It attaches to an
+/// existing loopback server, verifies it, and observes: it never starts, stops,
+/// connects, or recovers the server, the SDK, or SpatialAnalyzer, and the only RPCs
+/// it sends are two discovery reads and the one MP call a <c>call</c> asks for. Every
+/// method returns one envelope and never throws for an outcome. A CLI command opens
+/// its own connection; the MCP server passes the connection of its attachment, which
+/// every command then uses and none closes.
 /// </summary>
 internal sealed partial class BridgeEngine
 {
@@ -68,14 +69,41 @@ internal sealed partial class BridgeEngine
 
     private readonly LoopbackEndpoint _endpoint;
     private readonly ResultDelivery _delivery;
+    private readonly BriosaConnection? _attachment;
 
-    /// <summary>One engine serves one attached loopback endpoint.</summary>
-    public BridgeEngine(LoopbackEndpoint endpoint, BridgeEnvironment environment)
+    /// <summary>
+    /// One engine serves one attached loopback endpoint. Without an
+    /// <paramref name="attachment"/>, each command opens one connection of its own and
+    /// closes it; with one, every command uses that connection and leaves it open.
+    /// </summary>
+    public BridgeEngine(LoopbackEndpoint endpoint, BridgeEnvironment environment, BriosaConnection? attachment = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+        _attachment = attachment;
         _delivery = new ResultDelivery(environment.Files, environment.SpillBase, environment.SpillComponents,
             environment.Time, environment.Sha256);
+    }
+
+    // The command's connection: its own, closed when the command ends, or the
+    // attachment's, which stays open.
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The lease owns a connection it created and disposes it with itself.")]
+    private ConnectionLease Connect() => _attachment is null
+        ? new ConnectionLease(new BriosaConnection(_endpoint), owned: true)
+        : new ConnectionLease(_attachment, owned: false);
+
+    private readonly struct ConnectionLease(BriosaConnection connection, bool owned) : IDisposable
+    {
+        public BriosaConnection Connection => connection;
+
+        public void Dispose()
+        {
+            if (owned)
+            {
+                connection.Dispose();
+            }
+        }
     }
 
     public static bool IsOperationId(string? text) => text is { Length: <= 128 } && OperationIdPattern().IsMatch(text);
@@ -83,7 +111,8 @@ internal sealed partial class BridgeEngine
     public async Task<BridgeEnvelope> StatusAsync(CancellationToken cancellationToken)
     {
         var envelope = new BridgeEnvelope("status", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         var assessment = await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false);
         if (assessment is null)
         {
@@ -129,7 +158,8 @@ internal sealed partial class BridgeEngine
     public async Task<BridgeEnvelope> CategoriesAsync(CancellationToken cancellationToken)
     {
         var envelope = new BridgeEnvelope("ops categories", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is null ||
             await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -172,7 +202,8 @@ internal sealed partial class BridgeEngine
     {
         ArgumentNullException.ThrowIfNull(query);
         var envelope = new BridgeEnvelope("ops search", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment ||
             await ListAsync(envelope, connection, query.IncludeDenied, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -212,7 +243,8 @@ internal sealed partial class BridgeEngine
             return RejectLocally(envelope, "operation-id-invalid");
         }
 
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment ||
             await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -315,7 +347,8 @@ internal sealed partial class BridgeEngine
     private async Task<BridgeEnvelope> AttachAndSendAsync(BridgeEnvelope envelope, CallRequest request, byte[] input,
         ResultFile? output, CancellationToken cancellationToken)
     {
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment)
         {
             return envelope;

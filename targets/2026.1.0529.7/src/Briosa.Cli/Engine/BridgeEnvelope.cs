@@ -8,7 +8,7 @@ namespace Briosa.Cli.Engine;
 /// The one result envelope every command returns. Every top-level member is always
 /// present, null when it does not apply, so a reader never has to guess between
 /// "absent" and "not applicable". The CLI writes it as one line of UTF-8 JSON; the
-/// MCP server will return the same object.
+/// MCP server returns the same object without <c>exit_code</c>.
 /// </summary>
 internal sealed class BridgeEnvelope
 {
@@ -89,13 +89,27 @@ internal sealed class BridgeEnvelope
     public byte[] ToUtf8(int? exitCode)
     {
         using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
-        {
-            ToJson(exitCode).WriteTo(writer);
-        }
-
+        Write(ToJson(exitCode), buffer);
         buffer.WriteByte((byte)'\n');
         return buffer.ToArray();
+    }
+
+    /// <summary>
+    /// A JSON node as the envelope is written: UTF-8 without a byte order mark, on one
+    /// line, with quotes, backslashes, and every control character escaped.
+    /// </summary>
+    public static byte[] Serialize(JsonNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        using var buffer = new MemoryStream();
+        Write(node, buffer);
+        return buffer.ToArray();
+    }
+
+    private static void Write(JsonNode node, Stream destination)
+    {
+        using var writer = new Utf8JsonWriter(destination, WriterOptions);
+        node.WriteTo(writer);
     }
 
     public void Warn(string code, string message) => Warnings.Add(new BridgeNotice(code, message));

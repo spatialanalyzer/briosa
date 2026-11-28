@@ -80,7 +80,7 @@ public sealed class CommandLineTests
         var version = await CliRun.RunAsync(["version"]);
 
         Assert.Equal(0, help.ExitCode);
-        Assert.Equal(13, help.Data["usage"]!.AsArray().Count);
+        Assert.Equal(15, help.Data["usage"]!.AsArray().Count);
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(Wire.Target, version.Data["spatial_analyzer_target"]!.GetValue<string>());
         Assert.Equal(2, version.Data["minimum_revision_for_call"]!.GetValue<int>());

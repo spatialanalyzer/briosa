@@ -7,6 +7,25 @@ using Grpc.Net.Client;
 namespace Briosa.Cli.Engine;
 
 /// <summary>
+/// How long one connection lives. A CLI command uses its connection for a few RPCs and
+/// closes it. The MCP server keeps one connection for a whole attachment, possibly for
+/// hours with long pauses between tool calls, so it never closes the connection for
+/// idleness and sends HTTP/2 PING frames while it is open: the server closes an HTTP/2
+/// connection that has carried no frame for its keep-alive timeout (Kestrel's default
+/// is 130 seconds), and a PING both resets that timer and shows that the server still
+/// answers. A PING is not an RPC: it reaches no service, and the server neither logs
+/// nor admits it.
+/// </summary>
+internal sealed record ConnectionOptions(TimeSpan? KeepAlivePingDelay, TimeSpan KeepAlivePingTimeout)
+{
+    /// <summary>One CLI command: the HTTP client's defaults, no PING frames.</summary>
+    public static ConnectionOptions Command { get; } = new(null, TimeSpan.FromSeconds(20));
+
+    /// <summary>One MCP attachment: a PING after 30 seconds without a frame, answered within 20.</summary>
+    public static ConnectionOptions Attachment { get; } = new(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(20));
+}
+
+/// <summary>
 /// One gRPC channel to one loopback server, over exactly one TCP connection. The
 /// session is bound to the server it verified: if that connection is lost, the
 /// channel never opens another, so a server that restarted on the same port, which
@@ -24,12 +43,19 @@ internal sealed class BriosaConnection : IDisposable
     private readonly SubmissionGuard _submissions = new();
     private readonly ReceiveEvidence _received = new();
     private int _connectAttempts;
+    private int _lost;
+
+    public BriosaConnection(LoopbackEndpoint endpoint)
+        : this(endpoint, ConnectionOptions.Command)
+    {
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
         Justification = "The channel owns the handler chain and disposes it with itself (DisposeHttpClient).")]
-    public BriosaConnection(LoopbackEndpoint endpoint)
+    public BriosaConnection(LoopbackEndpoint endpoint, ConnectionOptions options)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(options);
         Endpoint = endpoint;
         var handler = new SocketsHttpHandler
         {
@@ -43,6 +69,16 @@ internal sealed class BriosaConnection : IDisposable
             // and at most once per session.
             ConnectCallback = ConnectOnceAsync
         };
+        if (options.KeepAlivePingDelay is { } delay)
+        {
+            // Closing an idle connection would end the attachment: the channel never
+            // opens another one.
+            handler.PooledConnectionIdleTimeout = Timeout.InfiniteTimeSpan;
+            handler.KeepAlivePingDelay = delay;
+            handler.KeepAlivePingTimeout = options.KeepAlivePingTimeout;
+            handler.KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always;
+        }
+
         _channel = GrpcChannel.ForAddress(endpoint.Uri, new GrpcChannelOptions
         {
             HttpHandler = new SubmissionHandler(_submissions,
@@ -69,6 +105,26 @@ internal sealed class BriosaConnection : IDisposable
     /// <summary>A response declared a message larger than this CLI's receive limit.</summary>
     public bool ReceiveLimitExceeded => _received.LimitExceeded;
 
+    /// <summary>
+    /// The one TCP connection was opened and has since ended: the server closed it or
+    /// stopped answering, it failed, or the HTTP client tore it down. Nothing can be
+    /// sent on this channel any more.
+    /// </summary>
+    public bool ConnectionLost => Volatile.Read(ref _lost) != 0;
+
+    /// <summary>
+    /// Whether this channel can no longer carry a call to the server it verified: its
+    /// connection ended, a reconnect was refused, or a resend was blocked, which tears
+    /// the connection down.
+    /// </summary>
+    public bool Unusable => ConnectionLost || ReconnectRefused || ResendBlocked;
+
+    /// <summary>
+    /// Starts a new command on a connection that an attachment shares between
+    /// commands, so that evidence one command observed is not read as another's.
+    /// </summary>
+    public void BeginCommand() => _received.Reset();
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
         Justification = "The returned stream owns the socket; on failure the socket is disposed here.")]
     private async ValueTask<Stream> ConnectOnceAsync(SocketsHttpConnectionContext context,
@@ -84,7 +140,8 @@ internal sealed class BriosaConnection : IDisposable
         {
             await socket.ConnectAsync(new IPEndPoint(Endpoint.Address, Endpoint.Port), cancellationToken)
                 .ConfigureAwait(false);
-            return new SubmissionGuardStream(new NetworkStream(socket, ownsSocket: true), _submissions);
+            return new SubmissionGuardStream(
+                new LifetimeObservingStream(new NetworkStream(socket, ownsSocket: true), MarkLost), _submissions);
         }
         catch
         {
@@ -92,6 +149,8 @@ internal sealed class BriosaConnection : IDisposable
             throw;
         }
     }
+
+    private void MarkLost() => Interlocked.Exchange(ref _lost, 1);
 
     public async Task<GetServerInfoResponse> GetServerInfoAsync(CancellationToken cancellationToken)
     {
@@ -111,4 +170,158 @@ internal sealed class BriosaConnection : IDisposable
     }
 
     public void Dispose() => _channel.Dispose();
+
+    /// <summary>
+    /// Passes every byte through unchanged and reports, once, that the connection has
+    /// ended: the server closed it (a read returns no bytes), a read or write failed,
+    /// or the HTTP client disposed it, which it does whenever it gives a connection up.
+    /// </summary>
+    private sealed class LifetimeObservingStream(Stream inner, Action ended) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => inner.CanWrite;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => Observe(inner.Flush);
+
+        public override Task FlushAsync(CancellationToken cancellationToken) =>
+            ObserveAsync(() => inner.FlushAsync(cancellationToken));
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read;
+            try
+            {
+                read = inner.Read(buffer);
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+
+            return Ended(read, buffer.Length);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read;
+            try
+            {
+                read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+
+            return Ended(read, buffer.Length);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            try
+            {
+                inner.Write(buffer);
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                ended();
+                inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            ended();
+            await inner.DisposeAsync().ConfigureAwait(false);
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+
+        // A read into an empty buffer returns no bytes without the connection ending.
+        private int Ended(int read, int requested)
+        {
+            if (read == 0 && requested > 0)
+            {
+                ended();
+            }
+
+            return read;
+        }
+
+        private void Observe(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+        }
+
+        private async Task ObserveAsync(Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch
+            {
+                ended();
+                throw;
+            }
+        }
+    }
 }
