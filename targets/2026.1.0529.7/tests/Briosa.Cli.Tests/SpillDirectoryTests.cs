@@ -249,7 +249,17 @@ public sealed class SpillDirectoryTests
             RedirectStandardError = true,
             CreateNoWindow = true
         })!;
-        process.WaitForExit();
+        // Both redirected streams are drained, so a full pipe cannot stop the child, and the
+        // wait is bounded: a child that does not exit is ended and fails this test instead
+        // of holding the whole assembly.
+        _ = process.StandardOutput.ReadToEndAsync();
+        _ = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
+        {
+            process.Kill(entireProcessTree: true);
+            Assert.Fail("mklink did not exit within 30 seconds and was ended.");
+        }
+
         Assert.Equal(0, process.ExitCode);
         Assert.True(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
     }
