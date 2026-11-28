@@ -133,6 +133,7 @@ public sealed class TypedEventServiceTests
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.Sources.Clear();
         builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
             listener => listener.Protocols = HttpProtocols.Http2));
         builder.Services.AddGrpc();

@@ -217,6 +217,7 @@ public sealed class UnaryCallAuditPipelineTests(ITestOutputHelper output)
         builder.Logging.SetMinimumLevel(LogLevel.Information);
         builder.Logging.AddFilter(Category, LogLevel.Debug);
         builder.Logging.AddProvider(provider);
+        builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
             listener => listener.Protocols = HttpProtocols.Http2));
         builder.Services.AddBriosaGrpc();

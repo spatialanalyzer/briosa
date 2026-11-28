@@ -52,6 +52,7 @@ internal sealed class GrpcTestHost : IAsyncDisposable
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(WithoutMinimumDataRates);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
             listener => listener.Protocols = HttpProtocols.Http2));
         // The production gRPC options, including the public inbound limit.
@@ -69,6 +70,21 @@ internal sealed class GrpcTestHost : IAsyncDisposable
             await app.DisposeAsync().ConfigureAwait(true);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Turns off Kestrel's minimum request-body and response data rates for an
+    /// in-process test host. The host's client runs in the same test process, so the
+    /// rate measures that process's own scheduling, not a slow peer: on a loaded runner
+    /// a request body that reached the host more than Kestrel's 5-second grace period
+    /// after its headers made Kestrel abort the whole connection, and the call failed
+    /// with a reset (#467). Production hosting keeps Kestrel's defaults.
+    /// </summary>
+    internal static void WithoutMinimumDataRates(KestrelServerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Limits.MinRequestBodyDataRate = null;
+        options.Limits.MinResponseDataRate = null;
     }
 
     public async ValueTask DisposeAsync()

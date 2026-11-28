@@ -224,6 +224,7 @@ public sealed class CallerRestrictionTransportTests
             builder.Logging.SetMinimumLevel(LogLevel.Trace);
             builder.Logging.AddFilter(typeof(OperationAuditLogger).FullName, LogLevel.Trace);
             builder.Logging.AddProvider(logs);
+            builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
                 listener => listener.Protocols = HttpProtocols.Http2));
             builder.Services.AddBriosaGrpc();
