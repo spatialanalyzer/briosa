@@ -48,6 +48,30 @@ it does not modify protection for other repositories.
   loaded in test processes: it does not measure child-worker execution, desktop
   smoke processes or licensed SA integration. Unreported assemblies are not
   assumed to be covered. There is no arbitrary percentage gate.
+- Every `dotnet test` that `ci.yml` or `release.yml` runs, directly or through a
+  target's `eng` script, reports a hung test host (`--blame-hang-timeout 3m`).
+  The three minutes are VSTest's host inactivity timer: test starts and finishes
+  reset it, so tests running in parallel can extend the time to detection, and
+  more than one test can be unfinished when it fires. The log and the sequence
+  file then name candidates, not necessarily one culprit. The host is ended and
+  the step fails inside the job limit, unless a hang begins too close to it.
+  `Verify-CiWorkflow.ps1` rejects each `dotnet test` invocation, in a workflow
+  step or an `eng` script, that does not carry these settings itself; it does
+  not see an invocation built from variables elsewhere.
+- In `ci.yml` each test invocation writes its own subdirectory of
+  `artifacts/test-results`, and that directory is uploaded after the last test
+  step. A hang's sequence file holds each test's fully qualified name, display
+  name, the absolute path of its assembly on the runner, and whether it
+  completed. Theory display names include argument values. In a review of all
+  474 theories in both targets (2026-11-28), 415 take only compile-time
+  constants. The member data of the other 59 is built from literals,
+  enumerations, sizes and the committed operation registry. A scan of those
+  sources, with each one it flagged checked by hand, found none that reads a
+  path, the environment, the user, the clock, a GUID or random data, so the names
+  hold fixed test data. A new theory should keep to that. No hang dump is
+  collected (`--blame-hang-dump-type none`),
+  because a test host's memory is not shown to hold no secrets, and the upload
+  excludes any `*.dmp` file in case one is ever written.
 - `codeql.yml` manually builds each target's C# solution and separately analyzes
   Python and Actions. Analysis runs on PRs, main pushes and a weekly schedule.
   Distinct C# categories preserve results for both independently shipped targets.

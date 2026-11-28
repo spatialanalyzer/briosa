@@ -378,7 +378,11 @@ public sealed class RequestValidationDetailGrpcTests
     {
         var sink = new ObservabilityTests.CaptureSink();
         var logHealth = new BriosaLogHealth();
-        using var provider = new BriosaLogProvider(ObservabilityTests.Options(), logHealth, sink);
+        // The drain gets the longest bound the option allows (10 s; the default is 2 s), so
+        // a loaded runner that is slow to schedule it does not fail the test. A drain that
+        // still misses its bound is counted in logHealth.Failures, which is checked below.
+        using var provider = new BriosaLogProvider(
+            ObservabilityTests.Options() with { ShutdownTimeoutMilliseconds = 10000 }, logHealth, sink);
         using var telemetry = new BriosaTelemetry(new BriosaLogHealth());
         var activities = new ConcurrentQueue<Activity>();
         using var activityListener = new ActivityListener
@@ -417,6 +421,7 @@ public sealed class RequestValidationDetailGrpcTests
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Trace);
         builder.Logging.AddProvider(provider);
+        builder.WebHost.ConfigureKestrel(GrpcTestHost.WithoutMinimumDataRates);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
             listener => listener.Protocols = HttpProtocols.Http2));
         builder.Services.AddBriosaGrpc();
@@ -450,10 +455,12 @@ public sealed class RequestValidationDetailGrpcTests
         await app.StopAsync().ConfigureAwait(true);
         meterListener.RecordObservableInstruments();
         // Drain the asynchronous log pipeline before reading what it wrote, so the check
-        // below cannot pass on a partial log.
+        // below cannot pass on a partial log: no record was dropped, no sink failed, and the
+        // drain finished within its bound.
         provider.Dispose();
         Assert.Equal(0, logHealth.Dropped);
-        Assert.Equal(0, logHealth.Failures);
+        Assert.True(logHealth.Failures == 0, $"The log pipeline recorded {logHealth.Failures} failure(s): a sink " +
+            "failed or the drain did not finish within its bound, so the log below may be partial.");
         var logEvents = sink.Events.ToArray();
 
         Assert.Equal(SentinelRequests().Count, failures.Count);

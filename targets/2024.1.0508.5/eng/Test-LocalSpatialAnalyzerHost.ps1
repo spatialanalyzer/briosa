@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [switch]$NoRestore
+    [switch]$NoRestore,
+
+    [string]$ResultsDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -101,12 +103,22 @@ $workerOutputVariable = "BRIOSA_SOURCE_WORKER_OUTPUT"
 $previousWorkerOutput = [Environment]::GetEnvironmentVariable($workerOutputVariable)
 try {
     [Environment]::SetEnvironmentVariable($workerOutputVariable, $serverOutput)
-    Invoke-DotNet @(
+    # A test host with no test starting or finishing for 3 minutes is reported as hung and
+    # ended, so a hang fails this step with its unfinished tests named in the log and in
+    # the results directory's sequence file, instead of running to the job limit. No dump
+    # is written.
+    $testArguments = @(
         "test",
         $serverTests,
         "-c", "Debug",
         "--no-restore",
-        "--filter", "FullyQualifiedName~ProductionWorkerCompletesControlLifecycleWithoutSpatialAnalyzer")
+        "--filter", "FullyQualifiedName~ProductionWorkerCompletesControlLifecycleWithoutSpatialAnalyzer",
+        "--blame-hang-timeout", "3m",
+        "--blame-hang-dump-type", "none")
+    if ($ResultsDirectory) {
+        $testArguments += @("--results-directory", [IO.Path]::GetFullPath($ResultsDirectory, $repositoryRoot))
+    }
+    Invoke-DotNet $testArguments
 }
 finally {
     # SetEnvironmentVariable would restore $null as a defined-but-empty variable.

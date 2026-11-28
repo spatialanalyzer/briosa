@@ -2,7 +2,8 @@
 param(
     [string]$Configuration = "Release",
     [string]$OutputDirectory = "artifacts/ci-metrics/observability",
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [string]$ResultsDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -12,9 +13,14 @@ $outputRoot = [IO.Path]::GetFullPath($OutputDirectory, $targetRoot)
 [IO.Directory]::CreateDirectory($outputRoot) | Out-Null
 $variable = "BRIOSA_OBSERVABILITY_EVIDENCE_DIRECTORY"
 $previous = [Environment]::GetEnvironmentVariable($variable)
+# A test host with no test starting or finishing for 3 minutes is reported as hung and
+# ended, so a hang fails this step with its unfinished tests named in the log and in the
+# results directory's sequence file, instead of running to the job limit. No dump is written.
 $arguments = @("test", (Join-Path $targetRoot "tests/Briosa.Server.Tests/Briosa.Server.Tests.csproj"),
-    "-c", $Configuration, "--no-restore", "--filter", "FullyQualifiedName~ObservabilityPerformanceTests")
+    "-c", $Configuration, "--no-restore", "--filter", "FullyQualifiedName~ObservabilityPerformanceTests",
+    "--blame-hang-timeout", "3m", "--blame-hang-dump-type", "none")
 if ($NoBuild) { $arguments += "--no-build" }
+if ($ResultsDirectory) { $arguments += @("--results-directory", [IO.Path]::GetFullPath($ResultsDirectory, $targetRoot)) }
 try {
     [Environment]::SetEnvironmentVariable($variable, $outputRoot)
     & dotnet @arguments

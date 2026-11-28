@@ -137,8 +137,10 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
                 reply = FakeReply.Ok(response);
                 break;
             default:
-                MpCallReceived.TrySetResult();
+                // The reply is fixed before the arrival is signalled, so a test that reacts
+                // to the arrival by changing Reply changes only later calls.
                 reply = Reply(call);
+                MpCallReceived.TrySetResult();
                 break;
         }
 

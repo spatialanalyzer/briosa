@@ -117,8 +117,14 @@ jobs:
       - name: Build solution
         run: dotnet build Briosa.slnx -c Release --no-restore
 
+      # As in CI: when no test starts or finishes for 3 minutes, VSTest reports the test
+      # host as hung, names the tests still unfinished (candidates, not necessarily one
+      # culprit) and ends the host, so the step fails inside the job limit. No dump is taken.
       - name: Run tests
-        run: dotnet test Briosa.slnx -c Release --no-build --no-restore --filter Category!=Performance
+        run: >-
+          dotnet test Briosa.slnx -c Release --no-build --no-restore --filter Category!=Performance
+          --blame-hang-timeout 3m
+          --blame-hang-dump-type none
 
       - name: Verify development-only gRPC reflection and manual startup
         run: >-
@@ -126,6 +132,8 @@ jobs:
           -c Debug
           --no-restore
           --filter "FullyQualifiedName~DevelopmentGrpcReflectionTests|FullyQualifiedName~ManualServerStartupTests"
+          --blame-hang-timeout 3m
+          --blame-hang-dump-type none
 
   package:
     name: Build SA ${{ matrix.target.sa_version }} products

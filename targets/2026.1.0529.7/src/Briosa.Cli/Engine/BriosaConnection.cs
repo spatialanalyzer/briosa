@@ -39,6 +39,8 @@ internal sealed class BriosaConnection : IDisposable
             AllowAutoRedirect = false,
             ConnectTimeout = BridgeContract.ConnectTimeout,
             EnableMultipleHttp2Connections = false,
+            // Every response fits the stream window, so the server never waits on it.
+            InitialHttp2StreamWindowSize = BridgeContract.ClientStreamWindowBytes,
             // Connect to the parsed loopback address itself, never to a resolved name,
             // and at most once per session.
             ConnectCallback = ConnectOnceAsync
