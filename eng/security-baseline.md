@@ -55,8 +55,9 @@ it does not modify protection for other repositories.
   more than one test can be unfinished when it fires. The log and the sequence
   file then name candidates, not necessarily one culprit. The host is ended and
   the step fails inside the job limit, unless a hang begins too close to it.
-  `Verify-CiWorkflow.ps1` rejects a workflow step or `eng` script that runs
-  `dotnet test` without these settings.
+  `Verify-CiWorkflow.ps1` rejects each `dotnet test` invocation, in a workflow
+  step or an `eng` script, that does not carry these settings itself; it does
+  not see an invocation built from variables elsewhere.
 - In `ci.yml` each test invocation writes its own subdirectory of
   `artifacts/test-results`, and that directory is uploaded after the last test
   step. A hang's sequence file holds each test's fully qualified name, display

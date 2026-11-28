@@ -1,9 +1,10 @@
 [CmdletBinding()]
 param()
 
-# Proves that Verify-CiWorkflow.ps1 rejects a dotnet test that CI or the release workflow
-# would run without hang diagnostics (#467), using mutated copies of this repository's
-# workflows and eng scripts.
+# Proves that Verify-CiWorkflow.ps1 rejects a dotnet test invocation that CI or the
+# release workflow would run without hang diagnostics (#467), using mutated copies of
+# this repository's workflows and eng scripts, and that it reads each invocation on its
+# own: another invocation's settings do not count, and a continued command keeps its own.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -16,7 +17,7 @@ $targets = @(Get-ChildItem -LiteralPath (Join-Path $repository 'targets') -Direc
 
 # The workflows, the root eng scripts and each target's eng scripts: what the checker reads.
 function New-RepositoryCopy([string]$Name) {
-    $copy = Join-Path $root $Name
+    $copy = Join-Path $root ($Name -replace '[^A-Za-z0-9]+', '-')
     $null = New-Item -ItemType Directory -Path (Join-Path $copy 'eng')
     Copy-Item -LiteralPath (Join-Path $repository '.github') -Destination (Join-Path $copy '.github') -Recurse
     Get-ChildItem -LiteralPath (Join-Path $repository 'eng') -File -Filter '*.ps1' |
@@ -36,12 +37,17 @@ function Set-Text([string]$Path, [string]$Old, [string]$New) {
     [IO.File]::WriteAllText($Path, $text.Replace($Old, $New))
 }
 
+# Inserts a step before ci.yml's "Build solution" step.
+function Add-CiStep([string]$Copy, [string[]]$Lines) {
+    Set-Text "$Copy/.github/workflows/ci.yml" "      - name: Build solution`n" (($Lines -join "`n") + "`n`n      - name: Build solution`n")
+}
+
 function Invoke-Checker([string]$Copy) {
     & $checker -WorkflowPath (Join-Path $Copy '.github/workflows/ci.yml') -RepositoryRoot $Copy 6>$null | Out-Null
 }
 
 function Assert-Rejected([string]$Name, [scriptblock]$Mutate, [string]$Pattern) {
-    $copy = New-RepositoryCopy ($Name -replace '[^A-Za-z0-9]+', '-')
+    $copy = New-RepositoryCopy $Name
     & $Mutate $copy
     $failure = $null
     try { Invoke-Checker $copy } catch { $failure = $_.Exception.Message }
@@ -49,7 +55,14 @@ function Assert-Rejected([string]$Name, [scriptblock]$Mutate, [string]$Pattern) 
     if ($failure -notmatch $Pattern) { throw "$Name failed with '$failure', expected '$Pattern'." }
 }
 
-$missingBoth = 'without --blame-hang-timeout 3m and --blame-hang-dump-type none\.'
+function Assert-Accepted([string]$Name, [scriptblock]$Mutate) {
+    $copy = New-RepositoryCopy $Name
+    & $Mutate $copy
+    try { Invoke-Checker $copy } catch { throw "$Name was rejected: $($_.Exception.Message)" }
+}
+
+# A finding names the invocation between backticks; "." stands for each backtick here.
+$both = 'lacks --blame-hang-timeout 3m and --blame-hang-dump-type none\.'
 try {
     $null = New-Item -ItemType Directory -Path $root
     Invoke-Checker (New-RepositoryCopy 'unchanged')
@@ -58,45 +71,64 @@ try {
         param($c) Set-Text "$c/.github/workflows/ci.yml" `
             "--results-directory artifacts/test-results/solution`n          --logger trx`n          --blame-hang-timeout 3m`n" `
             "--results-directory artifacts/test-results/solution`n          --logger trx`n"
-    } "ci\.yml step 'Run tests' runs dotnet test without --blame-hang-timeout 3m\."
+    } "ci\.yml step 'Run tests': .dotnet test Briosa\.slnx .*? lacks --blame-hang-timeout 3m\."
     Assert-Rejected 'CI Debug tests taking a dump' {
         param($c) Set-Text "$c/.github/workflows/ci.yml" `
             "artifacts/test-results/debug-startup`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type none" `
             "artifacts/test-results/debug-startup`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type full"
-    } "ci\.yml step 'Verify development-only gRPC reflection and manual startup' runs dotnet test without --blame-hang-dump-type none\."
+    } "ci\.yml step 'Verify development-only gRPC reflection and manual startup': .dotnet test tests/Briosa\.Server\.Tests/.*? lacks --blame-hang-dump-type none\."
     Assert-Rejected 'release tests without hang settings' {
         param($c) Set-Text "$c/.github/workflows/release.yml" `
             "--filter Category!=Performance`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type none`n" `
             "--filter Category!=Performance`n"
-    } "release\.yml step 'Run tests' runs dotnet test $missingBoth"
+    } "release\.yml step 'Run tests': .dotnet test Briosa\.slnx .*? $both"
     Assert-Rejected 'a new CI step' {
-        param($c) Set-Text "$c/.github/workflows/ci.yml" `
-            "      - name: Build solution`n" `
-            "      - name: Extra tests`n        run: dotnet test Briosa.slnx -c Release`n`n      - name: Build solution`n"
-    } "ci\.yml step 'Extra tests' runs dotnet test $missingBoth"
-    foreach ($target in $targets) {
-        Assert-Rejected "$target runtime performance script without the timeout" {
-            param($c) Set-Text "$c/targets/$target/eng/Test-RuntimePerformance.ps1" "    `"--blame-hang-timeout`",`n    `"3m`",`n" ''
-        } "'targets/$([regex]::Escape($target))/eng/Test-RuntimePerformance\.ps1' runs dotnet test without --blame-hang-timeout 3m\."
-        Assert-Rejected "$target observability script without hang settings" {
-            param($c) Set-Text "$c/targets/$target/eng/Test-ObservabilityPerformance.ps1" `
-                ",`n    `"--blame-hang-timeout`", `"3m`", `"--blame-hang-dump-type`", `"none`")" ')'
-        } "'targets/$([regex]::Escape($target))/eng/Test-ObservabilityPerformance\.ps1' runs dotnet test $missingBoth"
-        Assert-Rejected "$target source-host script without hang settings" {
-            param($c) Set-Text "$c/targets/$target/eng/Test-LocalSpatialAnalyzerHost.ps1" `
-                ",`n        `"--blame-hang-timeout`", `"3m`",`n        `"--blame-hang-dump-type`", `"none`")" ')'
-        } "'targets/$([regex]::Escape($target))/eng/Test-LocalSpatialAnalyzerHost\.ps1' runs dotnet test $missingBoth"
+        param($c) Add-CiStep $c @('      - name: Extra tests', '        run: dotnet test Briosa.slnx -c Release')
+    } "ci\.yml step 'Extra tests': .dotnet test Briosa\.slnx -c Release. $both"
+    Assert-Rejected 'two commands in one step, settings on the first only' {
+        param($c) Add-CiStep $c @('      - name: Mixed tests', '        shell: pwsh', '        run: |',
+            '          dotnet test Briosa.slnx -c Release --blame-hang-timeout 3m --blame-hang-dump-type none',
+            '          dotnet test tests/Briosa.Server.Tests/Briosa.Server.Tests.csproj -c Debug')
+    } "ci\.yml step 'Mixed tests': .dotnet test tests/Briosa\.Server\.Tests/Briosa\.Server\.Tests\.csproj -c Debug. $both"
+    Assert-Rejected 'settings on another command' {
+        param($c) Add-CiStep $c @('      - name: Borrowed settings', '        shell: pwsh',
+            '        run: dotnet test Briosa.slnx -c Release; Write-Host --blame-hang-timeout 3m --blame-hang-dump-type none')
+    } "ci\.yml step 'Borrowed settings': .dotnet test Briosa\.slnx -c Release. $both"
+    Assert-Accepted 'a command continued over lines' {
+        param($c) Add-CiStep $c @('      - name: Continued tests', '        shell: pwsh', '        run: |',
+            '          dotnet test Briosa.slnx -c Release `', '            --blame-hang-timeout 3m `',
+            '            --blame-hang-dump-type none')
     }
     Assert-Rejected 'a new workflow' {
         param($c) [IO.File]::WriteAllText("$c/.github/workflows/extra.yml", "name: Extra`non:`n  workflow_dispatch:`n" +
             "jobs:`n  extra:`n    runs-on: windows-latest`n    steps:`n      - name: Extra tests`n        run: dotnet test Briosa.slnx`n")
-    } "extra\.yml step 'Extra tests' runs dotnet test $missingBoth"
+    } "extra\.yml step 'Extra tests': .dotnet test Briosa\.slnx. $both"
+    foreach ($target in $targets) {
+        $escaped = [regex]::Escape($target)
+        Assert-Rejected "$target runtime performance script without the timeout" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-RuntimePerformance.ps1" "    `"--blame-hang-timeout`",`n    `"3m`",`n" ''
+        } "'targets/$escaped/eng/Test-RuntimePerformance\.ps1': .\( ?`"test`", .*? lacks --blame-hang-timeout 3m\."
+        Assert-Rejected "$target observability script without hang settings" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-ObservabilityPerformance.ps1" `
+                ",`n    `"--blame-hang-timeout`", `"3m`", `"--blame-hang-dump-type`", `"none`")" ')'
+        } "'targets/$escaped/eng/Test-ObservabilityPerformance\.ps1': .\( ?`"test`", .*? $both"
+        Assert-Rejected "$target source-host script without hang settings" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-LocalSpatialAnalyzerHost.ps1" `
+                ",`n        `"--blame-hang-timeout`", `"3m`",`n        `"--blame-hang-dump-type`", `"none`")" ')'
+        } "'targets/$escaped/eng/Test-LocalSpatialAnalyzerHost\.ps1': .\( ?`"test`", .*? $both"
+    }
+    Assert-Rejected 'a second argument array in a covered script' {
+        param($c) $path = "$c/targets/$($targets[0])/eng/Test-ObservabilityPerformance.ps1"
+        [IO.File]::AppendAllText($path, "`n`$more = @(`"test`", `"Extra.Tests.csproj`")`n")
+    } "'targets/$([regex]::Escape($targets[0]))/eng/Test-ObservabilityPerformance\.ps1': .\( ?`"test`", `"Extra\.Tests\.csproj`"\). $both"
     Assert-Rejected 'a new eng script' {
         param($c) [IO.File]::WriteAllText("$c/eng/Test-Extra.ps1", "& dotnet test Briosa.slnx -c Release`n")
-    } "'eng/Test-Extra\.ps1' runs dotnet test $missingBoth"
+    } "'eng/Test-Extra\.ps1': .dotnet test Briosa\.slnx -c Release. $both"
 
-    Write-Host ("Verify-CiWorkflow.ps1 rejected a dotnet test without hang diagnostics in a CI step, a release " +
-        "step, a new CI step, a new workflow, each target's three test scripts and a new eng script.")
+    Write-Host ("Verify-CiWorkflow.ps1 read each dotnet test invocation on its own: it rejected one without hang " +
+        "diagnostics in a CI step, a release step, a new CI step, a step whose other command had them, a step " +
+        "whose other command was given them, a new workflow, each target's three test scripts, a second argument " +
+        "array in a covered script and a new eng script, and accepted a command continued over lines.")
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

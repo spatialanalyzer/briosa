@@ -66,15 +66,22 @@ foreach ($gate in @(
 $resolvedRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)
 
 # Every dotnet test that ordinary CI or the release workflow can reach reports a hung test
-# host and names its unfinished tests instead of running to the job limit (#467): each
-# step of any workflow, and each eng script, that runs dotnet test passes both settings.
+# host and names its unfinished tests instead of running to the job limit (#467). Each
+# dotnet test invocation in a step of any workflow, or in an eng script, must carry both
+# settings itself; another invocation in the same step or script does not count. An
+# invocation is a command line, with its continuations joined and a folded YAML block
+# folded, from "dotnet test" to the next unquoted ; && || or |, or a PowerShell argument
+# array written as @("test", ...), from @( to its closing ). The check does not see an
+# invocation whose command or arguments come from a variable or splatting built
+# elsewhere (dotnet $command, dotnet @arguments with "test" added later), settings
+# appended to an array after it is written (reported as missing), other runners such as
+# vstest.console or Start-Process, or composite actions outside .github/workflows.
 $hangSettings = [ordered]@{
     '--blame-hang-timeout 3m'     = '--blame-hang-timeout[''"]?[\s,]+[''"]?3m(?![\w.])'
     '--blame-hang-dump-type none' = '--blame-hang-dump-type[''"]?[\s,]+[''"]?none(?![\w.])'
 }
 $dotnetTestCommand = '\bdotnet(?:\.exe)?\s+test\b'
-# An eng script builds its own argument list, for example @("test", $project, ...).
-$dotnetTestArgument = '(?m)^\s*(?:\$\w+\s*=\s*@\(\s*)?["'']test["'']\s*,'
+$dotnetTestArray = '@\(\s*["'']test["'']\s*,'
 
 function Get-MissingHangSettings([string]$Text) {
     @($hangSettings.Keys | Where-Object { $Text -notmatch $hangSettings[$_] })
@@ -82,6 +89,90 @@ function Get-MissingHangSettings([string]$Text) {
 
 function Remove-CommentLines([string[]]$Lines) {
     ($Lines | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+}
+
+# The end of a command: the first ; && || or | outside quotes.
+function Get-CommandText([string]$Text) {
+    $quote = [char]0
+    for ($index = 0; $index -lt $Text.Length; $index++) {
+        $character = $Text[$index]
+        if ($quote -ne [char]0) {
+            if ($character -eq $quote) { $quote = [char]0 }
+        }
+        elseif ($character -eq '"' -or $character -eq "'") {
+            $quote = $character
+        }
+        elseif ($character -eq ';' -or $character -eq '|' -or
+            ($character -eq '&' -and $index + 1 -lt $Text.Length -and $Text[$index + 1] -eq '&')) {
+            return $Text.Substring(0, $index)
+        }
+    }
+    $Text
+}
+
+# The PowerShell array literal whose opening parenthesis is at Open, through its match.
+function Get-ArrayText([string]$Text, [int]$Open) {
+    $depth = 0
+    $quote = [char]0
+    for ($index = $Open; $index -lt $Text.Length; $index++) {
+        $character = $Text[$index]
+        if ($quote -ne [char]0) {
+            if ($character -eq $quote) { $quote = [char]0 }
+        }
+        elseif ($character -eq '"' -or $character -eq "'") { $quote = $character }
+        elseif ($character -eq '(') { $depth++ }
+        elseif ($character -eq ')') {
+            $depth--
+            if ($depth -eq 0) { return $Text.Substring($Open, $index - $Open + 1) }
+        }
+    }
+    $Text.Substring($Open)
+}
+
+function Get-DotnetTestInvocations([string]$Text) {
+    $invocations = [Collections.Generic.List[string]]::new()
+    # A PowerShell backtick or a shell backslash at the end of a line continues it.
+    $joined = [regex]::Replace($Text, '[`\\][ \t]*\r?\n', ' ')
+    foreach ($line in $joined -split '\r?\n') {
+        $commands = [regex]::Matches($line, $dotnetTestCommand)
+        for ($index = 0; $index -lt $commands.Count; $index++) {
+            $from = $commands[$index].Index
+            $to = if ($index + 1 -lt $commands.Count) { $commands[$index + 1].Index } else { $line.Length }
+            $invocations.Add((Get-CommandText $line.Substring($from, $to - $from)))
+        }
+    }
+    foreach ($array in [regex]::Matches($joined, $dotnetTestArray)) {
+        $invocations.Add((Get-ArrayText $joined ($array.Index + 1)))
+    }
+    , $invocations
+}
+
+# The command text of one workflow step: its run value, with a literal block kept line by
+# line and a folded block folded. A step without a run key is read whole.
+function Get-StepCommandText([string[]]$Step) {
+    for ($index = 0; $index -lt $Step.Count; $index++) {
+        if ($Step[$index] -notmatch '^(?<indent>\s*)(?:-\s+)?run:\s*(?<value>.*?)\s*$') { continue }
+        $value = $Matches.value
+        $runIndent = $Matches.indent.Length
+        if ($value -notmatch '^(?<style>[|>])[+-]?$') { return $value }
+        $folded = $Matches.style -eq '>'
+        $block = [Collections.Generic.List[string]]::new()
+        for ($line = $index + 1; $line -lt $Step.Count; $line++) {
+            $text = $Step[$line]
+            if ($text.Trim().Length -gt 0 -and ($text.Length - $text.TrimStart().Length) -le $runIndent) { break }
+            if ($text -notmatch '^\s*#') { $block.Add($text.Trim()) }
+        }
+        if (-not $folded) { return $block -join "`n" }
+        # Folding joins neighbouring lines with a space; an empty line ends a folded line.
+        return (($block -join "`n") -replace '(?<!\n)\n(?!\n)', ' ') -replace '\n+', "`n"
+    }
+    Remove-CommentLines $Step
+}
+
+function Get-Excerpt([string]$Invocation) {
+    $text = ($Invocation -replace '\s+', ' ').Trim()
+    if ($text.Length -gt 100) { $text = $text.Substring(0, 100) + '...' }
+    $text
 }
 
 $hangFindings = [Collections.Generic.List[string]]::new()
@@ -93,7 +184,6 @@ $workflowsToCheck = @($resolvedWorkflowPath) + @(
     Get-ChildItem -LiteralPath (Join-Path $resolvedRepositoryRoot '.github/workflows') -File -Include '*.yml', '*.yaml' -Recurse |
         ForEach-Object FullName | Where-Object { $_ -ne $resolvedWorkflowPath })
 foreach ($workflow in $workflowsToCheck) {
-
     # A step runs from its list item to the next line indented no deeper than that item.
     $lines = @(Get-Content -LiteralPath $workflow)
     for ($start = 0; $start -lt $lines.Count; $start++) {
@@ -105,12 +195,14 @@ foreach ($workflow in $workflowsToCheck) {
             $end++
         }
 
-        $step = Remove-CommentLines $lines[$start..($end - 1)]
-        if ($step -match $dotnetTestCommand) {
-            $missing = @(Get-MissingHangSettings $step)
+        $step = @($lines[$start..($end - 1)])
+        $stepText = Remove-CommentLines $step
+        if ($stepText -notmatch $dotnetTestCommand -and $stepText -notmatch $dotnetTestArray) { continue }
+        $name = if ($stepText -match '(?m)^\s*-?\s*name:\s*(?<name>.+?)\s*$') { $Matches.name } else { "at line $($start + 1)" }
+        foreach ($invocation in (Get-DotnetTestInvocations (Get-StepCommandText $step))) {
+            $missing = @(Get-MissingHangSettings $invocation)
             if ($missing.Count -gt 0) {
-                $name = if ($step -match '(?m)^\s*-?\s*name:\s*(?<name>.+?)\s*$') { $Matches.name } else { "at line $($start + 1)" }
-                $hangFindings.Add("$(Split-Path -Leaf $workflow) step '$name' runs dotnet test without $($missing -join ' and ').")
+                $hangFindings.Add("$(Split-Path -Leaf $workflow) step '$name': ``$(Get-Excerpt $invocation)`` lacks $($missing -join ' and ').")
             }
         }
     }
@@ -119,14 +211,18 @@ foreach ($workflow in $workflowsToCheck) {
 $scriptRoots = @(Join-Path $resolvedRepositoryRoot 'eng') +
     @(Get-ChildItem -LiteralPath (Join-Path $resolvedRepositoryRoot 'targets') -Directory -ErrorAction SilentlyContinue |
         ForEach-Object { Join-Path $_.FullName 'eng' })
+# This checker and its mutation test hold "dotnet test" only as fixture text and messages.
+$policyScripts = @('Verify-CiWorkflow.ps1', 'Test-CiWorkflowPolicyChecks.ps1') |
+    ForEach-Object { [IO.Path]::GetFullPath((Join-Path $resolvedRepositoryRoot "eng/$_")) }
 foreach ($script in @($scriptRoots | Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
-        ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Include '*.ps1', '*.psm1' })) {
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Include '*.ps1', '*.psm1' } |
+        Where-Object { $policyScripts -notcontains $_.FullName })) {
     $text = Remove-CommentLines @(Get-Content -LiteralPath $script.FullName)
-    if ($text -match $dotnetTestCommand -or $text -match $dotnetTestArgument) {
-        $missing = @(Get-MissingHangSettings $text)
+    foreach ($invocation in (Get-DotnetTestInvocations $text)) {
+        $missing = @(Get-MissingHangSettings $invocation)
         if ($missing.Count -gt 0) {
             $relative = [IO.Path]::GetRelativePath($resolvedRepositoryRoot, $script.FullName).Replace('\', '/')
-            $hangFindings.Add("'$relative' runs dotnet test without $($missing -join ' and ').")
+            $hangFindings.Add("'$relative': ``$(Get-Excerpt $invocation)`` lacks $($missing -join ' and ').")
         }
     }
 }
