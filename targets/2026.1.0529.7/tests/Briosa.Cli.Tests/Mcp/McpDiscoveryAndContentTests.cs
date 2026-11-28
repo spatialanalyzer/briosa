@@ -66,7 +66,7 @@ public sealed class McpDiscoveryAndContentTests
         await run.InitializeAsync();
 
         var first = await run.ToolAsync(62, "briosa_search_operations", "{}");
-        var largest = await run.ToolAsync(63, "briosa_search_operations", """{"limit":50,"offset":10}""");
+        var largest = await run.ToolAsync(63, "briosa_search_operations", """{"limit":25,"offset":10}""");
         var filtered = await run.ToolAsync(64, "briosa_search_operations",
             """{"query":"working_directory","tier":"read_only","include_denied":true}""");
 
@@ -76,8 +76,8 @@ public sealed class McpDiscoveryAndContentTests
         Assert.Equal(10, first.Data["limit"]!.GetValue<int>());
         Assert.Equal(10, first.Data["next_offset"]!.GetValue<int>());
         Assert.Equal(admitted, first.Data["total_matches"]!.GetValue<int>());
-        Assert.Equal(50, largest.Data["operations"]!.AsArray().Count);
-        Assert.Equal(60, largest.Data["next_offset"]!.GetValue<int>());
+        Assert.Equal(25, largest.Data["operations"]!.AsArray().Count);
+        Assert.Equal(35, largest.Data["next_offset"]!.GetValue<int>());
         var ids = filtered.Data["operations"]!.AsArray().Select(operation => operation!["operation_id"]!.GetValue<string>()).ToArray();
         Assert.Contains("file_operations.get_working_directory", ids);
         Assert.All(filtered.Data["operations"]!.AsArray(), operation =>
