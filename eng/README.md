@@ -2,7 +2,7 @@
 
 This directory contains repository-level policy checks. Product build, test, packaging, interop, and licensed-validation scripts live inside each `targets/<exact-sa-release>/eng` directory.
 
-- `Verify-CiWorkflow.ps1` protects ordinary CI triggers and permissions.
+- `Verify-CiWorkflow.ps1` protects ordinary CI triggers and permissions, and requires every `dotnet test` in `ci.yml`, `release.yml` and the `eng` scripts to pass `--blame-hang-timeout 3m --blame-hang-dump-type none`. `Test-CiWorkflowPolicyChecks.ps1` proves it rejects a test run without them on mutated copies.
 - `Verify-LicensedRunnerWorkflow.ps1` protects the licensed-runner trust boundary.
 - `Verify-ReleaseWorkflowPolicy.ps1` keeps the release workflows within the reviewed release-trust design: no workflow runs on tag pushes, environments appear only in listed jobs, signing jobs run only on `main` (or a release line, for `release.yml`), and `release.yml` creates a draft release instead of a tag. The environment settings are the trust boundary; CI fails if a workflow leaves the reviewed policy. `Test-ReleaseWorkflowPolicyChecks.ps1` proves it rejects those regressions on mutated workflow copies.
 - `Verify-TargetIsolation.ps1` verifies target ownership, stable public protobuf identities, target-local project/source references, and CI/release enumeration.

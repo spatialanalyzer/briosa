@@ -6,7 +6,9 @@ param(
 
     [switch]$IncludeGrpc,
 
-    [switch]$NoBuild
+    [switch]$NoBuild,
+
+    [string]$ResultsDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -37,9 +39,20 @@ $arguments = @(
     $Configuration,
     "--no-restore",
     "--filter",
-    $filter)
+    $filter,
+    # A test host with no test starting or finishing for 3 minutes is reported as hung and
+    # ended, so a hang fails this step with its unfinished tests named in the log and in
+    # the results directory's sequence file, instead of running to the job limit. No dump
+    # is written.
+    "--blame-hang-timeout",
+    "3m",
+    "--blame-hang-dump-type",
+    "none")
 if ($NoBuild) {
     $arguments += "--no-build"
+}
+if ($ResultsDirectory) {
+    $arguments += @("--results-directory", [IO.Path]::GetFullPath($ResultsDirectory, $repositoryRoot))
 }
 
 try {

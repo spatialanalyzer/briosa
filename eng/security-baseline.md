@@ -48,10 +48,24 @@ it does not modify protection for other repositories.
   loaded in test processes: it does not measure child-worker execution, desktop
   smoke processes or licensed SA integration. Unreported assemblies are not
   assumed to be covered. There is no arbitrary percentage gate.
-- The test steps of `ci.yml` and `release.yml` report a test that runs for three
-  minutes as hung: its test host is ended and the step fails well inside the job
-  limit, with the test named in the log. In `ci.yml` the aborted assembly's
-  sequence file is uploaded with the test results. No hang dump is collected,
+- Every `dotnet test` that `ci.yml` or `release.yml` runs, directly or through a
+  target's `eng` script, reports a hung test host (`--blame-hang-timeout 3m`).
+  The three minutes are VSTest's host inactivity timer: test starts and finishes
+  reset it, so tests running in parallel can extend the time to detection, and
+  more than one test can be unfinished when it fires. The log and the sequence
+  file then name candidates, not necessarily one culprit. The host is ended and
+  the step fails inside the job limit, unless a hang begins too close to it.
+  `Verify-CiWorkflow.ps1` rejects a workflow step or `eng` script that runs
+  `dotnet test` without these settings.
+- In `ci.yml` each test invocation writes its own subdirectory of
+  `artifacts/test-results`, and that directory is uploaded after the last test
+  step. A hang's sequence file holds each test's fully qualified name, display
+  name, the absolute path of its assembly on the runner, and whether it
+  completed. Theory display names include argument values. Every theory in both
+  targets takes compile-time constants or rows built from literals, enumerations,
+  sizes and the committed operation registry; none reads a path, the
+  environment, the user, the clock, a GUID or random data, so the names hold only
+  fixed test data. No hang dump is collected (`--blame-hang-dump-type none`),
   because a test host's memory is not shown to hold no secrets, and the upload
   excludes any `*.dmp` file in case one is ever written.
 - `codeql.yml` manually builds each target's C# solution and separately analyzes

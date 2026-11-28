@@ -38,6 +38,10 @@ jobs:
         shell: pwsh
         run: ./eng/Verify-CiWorkflow.ps1
 
+      - name: Test ordinary CI workflow policy checks
+        shell: pwsh
+        run: ./eng/Test-CiWorkflowPolicyChecks.ps1
+
       - name: Verify licensed runner workflow policy
         shell: pwsh
         run: |
@@ -185,9 +189,17 @@ jobs:
       - name: Restore locked dependencies
         run: dotnet restore Briosa.slnx --locked-mode
 
+      # Every test step below, and the scripts it calls, reports a hung test host: when no
+      # test starts or finishes for 3 minutes, VSTest names the tests still unfinished and
+      # ends the host, and the step fails inside the job limit. Parallel tests reset that
+      # timer, and more than one test can be unfinished when it fires, so the names are
+      # candidates, not necessarily one culprit. Each invocation writes its own results
+      # subdirectory, whose sequence file the upload after the last test step keeps. No
+      # dump is taken (a test host's memory is not shown to hold no secrets), and the
+      # upload excludes any dump file in case one is ever written.
       - name: Verify local SpatialAnalyzer source-host composition
         shell: pwsh
-        run: ./eng/Test-LocalSpatialAnalyzerHost.ps1 -NoRestore
+        run: ./eng/Test-LocalSpatialAnalyzerHost.ps1 -NoRestore -ResultsDirectory artifacts/test-results/source-host
 
       - name: Verify Control Center layout and state controls
         shell: pwsh
@@ -217,18 +229,13 @@ jobs:
       - name: Build solution
         run: dotnet build Briosa.slnx -c Release --no-restore
 
-      # A test that runs for 3 minutes is reported as hung, and its test host is ended,
-      # so the step fails well inside the job limit and the log names the test. The
-      # sequence file of the aborted assembly is uploaded with the test results. No dump
-      # is taken (a test host's memory is not shown to hold no secrets), and the upload
-      # below excludes any dump file in case one is ever written.
       - name: Run tests
         run: >-
           dotnet test Briosa.slnx -c Release --no-build --no-restore
           --filter Category!=Performance
           --collect:"XPlat Code Coverage"
           --settings ../../eng/coverage.runsettings
-          --results-directory artifacts/test-results
+          --results-directory artifacts/test-results/solution
           --logger trx
           --blame-hang-timeout 3m
           --blame-hang-dump-type none
@@ -241,6 +248,24 @@ jobs:
           $summary | Out-File -FilePath artifacts/test-results/coverage-summary.md -Encoding utf8
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Verify development-only gRPC reflection and manual startup
+        run: >-
+          dotnet test tests/Briosa.Server.Tests/Briosa.Server.Tests.csproj
+          -c Debug
+          --no-restore
+          --filter "FullyQualifiedName~DevelopmentGrpcReflectionTests|FullyQualifiedName~ManualServerStartupTests"
+          --results-directory artifacts/test-results/debug-startup
+          --blame-hang-timeout 3m
+          --blame-hang-dump-type none
+
+      - name: Measure vendor-independent runtime performance
+        shell: pwsh
+        run: ./eng/Test-RuntimePerformance.ps1 -NoBuild -IncludeGrpc -ResultsDirectory artifacts/test-results/runtime-performance
+
+      - name: Measure bounded logging pipeline
+        shell: pwsh
+        run: ./eng/Test-ObservabilityPerformance.ps1 -NoBuild -ResultsDirectory artifacts/test-results/observability
+
       - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -251,23 +276,6 @@ jobs:
             !${{ matrix.target.path }}/artifacts/test-results/**/*.dmp
           if-no-files-found: error
           retention-days: 7
-
-      - name: Verify development-only gRPC reflection and manual startup
-        run: >-
-          dotnet test tests/Briosa.Server.Tests/Briosa.Server.Tests.csproj
-          -c Debug
-          --no-restore
-          --filter "FullyQualifiedName~DevelopmentGrpcReflectionTests|FullyQualifiedName~ManualServerStartupTests"
-          --blame-hang-timeout 3m
-          --blame-hang-dump-type none
-
-      - name: Measure vendor-independent runtime performance
-        shell: pwsh
-        run: ./eng/Test-RuntimePerformance.ps1 -NoBuild -IncludeGrpc
-
-      - name: Measure bounded logging pipeline
-        shell: pwsh
-        run: ./eng/Test-ObservabilityPerformance.ps1 -NoBuild
 
       - name: Upload runtime evidence
         if: always()

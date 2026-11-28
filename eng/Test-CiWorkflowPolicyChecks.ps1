@@ -1,0 +1,103 @@
+[CmdletBinding()]
+param()
+
+# Proves that Verify-CiWorkflow.ps1 rejects a dotnet test that CI or the release workflow
+# would run without hang diagnostics (#467), using mutated copies of this repository's
+# workflows and eng scripts.
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$checker = Join-Path $PSScriptRoot 'Verify-CiWorkflow.ps1'
+$repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$root = Join-Path $temporaryBase "briosa-ci-workflow-policy-$([Guid]::NewGuid().ToString('N'))"
+$targets = @(Get-ChildItem -LiteralPath (Join-Path $repository 'targets') -Directory | ForEach-Object Name)
+
+# The workflows, the root eng scripts and each target's eng scripts: what the checker reads.
+function New-RepositoryCopy([string]$Name) {
+    $copy = Join-Path $root $Name
+    $null = New-Item -ItemType Directory -Path (Join-Path $copy 'eng')
+    Copy-Item -LiteralPath (Join-Path $repository '.github') -Destination (Join-Path $copy '.github') -Recurse
+    Get-ChildItem -LiteralPath (Join-Path $repository 'eng') -File -Filter '*.ps1' |
+        Copy-Item -Destination (Join-Path $copy 'eng')
+    foreach ($target in $targets) {
+        $destination = Join-Path $copy "targets/$target/eng"
+        $null = New-Item -ItemType Directory -Path $destination
+        Get-ChildItem -LiteralPath (Join-Path $repository "targets/$target/eng") -File -Filter '*.ps1' |
+            Copy-Item -Destination $destination
+    }
+    $copy
+}
+
+function Set-Text([string]$Path, [string]$Old, [string]$New) {
+    $text = [IO.File]::ReadAllText($Path)
+    if (-not $text.Contains($Old, [StringComparison]::Ordinal)) { throw "Fixture text was not found in ${Path}: $Old" }
+    [IO.File]::WriteAllText($Path, $text.Replace($Old, $New))
+}
+
+function Invoke-Checker([string]$Copy) {
+    & $checker -WorkflowPath (Join-Path $Copy '.github/workflows/ci.yml') -RepositoryRoot $Copy 6>$null | Out-Null
+}
+
+function Assert-Rejected([string]$Name, [scriptblock]$Mutate, [string]$Pattern) {
+    $copy = New-RepositoryCopy ($Name -replace '[^A-Za-z0-9]+', '-')
+    & $Mutate $copy
+    $failure = $null
+    try { Invoke-Checker $copy } catch { $failure = $_.Exception.Message }
+    if ($null -eq $failure) { throw "$Name was accepted; expected rejection matching '$Pattern'." }
+    if ($failure -notmatch $Pattern) { throw "$Name failed with '$failure', expected '$Pattern'." }
+}
+
+$missingBoth = 'without --blame-hang-timeout 3m and --blame-hang-dump-type none\.'
+try {
+    $null = New-Item -ItemType Directory -Path $root
+    Invoke-Checker (New-RepositoryCopy 'unchanged')
+
+    Assert-Rejected 'CI solution tests without the timeout' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" `
+            "--results-directory artifacts/test-results/solution`n          --logger trx`n          --blame-hang-timeout 3m`n" `
+            "--results-directory artifacts/test-results/solution`n          --logger trx`n"
+    } "ci\.yml step 'Run tests' runs dotnet test without --blame-hang-timeout 3m\."
+    Assert-Rejected 'CI Debug tests taking a dump' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" `
+            "artifacts/test-results/debug-startup`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type none" `
+            "artifacts/test-results/debug-startup`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type full"
+    } "ci\.yml step 'Verify development-only gRPC reflection and manual startup' runs dotnet test without --blame-hang-dump-type none\."
+    Assert-Rejected 'release tests without hang settings' {
+        param($c) Set-Text "$c/.github/workflows/release.yml" `
+            "--filter Category!=Performance`n          --blame-hang-timeout 3m`n          --blame-hang-dump-type none`n" `
+            "--filter Category!=Performance`n"
+    } "release\.yml step 'Run tests' runs dotnet test $missingBoth"
+    Assert-Rejected 'a new CI step' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" `
+            "      - name: Build solution`n" `
+            "      - name: Extra tests`n        run: dotnet test Briosa.slnx -c Release`n`n      - name: Build solution`n"
+    } "ci\.yml step 'Extra tests' runs dotnet test $missingBoth"
+    foreach ($target in $targets) {
+        Assert-Rejected "$target runtime performance script without the timeout" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-RuntimePerformance.ps1" "    `"--blame-hang-timeout`",`n    `"3m`",`n" ''
+        } "'targets/$([regex]::Escape($target))/eng/Test-RuntimePerformance\.ps1' runs dotnet test without --blame-hang-timeout 3m\."
+        Assert-Rejected "$target observability script without hang settings" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-ObservabilityPerformance.ps1" `
+                ",`n    `"--blame-hang-timeout`", `"3m`", `"--blame-hang-dump-type`", `"none`")" ')'
+        } "'targets/$([regex]::Escape($target))/eng/Test-ObservabilityPerformance\.ps1' runs dotnet test $missingBoth"
+        Assert-Rejected "$target source-host script without hang settings" {
+            param($c) Set-Text "$c/targets/$target/eng/Test-LocalSpatialAnalyzerHost.ps1" `
+                ",`n        `"--blame-hang-timeout`", `"3m`",`n        `"--blame-hang-dump-type`", `"none`")" ')'
+        } "'targets/$([regex]::Escape($target))/eng/Test-LocalSpatialAnalyzerHost\.ps1' runs dotnet test $missingBoth"
+    }
+    Assert-Rejected 'a new workflow' {
+        param($c) [IO.File]::WriteAllText("$c/.github/workflows/extra.yml", "name: Extra`non:`n  workflow_dispatch:`n" +
+            "jobs:`n  extra:`n    runs-on: windows-latest`n    steps:`n      - name: Extra tests`n        run: dotnet test Briosa.slnx`n")
+    } "extra\.yml step 'Extra tests' runs dotnet test $missingBoth"
+    Assert-Rejected 'a new eng script' {
+        param($c) [IO.File]::WriteAllText("$c/eng/Test-Extra.ps1", "& dotnet test Briosa.slnx -c Release`n")
+    } "'eng/Test-Extra\.ps1' runs dotnet test $missingBoth"
+
+    Write-Host ("Verify-CiWorkflow.ps1 rejected a dotnet test without hang diagnostics in a CI step, a release " +
+        "step, a new CI step, a new workflow, each target's three test scripts and a new eng script.")
+}
+finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
