@@ -16,6 +16,7 @@
          the server keeps every shared file byte-identical; see docs/operations/briosa-cli.md. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="ModelContextProtocol.Core" />
     <!-- Shared with the server, worker and launcher in the package directory; see Directory.Packages.props. -->
     <PackageReference Include="System.Diagnostics.DiagnosticSource" />
     <ProjectReference Include="..\Briosa.Protocol\Briosa.Protocol.csproj" />

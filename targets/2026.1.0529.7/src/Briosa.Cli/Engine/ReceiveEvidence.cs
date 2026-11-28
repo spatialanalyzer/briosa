@@ -17,6 +17,12 @@ internal sealed class ReceiveEvidence
     public bool LimitExceeded => Volatile.Read(ref _exceeded) != 0;
 
     internal void Exceeded() => Interlocked.Exchange(ref _exceeded, 1);
+
+    /// <summary>
+    /// Forgets what earlier commands on a shared connection saw, so the evidence
+    /// covers one command's RPCs, as it does on a connection a command owns.
+    /// </summary>
+    internal void Reset() => Interlocked.Exchange(ref _exceeded, 0);
 }
 
 /// <summary>

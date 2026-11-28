@@ -43,7 +43,8 @@ internal static class CommandParser
             ["call"] = new(1,
                 [EndpointOption, "--json", "--input", "--output", "--max-inline-bytes", "--deadline-seconds"],
                 [],
-                [])
+                []),
+            ["mcp"] = new(0, [EndpointOption, "--max-inline-bytes"], [], [])
         };
 
     public static IReadOnlyCollection<string> Commands => Grammars.Keys.ToArray();

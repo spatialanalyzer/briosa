@@ -9,14 +9,16 @@ namespace Briosa.Cli.Engine;
 /// <summary>
 /// Where result files go, and the clock that names them. Spill files go in the
 /// directory <see cref="SpillComponents"/> names below <see cref="SpillBase"/>; every
-/// component below the base is managed and verified by the CLI.
+/// component below the base is managed and verified by the CLI. Tests may replace the
+/// SHA-256 computation, and may inject a fault right after an MP request was sent.
 /// </summary>
 internal sealed record BridgeEnvironment(
     IResultFileSystem Files,
     string SpillBase,
     IReadOnlyList<string> SpillComponents,
     TimeProvider Time,
-    Func<byte[], byte[]>? Sha256 = null)
+    Func<byte[], byte[]>? Sha256 = null,
+    Action? AfterSend = null)
 {
     public static BridgeEnvironment Default { get; } = new(ResultFileSystem.Instance, ResultFileSystem.DefaultSpillBase,
         ResultFileSystem.DefaultSpillComponents, TimeProvider.System);
@@ -38,22 +40,29 @@ internal sealed record OperationQuery(
     public const int MaximumLimit = 100;
 }
 
-/// <summary>One read-only call. Exactly one of the two input sources is set.</summary>
+/// <summary>
+/// One read-only call. Exactly one of the two input sources is set. <paramref name="Sending"/>
+/// runs just before the MP request is handed to the transport, so a caller learns that
+/// it may have been sent even if something later fails.
+/// </summary>
 internal sealed record CallRequest(
     string OperationId,
     string? InputText,
     string? InputFile,
     string? OutputPath,
     int MaximumInlineBytes,
-    TimeSpan? Deadline);
+    TimeSpan? Deadline,
+    Action? Sending = null,
+    bool KeepServerTextLocal = false);
 
 /// <summary>
-/// The shared engine behind the JSON CLI and, in a later slice, the stdio MCP
-/// server. It attaches to an existing loopback server, verifies it, and observes:
-/// it never starts, stops, connects, or recovers the server, the SDK, or
-/// SpatialAnalyzer, and the only RPCs it sends are two discovery reads and the
-/// one MP call a <c>call</c> asks for. Every method returns one envelope and never
-/// throws for an outcome.
+/// The shared engine behind the JSON CLI and the stdio MCP server. It attaches to an
+/// existing loopback server, verifies it, and observes: it never starts, stops,
+/// connects, or recovers the server, the SDK, or SpatialAnalyzer, and the only RPCs
+/// it sends are two discovery reads and the one MP call a <c>call</c> asks for. Every
+/// method returns one envelope and never throws for an outcome. A CLI command opens
+/// its own connection; the MCP server passes the connection of its attachment, which
+/// every command then uses and none closes.
 /// </summary>
 internal sealed partial class BridgeEngine
 {
@@ -68,14 +77,43 @@ internal sealed partial class BridgeEngine
 
     private readonly LoopbackEndpoint _endpoint;
     private readonly ResultDelivery _delivery;
+    private readonly BriosaConnection? _attachment;
+    private readonly Action? _afterSend;
 
-    /// <summary>One engine serves one attached loopback endpoint.</summary>
-    public BridgeEngine(LoopbackEndpoint endpoint, BridgeEnvironment environment)
+    /// <summary>
+    /// One engine serves one attached loopback endpoint. Without an
+    /// <paramref name="attachment"/>, each command opens one connection of its own and
+    /// closes it; with one, every command uses that connection and leaves it open.
+    /// </summary>
+    public BridgeEngine(LoopbackEndpoint endpoint, BridgeEnvironment environment, BriosaConnection? attachment = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+        _attachment = attachment;
+        _afterSend = environment.AfterSend;
         _delivery = new ResultDelivery(environment.Files, environment.SpillBase, environment.SpillComponents,
             environment.Time, environment.Sha256);
+    }
+
+    // The command's connection: its own, closed when the command ends, or the
+    // attachment's, which stays open.
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The lease owns a connection it created and disposes it with itself.")]
+    private ConnectionLease Connect() => _attachment is null
+        ? new ConnectionLease(new BriosaConnection(_endpoint), owned: true)
+        : new ConnectionLease(_attachment, owned: false);
+
+    private readonly struct ConnectionLease(BriosaConnection connection, bool owned) : IDisposable
+    {
+        public BriosaConnection Connection => connection;
+
+        public void Dispose()
+        {
+            if (owned)
+            {
+                connection.Dispose();
+            }
+        }
     }
 
     public static bool IsOperationId(string? text) => text is { Length: <= 128 } && OperationIdPattern().IsMatch(text);
@@ -83,7 +121,8 @@ internal sealed partial class BridgeEngine
     public async Task<BridgeEnvelope> StatusAsync(CancellationToken cancellationToken)
     {
         var envelope = new BridgeEnvelope("status", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         var assessment = await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false);
         if (assessment is null)
         {
@@ -129,7 +168,8 @@ internal sealed partial class BridgeEngine
     public async Task<BridgeEnvelope> CategoriesAsync(CancellationToken cancellationToken)
     {
         var envelope = new BridgeEnvelope("ops categories", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is null ||
             await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -172,7 +212,8 @@ internal sealed partial class BridgeEngine
     {
         ArgumentNullException.ThrowIfNull(query);
         var envelope = new BridgeEnvelope("ops search", BridgeOutcome.Succeeded);
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment ||
             await ListAsync(envelope, connection, query.IncludeDenied, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -212,7 +253,8 @@ internal sealed partial class BridgeEngine
             return RejectLocally(envelope, "operation-id-invalid");
         }
 
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment ||
             await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
@@ -287,7 +329,15 @@ internal sealed partial class BridgeEngine
 
         try
         {
-            return await AttachAndSendAsync(envelope, request, input, output, cancellationToken).ConfigureAwait(false);
+            var concluded = await AttachAndSendAsync(envelope, request, input, output, cancellationToken)
+                .ConfigureAwait(false);
+            if (request.KeepServerTextLocal)
+            {
+                // Whatever the path, no text the server supplied stays in the envelope.
+                ServerText.Finish(concluded);
+            }
+
+            return concluded;
         }
         finally
         {
@@ -315,7 +365,8 @@ internal sealed partial class BridgeEngine
     private async Task<BridgeEnvelope> AttachAndSendAsync(BridgeEnvelope envelope, CallRequest request, byte[] input,
         ResultFile? output, CancellationToken cancellationToken)
     {
-        using var connection = new BriosaConnection(_endpoint);
+        using var lease = Connect();
+        var connection = lease.Connection;
         if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment)
         {
             return envelope;
@@ -401,12 +452,16 @@ internal sealed partial class BridgeEngine
             cancellationToken).ConfigureAwait(false);
     }
 
+    // Sends the MP request and reads its outcome. Nothing after the hand-off to the
+    // transport may throw: a failure from then on can only make the outcome unknown,
+    // never report the request as unsent.
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Once the request is sent, every failure must still produce an envelope that says so.")]
     private async Task<BridgeEnvelope> SendAsync(BridgeEnvelope envelope, BriosaConnection connection,
         MpCallContext call, Google.Protobuf.Reflection.MethodDescriptor method, Google.Protobuf.IMessage message,
         CallRequest request, ResultFile? output, JsonObject data, CancellationToken cancellationToken)
     {
+        request.Sending?.Invoke();
         MpCallObservation observation;
         try
         {
@@ -416,13 +471,25 @@ internal sealed partial class BridgeEngine
         }
         catch (Exception)
         {
-            envelope.Outcome = MpOutcome.Classify(
-                new MpCallObservation(null, StatusCode.Unknown, null, cancellationToken.IsCancellationRequested, false),
-                call, envelope);
-            envelope.Failure!["diagnostic_code"] = "client-fault-after-send";
-            return envelope;
+            return MpOutcome.FaultAfterSend(envelope, call.CallerRestriction, call.FullyQualifiedMethod);
         }
 
+        try
+        {
+            _afterSend?.Invoke();
+            return Conclude(envelope, connection, call, observation, request, output, data);
+        }
+        catch (Exception)
+        {
+            return MpOutcome.FaultAfterSend(envelope, call.CallerRestriction, call.FullyQualifiedMethod);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Delivery reports its own failures; a defect in it is still a failed delivery.")]
+    private BridgeEnvelope Conclude(BridgeEnvelope envelope, BriosaConnection connection, MpCallContext call,
+        MpCallObservation observation, CallRequest request, ResultFile? output, JsonObject data)
+    {
         observation = observation with
         {
             ResendBlocked = connection.ResendBlocked,
@@ -441,8 +508,18 @@ internal sealed partial class BridgeEngine
         bool delivered;
         try
         {
+            // Text the server supplied that is kept local is written with the result, so
+            // it is taken from the envelope first.
+            var moved = 0;
+            var serverText = request.KeepServerTextLocal ? ServerText.Withhold(envelope, out moved) : null;
+            if (moved > 0)
+            {
+                envelope.ServerTextWithheld = true;
+            }
+
             delivered = _delivery.Deliver(observation.Response, call.OperationId, output, request.MaximumInlineBytes,
-                completionEstablished, envelope, data);
+                completionEstablished, envelope, data, serverText);
+            envelope.ServerTextKeptInFile = delivered && moved > 0;
         }
         catch (Exception)
         {
@@ -592,6 +669,10 @@ internal sealed partial class BridgeEngine
             return null;
         }
 
+        // The listing is read only after GetServerInfo verified the server, so the
+        // server is now verified in full: identity, target, compatibility, and listing.
+        envelope.ServerVerifiedInFull = true;
+        connection.MarkVerified();
         return capabilities;
     }
 
