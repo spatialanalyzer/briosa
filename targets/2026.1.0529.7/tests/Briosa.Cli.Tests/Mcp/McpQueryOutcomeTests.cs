@@ -83,7 +83,11 @@ public sealed class McpQueryOutcomeTests
 
         Assert.Equal(0, await run.CloseAsync());
         AssertResult(result, outcome, isError, doNotRetry);
-        Assert.Equal(QueryNotices[outcome] + " " + McpWire.DataStatement, result.Notice);
+        // A dropped stream was not read to its end: the call was abandoned, and the
+        // session it attached is invalid at once.
+        Assert.Equal(label == "dropped"
+            ? QueryNotices[outcome] + " " + McpWire.AbandonedNotice(result.AttachmentId!) + " " + McpWire.DataStatement
+            : QueryNotices[outcome] + " " + McpWire.DataStatement, result.Notice);
         Assert.Equal(mpRequests, server.MpCalls.Count);
         if (mpRequests == 1)
         {
@@ -143,8 +147,13 @@ public sealed class McpQueryOutcomeTests
         // An attachment is made only when the server was verified in full, which includes
         // its capability list; a server too old to list them, or for another target, is not
         // attached.
-        Assert.Equal(label is "wrong-target" or "revision-0" or "revision-1" ? "unattached" : "attached",
-            result.SessionState);
+        Assert.Equal(label switch
+        {
+            "wrong-target" or "revision-0" or "revision-1" => "unattached",
+            "dropped" => "invalid",
+            _ => "attached"
+        }, result.SessionState);
+        Assert.Equal(label == "dropped", result.Warnings.Contains(McpWire.SessionInvalidated));
     }
 
     // Every strict input rule the CLI tests whose request is a JSON object; a request that

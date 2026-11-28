@@ -17,55 +17,82 @@ public sealed class McpCancellationAndConcurrencyTests
     private static string Cancel(int id) =>
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + id + ",\"reason\":\"test\"}}";
 
-    [Fact]
-    public async Task ACancelledQueryIsNotAnsweredNotResentAndLeavesTheSessionUsable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancelledQueryIsNotAnsweredNotResentAndMakesTheSessionInvalid(bool attachedFirst)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         // The first MP call hangs; the reply is chosen by count, not by swapping it later.
         server.Reply = HangFirst();
         await using var run = McpRun.Start(server.Endpoint);
         await run.InitializeAsync();
+        var attachment = attachedFirst ? (await run.ToolAsync(29, "briosa_status", "{}")).AttachmentId : null;
 
         await run.SendAsync(QueryRequest(30));
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(Cancel(30));
-        await run.UntilStandardErrorContainsAsync("briosa_query: completion_evidence_unavailable (client-cancelled)");
-        var status = await run.ToolAsync(31, "briosa_status", "{}");
+        await run.UntilStandardErrorContainsAsync("session invalid: a call was abandoned after it was sent");
+        var refused = await run.ToolAsync(31, "briosa_status", "{}");
+        var callsBefore = server.Calls.Count;
+        var reattached = await run.ToolAsync(32, "briosa_status",
+            "{\"reattach_attachment_id\":\"" + refused.AttachmentId + "\"}");
 
         Assert.Equal(0, await run.CloseAsync());
-        Assert.Equal("succeeded", status.Outcome);
-        Assert.Equal("attached", status.SessionState);
         Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "30");
         CallOutcomeTests.AssertOneRestrictedMpCall(server);
         Assert.Contains("briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)",
             run.StandardError, StringComparison.Ordinal);
-        Assert.Equal(1, server.Connections);
+        // The next call is refused without sending anything.
+        Assert.Equal("rejected_locally", refused.Outcome);
+        Assert.Equal("session-invalid", refused.DiagnosticCode);
+        Assert.Equal("invalid", refused.SessionState);
+        Assert.Equal(McpWire.AbandonedInvalidNotice(refused.AttachmentId!) + " " + McpWire.DataStatement, refused.Notice);
+        if (attachment is not null)
+        {
+            Assert.Equal(attachment, refused.AttachmentId);
+        }
+
+        // Only the explicit reattachment continues, on a new connection.
+        Assert.Equal("succeeded", reattached.Outcome);
+        Assert.Equal("attached", reattached.SessionState);
+        Assert.Equal(refused.AttachmentId, reattached.Session["reattached_from"]!.GetValue<string>());
+        Assert.Equal(callsBefore + 2, server.Calls.Count);
+        Assert.Equal(2, server.Connections);
     }
 
     [Fact]
-    public async Task ACallCancelledWhileItWaitsForItsTurnIsNeverSent()
+    public async Task ACallCancelledWhileItWaitsForItsTurnIsNeverSentAndLeavesTheSessionAttached()
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        server.Reply = _ => FakeReply.Hang();
+        // The call in flight answers after a pause long enough for the queued one to be
+        // cancelled; it completes, so nothing is abandoned.
+        server.Reply = _ => FakeReply.Delayed(TimeSpan.FromSeconds(5),
+            FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2)));
         using var waiting = new SemaphoreSlim(0);
         await using var run = McpRun.Start(server.Endpoint, hooks: new McpTestHooks(WaitingForTurn: () => waiting.Release()));
         await run.InitializeAsync();
+        var attachment = (await run.ToolAsync(31, "briosa_status", "{}")).AttachmentId;
 
+        var first = run.Expect("32");
         await run.SendAsync(QueryRequest(32));
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(QueryRequest(33));
         Assert.True(await waiting.WaitAsync(TimeSpan.FromSeconds(30)));
         await run.SendAsync(Cancel(33));
         await run.UntilStandardErrorContainsAsync("briosa_query: rejected_locally (client-cancelled-before-send)");
-        await run.SendAsync(Cancel(32));
+        var completed = new McpToolResult((await first.WaitAsync(TimeSpan.FromSeconds(30)))["result"]!.AsObject());
         var status = await run.ToolAsync(34, "briosa_status", "{}");
 
         Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("succeeded", completed.Outcome);
         Assert.Equal("succeeded", status.Outcome);
-        Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() is "32" or "33");
+        Assert.Equal("attached", status.SessionState);
+        Assert.Equal(attachment, status.AttachmentId);
+        Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "33");
         Assert.Single(server.MpCalls);
-        Assert.Contains("briosa-cli mcp: briosa_query: rejected_locally (client-cancelled-before-send)",
-            run.StandardError, StringComparison.Ordinal);
+        Assert.Equal(1, server.Connections);
+        Assert.DoesNotContain("session invalid", run.StandardError, StringComparison.Ordinal);
     }
 
     [Fact]

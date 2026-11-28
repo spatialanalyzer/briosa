@@ -20,9 +20,25 @@ internal enum AttachmentState
     Invalid
 }
 
+/// <summary>Why an invalid session is invalid. Not written; it chooses fixed texts.</summary>
+internal enum InvalidReason
+{
+    /// <summary>The verified connection ended, or the HTTP client gave it up.</summary>
+    ConnectionEnded,
+
+    /// <summary>A call on the verified connection was abandoned after it was sent.</summary>
+    CallAbandoned,
+
+    /// <summary>Briosa could not record the outcome of an earlier call.</summary>
+    Fault
+}
+
 /// <summary>What a tool's result says about the session.</summary>
 internal sealed record SessionSnapshot(AttachmentState State, string? AttachmentId, string Endpoint, string? ReattachedFrom)
 {
+    /// <summary>Not written: why the session is invalid, when it is.</summary>
+    public InvalidReason Reason { get; init; }
+
     public JsonObject ToJson() => new()
     {
         ["state"] = StateName(State),
@@ -39,8 +55,15 @@ internal sealed record SessionSnapshot(AttachmentState State, string? Attachment
     };
 }
 
-/// <summary>One tool call's envelope and the session state after it.</summary>
-internal sealed record SessionOutcome(BridgeEnvelope Envelope, SessionSnapshot Session);
+/// <summary>
+/// One tool call's envelope and the session state after it. <see cref="AbandonedNow"/>
+/// says that this call itself made the session invalid, because it was abandoned after
+/// it was sent.
+/// </summary>
+internal sealed record SessionOutcome(BridgeEnvelope Envelope, SessionSnapshot Session)
+{
+    public bool AbandonedNow { get; init; }
+}
 
 /// <summary>
 /// Points where tests make the MCP server fail or report its progress. Production code
@@ -63,6 +86,13 @@ internal sealed record McpTestHooks(Action<string>? Fault = null, Action? Waitin
 /// reconnects. When it ends, the session is invalid: every tool call is refused without
 /// sending anything until the caller reattaches explicitly, by naming the invalid
 /// attachment's ID to <c>briosa_status</c>.</item>
+/// <item><b>No connection after an abandoned call.</b> A call that was sent and then
+/// abandoned before its response was read to the end (cancelled, timed out, too large, or
+/// unreadable) makes the session invalid in the same way, because the server's runtime
+/// can then fail to answer the next call on that connection. The connection decides it
+/// (<see cref="BriosaConnection.CallAbandoned"/>), so no call site can forget it. A first
+/// attachment whose server was verified in full before such a call is made, and invalid at
+/// once, so that it too continues only through the explicit reattachment.</item>
 /// <item><b>One call at a time.</b> Tool calls run one after another; which waiting call
 /// goes next is not promised. The connection's single-submission guard counts streams
 /// per connection, so two calls in flight at once could let one call's resend use the
@@ -90,6 +120,27 @@ internal sealed class AttachmentSession : IDisposable
         "mcp.session.attachment_id. Reattaching verifies the server again. Then inspect SpatialAnalyzer's working " +
         "frame, active collection, and units again, because they may have changed.";
 
+    private const string AbandonedGuidance =
+        "A call on this session's verified connection was abandoned after it was sent, before its response was read " +
+        "in full: it was cancelled, timed out, or its response could not be read. The Briosa server's runtime can fail " +
+        "to answer the next call on such a connection, so the session sends nothing more until it is reattached, and " +
+        "nothing was sent now: call briosa_status with reattach_attachment_id set to mcp.session.attachment_id. " +
+        "Reattaching opens a new connection and verifies the server again. Then inspect SpatialAnalyzer's working " +
+        "frame, active collection, and units again, because they may have changed.";
+
+    private const string FaultGuidance =
+        "Briosa could not record the outcome of an earlier call on this session, so the session sends nothing more " +
+        "until it is reattached, and nothing was sent now: call briosa_status with reattach_attachment_id set to " +
+        "mcp.session.attachment_id. Reattaching opens a new connection and verifies the server again.";
+
+    /// <summary>The warning on the result of a call that made the session invalid by being abandoned.</summary>
+    public const string SessionInvalidatedCode = "session-invalidated";
+
+    public const string SessionInvalidatedMessage =
+        "This call was abandoned after it was sent, before its response was read in full, so this session is now " +
+        "invalid; see mcp.session. The Briosa server's runtime can fail to answer the next call on a connection after " +
+        "an aborted response. Reattach with briosa_status and reattach_attachment_id before the next call.";
+
     private readonly LoopbackEndpoint _endpoint;
     private readonly BridgeEnvironment _environment;
     private readonly ConnectionOptions _connectionOptions;
@@ -101,6 +152,7 @@ internal sealed class AttachmentSession : IDisposable
     private BriosaConnection? _connection;
     private string? _attachmentId;
     private AttachmentState _state = AttachmentState.Unattached;
+    private InvalidReason _reason;
     private bool _disposed;
 
     public AttachmentSession(LoopbackEndpoint endpoint, BridgeEnvironment environment,
@@ -129,10 +181,15 @@ internal sealed class AttachmentSession : IDisposable
         {
             lock (_stateLock)
             {
-                var state = _state == AttachmentState.Attached && _connection is { Unusable: true }
-                    ? AttachmentState.Invalid
-                    : _state;
-                return new SessionSnapshot(state, _attachmentId, _endpoint.Text, null);
+                if (_state == AttachmentState.Attached && _connection is { Unusable: true } connection)
+                {
+                    return new SessionSnapshot(AttachmentState.Invalid, _attachmentId, _endpoint.Text, null)
+                    {
+                        Reason = ReasonOf(connection)
+                    };
+                }
+
+                return new SessionSnapshot(_state, _attachmentId, _endpoint.Text, null) { Reason = _reason };
             }
         }
     }
@@ -172,7 +229,7 @@ internal sealed class AttachmentSession : IDisposable
             switch (_state)
             {
                 case AttachmentState.Invalid:
-                    return new SessionOutcome(Refuse(tool, InvalidCode, InvalidGuidance), Snapshot(null));
+                    return new SessionOutcome(Refuse(tool, InvalidCode, Guidance(_reason)), Snapshot(null));
                 case AttachmentState.Unattached:
                     return await AttachAsync(command, reattachedFrom: null, cancellationToken).ConfigureAwait(false);
             }
@@ -183,7 +240,10 @@ internal sealed class AttachmentSession : IDisposable
                 .ConfigureAwait(false);
             // A test fault point outside the bookkeeping's guard, for the dispatcher's own.
             _hooks.Fault?.Invoke("session-returning");
-            return Settle(envelope, InvalidateIfLost, null);
+            var abandonedNow = false;
+            var settled = Settle(envelope,
+                () => abandonedNow = InvalidateIfLost() && _reason == InvalidReason.CallAbandoned, null);
+            return abandonedNow ? Invalidated(settled) : settled;
         }
         finally
         {
@@ -251,9 +311,14 @@ internal sealed class AttachmentSession : IDisposable
         }
 
         var committed = false;
+        var abandoned = false;
         var outcome = Settle(envelope, () =>
         {
-            if (!envelope.ServerVerifiedInFull || connection.Unusable)
+            // A server verified in full on a connection that then carried an abandoned
+            // call is committed as invalid, so that only the explicit reattachment
+            // continues; anything else short of a usable connection is not committed.
+            abandoned = envelope.ServerVerifiedInFull && connection.CallAbandoned;
+            if (!envelope.ServerVerifiedInFull || (connection.Unusable && !abandoned))
             {
                 return;
             }
@@ -264,12 +329,20 @@ internal sealed class AttachmentSession : IDisposable
                 lost = _connection;
                 _connection = connection;
                 _attachmentId = candidateId;
-                _state = AttachmentState.Attached;
+                _state = abandoned ? AttachmentState.Invalid : AttachmentState.Attached;
+                if (abandoned)
+                {
+                    _reason = InvalidReason.CallAbandoned;
+                }
             }
 
             committed = true;
             lost?.Dispose();
             Report(reattachedFrom is null ? "attached" : "reattached");
+            if (abandoned)
+            {
+                Report("session invalid: a call was abandoned after it was sent");
+            }
         }, reattachedFrom);
         if (!committed)
         {
@@ -277,7 +350,7 @@ internal sealed class AttachmentSession : IDisposable
             return outcome with { Session = Snapshot(null) };
         }
 
-        return outcome;
+        return abandoned ? Invalidated(outcome with { Session = Snapshot(null) }) : outcome;
     }
 
     // The command's envelope stands whatever the bookkeeping after it does. A failure there
@@ -298,6 +371,7 @@ internal sealed class AttachmentSession : IDisposable
                 if (_state == AttachmentState.Attached)
                 {
                     _state = AttachmentState.Invalid;
+                    _reason = InvalidReason.Fault;
                 }
             }
 
@@ -307,23 +381,52 @@ internal sealed class AttachmentSession : IDisposable
         return new SessionOutcome(envelope, Snapshot(reattachedFrom));
     }
 
-    private void InvalidateIfLost()
+    // The result of the call that made the session invalid by being abandoned: its own
+    // outcome stands, and a fixed warning says why the session is now invalid.
+    private static SessionOutcome Invalidated(SessionOutcome outcome)
+    {
+        outcome.Envelope.Warn(SessionInvalidatedCode, SessionInvalidatedMessage);
+        return outcome with { AbandonedNow = true };
+    }
+
+    // Returns whether this check made the session invalid.
+    private bool InvalidateIfLost()
     {
         bool changed;
+        InvalidReason reason = default;
         lock (_stateLock)
         {
             changed = _state == AttachmentState.Attached && _connection!.Unusable;
             if (changed)
             {
+                reason = ReasonOf(_connection!);
                 _state = AttachmentState.Invalid;
+                _reason = reason;
             }
         }
 
         if (changed)
         {
-            Report("session invalid: the verified connection ended");
+            Report(reason == InvalidReason.CallAbandoned
+                ? "session invalid: a call was abandoned after it was sent"
+                : "session invalid: the verified connection ended");
         }
+
+        return changed;
     }
+
+    // A connection that ended is reported as ended, even when the call it carried was cut off with it.
+    private static InvalidReason ReasonOf(BriosaConnection connection) =>
+        connection.ConnectionLost || connection.ReconnectRefused || connection.ResendBlocked
+            ? InvalidReason.ConnectionEnded
+            : InvalidReason.CallAbandoned;
+
+    private static string Guidance(InvalidReason reason) => reason switch
+    {
+        InvalidReason.CallAbandoned => AbandonedGuidance,
+        InvalidReason.Fault => FaultGuidance,
+        _ => InvalidGuidance
+    };
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A diagnostic line that cannot be written must not change the outcome.")]
@@ -342,7 +445,7 @@ internal sealed class AttachmentSession : IDisposable
     {
         lock (_stateLock)
         {
-            return new SessionSnapshot(_state, _attachmentId, _endpoint.Text, reattachedFrom);
+            return new SessionSnapshot(_state, _attachmentId, _endpoint.Text, reattachedFrom) { Reason = _reason };
         }
     }
 

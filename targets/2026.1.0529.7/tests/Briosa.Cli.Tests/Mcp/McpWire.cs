@@ -102,6 +102,22 @@ internal static class McpWire
 
     public const string ServerTextWithheld = "server-text-withheld";
 
+    /// <summary>The warning on the result of a call that made the session invalid by being abandoned.</summary>
+    public const string SessionInvalidated = "session-invalidated";
+
+    /// <summary>What the notice of such a call adds before the data statement.</summary>
+    public static string AbandonedNotice(string attachmentId) =>
+        "This session is now invalid: the call was abandoned before its response was read in full, and the Briosa " +
+        "server may not answer another call on this connection. Reattach with briosa_status and " +
+        "reattach_attachment_id \"" + attachmentId + "\" before the next call.";
+
+    /// <summary>The notice of a call refused because an earlier call was abandoned, before the data statement.</summary>
+    public static string AbandonedInvalidNotice(string attachmentId) =>
+        "Nothing was sent: this session is invalid because a call on its verified connection was abandoned after it " +
+        "was sent, before its response was read in full, and the Briosa server may not answer another call on that " +
+        "connection. Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
+        attachmentId + "\".";
+
     /// <summary>The fixed messages of the server's own protocol errors.</summary>
     public const string MalformedToolCall =
         "Invalid params: tools/call needs an object with a string name and an arguments object.";

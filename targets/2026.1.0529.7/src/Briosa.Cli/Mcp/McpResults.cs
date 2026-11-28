@@ -77,7 +77,7 @@ internal static class McpResults
         ArgumentNullException.ThrowIfNull(outcome);
         var envelope = outcome.Envelope;
         var isError = IsError(envelope.Outcome);
-        var notice = Notice(tool, envelope, outcome.Session, violation);
+        var notice = Notice(tool, envelope, outcome.Session, violation, outcome.AbandonedNow);
         var root = envelope.ToJson(exitCode: null);
         root["mcp"] = new JsonObject
         {
@@ -204,7 +204,7 @@ internal static class McpResults
     /// the violation's fixed detail, which names only the schema's own argument names.
     /// </summary>
     public static string Notice(McpTool tool, BridgeEnvelope envelope, SessionSnapshot session,
-        ArgumentViolation? violation = null)
+        ArgumentViolation? violation = null, bool abandonedNow = false)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(session);
@@ -250,10 +250,15 @@ internal static class McpResults
                 "the first invalid field; correct it before calling again.",
             BridgeOutcome.RejectedLocally => code switch
             {
-                AttachmentSession.InvalidCode =>
-                    "Nothing was sent: this session is invalid because its verified connection to the Briosa server " +
-                    "ended. Briosa sends nothing more until you reattach: call briosa_status with " +
-                    "reattach_attachment_id \"" + session.AttachmentId + "\".",
+                AttachmentSession.InvalidCode => "Nothing was sent: this session is invalid because " + session.Reason switch
+                {
+                    InvalidReason.CallAbandoned =>
+                        "a call on its verified connection was abandoned after it was sent, before its response was read " +
+                        "in full, and the Briosa server may not answer another call on that connection.",
+                    InvalidReason.Fault => "Briosa could not record the outcome of an earlier call.",
+                    _ => "its verified connection to the Briosa server ended."
+                } + " Briosa sends nothing more until you reattach: call briosa_status with reattach_attachment_id \"" +
+                    session.AttachmentId + "\".",
                 AttachmentSession.ReattachNotApplicableCode =>
                     "Nothing was sent: reattach_attachment_id is accepted only while the session is invalid.",
                 AttachmentSession.ReattachMismatchCode =>
@@ -274,6 +279,17 @@ internal static class McpResults
                 "Nothing was sent: the Briosa MCP server failed unexpectedly before it sent any operation.",
             _ => "Nothing was sent: the tool call could not be read."
         };
-        return first + " " + DataStatement;
+        return abandonedNow
+            ? first + " " + AbandonedNotice(session) + " " + DataStatement
+            : first + " " + DataStatement;
+    }
+
+    /// <summary>What the notice of a call that made the session invalid by being abandoned adds.</summary>
+    public static string AbandonedNotice(SessionSnapshot session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return "This session is now invalid: the call was abandoned before its response was read in full, and the " +
+            "Briosa server may not answer another call on this connection. Reattach with briosa_status and " +
+            "reattach_attachment_id \"" + session.AttachmentId + "\" before the next call.";
     }
 }

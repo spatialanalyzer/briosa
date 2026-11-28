@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using Grpc.Core;
+using Grpc.Core.Interceptors;
 using Grpc.Net.Client;
 
 namespace Briosa.Cli.Engine;
@@ -88,8 +89,9 @@ internal sealed class BriosaConnection : IDisposable
             MaxSendMessageSize = BridgeContract.ServerReceiveLimitBytes,
             ThrowOperationCanceledOnCancellation = false
         });
-        _discovery = new DiscoveryService.DiscoveryServiceClient(_channel);
-        Invoker = _channel.CreateCallInvoker();
+        // Every call, discovery and MP alike, is observed for abandonment.
+        Invoker = _channel.CreateCallInvoker().Intercept(new AbandonmentInterceptor(_submissions));
+        _discovery = new DiscoveryService.DiscoveryServiceClient(Invoker);
     }
 
     public LoopbackEndpoint Endpoint { get; }
@@ -113,11 +115,19 @@ internal sealed class BriosaConnection : IDisposable
     public bool ConnectionLost => Volatile.Read(ref _lost) != 0;
 
     /// <summary>
+    /// A call on this connection was abandoned after it was sent, before its response was
+    /// read to the end. The server's runtime can then fail to answer the next call on the
+    /// connection; see <see cref="SubmissionGuard"/>.
+    /// </summary>
+    public bool CallAbandoned => _submissions.Abandoned;
+
+    /// <summary>
     /// Whether this channel can no longer carry a call to the server it verified: its
     /// connection ended, a reconnect was refused, or a resend was blocked, which tears
-    /// the connection down.
+    /// the connection down; or a call on it was abandoned. A CLI command ends after any
+    /// failed RPC, so only a session that keeps the connection reads this.
     /// </summary>
-    public bool Unusable => ConnectionLost || ReconnectRefused || ResendBlocked;
+    public bool Unusable => ConnectionLost || ReconnectRefused || ResendBlocked || CallAbandoned;
 
     /// <summary>
     /// Starts a new command on a connection that an attachment shares between
