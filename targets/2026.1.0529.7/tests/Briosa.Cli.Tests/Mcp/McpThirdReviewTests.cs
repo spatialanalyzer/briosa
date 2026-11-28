@@ -9,14 +9,14 @@ namespace Briosa.Cli.Tests.Mcp;
 /// <summary>
 /// Regression tests for the third review of the MCP server: every notice and line on
 /// standard error says only what the call's own evidence shows. An abandoned first
-/// listing was sent; a validation's field is named only when the result returns it; a
+/// listing was begun; a validation's field is named only when the result returns it; a
 /// session fault after a known outcome does not call that outcome unrecorded; and a
 /// connection that ends cleanly after the first full response is reported as ended.
 /// </summary>
 public sealed class McpThirdReviewTests
 {
     [Fact]
-    public async Task AnAbandonedFirstListingSaysItWasSentAndLeavesTheSessionUnattached()
+    public async Task AnAbandonedFirstListingSaysItWasBegunAndLeavesTheSessionUnattached()
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
