@@ -241,6 +241,8 @@ internal sealed class AttachmentSession : IDisposable
             {
                 envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
                     .ConfigureAwait(false);
+                // A test fault point: a command that fails after it returned, for the dispatcher's guard.
+                _hooks.Fault?.Invoke("session-returning");
             }
             catch
             {
@@ -249,8 +251,6 @@ internal sealed class AttachmentSession : IDisposable
                 throw;
             }
 
-            // A test fault point outside the bookkeeping's guard, for the dispatcher's own.
-            _hooks.Fault?.Invoke("session-returning");
             var abandonedNow = false;
             var settled = Settle(envelope,
                 () => abandonedNow = InvalidateIfLost() && _reason == InvalidReason.CallAbandoned, null);

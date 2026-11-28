@@ -66,6 +66,8 @@ public sealed class McpSendBoundaryTests
                 Assert.Equal("client-fault-after-send", result.DiagnosticCode);
                 Assert.Null(result.Structured["transport"]);
                 Assert.Null(result.Structured["data"]);
+                // A command that throws leaves its connection unused from then on.
+                Assert.Equal("invalid", result.SessionState);
                 break;
             case "after-command":
                 // The command's envelope stands; the session turns as cautious as it can.
