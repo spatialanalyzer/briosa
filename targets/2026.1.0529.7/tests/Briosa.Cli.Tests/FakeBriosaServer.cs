@@ -305,4 +305,29 @@ internal sealed class FakeReply
         context.Abort();
         return Task.CompletedTask;
     });
+
+    /// <summary>
+    /// Starts the response, sends only its first <paramref name="bytes"/> bytes of the framed
+    /// message, signals <paramref name="sent"/>, and then holds the call open until the
+    /// client gives up: a response that starts and then stalls.
+    /// </summary>
+    public static FakeReply Stall(IMessage message, int bytes, TaskCompletionSource? sent = null) => new(async context =>
+    {
+        context.Response.ContentType = "application/grpc";
+        await context.Response.StartAsync().ConfigureAwait(false);
+        var payload = message.ToByteArray();
+        var framed = new byte[5 + payload.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(framed.AsSpan(1), (uint)payload.Length);
+        payload.CopyTo(framed, 5);
+        await context.Response.Body.WriteAsync(framed.AsMemory(0, Math.Min(bytes, framed.Length))).ConfigureAwait(false);
+        await context.Response.Body.FlushAsync().ConfigureAwait(false);
+        sent?.TrySetResult();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    });
 }

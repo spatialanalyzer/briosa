@@ -195,6 +195,28 @@ public sealed class McpSendBoundaryTests
         Assert.Equal(0, await host.Run.WaitAsync(TimeSpan.FromSeconds(15)));
     }
 
+    [Fact]
+    public void StandardOutputIsAbandonedOneSecondAfterInputEnds() =>
+        Assert.Equal(TimeSpan.FromSeconds(McpWire.OutputGraceSeconds), McpServerSettings.OutputGrace);
+
+    [Fact]
+    public async Task AnAbandonedWriteEndsAfterTheGraceAndNotBefore()
+    {
+        await using var blocked = new BlockingOutput();
+        List<string> diagnostics = [];
+        await using var guard = new JsonRpcOutputStream(blocked, diagnostics.Add);
+        await guard.WriteAsync(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"result":{}}""" + "\n"));
+        await guard.FlushAsync();
+        await guard.WriteAsync(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":2,"result":{}}""" + "\n"));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        guard.AbandonAfter(TimeSpan.FromMilliseconds(400));
+        await Assert.ThrowsAsync<IOException>(() => guard.FlushAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.InRange(clock.Elapsed, TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(30));
+        Assert.Equal(["abandoned writing to standard output: nobody read it after input ended"], diagnostics);
+    }
+
     private const string Initialize =
         """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"briosa-cli-tests","version":"1.0.0"}}}""";
 

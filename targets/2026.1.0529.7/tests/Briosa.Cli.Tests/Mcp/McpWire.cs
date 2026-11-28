@@ -112,6 +112,9 @@ internal static class McpWire
 
     public const string ServerTextWithheld = "server-text-withheld";
 
+    /// <summary>How long a write to standard output may wait once input has ended.</summary>
+    public const int OutputGraceSeconds = 1;
+
     /// <summary>The first sentence of a call whose abandoned request was a discovery read.</summary>
     public static string DiscoveryAbandonedNotice(string rpc) =>
         "No operation was submitted: the discovery request " + rpc + " was sent to the Briosa server and abandoned " +

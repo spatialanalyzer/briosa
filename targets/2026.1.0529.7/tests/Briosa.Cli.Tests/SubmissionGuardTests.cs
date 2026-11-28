@@ -63,7 +63,10 @@ public sealed class SubmissionGuardTests
             await cancellation.CancelAsync();
         }
 
-        await Assert.ThrowsAnyAsync<Exception>(() => first.WaitAsync(TimeSpan.FromSeconds(30)));
+        // The intended failure, and not a timeout or an assertion inside the scripted handler.
+        var failure = await Record.ExceptionAsync(() => first.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.IsType(ending == Failed ? typeof(HttpRequestException) : typeof(OperationCanceledException), failure,
+            exactMatch: false);
 
         // The next request opens its stream; a resend of it must find no permit.
         List<bool> opened = [];
@@ -188,6 +191,34 @@ public sealed class SubmissionGuardTests
         guard.CallFailed(startedBefore);
 
         Assert.False(guard.Abandoned);
+    }
+
+    [Fact]
+    public async Task AReadIntoAnEmptyBufferIsNotTheEndOfAResponse()
+    {
+        var guard = new SubmissionGuard();
+        using var inner = new ScriptedHandler();
+        using var handler = new SubmissionHandler(guard, inner);
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+        inner.Behaviour = _ =>
+        {
+            Assert.True(guard.TryOpenStream());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+        };
+        var startedBefore = guard.Started;
+        using var response = await Send(invoker, synchronous: false, CancellationToken.None);
+        await using (var body = await response.Content.ReadAsStreamAsync())
+        {
+            Assert.Equal(0, await body.ReadAsync(Memory<byte>.Empty));
+            // The synchronous path is checked too.
+#pragma warning disable CA1849
+            Assert.Equal(0, body.Read([], 0, 0));
+#pragma warning restore CA1849
+        }
+
+        guard.CallFailed(startedBefore);
+
+        Assert.True(guard.Abandoned);
     }
 
     [Fact]

@@ -115,6 +115,55 @@ public sealed class McpAbandonedCallTests
         Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "145");
     }
 
+    [Fact]
+    public async Task AnMpResponseThatStartsAndThenStallsIsAbandonedByItsCancellation()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        server.Reply = _ => Interlocked.Increment(ref count) == 1
+            ? FakeReply.Stall(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2), 3, sent)
+            : FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+        var attachment = (await run.ToolAsync(146, "briosa_status", "{}")).AttachmentId!;
+
+        await run.SendAsync("{\"jsonrpc\":\"2.0\",\"id\":147,\"method\":\"tools/call\",\"params\":{\"name\":\"briosa_query\",\"arguments\":" +
+            McpQueryOutcomeTests.Arguments + "}}");
+        // The response has started: its headers and three bytes of its message are sent.
+        await sent.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        await run.SendAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":147,"reason":"test"}}""");
+        await run.UntilStandardErrorContainsAsync(Reason);
+
+        CallOutcomeTests.AssertOneRestrictedMpCall(server);
+        Assert.Contains("briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)", run.StandardError,
+            StringComparison.Ordinal);
+        await AssertRefusedThenReattachedAsync(run, server, attachment);
+    }
+
+    [Fact]
+    public async Task ADiscoveryResponseThatStartsAndThenStallsIsAbandonedByItsDeadline()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var listings = 0;
+        server.CapabilitiesReply = () => Interlocked.Increment(ref listings) == 2
+            ? FakeReply.Stall(ServerProjection.AllCapabilities, 3)
+            : FakeReply.Ok(ServerProjection.AllCapabilities);
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+        var attachment = (await run.ToolAsync(148, "briosa_status", "{}")).AttachmentId!;
+
+        var abandoned = await run.ToolAsync(149, "briosa_list_categories", "{}");
+
+        Assert.Equal("transport-deadline-exceeded", abandoned.DiagnosticCode);
+        Assert.Equal("invalid", abandoned.SessionState);
+        Assert.Equal(McpWire.DiscoveryAbandonedNotice("ListCapabilities") + " " + McpWire.AbandonedNotice(attachment) + " " +
+            McpWire.DataStatement, abandoned.Notice);
+        Assert.Empty(server.MpCalls);
+        await AssertRefusedThenReattachedAsync(run, server, attachment);
+    }
+
     // The next tool call is refused without anything being sent, and the explicit
     // reattachment opens a new connection.
     private static async Task AssertRefusedThenReattachedAsync(McpRun run, FakeBriosaServer server, string attachment)

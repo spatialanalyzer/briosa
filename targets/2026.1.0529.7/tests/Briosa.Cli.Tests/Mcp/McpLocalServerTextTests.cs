@@ -97,7 +97,7 @@ public sealed class McpLocalServerTextTests
         foreach (var label in new[]
         {
             "policy-denial", "profile-denial", "option-verified", "caller-denial", "validation", "validation-verified",
-            "outputs-incomplete", "row-denied", "wrong-target", "no-trailer"
+            "outputs-incomplete", "row-denied", "wrong-target", "wrong-package", "no-trailer"
         })
         {
             rows.Add(label, true);
@@ -190,6 +190,10 @@ public sealed class McpLocalServerTextTests
                     Assert.Null(result.Data["operation"]!["mp_step"]);
                     Assert.Null(result.Data["operation"]!["policy_denial"]!["admission_profile"]);
                     break;
+                case "wrong-package":
+                    Assert.Equal("server_incompatible", result.Outcome);
+                    Assert.Null(result.Structured["server"]!["protocol_package"]);
+                    break;
                 case "wrong-target":
                     Assert.Equal("server_incompatible", result.Outcome);
                     Assert.Null(result.Structured["server"]!["spatial_analyzer_target"]);
@@ -237,6 +241,39 @@ public sealed class McpLocalServerTextTests
             stored["server_text"]!["execution.mp_execution.output_retrievals[1].field_name"]!.GetValue<string>());
         Assert.Equal("vector_in_working.zz_extra",
             stored["server_text"]!["execution.mp_execution.output_retrievals[2].field_name"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACapabilityRowsCallerFieldsAreReturnedOnlyWhenTheyAreWhatTheSessionSent(bool keepLocal)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var capabilities = ServerProjection.AllCapabilities.Clone();
+        var row = capabilities.Operations.First(operation =>
+            operation.Effect == OperationEffect.Mutating && operation.RiskFlags.Count == 0 &&
+            operation.ExecutionScope == OperationExecutionScope.GlobalStateMutation);
+        // A listing row's denial is not checked against the call, so both fields can carry
+        // any text end to end.
+        row.PolicyDenial = new PolicyDenialDetails
+        {
+            Rule = PolicyDenialRule.CallerProfile,
+            CallerAdmissionProfile = Sentinel + "-caller-profile",
+            CallerDeniedFlag = Sentinel + "-caller-flag"
+        };
+        server.AllCapabilities = capabilities;
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        var result = await run.ToolAsync(133, "briosa_query", "{\"operation_id\":\"" + row.OperationId +
+            "\",\"request\":{},\"keep_result_local\":" + (keepLocal ? "true" : "false") + "}");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Empty(server.MpCalls);
+        var denial = result.Data["operation"]!["policy_denial"]!;
+        Assert.Equal(keepLocal ? null : Sentinel + "-caller-profile", denial["caller_admission_profile"]?.GetValue<string>());
+        Assert.Equal(keepLocal ? null : Sentinel + "-caller-flag", denial["caller_denied_flag"]?.GetValue<string>());
+        Assert.Equal(!keepLocal, run.Lines.Any(line => Encoding.UTF8.GetString(line).Contains(Sentinel, StringComparison.Ordinal)));
     }
 
     // Every free-text field the server reports for any call, planted with a sentinel.
@@ -349,6 +386,9 @@ public sealed class McpLocalServerTextTests
                 return mutating.OperationId;
             case "wrong-target":
                 server.ServerInfo.Version.SpatialAnalyzerTarget = Sentinel + "-target";
+                break;
+            case "wrong-package":
+                server.ServerInfo.Version.ProtocolPackage = Sentinel + "-package";
                 break;
             default:
                 server.Reply = _ => FakeReply.Status(StatusCode.Internal);
