@@ -126,7 +126,7 @@ internal sealed class ResultDelivery
     /// <remarks>
     /// Everything that can fail without touching a file runs first: formatting the
     /// result, summarizing it, and computing its SHA-256. A formatting failure is
-    /// reported before any file exists; a SHA-256 that cannot be computed only leaves
+    /// reported before any result bytes are written; a SHA-256 that cannot be computed only leaves
     /// that field empty. Once a file exists, the writes and the spill catch every
     /// failure, and the report is built in memory from one record per file this call
     /// wrote: what reading it back showed, whether a later step reported an error, and
@@ -135,7 +135,7 @@ internal sealed class ResultDelivery
     /// delivery invariants on the operations page across those combinations.
     /// </remarks>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A result that cannot be formatted is reported as such, before any file exists.")]
+        Justification = "A result that cannot be formatted is reported as such, before any result bytes are written.")]
     public bool Deliver(IMessage result, string operationId, ResultFile? output, int maximumInlineBytes,
         bool completionEstablished, BridgeEnvelope envelope, JsonObject data)
     {

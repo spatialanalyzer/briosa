@@ -20,44 +20,35 @@ internal sealed record ToolArguments(
     string? RequestJson,
     bool KeepResultLocal)
 {
-    private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = 256 };
-
     private static readonly string[] Effects = ["read_only", "mutating", "unknown"];
 
     /// <summary>
-    /// Reads the arguments from the raw <c>tools/call</c> parameters. The raw text is
-    /// used, not the SDK's argument dictionary, because the dictionary keeps only the
-    /// last of two arguments with the same name.
+    /// Reads the arguments of one <c>tools/call</c>. The argument names come from the raw
+    /// parameters, because the SDK's argument dictionary keeps only the last of two
+    /// arguments with the same name; the values come from that dictionary, whose JSON
+    /// elements keep the text exactly as it was received, escapes included.
     /// </summary>
-    public static ToolArguments Read(McpTool tool, JsonNode? parameters)
+    public static ToolArguments Read(McpTool tool, JsonNode? parameters, IDictionary<string, JsonElement>? parsed)
     {
-        using var document = ArgumentsDocument(parameters);
-        var arguments = document?.RootElement;
         var names = Allowed(tool);
         var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        if (arguments is { } root)
+        foreach (var name in ArgumentNames(parameters))
         {
-            if (root.ValueKind != JsonValueKind.Object)
+            if (!names.Contains(name))
             {
-                throw Invalid("the arguments must be a JSON object.");
+                throw Invalid("this tool has no argument with that name.");
             }
 
-            foreach (var property in root.EnumerateObject())
+            if (parsed is null || !parsed.TryGetValue(name, out var value))
             {
-                if (!names.Contains(property.Name))
-                {
-                    throw Invalid("this tool has no argument with that name.");
-                }
+                throw Invalid("the arguments could not be read.");
+            }
 
-                if (!values.TryAdd(property.Name, property.Value))
-                {
-                    throw Invalid("an argument appears more than once.");
-                }
-
-                if (property.Value.ValueKind == JsonValueKind.Null)
-                {
-                    throw Invalid("null is not accepted; omit the argument instead.");
-                }
+            // The names are distinct: ArgumentNames refuses an object whose names repeat.
+            values[name] = value;
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                throw Invalid("null is not accepted; omit the argument instead.");
             }
         }
 
@@ -73,27 +64,29 @@ internal sealed record ToolArguments(
         };
     }
 
-    // The arguments member as its own document, or null when it is absent, which MCP
-    // allows for a tool without required arguments.
-    private static JsonDocument? ArgumentsDocument(JsonNode? parameters)
+    // The argument names as they were received. A JSON object read as a node refuses names
+    // that repeat, and so does this, with the protocol error for a repeated argument. No
+    // arguments member is no arguments, which MCP allows.
+    private static List<string> ArgumentNames(JsonNode? parameters)
     {
         if (parameters is not JsonObject members || !members.TryGetPropertyValue("arguments", out var arguments))
         {
-            return null;
+            return [];
         }
 
-        if (arguments is null)
+        if (arguments is not JsonObject properties)
         {
             throw Invalid("the arguments must be a JSON object.");
         }
 
         try
         {
-            return JsonDocument.Parse(arguments.ToJsonString(), DocumentOptions);
+            return properties.Select(property => property.Key).ToList();
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            throw Invalid("the arguments could not be read.");
+            // Reading an object whose names repeat fails.
+            throw Invalid("an argument appears more than once.");
         }
     }
 

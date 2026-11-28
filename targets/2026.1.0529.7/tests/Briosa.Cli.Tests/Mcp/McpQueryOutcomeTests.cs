@@ -146,6 +146,66 @@ public sealed class McpQueryOutcomeTests
         }
     }
 
+    // Every strict input rule the CLI tests whose request is a JSON object; a request that
+    // is not an object is a protocol error before the engine sees it.
+    public static TheoryData<string, string, string?, string?> StrictRejections()
+    {
+        var rows = new TheoryData<string, string, string?, string?>();
+        foreach (var row in StrictInputCommandTests.Rejections())
+        {
+            // A lone surrogate escape never reaches the engine over MCP; see
+            // ALoneSurrogateEscapeIsRefusedBeforeTheToolRuns.
+            if ((string)row[1] is not (Codes.MalformedJson or Codes.RootNotObject or Codes.InvalidString))
+            {
+                rows.Add((string)row[0], (string)row[1], (string?)row[2], (string?)row[3]);
+            }
+        }
+
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(StrictRejections))]
+    public async Task TheStrictInputRulesApplyToTheRequestAndNothingIsSent(string request, string code, string? path,
+        string? suggestion)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        var result = await run.ToolAsync(15, "briosa_query",
+            """{"operation_id":"analysis_operations.get_ith_point_from_group","request":""" + request + "}");
+
+        Assert.Equal(0, await run.CloseAsync());
+        AssertResult(result, "rejected_locally", isError: true, doNotRetry: false);
+        Assert.Equal(code, result.DiagnosticCode);
+        var input = result.Structured["failure"]!["input"]!;
+        Assert.Equal(path, input["field_path"]?.GetValue<string>());
+        Assert.Equal(suggestion, input["suggested_field_name"]?.GetValue<string>());
+        Assert.Equal("EXECUTION_DISPOSITION_NOT_STARTED", result.Execution["disposition"]!.GetValue<string>());
+        Assert.Empty(server.MpCalls);
+        Assert.DoesNotContain(run.Lines, line => Encoding.UTF8.GetString(line).Contains("MARKER", StringComparison.Ordinal));
+        Assert.DoesNotContain("MARKER", run.StandardError, StringComparison.Ordinal);
+    }
+
+    // The SDK refuses a tools/call whose JSON holds a lone surrogate escape with a JSON-RPC
+    // error of its own, before the tool runs. It is refused either way, and nothing is sent.
+    [Fact]
+    public async Task ALoneSurrogateEscapeIsRefusedBeforeTheToolRuns()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        await using var run = McpRun.Start(server.Endpoint);
+        await run.InitializeAsync();
+
+        var response = await run.CallAsync(16, "briosa_query",
+            """{"operation_id":"analysis_operations.get_ith_point_from_group","request":{"group_name":{"object_name":"\uD800"}}}""");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Null(response["result"]);
+        Assert.InRange(response["error"]!["code"]!.GetValue<int>(), -32603, -32602);
+        Assert.Empty(server.Calls);
+    }
+
     [Fact]
     public async Task AResultOverTheDefaultModelCapIsSpilledAndOnlyItsSummaryIsReturned()
     {

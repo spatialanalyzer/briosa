@@ -140,7 +140,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             throw new McpProtocolException("Unknown tool.", McpErrorCode.InvalidParams);
         }
 
-        var arguments = ToolArguments.Read(tool, request.JsonRpcRequest.Params);
+        var arguments = ToolArguments.Read(tool, request.JsonRpcRequest.Params, request.Params?.Arguments);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown);
         SessionOutcome outcome;
         try
