@@ -280,7 +280,10 @@ public sealed class McpQueryOutcomeTests
         Assert.Equal("file", answer.Data["result_delivery"]!.GetValue<string>());
         Assert.Equal(0, answer.Data["inline_cap_bytes"]!.GetValue<int>());
         Assert.Null(answer.Data["result"]);
-        CallOutcomeTests.AssertResultFile(result, await File.ReadAllBytesAsync(answer.Data["result_file"]!["path"]!.GetValue<string>()));
+        // The file holds the result and, under server_text, the text the server supplied.
+        var stored = JsonNode.Parse(await File.ReadAllBytesAsync(answer.Data["result_file"]!["path"]!.GetValue<string>()))!.AsObject();
+        Assert.Equal(["result", "server_text"], stored.Select(member => member.Key).ToArray());
+        CallOutcomeTests.AssertResultFile(result, Encoding.UTF8.GetBytes(stored["result"]!.ToJsonString()));
         // Not even the hostile text in the result reaches the model.
         Assert.DoesNotContain(run.Lines, line => Encoding.UTF8.GetString(line).Contains("passwd", StringComparison.Ordinal));
         CallOutcomeTests.AssertOneRestrictedMpCall(server);

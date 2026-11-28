@@ -26,7 +26,7 @@ internal static class McpWire
         ["briosa_describe_operation"] =
             """{"type":"object","properties":{"operation_id":""" + OperationId + """},"required":["operation_id"],"additionalProperties":false}""",
         ["briosa_query"] =
-            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size."}},"required":["operation_id","request"],"additionalProperties":false}"""
+            """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too and is not returned."}},"required":["operation_id","request"],"additionalProperties":false}"""
     };
 
     /// <summary>Each tool's annotations, exactly, including the title.</summary>
@@ -86,6 +86,21 @@ internal static class McpWire
     public const string ArgumentsGuidance =
         "The arguments do not fit the tool's input schema, so nothing was sent. mcp.argument_error names the rule they " +
         "broke and, when the schema defines it, the argument. Correct the arguments and call the tool again.";
+
+    /// <summary>The one local effect each of two tools states in its description.</summary>
+    public const string StatusEffect =
+        "Its one local effect: with reattach_attachment_id, it replaces this session's connection with a newly " +
+        "verified one. It never changes SpatialAnalyzer or the Briosa server.";
+
+    public const string QueryEffect =
+        "Its one local effect: it can write one new private result file on this computer, when the result exceeds " +
+        "the inline cap or keep_result_local is true, and such files are kept until someone deletes them. It never " +
+        "changes SpatialAnalyzer or the Briosa server.";
+
+    /// <summary>The warnings of a briosa_query result with keep_result_local, by where the server text went.</summary>
+    public const string ServerTextKept = "server-text-kept-local";
+
+    public const string ServerTextWithheld = "server-text-withheld";
 
     /// <summary>The fixed messages of the server's own protocol errors.</summary>
     public const string MalformedToolCall =

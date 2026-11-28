@@ -73,11 +73,22 @@ cannot use is reported on standard error only, as one value-free line such as
 ## The tools
 
 All five are annotated `readOnlyHint: true`, `destructiveHint: false`, and
-`openWorldHint: false`: none changes SpatialAnalyzer, the job, or the server, and each
-talks only to one Briosa server on a loopback address. `idempotentHint` is `true` for
-the four discovery tools, whose repetition has no further effect even though live
-state can change their answers, and `false` for `briosa_query`, because repeating it
-runs the MP in SpatialAnalyzer again and can write another spill file.
+`openWorldHint: false`. The read-only hint describes the effect on SpatialAnalyzer:
+none of the five changes SpatialAnalyzer, the job, or the Briosa server, and each
+talks only to one Briosa server on a loopback address. Two tools have one local effect
+each, which their descriptions state in plain words:
+
+- `briosa_query` can write one new private result file on this computer, when the
+  result exceeds the inline cap or `keep_result_local` is true. Result files are kept
+  until someone deletes them, so they accumulate; their expiry is planned with the
+  controlled-mutation work ([#446](https://github.com/spatialanalyzer/briosa/issues/446)).
+- `briosa_status` with `reattach_attachment_id` replaces this session's connection
+  with a newly verified one; see [reattaching](#reattaching).
+
+`idempotentHint` is `true` for the four discovery tools, whose repetition has no
+further effect even though live state can change their answers, and `false` for
+`briosa_query`, because repeating it runs the MP in SpatialAnalyzer again and can write
+another result file.
 
 | Tool | Runs | Arguments |
 | --- | --- | --- |
@@ -94,7 +105,9 @@ defaults to 10 and is at most 25. `request` is the request message as a JSON obj
 checked by the CLI's [input rules](briosa-cli.md#input-rules): exact protobuf field
 names, no `null`, no duplicate key at any depth, no unknown field, and so on. Use `{}`
 for an operation without request fields. `keep_result_local: true` sends the whole
-result to a spill file whatever its size; see [result size](#result-size). Arguments
+result to a spill file whatever its size, together with every text the server or
+SpatialAnalyzer supplied for the envelope; see [result size](#result-size) and
+[server text with `keep_result_local`](#server-text-with-keep_result_local). Arguments
 that do not fit a tool's schema are answered with a tool result that says which rule
 they broke; see [arguments that break a tool's schema](#arguments-that-break-a-tools-schema).
 
@@ -228,17 +241,36 @@ sending it again unchanged is refused the same way.
 **Protocol errors** are only for a call that cannot be read as a call of one of the
 five tools: an unknown tool (`Unknown tool.`), and `tools/call` parameters that are
 not an object with a string `name` and, if present, an `arguments` object (an
-`arguments` that is `null`, an array, or a string is one). They are JSON-RPC errors
-with code `-32602` and a fixed message that never contains a value or a name the
-caller sent, and nothing is sent for them. MCP asks for this split (revision
-2025-11-25, "Error Handling" in the tools specification): unknown tools and requests
-that do not fit the `CallToolRequest` schema are protocol errors, while input
-validation errors are tool results with `isError: true`, which hosts should show to
-the model so that it can correct itself. One exception comes from the MCP SDK: a
-`tools/call` whose JSON holds an escaped lone surrogate, such as `"\uD800"`, is
-answered with its generic `-32603` error before the tool runs; nothing is sent for it
-either. A line on standard input that is not JSON is ignored, as the SDK does; an
-unknown method is answered with `-32601`.
+`arguments` that is `null`, an array, or a string is one), or that hold a string that
+is not valid Unicode, such as an escaped lone surrogate `"\uD800"`. They are JSON-RPC
+errors with code `-32602` and a fixed message, and nothing is sent for them. MCP asks
+for this split (revision 2025-11-25, "Error Handling" in the tools specification):
+unknown tools and requests that do not fit the `CallToolRequest` schema are protocol
+errors, while input validation errors are tool results with `isError: true`, which
+hosts should show to the model so that it can correct itself. A line on standard input
+that is not JSON is ignored, as the SDK does; an unknown method is answered with
+`-32601` and `Method not found.`
+
+No protocol error message ever contains a value or a name the caller sent. The
+server's own messages are fixed; every other error message, such as the SDK's, which
+can repeat a method name or a protocol version the client sent, is replaced on its way
+to standard output by a fixed text for its code (`Parse error.`, `Invalid request.`,
+`Method not found.`, `Invalid params.`, `Internal error.`, `Unsupported protocol
+version.`, or `Error.`), and its `data` is dropped, except the list of supported
+protocol versions of an `-32022` error.
+
+**When the result itself cannot be built**, which only a defect causes, the tool still
+returns a result of the same shape: the envelope members and `mcp`, as structured
+content and as text, built from fixed parts. A command that completed is reported as
+`output_write_failed`, any other keeps its outcome, `failure.diagnostic_code` is
+`result-report-failed`, `data` is null, and for `briosa_query` `execution.request_sent`
+is true whenever the request was, or may have been, sent. The notice is `DO NOT RETRY.
+Briosa could not report this call's result in full. If the call sent an operation, it
+may have run; check SpatialAnalyzer's state before you decide on a new call.`, or, when
+nothing ran, `Nothing ran, but Briosa could not report this call's result in full; see
+outcome and failure.diagnostic_code.` A failure anywhere after a request was sent,
+including in the session's bookkeeping, never reports it as unsent: at most it makes
+the outcome `completion_evidence_unavailable` (`client-fault-after-send`).
 
 ### Arguments that break a tool's schema
 
@@ -261,17 +293,21 @@ schema defines it, the argument:
 | `duplicate_argument` | null | An argument is given more than once. |
 | `unknown_argument` | null | An argument the schema does not define is present. Its name is the caller's text, so it is never repeated. |
 | `required` | the argument | A required argument is missing. |
-| `type` | the argument | A value has the wrong JSON type, or is `null`, or a number is not a whole number. |
+| `type` | the argument | A value has the wrong JSON type, or is `null`, or a number has a fractional part. An integer may be written in any JSON form whose value is a whole number: `10`, `10.0`, and `1e1` are the same integer. |
 | `enum` | the argument | A value, or a risk flag, is not one the schema lists. |
-| `pattern` | the argument | `reattach_attachment_id` or `category` does not match its pattern. |
-| `length` | the argument | `query` is empty or longer than 200 characters. |
+| `pattern` | the argument | `operation_id`, `reattach_attachment_id`, or `category` does not match its pattern. The patterns have ECMAScript semantics: `$` matches only at the end, so a trailing newline does not match. |
+| `length` | the argument | `query` is empty or longer than 200 characters, or `operation_id` is longer than 128. Lengths count Unicode code points, as JSON Schema does, so a character outside the Basic Multilingual Plane counts once. |
 | `range` | the argument | `offset` or `limit` is out of range. |
 | `unique_items` | `risk_flags` | The list names a flag twice. |
 
 Only the first violation is reported, in this order: an argument given more than once;
 an argument the schema does not define; a required argument missing, in the order the
 schema lists its arguments; then each argument present, in that same order, checked
-for its type first and then for its enum, pattern, length, range, or distinct items.
+for its type first. A string is then checked for its length, and then for its enum or
+pattern; an integer for its range; and `risk_flags` for every element's type, then
+every element's name, then distinct items, so the rule reported does not depend on
+where in the list a problem is. All of it is checked before the session is touched:
+an `operation_id` that cannot name an operation never attaches.
 
 The notice says what to fix in fixed text that names only the schema's own argument
 names, choices, and bounds, never a value. For example, shortened:
@@ -298,9 +334,13 @@ One server process is one session, and a session has at most one attachment:
 - **Lazy.** Nothing is sent until the first tool call. Hosts usually start their MCP
   servers when they start, often before the Briosa server runs, so the first call
   attaches rather than the process start. That call opens one TCP connection and
-  verifies the server on it, as the CLI does. If it cannot verify a server (it is not
-  running, or it is the wrong target or compatibility major), the session stays
-  `unattached`, the connection is closed, and the next tool call tries again.
+  verifies the server on it, as the CLI does. The session attaches only when the server
+  was verified in full: its identity, target, and compatibility from `GetServerInfo`,
+  and its listing from `ListCapabilities`, with the connection still open. If it
+  cannot verify a server (it is not running, it is the wrong target or compatibility
+  major, it is too old to list its capabilities for a call, or the listing fails), the
+  session stays `unattached`, the connection is closed, and the next tool call tries
+  again.
 - **One connection.** Once a server has verified, every later tool call uses that one
   connection, and the session never opens another: a server that replaces the
   verified one on the same port, which could be older and ignore the caller
@@ -329,13 +369,16 @@ ordinary status read, without that argument, never reattaches, and no other tool
 Requiring the ID means a model can only reattach by naming the attachment it was told
 is invalid, not by habit.
 
-- While the session is invalid and the ID matches, the old connection is released and
-  the session attaches anew: it opens one new connection and verifies whatever server
-  answers. On success the result is `briosa_status` for that server, with a new
-  `attachment_id` and `reattached_from` naming the old one. Inspect SpatialAnalyzer's
-  working frame, active collection, and units again, because they may have changed.
-- If that server cannot be verified, the session stays `invalid` with the same ID, and
-  no ordinary call attaches in the meantime.
+- While the session is invalid and the ID matches, the session opens one new
+  connection and verifies whatever server answers, in full, as for a first attachment.
+  Only then does it replace the old connection and take the new `attachment_id`,
+  which was prepared before anything was sent. On success the result is
+  `briosa_status` for that server, with the new `attachment_id` and `reattached_from`
+  naming the old one. Inspect SpatialAnalyzer's working frame, active collection, and
+  units again, because they may have changed.
+- If that server cannot be verified in full, for any reason, the new connection is
+  closed and the session stays `invalid` with the same ID, so the same reattachment can
+  be tried again. No ordinary call attaches in the meantime.
 - A wrong ID is refused with `reattach-attachment-id-mismatch`; the argument while the
   session is attached or unattached is refused with `reattach-not-applicable`. Neither
   sends anything or changes the session.
@@ -363,7 +406,7 @@ When standard input closes, the server cancels a call still in flight in the sam
 and then ends.
 
 **Concurrency.** A host may send several tool calls at once. The session runs them one
-at a time, in the order they arrive. The single-submission guard counts HTTP/2 streams
+at a time; which waiting call goes next is not promised. The single-submission guard counts HTTP/2 streams
 per connection, so two requests in flight on one connection could let one request's
 resend use the other's permit; one call at a time keeps every request to exactly one
 stream and keeps spill writes and session changes single-threaded. The Briosa server
@@ -373,10 +416,18 @@ runs MP work one call at a time in any case. A call that waits can be cancelled.
 
 MCP results go into the model's context, and many hosts pass both the structured copy
 and the text copy, so `briosa_query` returns result JSON of at most 16,384 bytes by
-default, a quarter of the CLI's 65,536. That keeps one result to a few thousand tokens.
-`--max-inline-bytes N` changes it for the whole server, from 0 to 4,194,304, the
-largest result the server can send. The gRPC receive allowance stays at 4 MiB either
-way.
+default, a quarter of the CLI's 65,536. `--max-inline-bytes N` changes it for the whole
+server, from 0 to 4,194,304, the largest result the server can send. The gRPC receive
+allowance stays at 4 MiB either way.
+
+The cap bounds the formatted result JSON, `data.result`, and nothing else. The
+JSON-RPC line that carries the tool result also holds the envelope and `mcp`, the
+notice, and the second copy of the whole structured content as text, which escapes the
+result again. Measured on this target, a 15,583-byte result, just under the default
+cap, made a 38,188-byte line, about 2.45 times as large. A result with many characters
+that JSON escapes makes the ratio larger, because each of them grows again in the text
+copy: the SDK writes a quote there as the six characters `"`, and a backslash or a
+control character's escape is escaped once more.
 
 A larger result, or any result when `keep_result_local` is true, is delivered by the
 CLI's own [result delivery](briosa-cli.md#result-size-and-spill-files): written once
@@ -388,6 +439,35 @@ The MP is never run again to page through a result. The
 [delivery states](briosa-cli.md#delivery-states) and
 [delivery invariants](briosa-cli.md#delivery-invariants) apply unchanged, and spill
 files are not deleted automatically.
+
+### Server text with `keep_result_local`
+
+With `keep_result_local`, the result carries no text that the server or SpatialAnalyzer
+supplied, only reviewed diagnostic codes, fixed text, and the CLI's own values. The
+file then holds one JSON object, `{"result":…,"server_text":{…}}`: the result as the
+CLI formats it, and each withheld text keyed by where it stood in the envelope, such
+as `"server.briosa_version"` or `"data.operation.mp_step"`. `data.result_json_bytes`,
+`bytes`, and `sha256` describe that whole file. In the envelope, in both copies:
+
+| Member | From | In the result |
+| --- | --- | --- |
+| `server.briosa_version`, `source_revision`, `protocol_package`, `spatial_analyzer_target`, `interop_fingerprint` | `GetServerInfo` | null; `verified`, `verification_problems`, and the expected target and major stay |
+| `data.operation.mp_step` | the operation's `ListCapabilities` row | null |
+| `failure.policy_denial` and `data.operation.policy_denial`: `request_option_field`, `admission_profile`, `caller_admission_profile` | the server's denial, or the row's | null |
+| the same: `denied_flag`, `caller_denied_flag` | the same | kept when one of the fixed risk flag names, otherwise null |
+| `failure.request_validation.field_path` | the server's validation failure | null; `constraint` stays |
+| `execution.mp_execution.output_retrievals[].field_name` | the server's output rows | null; `state` stays |
+| `failure.diagnostic_code` from the server, and each output row's `diagnostic_code` | the server | kept when one of the server's reviewed codes, otherwise `server-diagnostic` |
+| `data.result` | SpatialAnalyzer | null, as for any spilled result |
+
+A warning says where the text went: `server-text-kept-local` when it is in the result
+file named by `data.result_file`, or `server-text-withheld` when no result file this
+call delivered holds it, because the call ended without a result or its delivery
+failed. The text is then dropped: it never falls back to the result. The operation ID,
+category, service, RPC, and method stay, because the CLI checked them against the
+operation ID the caller gave and its own compiled protocol before it sent anything.
+Without `keep_result_local` nothing changes, also for a result spilled for its size
+alone, and the CLI's envelope never changes.
 
 The discovery tools have natural or explicit bounds. Measured against this target's
 full registry: `briosa_describe_operation` returns 3.7 KB to 13.6 KB of JSON (median
@@ -410,20 +490,34 @@ most about 17 KB for a page of 25.
   in `server` and `failure`. None of it is ever written into a notice, a tool
   description, the instructions, an error message, standard error, or a file name. The
   server does not try to filter content; it keeps the boundary in the result's
-  structure and says in fixed text that the content is data.
+  structure and says in fixed text that the content is data. With `keep_result_local`
+  it is kept out of the result altogether; see
+  [server text with `keep_result_local`](#server-text-with-keep_result_local).
 - **Data leaving the workstation.** Everything a tool returns is sent to the model the
   host uses. With a cloud-hosted model, geometry, names, and file paths leave the
-  workstation. Use `keep_result_local`, or a small `--max-inline-bytes`, to keep a
-  result's data in a local file; the spill file's path and the summary's field names
-  and counts are still returned.
+  workstation. Use `keep_result_local` to keep a result's data, and the text the server
+  supplied, in a local file; the file's path, the summary's field names and counts, and
+  reviewed codes are still returned. A small `--max-inline-bytes` keeps large results'
+  data local, but not the server's text.
 
 ## Standard output and standard error
 
 Standard output carries JSON-RPC messages only: one UTF-8 JSON object per line,
 without a byte order mark, and nothing else, ever. Before it is written, every line is
-checked to be one complete JSON-RPC 2.0 object; a line that is not, or part of a message
-that was never finished, is dropped and reported on standard error, and anything
-written through `Console.Out` is discarded. The process does not print a banner.
+checked to be one whole JSON-RPC 2.0 message: valid UTF-8 throughout, one object with
+`"jsonrpc":"2.0"`, and the members of a request or notification (a string `method`, an
+`id` that is a string or a number if present, structured `params` if present) or of a
+response (an `id`, and exactly one of `result` and an `error` with an integer `code` and
+a string `message`), with no other member and no member twice. A line that is not, or
+part of a message that was never finished, is dropped and reported on standard error,
+and anything written through `Console.Out` is discarded. The process does not print a
+banner.
+
+When standard input closes, or the process is told to stop, a write to standard output
+that the host has not read one second later is abandoned, and so is every later one,
+so a host that stopped reading cannot keep the process alive. A call already sent is
+still reported as sent: its outcome appears on standard error, as for any call that
+did not succeed.
 
 Standard error carries value-free lines only, each starting `briosa-cli mcp:`: a session
 event (`attached`, `session invalid: the verified connection ended`, `reattached`),
@@ -437,8 +531,12 @@ own or one of the server's documented codes, as for the CLI; any other is shown 
 
 The server is built on the official C# SDK's `ModelContextProtocol.Core` 2.4.0. It
 answers `initialize` for the protocol versions `2024-11-05`, `2025-03-26`,
-`2025-06-18`, and `2025-11-25`, and offers `2025-11-25` for any other. It also serves
-requests that carry the `2026-07-28` per-request metadata instead of a handshake. The
+`2025-06-18`, and `2025-11-25`, and offers `2025-11-25` for any other. Those versions
+have a handshake: until an `initialize` request has arrived, every request other than
+`initialize` and `ping` is refused with JSON-RPC `-32600` and `Invalid request:
+initialize the session first.`, and nothing is sent. The SDK itself would serve them.
+The server also serves requests that carry the `2026-07-28` per-request metadata
+(`_meta` with `io.modelcontextprotocol/protocolVersion`) instead of a handshake. The
 SDK advertises a `logging` capability; this server sends no log messages through it.
 
 ## What is not here yet

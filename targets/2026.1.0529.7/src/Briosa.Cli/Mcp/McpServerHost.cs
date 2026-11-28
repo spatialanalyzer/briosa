@@ -351,7 +351,8 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             McpTool.DescribeOperation => (engine, token) => engine.DescribeAsync(arguments.OperationId!, token),
             McpTool.Query => (engine, token) => engine.CallAsync(new CallRequest(arguments.OperationId!,
                 arguments.RequestJson, InputFile: null, OutputPath: null,
-                arguments.KeepResultLocal ? 0 : settings.MaximumInlineBytes, Deadline: null, Sending: sent.Mark), token),
+                arguments.KeepResultLocal ? 0 : settings.MaximumInlineBytes, Deadline: null, Sending: sent.Mark,
+                KeepServerTextLocal: arguments.KeepResultLocal), token),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };
 }

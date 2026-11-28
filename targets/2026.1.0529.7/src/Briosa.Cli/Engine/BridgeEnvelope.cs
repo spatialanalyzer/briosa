@@ -62,6 +62,12 @@ internal sealed class BridgeEnvelope
     /// </summary>
     internal bool ServerVerifiedInFull { get; set; }
 
+    /// <summary>Not written: whether text the server supplied was taken out of this envelope.</summary>
+    internal bool ServerTextWithheld { get; set; }
+
+    /// <summary>Not written: whether that text is in the result file this call delivered.</summary>
+    internal bool ServerTextKeptInFile { get; set; }
+
     public List<string> Guidance { get; } = [];
 
     public JsonObject ToJson(int? exitCode)

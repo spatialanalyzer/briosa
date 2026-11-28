@@ -52,7 +52,8 @@ internal sealed record CallRequest(
     string? OutputPath,
     int MaximumInlineBytes,
     TimeSpan? Deadline,
-    Action? Sending = null);
+    Action? Sending = null,
+    bool KeepServerTextLocal = false);
 
 /// <summary>
 /// The shared engine behind the JSON CLI and the stdio MCP server. It attaches to an
@@ -328,7 +329,15 @@ internal sealed partial class BridgeEngine
 
         try
         {
-            return await AttachAndSendAsync(envelope, request, input, output, cancellationToken).ConfigureAwait(false);
+            var concluded = await AttachAndSendAsync(envelope, request, input, output, cancellationToken)
+                .ConfigureAwait(false);
+            if (request.KeepServerTextLocal)
+            {
+                // Whatever the path, no text the server supplied stays in the envelope.
+                ServerText.Finish(concluded);
+            }
+
+            return concluded;
         }
         finally
         {
@@ -499,8 +508,17 @@ internal sealed partial class BridgeEngine
         bool delivered;
         try
         {
+            // Text the server supplied that is kept local is written with the result, so
+            // it is taken from the envelope first.
+            var serverText = request.KeepServerTextLocal ? ServerText.Withhold(envelope) : null;
+            if (serverText is { Count: > 0 })
+            {
+                envelope.ServerTextWithheld = true;
+            }
+
             delivered = _delivery.Deliver(observation.Response, call.OperationId, output, request.MaximumInlineBytes,
-                completionEstablished, envelope, data);
+                completionEstablished, envelope, data, serverText);
+            envelope.ServerTextKeptInFile = delivered && serverText is { Count: > 0 };
         }
         catch (Exception)
         {

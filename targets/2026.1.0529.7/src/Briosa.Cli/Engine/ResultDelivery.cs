@@ -137,7 +137,7 @@ internal sealed class ResultDelivery
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A result that cannot be formatted is reported as such, before any result bytes are written.")]
     public bool Deliver(IMessage result, string operationId, ResultFile? output, int maximumInlineBytes,
-        bool completionEstablished, BridgeEnvelope envelope, JsonObject data)
+        bool completionEstablished, BridgeEnvelope envelope, JsonObject data, JsonObject? serverText = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(envelope);
@@ -148,8 +148,15 @@ internal sealed class ResultDelivery
         try
         {
             var json = ProtocolJson.Format(result);
+            // Text the server supplied that is kept local is written with the result,
+            // and such a result is never returned inline.
+            if (serverText is not null)
+            {
+                json = ServerText.WithResult(json, serverText);
+            }
+
             bytes = Encoding.UTF8.GetBytes(json);
-            if (output is null && bytes.Length <= maximumInlineBytes)
+            if (output is null && serverText is null && bytes.Length <= maximumInlineBytes)
             {
                 inline = JsonNode.Parse(json);
             }

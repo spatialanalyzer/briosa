@@ -75,6 +75,13 @@ public sealed class McpProtocolTests
         Assert.Contains("not SILENT", status, StringComparison.Ordinal);
         Assert.Contains("live working frame, active collection, and units", status, StringComparison.Ordinal);
         Assert.Contains("A status read never reattaches", status, StringComparison.Ordinal);
+        // The read-only hint describes the effect on SpatialAnalyzer; each local effect is stated.
+        Assert.Contains(" " + McpWire.StatusEffect + " ", status, StringComparison.Ordinal);
+        Assert.Contains(" " + McpWire.QueryEffect + " ", query, StringComparison.Ordinal);
+        foreach (var other in new[] { tools[1]!, tools[2]!, tools[3]! })
+        {
+            Assert.DoesNotContain("local effect", other["description"]!.GetValue<string>(), StringComparison.Ordinal);
+        }
         Assert.Equal(0, await run.CloseAsync());
         Assert.Empty(server.Calls);
     }
