@@ -181,6 +181,8 @@ internal sealed class AttachmentSession : IDisposable
             connection.BeginCommand();
             var envelope = await command(new BridgeEngine(_endpoint, _environment, connection), cancellationToken)
                 .ConfigureAwait(false);
+            // A test fault point outside the bookkeeping's guard, for the dispatcher's own.
+            _hooks.Fault?.Invoke("session-returning");
             return Settle(envelope, InvalidateIfLost, null);
         }
         finally

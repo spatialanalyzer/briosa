@@ -18,7 +18,8 @@ public sealed class McpSendBoundaryTests
         "DO NOT RETRY. Briosa could not report this call's result in full. If the call sent an operation, it may have " +
         "run; check SpatialAnalyzer's state before you decide on a new call.";
 
-    public static TheoryData<string> FaultPoints() => new() { "engine-after-send", "after-command", "build-result" };
+    public static TheoryData<string> FaultPoints() =>
+        new() { "engine-after-send", "after-command", "session-returning", "build-result" };
 
     [Theory]
     [MemberData(nameof(FaultPoints))]
@@ -51,9 +52,20 @@ public sealed class McpSendBoundaryTests
         switch (point)
         {
             case "engine-after-send":
+                // The engine itself reports it, with what it knew about the call.
                 McpQueryOutcomeTests.AssertResult(result, "completion_evidence_unavailable", isError: false, doNotRetry: true);
                 Assert.Equal("client-fault-after-send", result.DiagnosticCode);
+                Assert.Equal(CallOutcomeTests.Method, result.Structured["transport"]!["method"]!.GetValue<string>());
+                Assert.Equal(CallOutcomeTests.Operation, result.Data["operation"]!["operation_id"]!.GetValue<string>());
                 Assert.Equal("attached", result.SessionState);
+                break;
+            case "session-returning":
+                // A fault that escapes the session reaches the dispatcher's last resort,
+                // which knows from the send signal that the request may have gone.
+                McpQueryOutcomeTests.AssertResult(result, "completion_evidence_unavailable", isError: false, doNotRetry: true);
+                Assert.Equal("client-fault-after-send", result.DiagnosticCode);
+                Assert.Null(result.Structured["transport"]);
+                Assert.Null(result.Structured["data"]);
                 break;
             case "after-command":
                 // The command's envelope stands; the session turns as cautious as it can.
