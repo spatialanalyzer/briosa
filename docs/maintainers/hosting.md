@@ -76,10 +76,10 @@ continue to use their NuGet, npm, or PyPI distribution channels.
 Use Cloudflare's **Free** website plan, **Workers Paid ($5/month minimum)**, and
 **R2 Standard** storage. Workers Paid raises the static-asset limit from 20,000
 to 100,000 files per Worker version (25 MiB per file, no published aggregate
-size limit), includes 10 million Worker requests/month (for `/downloads` proxy
-invocations), and serves static documentation assets without billing Worker
-invocations; dynamic Worker requests and CPU time above the included allowances
-incur additional charges. R2 includes 10 GB-month of storage, 1 million Class A operations,
+size limit), includes 10 million Worker requests/month (for `/downloads` proxy and
+non-asset fallback invocations), and serves static documentation assets without
+billing Worker invocations; dynamic Worker requests and CPU time above the
+included allowances incur additional charges. R2 includes 10 GB-month of storage, 1 million Class A operations,
 and 10 million Class B operations monthly; internet egress is free. Domain
 registration and renewal at Porkbun are separate.
 [Workers Static Assets limits](https://developers.cloudflare.com/workers/platform/limits/#static-assets),
@@ -151,8 +151,9 @@ To recover from a bad site deployment, use the
 **Checkpoint:** Run `node scripts/verify-hosting.mjs --mode workers --skip-downloads`
 in `briosa-docs` and confirm `https://briosa.dev/`, `https://briosa.dev/install`,
 docs `404` handling, and `https://www.briosa.dev/install?sa=2026.1.0529.7` (301)
-all pass. Reserve the full check (without `--skip-downloads`) for after the
-first R2 publication in section 4.
+all pass. Reserve the full check (without `--skip-downloads`, shown in
+section 4) for after completing [Configure publishing access](#configure-publishing-access)
+and the first `publish` run in [Publish or renew](#publish-or-renew).
 
 ## 3. Create R2 storage and its custom domain
 
@@ -209,9 +210,13 @@ Domain, and Zone URL Rewrite rules execute before the Worker. Instead,
 handles only `/downloads` and `/downloads/*` (configured via
 `assets.run_worker_first: ["/downloads", "/downloads/*"]` in `wrangler.jsonc`):
 
-- **Static docs path unchanged:** Every non-`/downloads` request is served
-  directly from Cloudflare Workers Static Assets with zero Worker invocations,
-  and unknown paths return HTTP `404` with the Docusaurus `404.html` page.
+- **Static docs path unchanged:** Requests outside `/downloads` that match
+  static documentation assets (and browser navigation `404` pages served by
+  `not_found_handling: "404-page"`) are served directly from Cloudflare Workers
+  Static Assets with zero Worker invocations. Non-navigation requests for
+  missing paths outside `/downloads` (such as a plain `GET /catalog.json`) can
+  invoke the Worker, which falls back to `env.ASSETS.fetch(request)` and returns
+  the same HTTP `404` with the Docusaurus `404.html` page.
 - **Read-only pass-through:** For `/downloads` and `/downloads/*`, the Worker
   accepts only `GET` and `HEAD` (returning `405 Method Not Allowed` for other
   methods), never holds an R2 write/delete binding, and streams responses
@@ -233,7 +238,7 @@ configuration must still contain the final `https://` URL; their success must
 not depend on that HTTP redirect.
 [Always Use HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/)
 
-**Checkpoint:** Run `node scripts/verify-hosting.mjs --mode workers` in
+**Checkpoint (after completing [Configure publishing access](#configure-publishing-access) and the first `publish` run in [Publish or renew](#publish-or-renew)):** Run `node scripts/verify-hosting.mjs --mode workers` in
 `briosa-docs` and confirm:
 
 | Public request | Expected result | Object key, if R2 |
@@ -281,7 +286,7 @@ Set these HTTP metadata values when uploading objects:
 | Objects | Content-Type | Cache-Control |
 | --- | --- | --- |
 | Catalog, signature, and setup metadata | `application/json` | `no-store` |
-| Optional file index | `text/html; charset=utf-8` | `no-store` |
+| Generated file index | `text/html; charset=utf-8` | `no-store` |
 | Versioned ZIPs | `application/zip` | `public, max-age=31536000, immutable` |
 | Versioned setup EXEs | `application/octet-stream` | `public, max-age=31536000, immutable` |
 | Versioned provenance | `application/json` | `public, max-age=31536000, immutable` |
@@ -299,9 +304,12 @@ and the [catalog contract](../architecture/release-catalog.md). The reviewed
 catalog URL and public key. Its SHA-256 fingerprint is recorded in the signing
 runbook. Never upload a private key or local test signing identity.
 
-1. Obtain approved, finalized, Authenticode-signed server/installer ZIPs and their
-   rebuilt checksums and provenance from the release workflows. Dispatch-only
-   validation builds and `unsigned-*` artifacts are not approved public releases.
+1. Obtain approved, finalized server/installer release ZIPs (containing
+   Authenticode-signed binaries) and their rebuilt checksums and provenance from
+   the release workflows; the publisher verifies Authenticode signatures on the
+   extracted binaries and checks each archive against its catalog hash.
+   Dispatch-only validation builds and `unsigned-*` artifacts are not approved
+   public releases.
 2. Assemble the complete retained artifact tree with the layout in section 3.
    The catalog producer scans recursively; it does not merge with the currently
    hosted catalog. Keep old package entries needed for reinstall and repair.
@@ -324,7 +332,7 @@ runbook. Never upload a private key or local test signing identity.
 The signing workflows create GitHub releases. The separate
 [R2 workflow](../../.github/workflows/publish-r2.yml) publishes the reviewed
 [canonical catalog](../../eng/publishing/catalog.json) and its referenced release
-files. All server and future installer entries share this one publisher and
+files. All server and installer entries share this one publisher and
 concurrency group. Do not add another repository-owned catalog writer.
 
 ### Conventional installer setup
