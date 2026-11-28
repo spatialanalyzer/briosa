@@ -207,7 +207,7 @@ Because Cloudflare Workers Custom Domains make the Worker itself the origin for
 `briosa.dev`, Zone Cloud Connector rules do not bypass the Worker Custom
 Domain, and Zone URL Rewrite rules execute before the Worker. Instead,
 [`workers/downloads-proxy.js`](https://github.com/spatialanalyzer/briosa-docs/blob/main/workers/downloads-proxy.js)
-handles only `/downloads` and `/downloads/*` (configured via
+proxies only `/downloads` and `/downloads/*` (configured via
 `assets.run_worker_first: ["/downloads", "/downloads/*"]` in `wrangler.jsonc`):
 
 - **Static docs path unchanged:** Requests outside `/downloads` that match
@@ -224,9 +224,9 @@ handles only `/downloads` and `/downloads/*` (configured via
   - `/downloads` and `/downloads/` → `https://objects.briosa.dev/index.html`
   - `/downloads/<rest>` → `https://objects.briosa.dev/<rest>`
 - **Byte-for-byte preservation (`no-transform`):** The Worker forwards
-  `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since`, `Accept`, and
-  `Accept-Encoding` headers and appends `no-transform` to `Cache-Control` on
-  proxied responses. `no-transform` prevents Cloudflare Web Analytics
+  `Range`, `If-Range`, `If-Match`, `If-None-Match`, `If-Modified-Since`,
+  `If-Unmodified-Since`, `Accept`, and `Accept-Encoding` headers and appends
+  `no-transform` to `Cache-Control` on proxied responses. `no-transform` prevents Cloudflare Web Analytics
   (`beacon.min.js`) and other edge HTML transforms from modifying
   `/downloads/index.html` or other verified download responses.
 - **No Zone URL Rewrite or Cloud Connector rules:** Keep URL Rewrite and Cloud
