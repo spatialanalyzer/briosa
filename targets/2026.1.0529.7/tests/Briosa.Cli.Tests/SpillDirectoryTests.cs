@@ -252,14 +252,19 @@ public sealed class SpillDirectoryTests
         // Both redirected streams are drained, so a full pipe cannot stop the child, and the
         // wait is bounded: a child that does not exit is ended and fails this test instead
         // of holding the whole assembly.
-        _ = process.StandardOutput.ReadToEndAsync();
-        _ = process.StandardError.ReadToEndAsync();
+        Task[] pipes = [process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync()];
         if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
         {
+            // Kill only starts the termination: wait, within a bound, for the exit and for
+            // both pipes to end, so the test's files are released before it fails.
             process.Kill(entireProcessTree: true);
-            Assert.Fail("mklink did not exit within 30 seconds and was ended.");
+            var exited = process.WaitForExit(TimeSpan.FromSeconds(10));
+            var drained = Task.WaitAll(pipes, TimeSpan.FromSeconds(10));
+            Assert.Fail("mklink did not exit within 30 seconds and was ended; " +
+                (exited && drained ? "it then exited." : "10 seconds later it had not exited, or its output had not ended."));
         }
 
+        Assert.True(Task.WaitAll(pipes, TimeSpan.FromSeconds(10)), "mklink's output did not end within 10 seconds of its exit.");
         Assert.Equal(0, process.ExitCode);
         Assert.True(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
     }

@@ -45,26 +45,50 @@ internal sealed class CliRun
     /// </summary>
     internal const int BoundSeconds = 60;
 
+    /// <summary>How long a run that missed <see cref="BoundSeconds"/> gets to end once it is cancelled.</summary>
+    internal const int CleanupSeconds = 30;
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The streams and the token source are disposed when the run ends, which can be after this returns.")]
     public static async Task<CliRun> RunAsync(IReadOnlyList<string> arguments, BridgeEnvironment? environment = null,
         CancellationToken cancellationToken = default)
     {
-        using var output = new MemoryStream();
-        using var error = new StringWriter();
-        int exitCode;
+        var output = new MemoryStream();
+        var error = new StringWriter();
+        // The CLI sees the caller's token through a test-owned one, which is cancelled
+        // only after the run has missed its bound; until then the run is unchanged.
+        var harness = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var run = CliApplication.RunAsync(arguments,
+            new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment), harness.Token);
         try
         {
-            exitCode = await CliApplication.RunAsync(arguments,
-                new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment),
-                cancellationToken).WaitAsync(TimeSpan.FromSeconds(BoundSeconds), CancellationToken.None)
+            var exitCode = await run.WaitAsync(TimeSpan.FromSeconds(BoundSeconds), CancellationToken.None)
                 .ConfigureAwait(true);
+            return new CliRun(exitCode, output.ToArray(), error.ToString());
         }
         catch (TimeoutException exception)
         {
-            throw new TimeoutException($"A CLI run did not finish within {BoundSeconds} seconds. An MP call " +
-                "has no default deadline, so a fake server that never answers holds the run.", exception);
+            // The timeout stays the test's failure. The run is then cancelled and given a
+            // bounded time to end, so it does not outlive the test's files.
+            await harness.CancelAsync().ConfigureAwait(true);
+            var ended = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(CleanupSeconds), CancellationToken.None))
+                .ConfigureAwait(true) == run;
+            throw new TimeoutException($"A CLI run did not finish within {BoundSeconds} seconds and was cancelled; " +
+                (ended ? "it then ended. " : $"it had not ended {CleanupSeconds} seconds later. ") +
+                "An MP call has no default deadline, so a fake server that never answers holds the run.", exception);
         }
-
-        return new CliRun(exitCode, output.ToArray(), error.ToString());
+        finally
+        {
+            // Whenever the run ends, its outcome is observed and only then are its streams
+            // disposed, so a late reply never writes to a disposed stream.
+            _ = run.ContinueWith(finished =>
+            {
+                _ = finished.Exception;
+                output.Dispose();
+                error.Dispose();
+                harness.Dispose();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
     }
 }
 
