@@ -75,10 +75,12 @@ internal sealed class GrpcTestHost : IAsyncDisposable
     /// <summary>
     /// Turns off Kestrel's minimum request-body and response data rates for an
     /// in-process test host. The host's client runs in the same test process, so the
-    /// rate measures that process's own scheduling, not a slow peer: on a loaded runner
-    /// a request body that reached the host more than Kestrel's 5-second grace period
-    /// after its headers made Kestrel abort the whole connection, and the call failed
-    /// with a reset (#467). Production hosting keeps Kestrel's defaults.
+    /// rate measures that process's own scheduling, not a slow peer. In a local
+    /// experiment, a request body sent more than Kestrel's 5-second grace period after
+    /// its headers made Kestrel abort the whole connection, and the call failed with a
+    /// reset. On a loaded runner that can cause a reset consistent with the one in
+    /// #467, whose cause the hosted run did not record. Production hosting keeps
+    /// Kestrel's defaults.
     /// </summary>
     internal static void WithoutMinimumDataRates(KestrelServerOptions options)
     {
