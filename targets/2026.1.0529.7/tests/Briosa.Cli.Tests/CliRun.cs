@@ -36,14 +36,34 @@ internal sealed class CliRun
 
     public JsonObject Execution => Envelope["execution"]!.AsObject();
 
+    /// <summary>
+    /// The longest one run may take before its test fails. The CLI sets no default
+    /// deadline on an MP call, so a run whose fake server never answered would otherwise
+    /// wait, and hold the whole assembly, forever. A run here takes well under a second;
+    /// the longest bounded wait inside one is two 15-second discovery deadlines and a
+    /// 5-second connect timeout.
+    /// </summary>
+    internal const int BoundSeconds = 60;
+
     public static async Task<CliRun> RunAsync(IReadOnlyList<string> arguments, BridgeEnvironment? environment = null,
         CancellationToken cancellationToken = default)
     {
         using var output = new MemoryStream();
         using var error = new StringWriter();
-        var exitCode = await CliApplication.RunAsync(arguments,
-            new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment),
-            cancellationToken).ConfigureAwait(true);
+        int exitCode;
+        try
+        {
+            exitCode = await CliApplication.RunAsync(arguments,
+                new CliHost(output, error, environment ?? TestEnvironment.Shared.Environment),
+                cancellationToken).WaitAsync(TimeSpan.FromSeconds(BoundSeconds), CancellationToken.None)
+                .ConfigureAwait(true);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new TimeoutException($"A CLI run did not finish within {BoundSeconds} seconds. An MP call " +
+                "has no default deadline, so a fake server that never answers holds the run.", exception);
+        }
+
         return new CliRun(exitCode, output.ToArray(), error.ToString());
     }
 }

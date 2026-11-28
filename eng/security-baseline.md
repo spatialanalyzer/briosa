@@ -48,6 +48,12 @@ it does not modify protection for other repositories.
   loaded in test processes: it does not measure child-worker execution, desktop
   smoke processes or licensed SA integration. Unreported assemblies are not
   assumed to be covered. There is no arbitrary percentage gate.
+- The test steps of `ci.yml` and `release.yml` report a test that runs for three
+  minutes as hung: its test host is ended and the step fails well inside the job
+  limit, with the test named in the log. In `ci.yml` the aborted assembly's
+  sequence file is uploaded with the test results. No hang dump is collected,
+  because a test host's memory is not shown to hold no secrets, and the upload
+  excludes any `*.dmp` file in case one is ever written.
 - `codeql.yml` manually builds each target's C# solution and separately analyzes
   Python and Actions. Analysis runs on PRs, main pushes and a weekly schedule.
   Distinct C# categories preserve results for both independently shipped targets.
