@@ -72,6 +72,35 @@ internal sealed class McpRun : IAsyncDisposable
         return run;
     }
 
+    /// <summary>
+    /// Runs the server through the CLI entry point with a command line, as
+    /// <c>Briosa.Cli mcp ...</c> does, so its options and defaults are the command's own.
+    /// </summary>
+    public static McpRun StartCommand(IReadOnlyList<string> arguments, BridgeEnvironment? environment = null)
+    {
+        var run = new McpRun();
+        var input = run._input.Reader.AsStream();
+        var output = run._output.Writer.AsStream();
+        run._run = Task.Run(async () =>
+        {
+            try
+            {
+                return await CommandLine.CliApplication.RunAsync(arguments,
+                    new CommandLine.CliHost(output, run._error, environment ?? TestEnvironment.Shared.Environment)
+                    {
+                        OpenStandardInput = () => input
+                    },
+                    run._stop.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                await run._output.Writer.CompleteAsync().ConfigureAwait(false);
+            }
+        });
+        run._reader = Task.Run(run.ReadAsync);
+        return run;
+    }
+
     /// <summary>Writes one line, exactly as given, and a newline.</summary>
     public async Task SendAsync(string json)
     {

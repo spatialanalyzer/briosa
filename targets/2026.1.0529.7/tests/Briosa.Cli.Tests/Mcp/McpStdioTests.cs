@@ -81,6 +81,27 @@ public sealed class McpStdioTests
         Assert.Equal(0, input);
     }
 
+    [Theory]
+    [InlineData(null, 16_384)]
+    [InlineData("1000", 1000)]
+    [InlineData("4194304", 4_194_304)]
+    public async Task TheCommandLineSetsTheModelCapAndDefaultsTo16KiB(string? option, int cap)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Error(Grpc.Core.StatusCode.PermissionDenied, PolicyDenial());
+        string[] arguments = option is null
+            ? ["mcp", "--endpoint", server.Endpoint]
+            : ["mcp", "--max-inline-bytes", option, "--endpoint", server.Endpoint];
+        await using var run = McpRun.StartCommand(arguments);
+        await run.InitializeAsync();
+
+        var denied = await run.ToolAsync(80, "briosa_query", McpQueryOutcomeTests.Arguments);
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Equal("not_started", denied.Outcome);
+        Assert.Equal(cap, denied.Data["inline_cap_bytes"]!.GetValue<int>());
+    }
+
     [Fact]
     public async Task McpEndsWithExitCodeZeroWhenInputIsEmptyAndWritesNothing()
     {
