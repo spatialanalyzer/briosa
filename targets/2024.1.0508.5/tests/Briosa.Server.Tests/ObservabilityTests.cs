@@ -254,6 +254,26 @@ public sealed class ObservabilityTests
         }
     }
 
+    // The tests above set their own drain bounds, so the shipped one is pinned here: the
+    // option's default, an empty configuration, the packaged appsettings.json and a
+    // provider built from the defaults all use two seconds.
+    [Fact]
+    public void TheShippedLogDrainBoundIsTwoSeconds()
+    {
+        Assert.Equal(2000, new BriosaLoggingOptions().ShutdownTimeoutMilliseconds);
+        Assert.Equal(2000, BriosaLoggingOptions.Bind(new ConfigurationBuilder().Build()).ShutdownTimeoutMilliseconds);
+        var packaged = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false)
+            .Build();
+        Assert.Equal(2000, BriosaLoggingOptions.Bind(packaged).ShutdownTimeoutMilliseconds);
+        using var provider = new BriosaLogProvider(new BriosaLoggingOptions() with { ConsoleEnabled = false },
+            new BriosaLogHealth(), new CaptureSink());
+        var bound = typeof(BriosaLogProvider).GetField("_shutdownTimeout",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.NotNull(bound);
+        Assert.Equal(2000, (int)bound.GetValue(provider)!);
+    }
+
     [Fact]
     public async Task FilesRotateAcrossInstancesAndRespectDirectoryBudget()
     {
