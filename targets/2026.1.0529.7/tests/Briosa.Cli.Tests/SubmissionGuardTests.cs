@@ -258,9 +258,9 @@ public sealed class SubmissionGuardTests
     public void AFailureIsJudgedOnlyByTheRequestTheFailingCallStarted()
     {
         var guard = new SubmissionGuard();
-        var earlier = guard.Permit();
+        // An earlier request whose stream opened and whose response is not read to the end.
+        guard.Permit();
         Assert.True(guard.TryOpenStream());
-        earlier.Complete();
         var startedBefore = guard.Started;
 
         // The failing call never reached the HTTP stack: the earlier request is not its own.
