@@ -48,10 +48,13 @@ these results do not establish SpatialAnalyzer throughput.
 ./eng/Test-ClientConformancePackage.ps1 -Version 0.1.0-local
 ./eng/Test-ClientScenarios.ps1 `
   -PackagePath artifacts/package-smoke/briosa-0.1.0-local-sa-2026.1.0529.7-win-x64.zip
+./eng/Test-CliScenarios.ps1 `
+  -PackagePath artifacts/package-smoke/briosa-0.1.0-local-sa-2026.1.0529.7-win-x64.zip
 ```
 
-- `New-WindowsPackage.ps1` creates the self-contained Briosa Windows package. It includes build and interop provenance and the protocol descriptor set `descriptor/briosa.protoset`, but does not duplicate the runtime operation registry or include a catalog. It requires Buf (`-BufPath`, default `buf`) and stops before publishing when Buf is missing.
-- `Test-WindowsPackage.ps1` builds twice, checks byte reproducibility, that the packaged descriptor set is the same in both builds and equals the one in a protocol artifact built from the same revision, manifests, checksums, diagnostics, loopback startup, and rejection of unsafe endpoint binding.
+- `New-WindowsPackage.ps1` creates the self-contained Briosa Windows package. It includes build and interop provenance, the protocol descriptor set `descriptor/briosa.protoset`, and `Briosa.Cli.exe` at the package root, but does not duplicate the runtime operation registry or include a catalog. The CLI shares the server's runtime files; a file that both publish with different bytes stops the build and is named. It requires Buf (`-BufPath`, default `buf`) and stops before publishing when Buf is missing.
+- `Test-WindowsPackage.ps1` builds twice, checks byte reproducibility, that the packaged descriptor set is the same in both builds and equals the one in a protocol artifact built from the same revision, manifests, checksums, license notices, the exact files Briosa signs, the CLI's six files and that the assemblies it shares are the server's, `Briosa.Cli.exe version` and `help` from the extracted package without a server, diagnostics, loopback startup, and rejection of unsafe endpoint binding.
+- `Test-CliScenarios.ps1` runs the packaged CLI and MCP server against the packaged server, started inert with a fake application and worker and connected through the public lifecycle RPCs: `status`, `ops categories`, `ops search`, `ops describe`, a read-only `call`, a `call` refused for its tier, one that the read-only caller restriction denies, a result spilled to a file, and, over stdio, `initialize`, `tools/list`, status, search, describe, a `briosa_query` that succeeds, two that are refused, and arguments outside a tool's schema. It checks exit codes, envelope members, that standard output carries only the envelope or JSON-RPC, and that no output repeats a request value. Every wait is bounded.
 - `New-ProtocolArtifact.ps1` packages the handwritten `.proto` sources and Buf descriptor set for normal ecosystem client generation.
 - `ProtocolDescriptor.psm1` is the one descriptor build that both scripts use: it copies `buf.yaml` and the `proto` tree with LF line endings and runs Buf on that copy.
 - `Test-ProtocolArtifact.ps1` verifies reproducibility, manifests, checksums, and descriptor equivalence.

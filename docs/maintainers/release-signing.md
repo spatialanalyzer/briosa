@@ -437,7 +437,8 @@ checks are not a global revocation service for already installed software.
 
 Each target's Windows Server ZIP has a recipient-facing `licenses/index.json`.
 The publisher uses MSBuild publish records for the server, worker, Control
-Center launcher and WPF desktop app. Restore-only, build-tool and test
+Center launcher and WPF desktop app, and, in the SA 2026.1.0529.7 package, the
+Briosa CLI. Restore-only, build-tool and test
 dependencies do not count. Each published file must resolve to a package or a
 recognized product output or generated file. Files do not become first-party
 just by living under a target directory. A new vendored asset or other bundle
@@ -480,6 +481,21 @@ desktop notices are normalized to UTF-8 without BOM, LF with a single final
 newline, and no trailing spaces or tabs per line. The evidence distinguishes
 raw upstream bytes from that representation. The two Microsoft web licenses
 are rendered as plain UTF-8 text from the license HTML, without page chrome.
+
+The CLI's two third-party packages, `ModelContextProtocol.Core` 2.4.0 and
+`Microsoft.Extensions.AI.Abstractions` 10.11.0, carry neither license nor notice
+text. Their evidence entries pin the exact nuspec expression, repository and
+commit, the license text from that commit, and for the MCP SDK its
+third-party notices and the dotnet/runtime sources its assembly compiles in
+(`includedSources`). `eng/Test-WindowsPackageNoticeGates.ps1` holds the reviewed
+attribution of both separately from the evidence, so a later version, another
+commit, or evidence naming another valid text fails the gate. Briosa signs
+`Briosa.Cli.exe` and `Briosa.Cli.dll` with the rest of its first-party files and
+neither third-party assembly. The release workflow's signing job also refuses an
+SA 2026.1.0529.7 final archive in which those two files are missing or not
+validly signed (`Assert-ReleaseFileSignatures`); the common selection requires
+only the files every server package has, so earlier and 2024.1.0508.5 packages
+stay valid.
 
 The package includes the pinned Control Center art and font notices and a
 separate entry for the older icon revision. The publisher checks the brand
