@@ -177,6 +177,10 @@ internal static class McpWire
         "The server rejected the request before running it. Correct the field named in failure.request_validation, " +
         "which is the first invalid field the server found, and send it again.";
 
+    public const string UnnamedFieldGuidance =
+        "The server rejected the request before running it. failure.request_validation gives the constraint the " +
+        "request broke, but the server named no field. Correct the request and send it again.";
+
     public const string WithheldFieldGuidance =
         "The server rejected the request before running it. failure.request_validation gives the constraint the " +
         "request broke; the field path the server gave could not be verified against the operation's schema, so it " +

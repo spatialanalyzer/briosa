@@ -154,11 +154,13 @@ internal static class ServerText
             envelope.ServerTextKeptInFile = false;
         }
 
-        // A validation's guidance names the field the server found; once that name is
-        // withheld, it says so instead of pointing at a field the envelope does not name.
+        // A validation's guidance says which field the server named, or that it named none;
+        // once the path is withheld, it says so instead of describing a path the envelope
+        // does not return.
         if (envelope.Failure?["request_validation"] is JsonObject validation && validation["field_path"] is null)
         {
-            var index = envelope.Guidance.IndexOf(MpOutcome.NamedFieldGuidance);
+            var index = envelope.Guidance.FindIndex(text =>
+                text is MpOutcome.NamedFieldGuidance or MpOutcome.UnnamedFieldGuidance);
             if (index >= 0)
             {
                 envelope.Guidance[index] = WithheldFieldGuidance;

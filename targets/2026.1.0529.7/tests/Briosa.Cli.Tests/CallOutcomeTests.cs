@@ -125,17 +125,43 @@ public sealed class CallOutcomeTests
         AssertOneRestrictedMpCall(server);
     }
 
-    [Fact]
-    public async Task AValidationFailureNamesTheFieldAndConstraint()
+    // The guidance of a validation failure, pinned (#445): it names a field only when the
+    // server sent one. An empty field path names none.
+    internal const string NamedFieldGuidance =
+        "The server rejected the request before running it. Correct the field named in failure.request_validation, " +
+        "which is the first invalid field the server found, and send it again.";
+
+    internal const string UnnamedFieldGuidance =
+        "The server rejected the request before running it. failure.request_validation gives the constraint the " +
+        "request broke, but the server named no field. Correct the request and send it again.";
+
+    internal const string NoDetailGuidance =
+        "The server rejected the request before running it. Correct the request and send it again.";
+
+    public static TheoryData<string?, string> ValidationGuidance() => new()
+    {
+        // the field path the server sent (null: no validation detail), the guidance
+        { "group_name.object_name", NamedFieldGuidance },
+        { "", UnnamedFieldGuidance },
+        { null, NoDetailGuidance }
+    };
+
+    [Theory]
+    [MemberData(nameof(ValidationGuidance))]
+    public async Task AValidationFailureNamesTheFieldAndConstraint(string? path, string guidance)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var error = Error(OperationFailureKind.Validation, "request-validation-failed", ExecutionDisposition.NotStarted,
             ReplayGuidance.DoNotReplay);
-        error.RequestValidation = new RequestValidationDetails
+        if (path is not null)
         {
-            FieldPath = "group_name.object_name",
-            Constraint = RequestFieldConstraint.NotBlank
-        };
+            error.RequestValidation = new RequestValidationDetails
+            {
+                FieldPath = path,
+                Constraint = RequestFieldConstraint.NotBlank
+            };
+        }
+
         server.Reply = _ => FakeReply.Error(StatusCode.InvalidArgument, error);
 
         var run = await CliRun.RunAsync(CallArguments(server));
@@ -144,10 +170,18 @@ public sealed class CallOutcomeTests
         Assert.Equal("invalid_request", run.Outcome);
         Assert.Equal("INVALID_ARGUMENT", run.Envelope["transport"]!["status"]!.GetValue<string>());
         Assert.Equal("request-validation-failed", run.DiagnosticCode);
-        Assert.Equal("group_name.object_name",
-            run.Envelope["failure"]!["request_validation"]!["field_path"]!.GetValue<string>());
-        Assert.Equal("REQUEST_FIELD_CONSTRAINT_NOT_BLANK",
-            run.Envelope["failure"]!["request_validation"]!["constraint"]!.GetValue<string>());
+        if (path is null)
+        {
+            Assert.Null(run.Envelope["failure"]!["request_validation"]);
+        }
+        else
+        {
+            Assert.Equal(path, run.Envelope["failure"]!["request_validation"]!["field_path"]!.GetValue<string>());
+            Assert.Equal("REQUEST_FIELD_CONSTRAINT_NOT_BLANK",
+                run.Envelope["failure"]!["request_validation"]!["constraint"]!.GetValue<string>());
+        }
+
+        Assert.Equal([guidance], Guidance(run));
         Assert.Equal("EXECUTION_DISPOSITION_NOT_STARTED", run.Execution["disposition"]!.GetValue<string>());
         Assert.Equal("operation_error", run.Execution["disposition_source"]!.GetValue<string>());
         Assert.Contains("request-validation-failed", run.StandardError, StringComparison.Ordinal);
@@ -778,8 +812,18 @@ public sealed class CallOutcomeTests
     internal static string[] Guidance(CliRun run) =>
         run.Envelope["guidance"]!.AsArray().Select(text => text!.GetValue<string>()).ToArray();
 
+    // The warning's text, pinned (#445). A request counts as sent once its opening frame is
+    // let through to the transport, before its bytes are known to have gone out, so it says
+    // Briosa began sending it. The outcome and its do-not-retry meaning are unchanged.
+    internal const string CompletionEvidenceUnavailableMessage =
+        "Briosa began sending the request, and no trustworthy evidence of how it ended came back. The operation may " +
+        "have run.";
+
     private static void AssertEvidenceUnavailable(CliRun run, string code, string status)
     {
+        Assert.Contains(run.Envelope["warnings"]!.AsArray(), warning =>
+            warning!["code"]!.GetValue<string>() == "completion-evidence-unavailable" &&
+            warning["message"]!.GetValue<string>() == CompletionEvidenceUnavailableMessage);
         Assert.Equal(ExecutionMembers, run.Execution.Select(member => member.Key).ToArray());
         Assert.Equal(CallDataMembers, run.Data.Select(member => member.Key).ToArray());
         Assert.Equal(10, run.ExitCode);

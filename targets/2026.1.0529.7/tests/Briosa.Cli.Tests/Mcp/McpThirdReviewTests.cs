@@ -48,7 +48,7 @@ public sealed class McpThirdReviewTests
         { "group_name.object_name", true, McpWire.ValidationNamesField, McpWire.NamedFieldGuidance },
         { "group_name.objectName", false, McpWire.ValidationNamesField, McpWire.NamedFieldGuidance },
         { "group_name.objectName", true, McpWire.ValidationFieldWithheld, McpWire.WithheldFieldGuidance },
-        { "", false, McpWire.ValidationNamesNoField, McpWire.NamedFieldGuidance },
+        { "", false, McpWire.ValidationNamesNoField, McpWire.UnnamedFieldGuidance },
         { "", true, McpWire.ValidationFieldWithheld, McpWire.WithheldFieldGuidance },
         { null, false, McpWire.ValidationWithoutDetail,
             "The server rejected the request before running it. Correct the request and send it again." },
