@@ -1,70 +1,95 @@
 # Domain, documentation, and downloads hosting
 
-Porkbun registration · Cloudflare DNS/proxy/routing · GitHub Pages docs · R2 downloads.
+Porkbun registration · Cloudflare DNS, Workers Static Assets docs, and proxy · R2 downloads.
 
-This is the public maintainer runbook for `briosa.dev`, promoted from the initial
-setup guide and updated on 15 September 2026. Keep registrar billing, recovery
-codes, API tokens, R2 upload keys, and account recovery contacts outside Git.
-See [Azure signing](release-signing.md) for the independent signing infrastructure.
+This is the public maintainer runbook for `briosa.dev`, updated on 28 November 2026
+after moving documentation hosting from GitHub Pages to Cloudflare Workers Static
+Assets (see [briosa-docs#146](https://github.com/spatialanalyzer/briosa-docs/issues/146)).
+Keep registrar billing, recovery codes, API tokens, R2 upload keys, and account
+recovery contacts outside Git. See [Azure signing](release-signing.md) for the
+independent signing infrastructure.
 
-## Deployment record and remaining checks
+## Current deployment record
 
-Before the first R2 publication, external HTTPS checks on 15 September 2026
-confirmed the following baseline. For current publication and renewal results, see
-[Publish and maintain R2 downloads](https://github.com/spatialanalyzer/briosa/actions/workflows/publish-r2.yml).
+On 28 November 2026, `briosa.dev` moved from GitHub Pages + Cloud Connector to
+Cloudflare Workers Static Assets (`briosa-docs`) with a read-only `GET`/`HEAD`
+downloads proxy to `https://objects.briosa.dev`, and GitHub Pages was disabled
+on `spatialanalyzer/briosa-docs`. For current publication and renewal results,
+see [Publish and maintain R2 downloads](https://github.com/spatialanalyzer/briosa/actions/workflows/publish-r2.yml).
 
 | URL | Observed response |
 | --- | --- |
-| `https://briosa.dev/` | 200, served through Cloudflare |
-| `https://www.briosa.dev/` | 301 to `https://briosa.dev/` |
-| `https://briosa.dev/install` | 404; installation landing page remains to be published |
-| `https://briosa.dev/downloads/catalog.json` | 404; no public catalog verified |
-| `https://briosa.dev/downloads/hosting-check.txt` | 404; test object not verified |
+| `https://briosa.dev/` | 200, served by Cloudflare Workers Static Assets (`briosa-docs`) with Cloudflare-managed TLS |
+| `https://www.briosa.dev/` | 301 to `https://briosa.dev/` via Cloudflare Single Redirect (path and query preserved; proxied `AAAA 100::`) |
+| `https://briosa.dev/install` | 200, served by Cloudflare Workers Static Assets |
+| `https://briosa.dev/downloads` and `/downloads/` | 200, proxied read-only from `objects.briosa.dev/index.html` with `no-store` and `no-transform` |
+| `https://briosa.dev/downloads/catalog.json` | 200, proxied read-only from `objects.briosa.dev/catalog.json` with `no-store` and `no-transform` |
+| `https://briosa.dev/downloads/catalog.json.signature.json` | 200, proxied read-only from `objects.briosa.dev/catalog.json.signature.json` with `no-store` and `no-transform` |
 
 The checked documentation configuration uses `url: 'https://briosa.dev'`,
-`baseUrl: '/'`, and `trailingSlash: false`. A 404 for an absent R2 object does not
-prove or disprove the routing rule. Upload the sentinel object below and compare
-both origin and public responses to validate the downloads route. Dashboard-only
-properties such as DNSSEC, Full (strict), cache rules, bucket settings, and renewal
-ownership still need a maintainer check; they cannot be inferred from HTTP alone.
+`baseUrl: '/'`, and `trailingSlash: false`, with `wrangler.jsonc` setting
+`html_handling: "drop-trailing-slash"`, `not_found_handling: "404-page"`,
+`workers_dev: false`, and `preview_urls: false`. The R2 bucket uses Standard
+storage in Eastern North America, has an active public custom domain
+`objects.briosa.dev`, and keeps its `r2.dev` public development URL disabled.
 
-Dashboard inspection on 15 September confirmed the bucket was empty, used Standard
-storage in Eastern North America, had an active public custom domain
-objects.briosa.dev, and had its public development URL disabled. The initial
-signed server release selected for R2 is Briosa 0.4.0 for SA 2026.1.0529.7.
-Its runtime operation surface is unchanged from 0.3.0; the distinct version
-identifies the new Authenticode-signed distribution.
+The following sections record the active configuration and recreation procedure.
 
-The following sections record configuration and the recreation procedure.
-Do not treat every checkpoint as a claim that it has been completed.
 ## What you will have
 
 | Address | Purpose | Hosted by |
 | --- | --- | --- |
-| `https://briosa.dev/` | Documentation home and documentation pages | GitHub Pages, through Cloudflare |
-| `https://www.briosa.dev/` | Also reaches the documentation home; redirects to the canonical `https://briosa.dev/` | GitHub Pages, through Cloudflare |
-| `https://briosa.dev/install` | Instructions for installing Briosa and using an enterprise mirror | GitHub Pages, through Cloudflare |
-| `https://briosa.dev/downloads` and `/downloads/` | Root of the public file namespace; a small R2-hosted file index if you add the index described below | R2, through Cloudflare |
-| `https://briosa.dev/downloads/catalog.json` | Shared catalog of server and installer packages | R2, routed through Cloudflare |
-| `https://briosa.dev/downloads/catalog.json.signature.json` | Publisher signature for that catalog | R2 |
-| `https://briosa.dev/downloads/packages/...` | Versioned ZIPs, checksums, and provenance | R2 |
-| `https://objects.briosa.dev/...` | R2 custom domain used by Cloud Connector; exposes the same bucket root without `/downloads` | R2; also publicly accessible |
+| `https://briosa.dev/` | Documentation home and documentation pages | Cloudflare Workers Static Assets (`briosa-docs`) |
+| `https://www.briosa.dev/` | Redirects `301` to canonical `https://briosa.dev/` preserving path and query | Cloudflare Single Redirect (proxied `AAAA 100::`) |
+| `https://briosa.dev/install` | Instructions for installing Briosa and using an enterprise mirror | Cloudflare Workers Static Assets (`briosa-docs`) |
+| `https://briosa.dev/downloads` and `/downloads/` | Root of the public file namespace; R2-hosted file index | R2 (`objects.briosa.dev`), proxied by `workers/downloads-proxy.js` |
+| `https://briosa.dev/downloads/catalog.json` | Shared catalog of server and installer packages | R2 (`objects.briosa.dev`), proxied by `workers/downloads-proxy.js` |
+| `https://briosa.dev/downloads/catalog.json.signature.json` | Publisher signature for that catalog | R2 (`objects.briosa.dev`), proxied by `workers/downloads-proxy.js` |
+| `https://briosa.dev/downloads/packages/...` | Versioned ZIPs, setup EXEs, checksums, and provenance | R2 (`objects.briosa.dev`), proxied by `workers/downloads-proxy.js` |
+| `https://objects.briosa.dev/...` | R2 custom domain proxied by the Worker; exposes the same bucket root without `/downloads` | R2; publicly accessible |
 
-The installer and enterprise mirrors use the **briosa.dev** addresses. `objects.briosa.dev` is a routing dependency, not a separate source engineers must configure. Cloud Connector serves the file at the original address; our design does not send the client through a download redirect.
+The installer and enterprise mirrors use the **briosa.dev** addresses.
+`objects.briosa.dev` is a routing dependency, not a separate source engineers
+must configure. The Worker serves the file directly at the public address with
+no download redirect.
 
-For example, the public URL `/downloads/catalog.json` maps to the R2 object key `catalog.json`. **There is no `downloads` folder inside the bucket.** The `/downloads` prefix exists only on the public website URL. The browser redirect from `www` to the canonical hostname is separate: configure the installer and mirrors with `https://briosa.dev/downloads/catalog.json`, without `www`.
+For example, the public URL `/downloads/catalog.json` maps to the R2 object key
+`catalog.json`. **There is no `downloads` folder inside the bucket.** The
+`/downloads` prefix exists only on the public website URL. Configure the
+installer with `https://briosa.dev/downloads/catalog.json` (without `www`), and
+configure an Artifactory Generic remote mirror with the upstream directory
+`https://briosa.dev/downloads/`.
 
-R2 public buckets do not generate a directory listing at their root. To make the bare `/downloads` address useful in a browser, this guide includes an optional `index.html` object and an explicit root rewrite. Without that object, a root request can return 404 even while catalog and package downloads work correctly. [R2 public bucket behavior](https://developers.cloudflare.com/r2/buckets/public-buckets/)
+R2 public buckets do not generate a directory listing at their root. To make
+the bare `/downloads` address useful in a browser, the publisher uploads
+`index.html` at the bucket root and `workers/downloads-proxy.js` maps both
+`/downloads` and `/downloads/` to `/index.html`.
 
-Keep GitHub Releases for release notes and, if useful, duplicate assets. The installer reads the signed catalog; it does not scrape GitHub releases. Language clients continue to use their NuGet, npm, or PyPI distribution channels.
+Retain stable GitHub Releases and their signed assets: every `publish` run
+downloads the retained assets from GitHub Releases and reproduces the reviewed
+catalog before upload. Missing release assets stop publication. The installer
+reads the signed catalog rather than scraping GitHub Releases. Language clients
+continue to use their NuGet, npm, or PyPI distribution channels.
 
 ### Cost and ownership
 
-Choose Cloudflare's **Free** website plan and **R2 Standard** storage. R2 includes 10 GB-month of storage, 1 million Class A operations, and 10 million Class B operations monthly. Additional Standard storage is $0.015/GB-month; internet egress is free. Operations above the allowance cost extra. Domain registration and renewal are separate. [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+Use Cloudflare's **Free** website plan, **Workers Paid ($5/month minimum)**, and
+**R2 Standard** storage. Workers Paid raises the static-asset limit from 20,000
+to 100,000 files per Worker version (25 MiB per file, no published aggregate
+size limit), includes 10 million Worker requests/month (for `/downloads` proxy and
+non-asset fallback invocations), and serves static documentation assets without
+billing Worker invocations; dynamic Worker requests and CPU time above the
+included allowances incur additional charges. R2 includes 10 GB-month of storage, 1 million Class A operations,
+and 10 million Class B operations monthly; internet egress is free. Domain
+registration and renewal at Porkbun are separate.
+[Workers Static Assets limits](https://developers.cloudflare.com/workers/platform/limits/#static-assets),
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 
-Cloud Connector is available on Free, but **is currently beta**. This runbook uses it without a Worker. If its availability or behavior changes, preserve the public URLs and replace the routing implementation; do not change installer URLs casually. [Cloud Connector](https://developers.cloudflare.com/rules/cloud-connector/)
-
-Record who owns domain renewal, billing, release publication, and signing-key recovery. Use individual administrator accounts with MFA and store recovery information in the project's approved password manager. This establishes operational contacts; it does not decide the project's unresolved long-term corporate stewardship.
+Record who owns domain renewal, billing, release publication, and signing-key
+recovery. Use individual administrator accounts with MFA and store recovery
+information in the project's approved password manager. This establishes
+operational contacts; it does not decide the project's unresolved long-term
+corporate stewardship.
 
 ## 1. Finish connecting Porkbun to Cloudflare DNS
 
@@ -78,74 +103,57 @@ You do not need a registrar website package, a paid SSL certificate, Azure stora
 
 **Checkpoint:** Cloudflare reports an active zone, and the registrar shows the intended nameservers and renewal settings.
 
-## 2. Connect the documentation site to the domain
+## 2. Host the documentation site on Cloudflare Workers Static Assets
 
-### Verify ownership in GitHub first
+Documentation is built with Docusaurus on Node.js 24 (`url: 'https://briosa.dev'`,
+`baseUrl: '/'`, `trailingSlash: false`) and deployed from
+[`spatialanalyzer/briosa-docs`](https://github.com/spatialanalyzer/briosa-docs)
+using [`wrangler.jsonc`](https://github.com/spatialanalyzer/briosa-docs/blob/main/wrangler.jsonc)
+and [`.github/workflows/deploy-workers.yml`](https://github.com/spatialanalyzer/briosa-docs/blob/main/.github/workflows/deploy-workers.yml).
 
-In the **spatialanalyzer organization settings → Pages**, add and verify `briosa.dev`. GitHub supplies a TXT record, normally beneath `_github-pages-challenge-spatialanalyzer.briosa.dev`. Copy its exact name and value into Cloudflare DNS, complete verification, and retain the TXT record. Verify at the organization level because the organization owns `briosa-docs`. [GitHub domain verification](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages)
+### Worker and CI deployment setup
 
-In **spatialanalyzer/briosa-docs → Settings → Pages**, retain **GitHub Actions** as the publishing source and set the custom domain to `briosa.dev` before pointing website DNS at GitHub.
+1. Enable **Workers Paid** on the Cloudflare account and create the `briosa-docs` Worker once.
+2. Under **Manage Account → Account API Tokens**, create an account-owned token with
+   **Individual Workers → Specified Workers → `briosa-docs` → Editor**.
+3. In `spatialanalyzer/briosa-docs`, configure a `main`-restricted GitHub
+   deployment environment named `cloudflare-workers` containing:
+   - secret `CLOUDFLARE_API_TOKEN` (the scoped per-Worker Editor token)
+   - variable `CLOUDFLARE_ACCOUNT_ID` (the owning Cloudflare Account ID)
+4. Omit `routes` and `custom_domain` from `wrangler.jsonc` so CI deploys
+   require no Zone permissions and never overwrite dashboard-managed hostnames.
+   Pin `wrangler >= 4.34.0` in `package.json` / `package-lock.json` (required
+   for >20,000 static asset files) and keep `workers_dev: false` and
+   `preview_urls: false`.
+5. Run `deploy-workers.yml` on `main` (via a `main` push or `workflow_dispatch`)
+   and confirm it succeeds before routing live traffic to the Worker.
 
-Enter only `briosa.dev`: no scheme, repository name, or path. This setting tells GitHub that requests for the new domain belong to **this repository**, despite its current address being `https://spatialanalyzer.github.io/briosa-docs/`. Choose the apex domain as canonical. With the apex and `www` DNS records below, GitHub redirects `www.briosa.dev` to `briosa.dev`, so both homepage addresses work. [GitHub apex and www behavior](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site#configuring-an-apex-domain-and-the-www-subdomain-variant)
+### Attach `briosa.dev` and redirect `www.briosa.dev`
 
-### Change the Docusaurus configuration
+1. Attach `briosa.dev` as a **Custom Domain** on the `briosa-docs` Worker in
+   Cloudflare (**Workers & Pages → `briosa-docs` → Settings → Domains & Routes**).
+   Cloudflare manages the proxied apex DNS record and automatically issues and
+   renews the edge TLS certificate.
+2. Under **Rules → Redirect Rules**, add a `301` Single Redirect matching
+   `http.host eq "www.briosa.dev"` with dynamic target
+   `concat("https://briosa.dev", http.request.uri.path)` and **Preserve query
+   string** enabled.
+3. Point `www` in Cloudflare DNS to a **proxied** originless placeholder record
+   (`AAAA 100::`, TTL Auto) so Cloudflare's edge intercepts `www.briosa.dev`
+   and executes the redirect rule.
+4. Keep GitHub Pages disabled on `spatialanalyzer/briosa-docs` so GitHub does
+   not hold an origin certificate or publish a duplicate site on `github.io`.
 
-This is a repository change to make through the normal review workflow. In [docusaurus.config.ts](https://github.com/spatialanalyzer/briosa-docs/blob/main/docusaurus.config.ts), change:
+To recover from a bad site deployment, use the
+[Worker rollback procedure](https://github.com/spatialanalyzer/briosa-docs/blob/main/README.md#rollback)
+(`npx wrangler rollback --env=""`) and follow up with a revert PR on `main`.
 
-```typescript
-url: 'https://briosa.dev',
-baseUrl: '/',
-```
-
-Retain the existing organization/project names and `trailingSlash: false`. Audit links containing the old `/briosa-docs/` prefix. Create `src/pages/install.mdx` to produce a page at `/install`, with the current installer ZIP link, its checksum, the catalog address, publisher fingerprint, and mirror instructions. Do not put this page under `docs/` unless you also explicitly change its route: the ordinary documentation prefix would otherwise produce a different URL. Keep the page's assets outside `/downloads/`, which belongs to R2. [Docusaurus standalone pages](https://docusaurus.io/docs/creating-pages)
-
-A minimal page skeleton is:
-
-```mdx
----
-title: Install Briosa
----
-
-# Install Briosa
-
-Installation instructions and the approved, versioned installer link go here.
-
-[Release catalog](https://briosa.dev/downloads/catalog.json)
-```
-
-Finish the page with the actual installation and mirror instructions before publishing it to users. Creating this guide does not itself create or deploy that page.
-
-Run these commands in the documentation checkout with its required Node.js 24 runtime:
-
-```powershell
-Set-Location 'C:/src/briosa-docs'
-npm ci
-if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
-npm run check
-if ($LASTEXITCODE -ne 0) { throw 'Documentation checks failed.' }
-```
-
-Merge the reviewed changes. The existing [deploy-pages.yml](https://github.com/spatialanalyzer/briosa-docs/blob/main/.github/workflows/deploy-pages.yml) publishes the build from `main`. There is no need to replace it with a new deployment system. [Docusaurus deployment guidance](https://docusaurus.io/docs/deployment)
-
-### Set initial DNS records
-
-Create the following records in Cloudflare, initially **DNS only** (gray cloud), with automatic TTL:
-
-| Type | Name | Value |
-| --- | --- | --- |
-| A | `@` | `185.199.108.153` |
-| A | `@` | `185.199.109.153` |
-| A | `@` | `185.199.110.153` |
-| A | `@` | `185.199.111.153` |
-| CNAME | `www` | `spatialanalyzer.github.io` |
-
-Use all four apex A records. Remove only conflicting parking/web records for `@` or `www`; retain unrelated mail and verification records. Do not add an A/CNAME record named `/install` or `/downloads`, and do not point the apex at R2. The separate `objects` record will be created by R2 in section 3. These are GitHub's currently documented IPv4 addresses. [GitHub DNS and HTTPS configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https#verifying-the-dns-configuration)
-
-Wait for GitHub's DNS check and certificate provisioning, then enable **Enforce HTTPS**. Confirm both homepage addresses, a deep documentation link, and `/install` work over HTTPS. [GitHub certificate provisioning](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https)
-
-Coordinate the configuration deployment and domain change as one cutover; changing `baseUrl` can temporarily break the old address before the custom domain is ready. The former GitHub project URL is not the origin path we will rewrite into: the docs are now built to live at `/`. GitHub Actions publishing does not require a source `CNAME` file. [GitHub custom-domain configuration](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)
-
-**Checkpoint:** the docs work directly through GitHub with a valid certificate, before adding Cloudflare's HTTP proxy.
+**Checkpoint:** Run `node scripts/verify-hosting.mjs --mode workers --skip-downloads`
+in `briosa-docs` and confirm `https://briosa.dev/`, `https://briosa.dev/install`,
+docs `404` handling, and `https://www.briosa.dev/install?sa=2026.1.0529.7` (301)
+all pass. Reserve the full check (without `--skip-downloads`, shown in
+section 4) for after completing [Configure publishing access](#configure-publishing-access)
+and the first `publish` run in [Publish or renew](#publish-or-renew).
 
 ## 3. Create R2 storage and its custom domain
 
@@ -154,16 +162,20 @@ Coordinate the configuration deployment and domain change as one cutover; changi
 3. Open the bucket's **Settings → Custom Domains → Add** and connect `objects.briosa.dev`. Let Cloudflare create its DNS record. Wait for the custom domain to become **Active**.
 4. Leave the **Public Development URL** (`r2.dev`) disabled. The production access path is the custom domain. [R2 public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/)
 
-The bucket must be public through a custom domain in the **same Cloudflare zone** to work with Cloud Connector. An `r2.dev` address cannot substitute for that custom domain. [Cloud Connector R2 requirements](https://developers.cloudflare.com/rules/cloud-connector/providers/)
+The bucket is exposed through the `objects.briosa.dev` custom domain in the same Cloudflare zone and proxied read-only by `workers/downloads-proxy.js`. Keep the `r2.dev` public development URL disabled.
 
 Use this object layout. Object keys have no leading slash:
 
 ```text
 briosa-downloads                          R2 bucket
-├── hosting-check.txt
-├── index.html                           Optional small file index
+├── hosting-check.txt                     Immutable sentinel generated by publish-r2
+├── index.html                            Browser downloads index generated by publish-r2
 ├── catalog.json
 ├── catalog.json.signature.json
+├── installer-setups.json
+├── keys/
+│   ├── catalog-public.pem
+│   └── catalog-publisher-sha256.txt
 └── packages/
     ├── server/
     │   └── <SA-target>/<Briosa-version>/
@@ -174,122 +186,84 @@ briosa-downloads                          R2 bucket
         └── <Installer-version>/
             ├── briosa-installer-<version>-win-x64.zip
             ├── briosa-installer-<version>-win-x64.zip.sha256
-            └── briosa-installer-<version>-win-x64.provenance.json
+            ├── briosa-installer-<version>-win-x64.provenance.json
+            ├── briosa-installer-<version>-win-x64-setup.exe
+            └── briosa-installer-<version>-win-x64-setup.exe.sha256
 ```
 
-Upload a small text file as `hosting-check.txt` at the bucket root using the dashboard. Open `https://objects.briosa.dev/hosting-check.txt` and confirm its contents.
-
-For a useful browser response at `/downloads`, also upload the following as `index.html` at the bucket root, with Content-Type `text/html; charset=utf-8` and Cache-Control `no-store`. This is a small file index served by R2; the installation guide still lives on the docs site at `/install`. The explicit URLs work whether a visitor opens `/downloads` or `/downloads/`.
-
-```html
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Briosa downloads</title>
-<h1>Briosa downloads</h1>
-<ul>
-  <li><a href="https://briosa.dev/install">Installation instructions</a></li>
-  <li><a href="https://briosa.dev/downloads/catalog.json">Release catalog</a></li>
-  <li><a href="https://briosa.dev/downloads/catalog.json.signature.json">Catalog signature</a></li>
-</ul>
-</html>
-```
+Do **not** manually upload `hosting-check.txt` or `index.html` through the
+dashboard: `publish-r2.yml` generates exact bytes for both and refuses to
+overwrite an existing immutable object such as `hosting-check.txt` if its bytes
+differ. Let the first `publish` run create them, then verify
+`https://objects.briosa.dev/hosting-check.txt`,
+`https://briosa.dev/downloads/hosting-check.txt`, and
+`https://briosa.dev/downloads` over HTTPS.
 
 Everything in this bucket is intended for public delivery. Keep signing secrets, credentials, unapproved builds, vendor binaries, and private release backups elsewhere. Do not configure automatic deletion of retained packages.
 
-## 4. Enable the proxy, rewrite paths, and route downloads
+## 4. Route the downloads namespace to R2
 
-In the zone's **SSL/TLS** settings, use **Full (strict)** after the GitHub origin certificate is working. This validates the origin certificate as well as encrypting the connection. [Full (strict) requirements](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
+Because Cloudflare Workers Custom Domains make the Worker itself the origin for
+`briosa.dev`, Zone Cloud Connector rules do not bypass the Worker Custom
+Domain, and Zone URL Rewrite rules execute before the Worker. Instead,
+[`workers/downloads-proxy.js`](https://github.com/spatialanalyzer/briosa-docs/blob/main/workers/downloads-proxy.js)
+proxies only `/downloads` and `/downloads/*` (configured via
+`assets.run_worker_first: ["/downloads", "/downloads/*"]` in `wrangler.jsonc`):
 
-Wait until Cloudflare's edge certificate is active, then change the four apex A records and the `www` CNAME to **Proxied** (orange cloud). This is the final operating state: DNS-only access would bypass the path-routing rules. Retain the R2-managed record for `objects`; do not replace it with an ordinary CNAME to the R2 S3 API endpoint.
+- **Static docs path unchanged:** Requests outside `/downloads` that match
+  static documentation assets (and browser navigation `404` pages served by
+  `not_found_handling: "404-page"`) are served directly from Cloudflare Workers
+  Static Assets with zero Worker invocations. Non-navigation requests for
+  missing paths outside `/downloads` (such as a plain `GET /catalog.json`) can
+  invoke the Worker, which falls back to `env.ASSETS.fetch(request)` and returns
+  the same HTTP `404` with the Docusaurus `404.html` page.
+- **Read-only pass-through:** For `/downloads` and `/downloads/*`, the Worker
+  accepts only `GET` and `HEAD` (returning `405 Method Not Allowed` for other
+  methods), never holds an R2 write/delete binding, and streams responses
+  directly from `https://objects.briosa.dev`:
+  - `/downloads` and `/downloads/` → `https://objects.briosa.dev/index.html`
+  - `/downloads/<rest>` → `https://objects.briosa.dev/<rest>`
+- **Byte-for-byte preservation (`no-transform`):** The Worker forwards
+  `Range`, `If-Range`, `If-Match`, `If-None-Match`, `If-Modified-Since`,
+  `If-Unmodified-Since`, `Accept`, and `Accept-Encoding` headers and appends
+  `no-transform` to `Cache-Control` on proxied responses. `no-transform` prevents Cloudflare Web Analytics
+  (`beacon.min.js`) and other edge HTML transforms from modifying
+  `/downloads/index.html` or other verified download responses.
+- **No Zone URL Rewrite or Cloud Connector rules:** Keep URL Rewrite and Cloud
+  Connector rules removed for `briosa.dev` so requests reach the Worker with
+  their original `/downloads` prefix intact.
 
-### A. Rewrite the public path to a bucket-root path
+Enable **Always Use HTTPS** for browser requests. Installer and Artifactory
+configuration must still contain the final `https://` URL; their success must
+not depend on that HTTP redirect.
+[Always Use HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/)
 
-Go to **Rules → Overview → Create rule → URL Rewrite Rule**. These are internal rewrites: the requested public URL stays the same. Leave the query-string setting unchanged. Create the following two rules, whose conditions are disjoint.
-
-**Rule A1 — Strip the downloads prefix from file requests.** Custom filter:
-
-```text
-(http.host eq "briosa.dev"
- and starts_with(raw.http.request.uri.path, "/downloads/")
- and raw.http.request.uri.path ne "/downloads/")
-```
-
-Set **Path → Rewrite to → Dynamic** to:
-
-```text
-substring(http.request.uri.path, 10)
-```
-
-`/downloads` is ten ASCII characters. Removing those characters maps `/downloads/catalog.json` to `/catalog.json` and `/downloads/packages/server/...` to `/packages/server/...`. The leading slash after the prefix remains. The rule does not match `/downloadsomething` or any documentation page. `substring()` avoids the paid-plan regular-expression requirement. [Rewrite fields and functions](https://developers.cloudflare.com/rules/transform/url-rewrite/reference/fields-functions/), [substring reference](https://developers.cloudflare.com/ruleset-engine/rules-language/functions/#substring), [Transform Rules availability](https://developers.cloudflare.com/rules/transform/)
-
-**Rule A2 — Handle the exact file-namespace root.** Custom filter:
-
-```text
-(http.host eq "briosa.dev"
- and raw.http.request.uri.path in {"/downloads" "/downloads/"})
-```
-
-If you uploaded the file index, set **Path → Rewrite to → Static** to `/index.html`. If you deliberately want no browser index, set it to `/` instead and expect the R2 root response rather than a directory listing. Both choices keep these exact paths with R2, never with the docs homepage.
-
-### B. Send the original downloads namespace to R2
-
-Under **Rules → Cloud Connector**, create a rule:
-
-| Setting | Value |
-| --- | --- |
-| Provider | Cloudflare R2 |
-| Bucket | `briosa-downloads` |
-| Custom domain | `objects.briosa.dev` |
-| Name | `Briosa downloads` |
-| Match | Custom filter expression below |
-
-```text
-(http.host eq "briosa.dev"
- and (raw.http.request.uri.path eq "/downloads"
-      or starts_with(raw.http.request.uri.path, "/downloads/")))
-```
-
-Deploy the rule. Select the bucket/custom domain in the wizard rather than an external-storage URL. Match only the public apex hostname, so the origin hostname does not match its own routing rule. GitHub handles the `www` alias through its canonical-domain redirect; installer and mirror URLs must use the apex directly. [Cloud Connector dashboard steps](https://developers.cloudflare.com/rules/cloud-connector/create-dashboard/)
-
-**Use `raw.http.request.uri.path` in the filter conditions exactly as shown.** Cloud Connector runs after URL rewrites. A condition using only the rewritten path would see `/catalog.json`, lose the `/downloads/` match, and incorrectly send the request to GitHub. Raw fields preserve the original path for that routing decision. The dynamic rewrite value uses `http.request.uri.path` during the earlier rewrite phase; the connector then forwards the rewritten path to R2. [Rule-order troubleshooting](https://developers.cloudflare.com/rules/reference/troubleshooting/), [original-path field](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/raw.http.request.uri.path/)
-
-For an older partial setup, replace the previous Cloud Connector condition and cache rules with this revision's expressions. Replace the old “retain a downloads folder in R2” layout with the root layout above before enabling the prefix rewrite. Do not stack the previous and revised routing recipes together.
-
-Enable **Always Use HTTPS** for browser requests after HTTPS works. Installer and Artifactory configuration must still contain the final `https://` URL; their success must not depend on that HTTP redirect. [Always Use HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/)
-
-**Checkpoint:** the following results match the intended split. Use Cloudflare Trace if a route behaves differently; neither a working DNS lookup nor a successful R2-origin request proves that the public rewrite works. [Cloudflare Trace](https://developers.cloudflare.com/rules/trace-request/)
+**Checkpoint (after completing [Configure publishing access](#configure-publishing-access) and the first `publish` run in [Publish or renew](#publish-or-renew)):** Run `node scripts/verify-hosting.mjs --mode workers` in
+`briosa-docs` and confirm:
 
 | Public request | Expected result | Object key, if R2 |
 | --- | --- | --- |
-| `https://briosa.dev/` | Documentation homepage | — |
-| `https://www.briosa.dev/` | Redirect to the canonical documentation homepage | — |
-| `https://briosa.dev/install` | Installation instructions from the docs site | — |
-| `https://www.briosa.dev/install` | Redirect to `https://briosa.dev/install` | — |
-| `https://briosa.dev/downloads` | R2 file index, if uploaded | `index.html` |
-| `https://briosa.dev/downloads/` | Same R2 file index, if uploaded | `index.html` |
+| `https://briosa.dev/` | Documentation homepage (200) | — |
+| `https://www.briosa.dev/install?sa=2026.1.0529.7` | 301 to `https://briosa.dev/install?sa=2026.1.0529.7` | — |
+| `https://briosa.dev/install` | Installation instructions from the docs site (200) | — |
+| `https://briosa.dev/downloads` and `/downloads/` | R2 file index (200, `no-store`, `no-transform`) | `index.html` |
+| `https://briosa.dev/downloads/index.html` | Exact R2 bytes (200, `no-store`, `no-transform`) | `index.html` |
 | `https://briosa.dev/downloads/hosting-check.txt` | Direct 200 response with the test file | `hosting-check.txt` |
-| `https://briosa.dev/downloads/catalog.json` | Direct JSON response once published | `catalog.json` |
-| `https://briosa.dev/downloads/does-not-exist.zip` | R2 404; no docs fallback or redirect | Missing object |
-
-Expect `https://objects.briosa.dev/catalog.json` to expose the same bytes as the public catalog after publication. The installer never needs that origin URL. A request to `/catalog.json` on the **public apex** is outside the R2 namespace and should not accidentally expose the catalog there.
+| `https://briosa.dev/downloads/catalog.json` | Direct JSON response (`no-store`, `no-transform`) | `catalog.json` |
+| `https://briosa.dev/downloads/packages/does-not-exist-briosa-check.zip` | R2 404; no docs fallback or redirect | Missing object |
+| `https://briosa.dev/catalog.json` | Docs 404; outside the R2 namespace | — |
 
 ## 5. Set cache behavior for metadata and packages
 
-Create two **Cache Rules**. Use original paths for public requests and root paths for direct R2-origin requests. These expressions intentionally distinguish the two URL layouts.
+Create two **Cache Rules** targeting `objects.briosa.dev`. Cloudflare evaluates
+Cache Rules against the URL passed to the Worker's `fetch()` call
+(`https://objects.briosa.dev/...`), so these rules govern both direct R2-origin
+requests and public `https://briosa.dev/downloads/...` requests proxied by
+`workers/downloads-proxy.js`.
 
-**Rule 1 — Keep catalog metadata and the optional file index fresh.** Select **Bypass cache** for:
+**Rule 1 — Keep catalog metadata and the downloads index fresh.** Select **Bypass cache** for:
 
 ```text
-(http.host eq "briosa.dev"
- and raw.http.request.uri.path in {
-   "/downloads/catalog.json"
-   "/downloads/catalog.json.signature.json"
-   "/downloads/installer-setups.json"
-   "/downloads" "/downloads/" "/downloads/index.html"
- })
-or
 (http.host eq "objects.briosa.dev"
  and raw.http.request.uri.path in {
    "/catalog.json" "/catalog.json.signature.json" "/installer-setups.json" "/" "/index.html"
@@ -299,21 +273,20 @@ or
 **Rule 2 — Cache immutable packages.** Select **Eligible for cache**, respect the origin's Cache-Control header, and use this match:
 
 ```text
-(http.host eq "briosa.dev"
- and starts_with(raw.http.request.uri.path, "/downloads/packages/"))
-or
 (http.host eq "objects.briosa.dev"
  and starts_with(raw.http.request.uri.path, "/packages/"))
 ```
 
-Avoid a broader rule that overrides the metadata bypass. Cloud Connector itself does not establish your cache policy. [Cache Rules settings](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/), [Cloud Connector behavior](https://developers.cloudflare.com/rules/cloud-connector/)
+Avoid a broader rule that overrides the metadata bypass.
+[Cache Rules settings](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/),
+[Cloudflare Cache Rules with Workers](https://developers.cloudflare.com/cache/interaction-cloudflare-products/workers/)
 
 Set these HTTP metadata values when uploading objects:
 
 | Objects | Content-Type | Cache-Control |
 | --- | --- | --- |
 | Catalog, signature, and setup metadata | `application/json` | `no-store` |
-| Optional file index | `text/html; charset=utf-8` | `no-store` |
+| Generated file index | `text/html; charset=utf-8` | `no-store` |
 | Versioned ZIPs | `application/zip` | `public, max-age=31536000, immutable` |
 | Versioned setup EXEs | `application/octet-stream` | `public, max-age=31536000, immutable` |
 | Versioned provenance | `application/json` | `public, max-age=31536000, immutable` |
@@ -331,9 +304,12 @@ and the [catalog contract](../architecture/release-catalog.md). The reviewed
 catalog URL and public key. Its SHA-256 fingerprint is recorded in the signing
 runbook. Never upload a private key or local test signing identity.
 
-1. Obtain approved, finalized, Authenticode-signed server/installer ZIPs and their
-   rebuilt checksums and provenance from the release workflows. Dispatch-only
-   validation builds and `unsigned-*` artifacts are not approved public releases.
+1. Obtain approved, finalized server/installer release ZIPs (containing
+   Authenticode-signed binaries) and their rebuilt checksums and provenance from
+   the release workflows; the publisher verifies Authenticode signatures on the
+   extracted binaries and checks each archive against its catalog hash.
+   Dispatch-only validation builds and `unsigned-*` artifacts are not approved
+   public releases.
 2. Assemble the complete retained artifact tree with the layout in section 3.
    The catalog producer scans recursively; it does not merge with the currently
    hosted catalog. Keep old package entries needed for reinstall and repair.
@@ -356,7 +332,7 @@ runbook. Never upload a private key or local test signing identity.
 The signing workflows create GitHub releases. The separate
 [R2 workflow](../../.github/workflows/publish-r2.yml) publishes the reviewed
 [canonical catalog](../../eng/publishing/catalog.json) and its referenced release
-files. All server and future installer entries share this one publisher and
+files. All server and installer entries share this one publisher and
 concurrency group. Do not add another repository-owned catalog writer.
 
 ### Conventional installer setup
@@ -459,16 +435,17 @@ publisher failure. Error 1010 identifies Browser Integrity Check rejection.
 | --- | --- |
 | Every release | Verify final public bytes, signatures, mirror behavior, and install instructions |
 | Weekly, including weeks without releases | Re-sign the retained catalog for 30 days and publish its matching signature |
-| Daily | Check metadata validity and notify the release owner before fewer than seven days remain |
-| Monthly | Review provider costs, package retention, account recovery access, and origin/edge certificate health |
+| Daily | Check metadata validity (fails once fewer than seven days remain) |
+| Monthly | Review provider costs, package retention, account recovery access, and public TLS certificates on `briosa.dev`, `www.briosa.dev`, and `objects.briosa.dev` |
 | Before domain renewal | Check registrar renewal settings and payment method |
 | After trust or credential changes | Revalidate publication, installation, installer updates, and enterprise access |
 
-GitHub's origin certificate and Cloudflare's edge certificate are separate.
-Check GitHub Pages certificate renewal as well as the public edge. If origin
-renewal needs temporary DNS-only access, schedule that maintenance: downloads
-routing requires the Cloudflare proxy. Never disable origin certificate validation
-as a workaround. [GitHub custom-domain troubleshooting](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/troubleshooting-custom-domains-and-github-pages)
+Cloudflare automatically issues and renews the managed edge certificate for the
+`briosa.dev` Worker Custom Domain and `objects.briosa.dev` R2 Custom Domain
+without requiring a DNS-only maintenance window. Verify that no restrictive CAA
+records block Cloudflare's issuing CAs and review edge certificate health during
+monthly checks. GitHub Pages is disabled on `spatialanalyzer/briosa-docs`.
+
 ## Enterprise mirrors
 
 Engineers use the ordinary installer. Enterprise repository administrators configure the mirror once; they do not need to build a customized installer or distribute custom configuration as the primary workflow.
