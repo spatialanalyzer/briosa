@@ -242,6 +242,10 @@ function Get-RestoredPackageNotices {
             } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique -CaseSensitive)
         }
         $sources = @()
+        # Third-party notices that a reviewed source license names because the
+        # restored package itself carries none (ModelContextProtocol.Core).
+        $sourceNotices = @()
+        $includedSources = $null
         switch ($license.GetAttribute('type')) {
             'file' {
                 $declaredFile = $archive.GetEntry($declaration.Replace('\', '/'))
@@ -257,6 +261,30 @@ function Get-RestoredPackageNotices {
                     }
                     $primary = Add-ReviewedText $PackageRoot $review.text
                     $sources += $evidence.texts[$review.text].url
+                    $noticePaths = @{}
+                    foreach ($noticeName in @($review['notices'] ?? @())) {
+                        if (-not $evidence.texts.ContainsKey($noticeName)) {
+                            throw "Reviewed notice '$noticeName' named for $Identity has no reviewed text."
+                        }
+                        $noticePaths[$noticeName] = Add-ReviewedText $PackageRoot $noticeName
+                        $sourceNotices += $noticePaths[$noticeName]
+                        $sources += $evidence.texts[$noticeName].url
+                    }
+                    # Code from another project compiled into this package's assembly,
+                    # and the reviewed notice of this package that credits it.
+                    if ($review['includedSources']) {
+                        $includedSources = @($review.includedSources | ForEach-Object {
+                            if (-not $noticePaths.ContainsKey([string]$_['attributedBy'])) {
+                                throw "Included source in $Identity is attributed by '$($_['attributedBy'])', which is not one of its reviewed notices."
+                            }
+                            [ordered]@{
+                                namespace = $_['namespace']
+                                origin = $_['origin']
+                                license = $_['license']
+                                noticeFile = $noticePaths[[string]$_['attributedBy']]
+                            }
+                        })
+                    }
                 }
                 elseif ($declaration -cin @('Apache-2.0', 'MIT')) {
                     $primary = $null
@@ -284,7 +312,7 @@ function Get-RestoredPackageNotices {
             default { throw "Unrecognized license metadata for $Identity. Review the resolved package before packaging." }
         }
         $licenseFiles = @($primary) + @($licenseEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) })
-        $noticeFiles = @($noticeEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) })
+        $noticeFiles = @($sourceNotices) + @($noticeEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) })
         if ($id -ieq 'Microsoft.WindowsDesktop.App.Runtime.win-x64') {
             foreach ($framework in 'wpf', 'winforms') {
                 $noticeFiles += Add-ReviewedText $PackageRoot $framework
@@ -327,6 +355,7 @@ function Get-RestoredPackageNotices {
         }
         if (-not $packageCopyright) { $row['attribution'] = 'No copyright attribution in the NuGet declaration.' }
         if ($sources) { $row['reviewedSources'] = $sources }
+        if ($includedSources) { $row['includedSources'] = $includedSources }
         if ($perFile.Count) { $row['perFileLicenses'] = $perFile }
         $row
     }
