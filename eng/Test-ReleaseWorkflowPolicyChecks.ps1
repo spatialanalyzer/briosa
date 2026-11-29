@@ -127,6 +127,33 @@ try {
     Assert-Rejected 'CLI signature check without Briosa.Cli.dll' {
         param($d) Set-WorkflowText $d 'release.yml' $cliSignatureCall "Assert-ReleaseFileSignatures `"artifacts/final-verification/`$env:PRODUCT`" 'David Lucas' @('Briosa.Cli.exe')"
     } "$cliRule.*does not require Briosa\.Cli\.exe and Briosa\.Cli\.dll"
+    # A failure of either step must fail its job (#473 review).
+    $suppressed = 'so its failure could be suppressed'
+    Assert-Rejected 'a CLI signature check that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "      - name: Verify the signed CLI in the final archive`n" "      - name: Verify the signed CLI in the final archive`n        continue-on-error: true`n"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'CLI scenarios that continue on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "      - name: Run packaged CLI and MCP scenarios`n" "      - name: Run packaged CLI and MCP scenarios`n        continue-on-error: true`n"
+    } "$cliRule.*CLI scenario step .*$suppressed"
+    Assert-Rejected 'a signing job that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "    environment: release-signing`n" "    environment: release-signing`n    continue-on-error: true`n"
+    } "$cliRule.*the sign job continues on error"
+    Assert-Rejected 'a package job that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "    name: Build SA `${{ matrix.target.sa_version }} products`n" "    name: Build SA `${{ matrix.target.sa_version }} products`n    continue-on-error: true`n"
+    } "$cliRule.*the package job continues on error"
+    Assert-Rejected 'a CLI signature check whose failure is caught' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureCall "try { $cliSignatureCall } catch { }"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'a CLI signature check followed by exit 0' {
+        param($d) Set-WorkflowText $d 'release.yml' "          $cliSignatureCall`n" "          $cliSignatureCall`n          exit 0`n"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'CLI scenarios whose failure is swallowed' {
+        param($d) Set-WorkflowText $d 'release.yml' `
+            "-win-x64.zip`"`n`n      - name: Upload client scenario diagnostics" "-win-x64.zip`"`n          || exit 0`n`n      - name: Upload client scenario diagnostics"
+    } "$cliRule.*CLI scenario step .*$suppressed"
+    Assert-Rejected 'a CLI signature check that always runs' {
+        param($d) Set-WorkflowText $d 'release.yml' "        if: matrix.sa_version == '2026.1.0529.7'`n" "        if: matrix.sa_version == '2026.1.0529.7' || always()`n"
+    } "$cliRule.*(on the SA 2026\.1\.0529\.7 leg alone|$suppressed)"
     Assert-Rejected 'CLI signature check on the other target' {
         param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep $cliSignatureStep.Replace('2026.1.0529.7', '2024.1.0508.5')
     } "$cliRule.*on the SA 2026\.1\.0529\.7 leg alone"

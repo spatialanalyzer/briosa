@@ -212,7 +212,41 @@ function Find-StepIndex([Collections.Generic.List[string]]$Steps, [string]$Patte
     @(for ($index = 0; $index -lt $Steps.Count; $index++) { if ($Steps[$index] -match $Pattern) { $index } })
 }
 
+function Get-StepShape([string]$StepText) {
+    # A step's keys in order, its scalar values, and its run block's lines, trimmed. A step
+    # whose keys, condition, shell or run text differ from the reviewed ones is refused,
+    # so none of them can suppress the step's failure (continue-on-error, an always()
+    # condition, or '|| true', 'exit 0' or a catch in the command).
+    $keys = [Collections.Generic.List[string]]::new()
+    $values = @{}
+    $nested = @{}
+    $current = $null
+    foreach ($line in $StepText -split "`n") {
+        if ($line -match '^      - (?<key>[A-Za-z0-9_-]+):\s*(?<value>.*?)\s*$' -or $line -match '^        (?<key>[A-Za-z0-9_-]+):\s*(?<value>.*?)\s*$') {
+            $current = $Matches.key
+            $keys.Add($current)
+            $values[$current] = $Matches.value
+            $nested[$current] = [Collections.Generic.List[string]]::new()
+        }
+        elseif ($null -ne $current -and $line.Trim().Length -gt 0) {
+            $nested[$current].Add($line.Trim())
+        }
+    }
+    [pscustomobject]@{
+        Keys = ($keys -join ',')
+        Values = $values
+        Run = $(if ($nested.ContainsKey('run')) { $nested['run'] -join "`n" } else { '' })
+        Env = $(if ($nested.ContainsKey('env')) { $nested['env'] -join "`n" } else { '' })
+    }
+}
+
 $cliFindings = [Collections.Generic.List[string]]::new()
+# Neither job may let a failed step pass.
+foreach ($jobName in 'package', 'sign') {
+    if ($release.Jobs[$jobName].Text -match '(?m)^    continue-on-error:') {
+        $cliFindings.Add("the $jobName job continues on error")
+    }
+}
 $packageSteps = Get-JobSteps $release.Jobs['package'].Text
 $cliScenarios = @(Find-StepIndex $packageSteps '\./eng/Test-CliScenarios\.ps1')
 if ($cliScenarios.Count -ne 1) {
@@ -230,6 +264,12 @@ else {
     }
     if ($build.Count -ne 1 -or $build[0] -gt $cliScenarios[0] -or $uploads.Count -ne 2 -or $uploads[0] -lt $cliScenarios[0]) {
         $cliFindings.Add('the CLI scenarios do not run after the package build and before the diagnostics and release asset uploads')
+    }
+    $shape = Get-StepShape $step
+    if ($shape.Keys -cne 'name,if,shell,run' -or $shape.Values['if'] -cne "matrix.target.sa_version == '2026.1.0529.7'" -or
+        $shape.Values['shell'] -cne 'pwsh' -or $shape.Values['run'] -cne '>' -or
+        $shape.Run -cne "./eng/Test-CliScenarios.ps1`n-PackagePath ""artifacts/release/briosa-`${{ needs.version.outputs.value }}-sa-`${{ matrix.target.sa_version }}-win-x64.zip""") {
+        $cliFindings.Add('the CLI scenario step is not exactly the reviewed step, so its failure could be suppressed')
     }
 }
 $signSteps = Get-JobSteps $release.Jobs['sign'].Text
@@ -250,6 +290,14 @@ else {
     }
     if ($final.Count -ne 1 -or $final[0] -gt $cliSignatures[0] -or $upload.Count -ne 1 -or $upload[0] -lt $cliSignatures[0]) {
         $cliFindings.Add("the CLI's signatures are not checked after the final archive is verified and before it is uploaded")
+    }
+    $shape = Get-StepShape $step
+    if ($shape.Keys -cne 'name,if,shell,env,run' -or $shape.Values['if'] -cne "matrix.sa_version == '2026.1.0529.7'" -or
+        $shape.Values['shell'] -cne 'pwsh' -or $shape.Values['run'] -cne '|' -or
+        $shape.Env -cne 'PRODUCT: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-win-x64' -or
+        $shape.Run -cne ("Import-Module ./eng/ReleasePackageSigning.psm1`n" +
+            "Assert-ReleaseFileSignatures ""artifacts/final-verification/`$env:PRODUCT"" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')")) {
+        $cliFindings.Add("the CLI signature step is not exactly the reviewed step, so its failure could be suppressed")
     }
 }
 if ($cliFindings.Count -gt 0) {

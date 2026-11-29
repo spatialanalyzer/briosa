@@ -146,6 +146,20 @@ try {
         Set-Text $path $cliStep ''
         Set-Text $path "`n  retained-client-compatibility:`n" ("`n" + $cliStep.TrimEnd("`n") + "`n`n  retained-client-compatibility:`n")
     } "$cliRule.*the client scenario diagnostics upload does not follow them"
+    # A failure of the step must fail the job (#473 review).
+    Assert-Rejected 'CLI scenarios that continue on error' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "      - name: Run packaged CLI and MCP scenarios`n" `
+            "      - name: Run packaged CLI and MCP scenarios`n        continue-on-error: true`n"
+    } "$cliRule.*their step has the keys name, continue-on-error, if, shell, run"
+    Assert-Rejected 'a package job that continues on error' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "    name: SA `${{ matrix.target.sa_version }} package and protocol smoke`n    runs-on: windows-latest`n" `
+            "    name: SA `${{ matrix.target.sa_version }} package and protocol smoke`n    runs-on: windows-latest`n    continue-on-error: true`n"
+    } "$cliRule.*the package job continues on error"
+    Assert-Rejected 'CLI scenarios whose failure is swallowed' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" `
+            "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n`n      - name: Upload client scenario diagnostics" `
+            "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n          || exit 0`n`n      - name: Upload client scenario diagnostics"
+    } "$cliRule.*their step does not run"
     Assert-Rejected 'CLI scenarios in another job' {
         param($c) Add-CiStep $c @('      - name: CLI scenarios', '        shell: pwsh',
             '        run: ./eng/Test-CliScenarios.ps1 -PackagePath x.zip')

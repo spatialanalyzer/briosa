@@ -88,6 +88,11 @@ foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
         continue
     }
     $step = $steps[$cli[0]]
+    # Exactly the reviewed step, in a job that stops on failure: no continue-on-error on
+    # either, no other condition, and a command with nothing appended that could hide a
+    # failure ('|| true', 'exit 0').
+    if ($jobEntry.Value.Contains('continue-on-error')) { $cliFindings.Add('the package job continues on error') }
+    if ((@($step.Keys) -join ',') -cne 'name,if,shell,run') { $cliFindings.Add("their step has the keys $(@($step.Keys) -join ', '), not name, if, shell and run") }
     if ([string]$step['if'] -cne $cliScenarioCondition) { $cliFindings.Add("their step's condition is not ""$cliScenarioCondition""") }
     if ([string]$step['shell'] -cne 'pwsh') { $cliFindings.Add('their step does not use pwsh') }
     if ($runs[$cli[0]] -cne $cliScenarioRun) { $cliFindings.Add("their step does not run '$cliScenarioRun'") }
