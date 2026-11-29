@@ -87,22 +87,26 @@ in [`../docs/licensed-local-lifecycle-validation.md`](../docs/licensed-local-lif
 
 ### Packaged CLI and MCP smoke check
 
-Run this check only after the maintainer authorizes the reviewed script and its fixed requests. Start SpatialAnalyzer
-`2026.1.0529.7` and have the loopback Briosa server connected and ready for MP work before the check.
+Run this check only after the maintainer authorizes the reviewed script and its fixed requests. Before authorizing,
+the maintainer confirms that the process listening at `-ServerAddress` is the installed `Briosa.Server.exe` for
+SpatialAnalyzer `2026.1.0529.7`, with its real worker connected to a running SpatialAnalyzer and ready for MP work.
+The evidence records the responses from that endpoint. The `licensed` label records the maintainer's assertion
+about the worker, which Server `0.10.2` discovery cannot verify.
 Use an open, idle job with at least one collection and a working frame. A single-collection job also lets the
 check compare the active collection with collection zero. Keep the server and job steady for the full run.
 The server must report exact matching SDK and SpatialAnalyzer identities and compatibility `3.2` or a later `3.x`
 revision. An already running Server `0.10.2` qualifies, as does a compatible local build.
 
 The check verifies status and discovery on both surfaces, runs six fixed read-only operations, checks a spill
-from the active-units read, and checks that a mutating request and a request with an operator dialog are
+from the active-units read, accepts inline or verified file delivery for the report-tag count, and checks that
+a mutating request and a request with an operator dialog are
 refused before MP execution. If the server already denies the dialog under its own policy, the script checks
 that denial. The portable scenarios exercise both that case and denial by the caller restriction.
 
 From this target directory, set the package directory, loopback address and evidence directory for the
 authorized run. The package directory is the extracted Windows package root that contains `Briosa.Cli.exe`.
-Use Git on PATH and pass the full reviewed commit SHA. The script checks that the checkout's HEAD and both
-smoke scripts match it before starting.
+Use Git on PATH and pass the full reviewed commit SHA. The guard checks HEAD and the two smoke scripts
+at verification time. Other files, the package, and replacement between hashing and launch are outside its scope.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
@@ -112,10 +116,18 @@ pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
 ```
 
 The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory outside the repository.
-The record contains identities, disposition, timings, counts and check results. The script creates a disposable
+Use an evidence directory separate from the real per-user results directory and its ancestors and descendants.
+The record contains identities, disposition, timings, counts and check results. A companion `.progress.jsonl`
+file records each started step and the disposition before and after each MP request. If the harness stops
+unexpectedly, use its last complete line and the console to determine what may have run. The script warns
+when the configured interaction mode is other than Silent.
+
+The script creates a disposable
 profile and verifies Windows resolves Local AppData there before starting the CLI. It verifies the spill in that
 profile and compares the real per-user results listing and file metadata before and after the run. It attempts
 profile cleanup on success and failure, leaving any unverified entries in place and reporting incomplete cleanup.
+The spill is checked through one open file handle. An identical replacement made before the file is opened is
+indistinguishable from the original ([#474](https://github.com/spatialanalyzer/briosa/issues/474)).
 The package scenarios exercise the same fixed requests against a fake worker and label their records `fake-worker`.
 
 ## Removed pipeline
