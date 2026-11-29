@@ -1030,13 +1030,33 @@ function Test-ScenarioHarness {
         Sent = [Collections.Generic.HashSet[long]]::new(); Answered = [Collections.Generic.List[long]]::new(); Unanswered = [Collections.Generic.HashSet[long]]::new() }
     Assert-Rejected "MCP standard error with an extra prefixed line" { Assert-McpSession $fake @("briosa-cli mcp: attached") } "*expected value-free lines*"
     Assert-Rejected "a working frame result of null" { Assert-Frame $null "harness" } "*working frame*"
+    # A result file is accepted only as the one file this call added to the profile's
+    # results directory: an earlier file of the same operation, named by the envelope, is
+    # refused, as is a file elsewhere.
+    $ownProfile = Join-Path $harnessRoot "own-profile"
+    $ownResults = Get-ProfileResults $ownProfile
+    [IO.Directory]::CreateDirectory($ownResults) | Out-Null
+    $earlier = Join-Path $ownResults "20260101T000000000Z-$($spillOperation.Replace('.', '-'))-0123abcd.json"
+    [IO.File]::WriteAllText($earlier, "{}")
+    $before = @(Get-ResultFiles $ownProfile)
+    $added = Join-Path $ownResults "20260101T000000001Z-$($spillOperation.Replace('.', '-'))-4567cdef.json"
+    [IO.File]::WriteAllText($added, "{}")
+    function New-FileEntry([string]$Path) {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        [pscustomobject]@{ path = $Path; bytes = $bytes.Length; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() }
+    }
+    $null = Assert-NewResultFile (New-FileEntry $added) $ownProfile $before $spillOperation "harness"
+    Assert-Rejected "an earlier result file named again" { Assert-NewResultFile (New-FileEntry $earlier) $ownProfile $before $spillOperation "harness" } "*not the one new file*"
+    $elsewhere = Join-Path $harnessRoot "20260101T000000002Z-$($spillOperation.Replace('.', '-'))-89abcdef.json"
+    [IO.File]::WriteAllText($elsewhere, "{}")
+    Assert-Rejected "a result file outside the profile" { Assert-NewResultFile (New-FileEntry $elsewhere) $ownProfile $before $spillOperation "harness" } "*not the one new file*"
     # The profile probe passes a redirected child and refuses one that would resolve the
     # real per-user folder.
     $probeProfile = Join-Path $harnessRoot "probe-profile"
     [IO.Directory]::CreateDirectory((Join-Path $probeProfile "AppData\Local")) | Out-Null
     Assert-CliProfile $probeProfile
     Assert-Rejected "a child without the profile redirection" { Assert-CliProfile $probeProfile -WithoutRedirect } "*Refusing to run the scenarios*"
-    Write-Host "Passed harness checks: bounded MCP requests and shutdown, JSON-RPC shapes, envelope server identity, exact standard error, frame result ($($stopwatch.ElapsedMilliseconds) ms)"
+    Write-Host "Passed harness checks: bounded MCP requests and shutdown, JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Scenarios against the packaged server ------------------------------------------
