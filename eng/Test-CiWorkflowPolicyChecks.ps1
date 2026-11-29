@@ -125,10 +125,52 @@ try {
         param($c) [IO.File]::WriteAllText("$c/eng/Test-Extra.ps1", "& dotnet test Briosa.slnx -c Release`n")
     } "'eng/Test-Extra\.ps1': .dotnet test Briosa\.slnx -c Release. $both"
 
+    # The SA 2026.1.0529.7 package leg runs the packaged CLI and MCP scenarios (#445).
+    $cliRule = 'must run the packaged CLI and MCP scenarios once'
+    $cliStep = "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '2026.1.0529.7'`n" +
+        "        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1`n" +
+        "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n`n"
+    Assert-Rejected 'CI without the CLI scenarios' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" $cliStep ''
+    } "$cliRule.*the package job runs them 0 times"
+    Assert-Rejected 'CLI scenarios on both targets' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "        if: matrix.target.sa_version == '2026.1.0529.7'`n        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1" `
+            "        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1"
+    } "$cliRule.*condition is not"
+    Assert-Rejected 'CLI scenarios on the other target' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "        if: matrix.target.sa_version == '2026.1.0529.7'`n        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1" `
+            "        if: matrix.target.sa_version == '2024.1.0508.5'`n        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1"
+    } "$cliRule.*condition is not"
+    Assert-Rejected 'CLI scenarios after the diagnostics upload' {
+        param($c) $path = "$c/.github/workflows/ci.yml"
+        Set-Text $path $cliStep ''
+        Set-Text $path "`n  retained-client-compatibility:`n" ("`n" + $cliStep.TrimEnd("`n") + "`n`n  retained-client-compatibility:`n")
+    } "$cliRule.*the client scenario diagnostics upload does not follow them"
+    # A failure of the step must fail the job (#473 review).
+    Assert-Rejected 'CLI scenarios that continue on error' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "      - name: Run packaged CLI and MCP scenarios`n" `
+            "      - name: Run packaged CLI and MCP scenarios`n        continue-on-error: true`n"
+    } "$cliRule.*their step has the keys name, continue-on-error, if, shell, run"
+    Assert-Rejected 'a package job that continues on error' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" "    name: SA `${{ matrix.target.sa_version }} package and protocol smoke`n    runs-on: windows-latest`n" `
+            "    name: SA `${{ matrix.target.sa_version }} package and protocol smoke`n    runs-on: windows-latest`n    continue-on-error: true`n"
+    } "$cliRule.*the package job continues on error"
+    Assert-Rejected 'CLI scenarios whose failure is swallowed' {
+        param($c) Set-Text "$c/.github/workflows/ci.yml" `
+            "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n`n      - name: Upload client scenario diagnostics" `
+            "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n          || exit 0`n`n      - name: Upload client scenario diagnostics"
+    } "$cliRule.*their step does not run"
+    Assert-Rejected 'CLI scenarios in another job' {
+        param($c) Add-CiStep $c @('      - name: CLI scenarios', '        shell: pwsh',
+            '        run: ./eng/Test-CliScenarios.ps1 -PackagePath x.zip')
+    } "$cliRule.*job 'build-and-test' runs them"
+
     Write-Host ("Verify-CiWorkflow.ps1 read each dotnet test invocation on its own: it rejected one without hang " +
         "diagnostics in a CI step, a release step, a new CI step, a step whose other command had them, a step " +
         "whose other command was given them, a new workflow, each target's three test scripts, a second argument " +
-        "array in a covered script and a new eng script, and accepted a command continued over lines.")
+        "array in a covered script and a new eng script, and accepted a command continued over lines. It rejected " +
+        "a CI workflow that does not run the packaged CLI and MCP scenarios once, on the SA 2026.1.0529.7 package " +
+        "leg only, before the diagnostics upload.")
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

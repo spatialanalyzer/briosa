@@ -207,6 +207,13 @@ jobs:
           ./eng/Test-ClientScenarios.ps1
           -PackagePath "artifacts/release/briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.target.sa_version }}-win-x64.zip"
 
+      - name: Run packaged CLI and MCP scenarios
+        if: matrix.target.sa_version == '2026.1.0529.7'
+        shell: pwsh
+        run: >
+          ./eng/Test-CliScenarios.ps1
+          -PackagePath "artifacts/release/briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.target.sa_version }}-win-x64.zip"
+
       - name: Upload client scenario diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -304,6 +311,14 @@ jobs:
           Import-Module ./eng/ReleasePackageSigning.psm1
           Assert-ReleaseSignatures "artifacts/final-verification/$env:PRODUCT" 'David Lucas'
           Get-ChildItem artifacts/unsigned -File | Where-Object { -not $_.Name.StartsWith($env:PRODUCT + '.') } | Copy-Item -Destination artifacts/signed
+      - name: Verify the signed CLI in the final archive
+        if: matrix.sa_version == '2026.1.0529.7'
+        shell: pwsh
+        env:
+          PRODUCT: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-win-x64
+        run: |
+          Import-Module ./eng/ReleasePackageSigning.psm1
+          Assert-ReleaseFileSignatures "artifacts/final-verification/$env:PRODUCT" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-release-assets

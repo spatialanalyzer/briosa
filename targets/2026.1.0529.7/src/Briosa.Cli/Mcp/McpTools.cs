@@ -72,9 +72,9 @@ internal static class McpTools
         "Start with briosa_status. Find an operation with briosa_search_operations or briosa_list_categories, read " +
         "its request schema with briosa_describe_operation, and run it with briosa_query. briosa_query runs only " +
         "operations in the read_only tier, and the server enforces that for every call.\n\n" +
-        "Metrology context: coordinates, distances, and other results are expressed in SpatialAnalyzer's live " +
-        "working frame, active collection, and units, which can change between calls without any change on the " +
-        "server. Inspect them with explicit read-only calls, for example utility_operations.get_working_frame_properties, " +
+        "Metrology context: coordinates, distances, and other measured values in results are expressed in " +
+        "SpatialAnalyzer's live working frame, active collection, and units, unless an operation names another " +
+        "frame, and these can change between calls without any change on the server. Inspect them with explicit read-only calls, for example utility_operations.get_working_frame_properties, " +
         "construction_operations.get_active_collection_name, and utility_operations.get_active_units. Briosa never " +
         "makes hidden preliminary MP calls.\n\n" +
         "Never retry blindly: Briosa sends each briosa_query call once and never resends it. When a result's " +
@@ -139,8 +139,9 @@ internal static class McpTools
                 "Reports the local Briosa server this session is attached to: its identity, SpatialAnalyzer target and " +
                 "compatibility, worker, connection, and execution-readiness states, the configured interaction mode, " +
                 "the admission profile and policy fingerprint, and the session in mcp.session. It warns when the " +
-                "interaction mode is not SILENT, because an operator dialog can then block an MP call. Results are " +
-                "expressed in SpatialAnalyzer's live working frame, active collection, and units; inspect them with " +
+                "interaction mode is not SILENT, because an operator dialog can then block an MP call. Coordinates, " +
+                "distances, and other measured values in results are expressed in SpatialAnalyzer's live working " +
+                "frame, active collection, and units, unless an operation names another frame; inspect them with " +
                 "explicit read-only calls through briosa_query. It never starts, stops, connects, or recovers the " +
                 "Briosa server, the SDK, or SpatialAnalyzer. " + StatusInvalidStatement + " A status read never " +
                 "reattaches: after the session has " +
@@ -178,8 +179,9 @@ internal static class McpTools
                 "are returned; with keep_result_local, text that the server or SpatialAnalyzer supplied goes into " +
                 "that file too, and is returned only when Briosa can verify it: a name against the operation's " +
                 "schema, a caller value against what this session sent, or a diagnostic code against the reviewed " +
-                "list. " + QueryEffect + " Results are expressed in SpatialAnalyzer's " +
-                "live working frame, active collection, and units." + ContentStatement,
+                "list. " + QueryEffect + " Coordinates, distances, and other measured values in results are " +
+                "expressed in SpatialAnalyzer's live working frame, active collection, and units, unless an " +
+                "operation names another frame." + ContentStatement,
                 QuerySchema, false),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };

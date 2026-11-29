@@ -102,6 +102,61 @@ try {
     Assert-Rejected 'draft refusal without a recovery' {
         param($d) Set-WorkflowText $d 'release.yml' 'Re-run failed jobs' 'Retry'
     } 'must write the maintainer''s recovery'
+    # The SA 2026.1.0529.7 release leg runs the packaged CLI scenarios and requires the signed
+    # CLI in its final archive (#445).
+    $cliRule = 'release\.yml must run the packaged CLI and MCP scenarios and require the signed CLI'
+    $cliScenarioStep = "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '2026.1.0529.7'`n" +
+        "        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1`n" +
+        "          -PackagePath `"artifacts/release/briosa-`${{ needs.version.outputs.value }}-sa-`${{ matrix.target.sa_version }}-win-x64.zip`"`n`n"
+    $cliSignatureStep = "      - name: Verify the signed CLI in the final archive`n        if: matrix.sa_version == '2026.1.0529.7'`n"
+    $cliSignatureCall = "Assert-ReleaseFileSignatures `"artifacts/final-verification/`$env:PRODUCT`" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')"
+    Assert-Rejected 'release without the CLI scenarios' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliScenarioStep ''
+    } "$cliRule.*the package job runs the CLI scenarios 0 times"
+    Assert-Rejected 'CLI scenarios on both release targets' {
+        param($d) Set-WorkflowText $d 'release.yml' "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '2026.1.0529.7'`n" "      - name: Run packaged CLI and MCP scenarios`n"
+    } "$cliRule.*does not limit the CLI scenarios"
+    Assert-Rejected 'CLI scenarios after the release asset upload' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliScenarioStep ''
+        Set-WorkflowText $d 'release.yml' "      - name: Retain packaged server for published-client gate`n" ($cliScenarioStep + "      - name: Retain packaged server for published-client gate`n")
+    } "$cliRule.*before the diagnostics and release asset uploads"
+    Assert-Rejected 'signed archive without the CLI signature check' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep "      - name: Inspect the final archive`n        if: matrix.sa_version == '2026.1.0529.7'`n"
+        Set-WorkflowText $d 'release.yml' $cliSignatureCall "Write-Host 'Final archive verified.'"
+    } "$cliRule.*checks the CLI's signatures 0 times"
+    Assert-Rejected 'CLI signature check without Briosa.Cli.dll' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureCall "Assert-ReleaseFileSignatures `"artifacts/final-verification/`$env:PRODUCT`" 'David Lucas' @('Briosa.Cli.exe')"
+    } "$cliRule.*does not require Briosa\.Cli\.exe and Briosa\.Cli\.dll"
+    # A failure of either step must fail its job (#473 review).
+    $suppressed = 'so its failure could be suppressed'
+    Assert-Rejected 'a CLI signature check that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "      - name: Verify the signed CLI in the final archive`n" "      - name: Verify the signed CLI in the final archive`n        continue-on-error: true`n"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'CLI scenarios that continue on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "      - name: Run packaged CLI and MCP scenarios`n" "      - name: Run packaged CLI and MCP scenarios`n        continue-on-error: true`n"
+    } "$cliRule.*CLI scenario step .*$suppressed"
+    Assert-Rejected 'a signing job that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "    environment: release-signing`n" "    environment: release-signing`n    continue-on-error: true`n"
+    } "$cliRule.*the sign job continues on error"
+    Assert-Rejected 'a package job that continues on error' {
+        param($d) Set-WorkflowText $d 'release.yml' "    name: Build SA `${{ matrix.target.sa_version }} products`n" "    name: Build SA `${{ matrix.target.sa_version }} products`n    continue-on-error: true`n"
+    } "$cliRule.*the package job continues on error"
+    Assert-Rejected 'a CLI signature check whose failure is caught' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureCall "try { $cliSignatureCall } catch { }"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'a CLI signature check followed by exit 0' {
+        param($d) Set-WorkflowText $d 'release.yml' "          $cliSignatureCall`n" "          $cliSignatureCall`n          exit 0`n"
+    } "$cliRule.*CLI signature step .*$suppressed"
+    Assert-Rejected 'CLI scenarios whose failure is swallowed' {
+        param($d) Set-WorkflowText $d 'release.yml' `
+            "-win-x64.zip`"`n`n      - name: Upload client scenario diagnostics" "-win-x64.zip`"`n          || exit 0`n`n      - name: Upload client scenario diagnostics"
+    } "$cliRule.*CLI scenario step .*$suppressed"
+    Assert-Rejected 'a CLI signature check that always runs' {
+        param($d) Set-WorkflowText $d 'release.yml' "        if: matrix.sa_version == '2026.1.0529.7'`n" "        if: matrix.sa_version == '2026.1.0529.7' || always()`n"
+    } "$cliRule.*(on the SA 2026\.1\.0529\.7 leg alone|$suppressed)"
+    Assert-Rejected 'CLI signature check on the other target' {
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep $cliSignatureStep.Replace('2026.1.0529.7', '2024.1.0508.5')
+    } "$cliRule.*on the SA 2026\.1\.0529\.7 leg alone"
     # The conformance soak (#450) never reaches a release, signing or registry job.
     $soakRule = 'conformance-soak\.yml must run only from workflow_dispatch'
     Assert-Rejected 'soak calling the release workflow' {
@@ -209,7 +264,7 @@ try {
         Set-WorkflowText $directory $soakFile $mutation.Old $mutation.New
         & $checker -WorkflowDirectory $directory 6>$null | Out-Null
     }
-    Write-Host 'Release workflow policy rejects tag triggers, unreviewed environments, wider signing refs, OIDC without an environment, misplaced R2 credentials, executable signing in the R2 environment, non-draft releases, a soak or retained-client gate that could reach credentials or release jobs, a soak that passes the gate an input of another type than the gate declares, and either written in YAML outside the plain block subset, by file and line.'
+    Write-Host 'Release workflow policy rejects tag triggers, unreviewed environments, wider signing refs, OIDC without an environment, misplaced R2 credentials, executable signing in the R2 environment, non-draft releases, an SA 2026.1.0529.7 release without its packaged CLI scenarios or signed-CLI check, or with either on the other target, a soak or retained-client gate that could reach credentials or release jobs, a soak that passes the gate an input of another type than the gate declares, and either written in YAML outside the plain block subset, by file and line.'
 }
 finally {
     $resolvedRoot = [IO.Path]::GetFullPath($root)

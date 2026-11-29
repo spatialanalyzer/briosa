@@ -22,10 +22,20 @@ internal static class MpOutcome
     public const string ServerConnectionReplaced = "server-connection-replaced";
     public const string CallerRestrictionInvalid = "caller-restriction-invalid";
 
-    /// <summary>The guidance of a validation failure with detail, which names the field the server found.</summary>
+    /// <summary>The guidance of a validation failure whose detail names the field the server found.</summary>
     public const string NamedFieldGuidance =
         "The server rejected the request before running it. Correct the field named in failure.request_validation, " +
         "which is the first invalid field the server found, and send it again.";
+
+    /// <summary>The guidance of a validation failure whose detail has an empty field path: no field is named.</summary>
+    public const string UnnamedFieldGuidance =
+        "The server rejected the request before running it. failure.request_validation gives the constraint the " +
+        "request broke, but the server named no field. Correct the request and send it again.";
+
+    /// <summary>The warning of every outcome whose completion evidence is unavailable.</summary>
+    public const string CompletionEvidenceUnavailableMessage =
+        "Briosa began sending the request, and no trustworthy evidence of how it ended came back. The operation may " +
+        "have run.";
 
     private const string ReconcileGuidance =
         "Check SpatialAnalyzer's state before trying again. The CLI never retries or replays a call.";
@@ -203,7 +213,9 @@ internal static class MpOutcome
                           "the request. Nothing ran. Do not retry; report the defect."
                         : error.RequestValidation is null
                             ? "The server rejected the request before running it. Correct the request and send it again."
-                            : NamedFieldGuidance);
+                            : error.RequestValidation.FieldPath.Length == 0
+                                ? UnnamedFieldGuidance
+                                : NamedFieldGuidance);
                     return BridgeOutcome.InvalidRequest;
                 }
 
@@ -265,8 +277,7 @@ internal static class MpOutcome
         execution["worker_generation"] = null;
         execution["completion_evidence"] = "unavailable";
         envelope.Failure = BridgeEngine.Failure(source, code);
-        envelope.Warn("completion-evidence-unavailable",
-            "The request was sent, and no trustworthy evidence of how it ended came back. The operation may have run.");
+        envelope.Warn("completion-evidence-unavailable", CompletionEvidenceUnavailableMessage);
         envelope.Guidance.Add(ReconcileGuidance);
         return BridgeOutcome.CompletionEvidenceUnavailable;
     }

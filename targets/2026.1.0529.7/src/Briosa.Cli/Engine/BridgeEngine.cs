@@ -69,8 +69,9 @@ internal sealed partial class BridgeEngine
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private const string MetrologyGuidance =
-        "Coordinates, distances and other results are expressed in SpatialAnalyzer's live working frame, active " +
-        "collection, and units, which can change between calls without any change on the server. Inspect them " +
+        "Coordinates, distances, and other measured values in results are expressed in SpatialAnalyzer's live " +
+        "working frame, active collection, and units, unless an operation names another frame, and these can " +
+        "change between calls without any change on the server. Inspect them " +
         "with explicit read-only calls, for example utility_operations.get_working_frame_properties, " +
         "construction_operations.get_active_collection_name and utility_operations.get_active_units. The CLI " +
         "never makes hidden preliminary MP calls.";

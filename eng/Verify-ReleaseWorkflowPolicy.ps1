@@ -183,6 +183,127 @@ if ($publish.Text -notmatch ':refs/tags/\$tag' -or $publish.Text -notmatch 'Re-r
     throw "The release.yml publish job must write the maintainer's recovery for the signed commit when the draft release is refused."
 }
 
+# The SA 2026.1.0529.7 package ships Briosa.Cli.exe (#445). Its release leg runs the packaged
+# CLI and MCP scenarios after the verified package build and before the archive is uploaded
+# for signing, and the signing job refuses a final archive in which Briosa.Cli.exe and
+# Briosa.Cli.dll are not both present, selected and validly signed, before any draft can be
+# created. The 2024.1.0508.5 package has no CLI yet (#447), so both steps are limited to the
+# 2026 leg. Read from the text of each job's steps.
+function Get-JobSteps([string]$JobText) {
+    # Each step: from its list item at the steps' indentation to the next item or job key.
+    $steps = [Collections.Generic.List[string]]::new()
+    $current = $null
+    foreach ($line in $JobText -split "`n") {
+        if ($line -match '^      - ') {
+            if ($null -ne $current) { $steps.Add($current -join "`n") }
+            $current = [Collections.Generic.List[string]]::new()
+        }
+        elseif ($line -match '^    \S' -and $null -ne $current) {
+            $steps.Add($current -join "`n")
+            $current = $null
+        }
+        if ($null -ne $current) { $current.Add($line) }
+    }
+    if ($null -ne $current) { $steps.Add($current -join "`n") }
+    , $steps
+}
+
+function Find-StepIndex([Collections.Generic.List[string]]$Steps, [string]$Pattern) {
+    @(for ($index = 0; $index -lt $Steps.Count; $index++) { if ($Steps[$index] -match $Pattern) { $index } })
+}
+
+function Get-StepShape([string]$StepText) {
+    # A step's keys in order, its scalar values, and its run block's lines, trimmed. A step
+    # whose keys, condition, shell or run text differ from the reviewed ones is refused,
+    # so none of them can suppress the step's failure (continue-on-error, an always()
+    # condition, or '|| true', 'exit 0' or a catch in the command).
+    $keys = [Collections.Generic.List[string]]::new()
+    $values = @{}
+    $nested = @{}
+    $current = $null
+    foreach ($line in $StepText -split "`n") {
+        if ($line -match '^      - (?<key>[A-Za-z0-9_-]+):\s*(?<value>.*?)\s*$' -or $line -match '^        (?<key>[A-Za-z0-9_-]+):\s*(?<value>.*?)\s*$') {
+            $current = $Matches.key
+            $keys.Add($current)
+            $values[$current] = $Matches.value
+            $nested[$current] = [Collections.Generic.List[string]]::new()
+        }
+        elseif ($null -ne $current -and $line.Trim().Length -gt 0) {
+            $nested[$current].Add($line.Trim())
+        }
+    }
+    [pscustomobject]@{
+        Keys = ($keys -join ',')
+        Values = $values
+        Run = $(if ($nested.ContainsKey('run')) { $nested['run'] -join "`n" } else { '' })
+        Env = $(if ($nested.ContainsKey('env')) { $nested['env'] -join "`n" } else { '' })
+    }
+}
+
+$cliFindings = [Collections.Generic.List[string]]::new()
+# Neither job may let a failed step pass.
+foreach ($jobName in 'package', 'sign') {
+    if ($release.Jobs[$jobName].Text -match '(?m)^    continue-on-error:') {
+        $cliFindings.Add("the $jobName job continues on error")
+    }
+}
+$packageSteps = Get-JobSteps $release.Jobs['package'].Text
+$cliScenarios = @(Find-StepIndex $packageSteps '\./eng/Test-CliScenarios\.ps1')
+if ($cliScenarios.Count -ne 1) {
+    $cliFindings.Add("the package job runs the CLI scenarios $($cliScenarios.Count) times")
+}
+else {
+    $step = $packageSteps[$cliScenarios[0]]
+    $build = @(Find-StepIndex $packageSteps '\./eng/Test-WindowsPackage\.ps1')
+    $uploads = @(Find-StepIndex $packageSteps '(?m)^      - name: Upload (client scenario diagnostics|exact-target release assets)\s*$')
+    if ($step -notmatch "(?m)^        if: matrix\.target\.sa_version == '2026\.1\.0529\.7'\s*$") {
+        $cliFindings.Add('the package job does not limit the CLI scenarios to the SA 2026.1.0529.7 leg')
+    }
+    if (-not $step.Contains('-PackagePath "artifacts/release/briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.target.sa_version }}-win-x64.zip"', [StringComparison]::Ordinal)) {
+        $cliFindings.Add('the CLI scenarios do not run the release package')
+    }
+    if ($build.Count -ne 1 -or $build[0] -gt $cliScenarios[0] -or $uploads.Count -ne 2 -or $uploads[0] -lt $cliScenarios[0]) {
+        $cliFindings.Add('the CLI scenarios do not run after the package build and before the diagnostics and release asset uploads')
+    }
+    $shape = Get-StepShape $step
+    if ($shape.Keys -cne 'name,if,shell,run' -or $shape.Values['if'] -cne "matrix.target.sa_version == '2026.1.0529.7'" -or
+        $shape.Values['shell'] -cne 'pwsh' -or $shape.Values['run'] -cne '>' -or
+        $shape.Run -cne "./eng/Test-CliScenarios.ps1`n-PackagePath ""artifacts/release/briosa-`${{ needs.version.outputs.value }}-sa-`${{ matrix.target.sa_version }}-win-x64.zip""") {
+        $cliFindings.Add('the CLI scenario step is not exactly the reviewed step, so its failure could be suppressed')
+    }
+}
+$signSteps = Get-JobSteps $release.Jobs['sign'].Text
+$cliSignatures = @(Find-StepIndex $signSteps 'Assert-ReleaseFileSignatures')
+if ($cliSignatures.Count -ne 1) {
+    $cliFindings.Add("the signing job checks the CLI's signatures $($cliSignatures.Count) times")
+}
+else {
+    $step = $signSteps[$cliSignatures[0]]
+    $final = @(Find-StepIndex $signSteps 'Assert-ReleaseSignatures "artifacts/final-verification/\$env:PRODUCT"')
+    $upload = @(Find-StepIndex $signSteps '(?m)^      - uses: actions/upload-artifact@')
+    if ($step -notmatch "(?m)^        if: matrix\.sa_version == '2026\.1\.0529\.7'\s*$") {
+        $cliFindings.Add("the signing job does not check the CLI's signatures on the SA 2026.1.0529.7 leg alone")
+    }
+    if (-not $step.Contains("Assert-ReleaseFileSignatures ""artifacts/final-verification/`$env:PRODUCT"" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')", [StringComparison]::Ordinal) -or
+        -not $step.Contains('PRODUCT: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-win-x64', [StringComparison]::Ordinal)) {
+        $cliFindings.Add("the signing job does not require Briosa.Cli.exe and Briosa.Cli.dll validly signed in the final archive")
+    }
+    if ($final.Count -ne 1 -or $final[0] -gt $cliSignatures[0] -or $upload.Count -ne 1 -or $upload[0] -lt $cliSignatures[0]) {
+        $cliFindings.Add("the CLI's signatures are not checked after the final archive is verified and before it is uploaded")
+    }
+    $shape = Get-StepShape $step
+    if ($shape.Keys -cne 'name,if,shell,env,run' -or $shape.Values['if'] -cne "matrix.sa_version == '2026.1.0529.7'" -or
+        $shape.Values['shell'] -cne 'pwsh' -or $shape.Values['run'] -cne '|' -or
+        $shape.Env -cne 'PRODUCT: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-win-x64' -or
+        $shape.Run -cne ("Import-Module ./eng/ReleasePackageSigning.psm1`n" +
+            "Assert-ReleaseFileSignatures ""artifacts/final-verification/`$env:PRODUCT"" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')")) {
+        $cliFindings.Add("the CLI signature step is not exactly the reviewed step, so its failure could be suppressed")
+    }
+}
+if ($cliFindings.Count -gt 0) {
+    throw "release.yml must run the packaged CLI and MCP scenarios and require the signed CLI for SA 2026.1.0529.7 only: $($cliFindings -join '; ')."
+}
+
 # The conformance soak (#450) is dispatched by hand and repeats the retained-client gate's
 # own jobs. It may call only that reusable workflow, which runs only when called, and
 # neither may use secrets, an environment, a write permission or an OIDC token, so a soak
@@ -425,5 +546,6 @@ if ($gateFindings.Count -gt 0) {
 Write-Host (
     'Release workflows never run on tag pushes, name environments only in reviewed jobs, ' +
     'limit signing to main or a release line, keep R2 credentials in the R2 environment, ' +
-    'and leave tag creation to the published draft release. The conformance soak runs only ' +
+    'and leave tag creation to the published draft release. The SA 2026.1.0529.7 release leg runs the ' +
+    'packaged CLI and MCP scenarios and refuses a final archive without a validly signed CLI. The conformance soak runs only ' +
     'by dispatch and only the retained-client gate''s jobs, passing each of its inputs with the declared type, without secrets or write permissions.')

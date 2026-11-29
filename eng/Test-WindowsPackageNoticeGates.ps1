@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory)][string]$PackageRoot,
     [Parameter(Mandatory)][string]$TargetDirectory,
-    [Parameter(Mandatory)]$Expected
+    [Parameter(Mandatory)]$Expected,
+    # Whether the package ships the Briosa CLI and its two third-party packages (#445).
+    # The caller states it; the index must agree.
+    [switch]$ExpectCli
 )
 
 Set-StrictMode -Version Latest
@@ -35,6 +38,95 @@ function New-FixturePackage($Identity, $Declaration, $Files, $Repository = '', $
     }
     finally { $archive.Dispose() }
     $path
+}
+
+# The attribution reviewed for the CLI's third-party packages (#445), held here apart from
+# eng/licenses/reviewed-windows-evidence.json, so that evidence naming another validly
+# hashed text, or a later version, cannot pass without a review of this gate as well.
+$cliAttribution = [ordered]@{
+    'ModelContextProtocol.Core/2.4.0' = @{
+        DeclaredLicense = 'Apache-2.0'
+        # The SHA-256 of each normalized text, as the package stores it: the whole reviewed
+        # text, not only the lines checked below.
+        LicenseSha256 = '7c6a686d2b34b86ad8c726e0ac4d76903b525f251d73e617f8db3879fa8f11fc'
+        NoticeSha256 = '2f7f668d285953d085a0050b6350358ef490300298f2d712fdcdd0438d53a751'
+        PackageCopyright = "$([char]0xA9) Model Context Protocol a Series of LF Projects, LLC."
+        Files = @('ModelContextProtocol.Core.dll')
+        License = @(
+            'The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0").',
+            'Apache License',
+            'Copyright (c) 2024-2026 Model Context Protocol a Series of LF Projects, LLC.',
+            'Creative Commons Attribution 4.0 International (CC-BY-4.0)')
+        Notices = @(
+            'License notice for mcpdotnet',
+            'Copyright (c) 2024 Peder Holdgaard Pedersen',
+            'License notice for Polyfills',
+            'Copyright (c) .NET Foundation and Contributors',
+            'License notice for URI Template Tests',
+            'Copyright 2011- The Authors')
+        # ModelContextProtocol.Core.dll compiles in dotnet/runtime's server-sent events sources.
+        IncludedSources = @('System.Net.ServerSentEvents https://github.com/dotnet/runtime MIT')
+    }
+    'Microsoft.Extensions.AI.Abstractions/10.11.0' = @{
+        DeclaredLicense = 'MIT'
+        LicenseSha256 = '47f0ad8ba753eae5de6178291cd8f38bbb42d2368b177f8e11714ad17c701275'
+        NoticeSha256 = $null
+        PackageCopyright = "$([char]0xA9) Microsoft Corporation. All rights reserved."
+        Files = @('Microsoft.Extensions.AI.Abstractions.dll')
+        License = @(
+            'The MIT License (MIT)',
+            'Copyright (c) .NET Foundation. All rights reserved.',
+            'Permission is hereby granted, free of charge, to any person obtaining a copy')
+        Notices = @()
+        IncludedSources = @()
+    }
+}
+
+function Assert-CliAttribution($Identity, $Row, [string]$Root) {
+    # One index row against the reviewed attribution: declaration, copyright, files, and
+    # every reviewed line in exactly one license text and at most one notice text.
+    $review = $cliAttribution[$Identity]
+    $problems = [Collections.Generic.List[string]]::new()
+    if ($Row['declaredLicense'] -cne $review.DeclaredLicense) { $problems.Add('declared license') }
+    if ((@($Row['packageCopyright']) -join '|') -cne $review.PackageCopyright) { $problems.Add('copyright') }
+    if ($null -ne $Row['files'] -and (@($Row['files']) -join '|') -cne ($review.Files -join '|')) { $problems.Add('files') }
+    $licenses = @($Row['licenseFiles'])
+    $notices = @($Row['noticeFiles'])
+    if ($licenses.Count -ne 1) { $problems.Add('license text count') }
+    foreach ($pair in @(@($licenses, $review.LicenseSha256), @($notices, $review.NoticeSha256))) {
+        foreach ($path in @($pair[0])) {
+            $digest = (Get-FileHash -LiteralPath (Join-Path $Root $path) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($null -eq $pair[1] -or $path -cne "licenses/texts/$($pair[1]).txt" -or $digest -cne $pair[1]) {
+                $problems.Add("text '$path' is not the reviewed text")
+            }
+        }
+    }
+    if ($notices.Count -ne [Math]::Min(1, $review.Notices.Count)) { $problems.Add('notice text count') }
+    foreach ($pair in @(@($licenses, $review.License), @($notices, $review.Notices))) {
+        $text = (@($pair[0]) | ForEach-Object { [IO.File]::ReadAllText((Join-Path $Root $_)) }) -join "`n"
+        foreach ($line in $pair[1]) {
+            if (-not $text.Contains($line, [StringComparison]::Ordinal)) { $problems.Add("text lacks '$line'") }
+        }
+    }
+    $included = @(@($Row['includedSources']) | Where-Object { $_ } | ForEach-Object {
+        if ($_['noticeFile'] -cnotin $notices) { $problems.Add('included source credited by another text') }
+        "$($_['namespace']) $($_['origin']) $($_['license'])"
+    })
+    if (($included -join '|') -cne ($review.IncludedSources -join '|')) { $problems.Add('included sources') }
+    if ($problems.Count) { throw "Reviewed attribution differs for ${Identity}: $($problems -join '; ')." }
+}
+
+function Invoke-WithEvidence([scriptblock]$Change, [object[]]$ChangeArguments, [scriptblock]$Action) {
+    # Runs Action while the notices module reads evidence that Change, run in the module
+    # with ChangeArguments, altered; then restores the reviewed evidence.
+    $saved = & $module { $evidence | ConvertTo-Json -Depth 20 }
+    try {
+        & $module $Change @ChangeArguments
+        & $Action
+    }
+    finally {
+        & $module { param($Json) $script:evidence = $Json | ConvertFrom-Json -AsHashtable } $saved
+    }
 }
 
 function Test-IndexMutation($Name, [scriptblock]$Mutate) {
@@ -115,8 +207,88 @@ try {
         & $module { Get-RestoredPackageNotices $args[0] 'Microsoft.WindowsDesktop.App.Runtime.win-x64/999.0.0' $args[1] @() } $fixture $directory
     }
 
+    # The CLI's two packages carry neither license nor notice text, so the reviewed
+    # evidence supplies both. The gate builds each from its exact nuspec metadata: with the
+    # evidence it gets the reviewed attribution; without it, for a later version, from
+    # another commit, or with evidence naming another valid text, packaging must refuse.
+    $cliPackages = [ordered]@{
+        'ModelContextProtocol.Core/2.4.0' = @{
+            Declaration = '<license type="expression">Apache-2.0</license><copyright>' + $cliAttribution['ModelContextProtocol.Core/2.4.0'].PackageCopyright + '</copyright>'
+            Repository = '<repository type="git" url="https://github.com/modelcontextprotocol/csharp-sdk" commit="4cbf42ef107763f0bc75c358af8cb2dfe47a769a"/>'
+        }
+        'Microsoft.Extensions.AI.Abstractions/10.11.0' = @{
+            Declaration = '<license type="expression">MIT</license><copyright>' + $cliAttribution['Microsoft.Extensions.AI.Abstractions/10.11.0'].PackageCopyright + '</copyright>'
+            Repository = '<repository type="git" url="https://github.com/dotnet/extensions" commit="25f07afa51034e37b334210642d7dc5f191c142d"/>'
+        }
+    }
+    foreach ($identity in $cliPackages.Keys) {
+        $package = $cliPackages[$identity]
+        $files = $cliAttribution[$identity].Files
+        $directory = New-FixturePackage $identity $package.Declaration @{} $package.Repository '-cli'
+        $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $directory $files
+        Assert-CliAttribution $identity $control $fixture
+        Assert-Rejected "$identity without its reviewed evidence" 'No committed license text*' {
+            Invoke-WithEvidence { $evidence.sourceLicenses.Remove($args[0]) } @($identity) {
+                & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $directory $files
+            }
+        }
+        Assert-Rejected "$identity from another commit" 'Reviewed license provenance differs*' {
+            $moved = New-FixturePackage $identity $package.Declaration @{} ($package.Repository -replace 'commit="[0-9a-f]{40}"', ('commit="' + ('0' * 40) + '"')) '-cli-moved'
+            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $moved $files
+        }
+        $id = $identity.Split('/')[0]
+        $later = "$id/99.0.0"
+        $laterDirectory = New-FixturePackage $later $package.Declaration @{} $package.Repository '-cli-later'
+        Assert-Rejected "$id at an unreviewed version" 'No committed license text*' {
+            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $later $laterDirectory $files
+        }
+    }
+    $core = 'ModelContextProtocol.Core/2.4.0'
+    $coreDirectory = Join-Path $fixture "$($core.Replace('/', '-'))-cli"
+    foreach ($substitution in @(
+            @{ Name = 'another valid notice'; Change = {
+                    $evidence.sourceLicenses['ModelContextProtocol.Core/2.4.0'].notices = @('wpf')
+                    $evidence.sourceLicenses['ModelContextProtocol.Core/2.4.0'].includedSources[0].attributedBy = 'wpf' } },
+            @{ Name = 'another valid license text'; Change = { $evidence.sourceLicenses['ModelContextProtocol.Core/2.4.0'].text = '.NET Foundation MIT' } },
+            @{ Name = 'no reviewed notice'; Change = { $evidence.sourceLicenses['ModelContextProtocol.Core/2.4.0'].Remove('notices'); $evidence.sourceLicenses['ModelContextProtocol.Core/2.4.0'].Remove('includedSources') } })) {
+        $current = $substitution
+        Assert-Rejected "$core evidence with $($current.Name)" 'Reviewed attribution differs*' {
+            Invoke-WithEvidence $current.Change @() {
+                $row = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $core $coreDirectory @('ModelContextProtocol.Core.dll')
+                Assert-CliAttribution $core $row $fixture
+            }
+        }
+    }
+    # A notice reduced to exactly the lines checked above and stored under its own digest,
+    # as a later evidence update could pin it: every checked line is there, the MIT terms are
+    # not, and the reviewed digest refuses it (#473 review).
+    $reduced = ($cliAttribution[$core].Notices -join "`n") + "`n"
+    $reducedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($reduced))).ToLowerInvariant()
+    $reducedPath = "licenses/texts/$reducedDigest.txt"
+    [IO.File]::WriteAllText((Join-Path $fixture $reducedPath), $reduced, [Text.UTF8Encoding]::new($false))
+    $reducedRow = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $core $coreDirectory @('ModelContextProtocol.Core.dll')
+    $reducedRow['noticeFiles'] = @($reducedPath)
+    $reducedRow['includedSources'][0]['noticeFile'] = $reducedPath
+    Assert-Rejected "$core with a notice reduced to the checked lines" 'Reviewed attribution differs*' {
+        Assert-CliAttribution $core $reducedRow $fixture
+    }
+
     $indexPath = Join-Path $PackageRoot 'licenses/index.json'
     $originalIndex = [IO.File]::ReadAllBytes($indexPath)
+    # The package's own rows: present with the reviewed attribution exactly when the
+    # caller says the package ships the CLI, and absent otherwise.
+    $indexComponents = @(([Text.Encoding]::UTF8.GetString($originalIndex) | ConvertFrom-Json -AsHashtable).components)
+    $cliRows = @($indexComponents | Where-Object { $_['component'] -like 'ModelContextProtocol*' -or $_['component'] -like 'Microsoft.Extensions.AI*' })
+    if ($ExpectCli) {
+        if ((@($cliRows | ForEach-Object { $_['component'] }) -join '|') -cne (@($cliAttribution.Keys | Sort-Object -CaseSensitive -Culture 'en-US') -join '|')) {
+            throw "The package index does not list exactly the CLI's reviewed packages: $(@($cliRows | ForEach-Object { $_['component'] }) -join ', ')."
+        }
+        foreach ($row in $cliRows) { Assert-CliAttribution $row['component'] $row $PackageRoot }
+        Write-Host 'Verified the reviewed attribution of the CLI packages in the package index.'
+    }
+    elseif ($cliRows.Count) {
+        throw "The package index lists CLI packages that this package must not ship: $(@($cliRows | ForEach-Object { $_['component'] }) -join ', ')."
+    }
     Test-IndexMutation 'invented component' {
         param($Index)
         $Index.components += @{ component = 'Invented/1.0.0'; declaredLicense = 'Apache-2.0'; licenseFiles = @('LICENSE.txt'); noticeFiles = @(); files = @() }
@@ -128,6 +300,21 @@ try {
     Test-IndexMutation 'missing OpenTelemetry notice reference' {
         param($Index)
         ($Index.components | Where-Object component -Like 'OpenTelemetry.Api/*').noticeFiles = @()
+    }
+    if ($ExpectCli) {
+        Test-IndexMutation 'missing reviewed MCP notice reference' {
+            param($Index)
+            ($Index.components | Where-Object component -CEQ 'ModelContextProtocol.Core/2.4.0').noticeFiles = @()
+        }
+        Test-IndexMutation 'missing MCP included source record' {
+            param($Index)
+            ($Index.components | Where-Object component -CEQ 'ModelContextProtocol.Core/2.4.0').Remove('includedSources')
+        }
+        Test-IndexMutation 'MCP license text assigned to the AI abstractions' {
+            param($Index)
+            ($Index.components | Where-Object component -CEQ 'Microsoft.Extensions.AI.Abstractions/10.11.0').licenseFiles =
+                ($Index.components | Where-Object component -CEQ 'ModelContextProtocol.Core/2.4.0').licenseFiles
+        }
     }
     Test-IndexMutation 'missing runtime pack paths' {
         param($Index)

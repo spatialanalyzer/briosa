@@ -15,6 +15,12 @@ function Assert-Fails([scriptblock]$Action, [string]$Message) {
     try { & $Action | Out-Null } catch { $failed = $true }
     if (-not $failed) { throw $Message }
 }
+function Assert-FailsWith([scriptblock]$Action, [string]$Pattern, [string]$Message) {
+    $failure = $null
+    try { & $Action | Out-Null } catch { $failure = $_.Exception.Message }
+    if ($null -eq $failure) { throw $Message }
+    if ($failure -notlike $Pattern) { throw "$Message It failed with '$failure' instead." }
+}
 # This process-local fake exercises the actual CLI adapter without Azure credentials.
 function global:az {
     $arguments = @($args)
@@ -78,6 +84,29 @@ try {
     & "$PSScriptRoot/Prepare-SignedPackage.ps1" -PackagePath $zip -OutputDirectory $staging
     $selected = @(Get-Content (Join-Path $staging 'authenticode-files.txt'))
     if ($selected.Count -ne 2 -or ($selected -match 'ThirdParty|protoset')) { throw 'Signing included third-party content or data, or omitted entry points.' }
+    # A package with the Briosa CLI at its root (SA 2026.1.0529.7, #445): its two first-party
+    # files are signed, its two third-party assemblies keep their own publishers' state.
+    $cliTree = Join-Path $root "cli/$name"
+    $null = [IO.Directory]::CreateDirectory($cliTree)
+    foreach ($leaf in 'manifest.json', 'Briosa.Server.exe', 'Briosa.Worker.exe') {
+        Copy-Item -LiteralPath (Join-Path $tree $leaf) -Destination $cliTree
+    }
+    foreach ($leaf in 'Briosa.Cli.exe', 'Briosa.Cli.dll', 'ModelContextProtocol.Core.dll', 'Microsoft.Extensions.AI.Abstractions.dll') {
+        [IO.File]::WriteAllText((Join-Path $cliTree $leaf), 'Inert signing test fixture.')
+    }
+    $cliSelection = @(Get-ReleaseSigningFiles $cliTree | ForEach-Object Name | Sort-Object -CaseSensitive)
+    if (($cliSelection -join ',') -cne 'Briosa.Cli.dll,Briosa.Cli.exe,Briosa.Server.exe,Briosa.Worker.exe') {
+        throw "Signing selection for the CLI package differs: $($cliSelection -join ',')."
+    }
+    # The release workflow requires the CLI's two files signed in the 2026 archive only.
+    # Unsigned, missing, or third-party, each is refused; a package without the CLI, such
+    # as every 2024.1.0508.5 and earlier server package, still passes the common selection.
+    $cliFiles = @('Briosa.Cli.exe', 'Briosa.Cli.dll')
+    Assert-FailsWith { Assert-ReleaseFileSignatures $cliTree 'Fixture' $cliFiles } 'Missing, invalid, untimestamped, or unexpected-publisher signature: Briosa.Cli.exe' 'An unsigned CLI was accepted.'
+    Assert-FailsWith { Assert-ReleaseFileSignatures $tree 'Fixture' $cliFiles } 'Missing first-party release file: Briosa.Cli.exe' 'A package without the CLI satisfied the CLI signature requirement.'
+    Assert-FailsWith { Assert-ReleaseFileSignatures $cliTree 'Fixture' @('ModelContextProtocol.Core.dll') } 'Release file is not one Briosa signs: ModelContextProtocol.Core.dll' 'A third-party file was required to carry the Briosa signature.'
+    Assert-FailsWith { Assert-ReleaseFileSignatures $cliTree 'Fixture' @('../Briosa.Cli.exe') } 'Missing first-party release file: ../Briosa.Cli.exe' 'A path outside the package satisfied the signature requirement.'
+    if (@(Get-ReleaseSigningFiles $tree | Where-Object Name -Like 'Briosa.Cli*').Count -ne 0) { throw 'The package without the CLI selected a CLI file.' }
     Assert-Fails { & "$PSScriptRoot/Complete-SignedPackage.ps1" -PackageRoot (Join-Path $staging $name) -OutputDirectory (Join-Path $root 'signed') -ExpectedPublisher 'Fixture' } 'Unsigned product could be finalized.'
     # Exercise archive finalization separately from production certificate access.
     Import-Module "$PSScriptRoot/ReleasePackageSigning.psm1" -Force
@@ -116,7 +145,7 @@ try {
     [IO.File]::WriteAllText("$malicious.sha256", "$((Get-FileHash -LiteralPath $malicious).Hash)  $name.zip`n")
     Assert-Fails { & "$PSScriptRoot/Prepare-SignedPackage.ps1" -PackagePath $malicious -OutputDirectory (Join-Path $root 'bad-staging') } 'Archive traversal was accepted.'
     if (Test-Path -LiteralPath (Join-Path $root 'escape.txt')) { throw 'Unsafe archive wrote outside staging.' }
-    Write-Host 'Signing adapter, pinned-key verification, failure preservation, expiry, checksums, archive round-trip and containment, and unsigned-release rejection passed.'
+    Write-Host 'Signing adapter, pinned-key verification, failure preservation, expiry, checksums, archive round-trip and containment, CLI signing selection and required CLI signatures, and unsigned-release rejection passed.'
 } finally {
     Remove-Item Function:\az
     $global:BriosaSigningFixtureKey.Dispose()

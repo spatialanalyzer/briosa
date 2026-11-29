@@ -73,7 +73,8 @@ public sealed class McpProtocolTests
         Assert.Contains("read-only profile with operator UI denied", query, StringComparison.Ordinal);
         var status = tools[0]!["description"]!.GetValue<string>();
         Assert.Contains("not SILENT", status, StringComparison.Ordinal);
-        Assert.Contains("live working frame, active collection, and units", status, StringComparison.Ordinal);
+        Assert.Contains(McpWire.StatusFrameStatement, status, StringComparison.Ordinal);
+        Assert.Contains(McpWire.QueryFrameStatement, query, StringComparison.Ordinal);
         Assert.Contains("A status read never reattaches", status, StringComparison.Ordinal);
         Assert.Contains(" It never starts, stops, connects, or recovers the Briosa server, the SDK, or SpatialAnalyzer. ",
             status, StringComparison.Ordinal);

@@ -32,9 +32,7 @@ public sealed class DiscoveryCommandTests
         Assert.Equal("standard", run.Data["admission_profile"]!.GetValue<string>());
         Assert.StartsWith("sha256:", run.Data["policy_fingerprint"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Empty(CallOutcomeTests.Warnings(run));
-        Assert.Contains(CallOutcomeTests.Guidance(run), text =>
-            text.Contains("working frame", StringComparison.Ordinal) &&
-            text.Contains("never makes hidden preliminary MP calls", StringComparison.Ordinal));
+        Assert.Contains(MetrologyGuidance, CallOutcomeTests.Guidance(run));
         Assert.Null(run.Envelope["execution"]);
         Assert.Equal(CallOutcomeTests.EnvelopeMembers, run.Envelope.Select(member => member.Key).ToArray());
         Assert.Empty(server.MpCalls);
@@ -239,6 +237,15 @@ public sealed class DiscoveryCommandTests
                 definition["properties"]!.AsObject().Select(property => property.Key).ToArray());
         }
     }
+
+    // The status guidance, pinned (#445): a name or a directory carries no frame, and an
+    // operation can name another frame.
+    private const string MetrologyGuidance =
+        "Coordinates, distances, and other measured values in results are expressed in SpatialAnalyzer's live " +
+        "working frame, active collection, and units, unless an operation names another frame, and these can " +
+        "change between calls without any change on the server. Inspect them with explicit read-only calls, for " +
+        "example utility_operations.get_working_frame_properties, construction_operations.get_active_collection_name " +
+        "and utility_operations.get_active_units. The CLI never makes hidden preliminary MP calls.";
 
     private static Task<CliRun> Search(FakeBriosaServer server, params string[] options) =>
         CliRun.RunAsync(["ops", "search", .. options, "--endpoint", server.Endpoint]);

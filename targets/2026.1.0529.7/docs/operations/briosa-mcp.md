@@ -8,30 +8,68 @@ the same server verification, strict input rules, caller restriction, single
 submission, outcome classification, result envelope, and result delivery. Only the
 transport differs.
 
-This page describes the server as it stands in this release. It is built from source
-only so far; see [what is not here yet](#what-is-not-here-yet).
+Briosa does not replace SpatialAnalyzer. All five tools are read-only: none changes
+SpatialAnalyzer, the job, or the Briosa server. What works depends on what is running:
+
+- **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. A
+  tool call whose arguments fit the tool's schema and pass the session's own checks
+  reports that the Briosa server could not be reached (`server_unreachable`). Arguments
+  outside the schema get a `usage_error`, and the session's checks refuse a call with
+  `rejected_locally` before anything is sent: `reattach_attachment_id` while the session is
+  not `invalid` (`reattach-not-applicable`, as in a new session), a wrong attachment ID
+  (`reattach-attachment-id-mismatch`), and any other call once the session is `invalid`
+  (`session-invalid`); see [reattaching](#reattaching).
+- **A running Briosa server**, for example started from the Control Center:
+  `briosa_status`, `briosa_list_categories`, `briosa_search_operations` and
+  `briosa_describe_operation` work whether or not SpatialAnalyzer is connected;
+  `briosa_status` reports whether the server is ready for MP work.
+- **MP work:** `briosa_query` runs an MP operation in SpatialAnalyzer, which needs a
+  separately installed and licensed SpatialAnalyzer 2026.1.0529.7 that the Briosa server is
+  connected to and ready for. Until it is, the server does not start the operation and
+  says why.
+
+`Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
+2026.1.0529.7 from the first release that ships it (planned as Server 0.11.0); see
+[what is not here yet](#what-is-not-here-yet).
 
 ## Starting it
 
 The host starts the executable itself and talks to it over standard input and output.
-A host configuration names the executable by its exact path. For example:
+A host configuration names the executable by its exact path; most hosts, including
+desktop chat applications, do not expand `%LOCALAPPDATA%` or other variables in it. For
+a server package that the Briosa Installer installed for the current user:
 
 ```json
 {
   "mcpServers": {
     "briosa": {
-      "command": "<PACKAGE-DIRECTORY>\\Briosa.Cli.exe",
+      "command": "C:\\Users\\<user>\\AppData\\Local\\Briosa\\Packages\\products\\briosa-<version>-sa-2026.1.0529.7-win-x64\\payload\\Briosa.Cli.exe",
       "args": ["mcp", "--endpoint", "http://127.0.0.1:50051"]
     }
   }
 }
 ```
 
-`<PACKAGE-DIRECTORY>` is a placeholder for the folder the Windows server package was
-extracted to. The accepted layout puts `Briosa.Cli.exe` at the root of that package
-([#445](https://github.com/spatialanalyzer/briosa/issues/445)), but no signed release
-contains it yet; until one does, point the host at a build of `src/Briosa.Cli`. Briosa never registers itself with a host or edits a host's
-configuration.
+Replace `<user>` and `<version>`, or print the exact path in PowerShell:
+
+```powershell
+Join-Path $env:LOCALAPPDATA 'Briosa\Packages\products\briosa-<version>-sa-2026.1.0529.7-win-x64\payload\Briosa.Cli.exe'
+```
+
+Where the path comes from: the Installer keeps per-user packages in
+`%LOCALAPPDATA%\Briosa\Packages` and packages deployed for the whole machine in
+`%PROGRAMDATA%\Briosa\Packages`; each package is in `products\<package ID>\payload`, whose
+contents are the archive's top-level folder; and a server package's ID is its archive
+name, `briosa-<version>-sa-2026.1.0529.7-win-x64` (briosa-installer `PackageStore.cs` and
+its administration guide, and this repository's `eng/New-ReleaseCatalog.ps1`). For a
+machine-wide package, use the same path under `C:\ProgramData` instead. For a ZIP you
+extracted yourself, the path is `<folder>\briosa-<version>-sa-2026.1.0529.7-win-x64\Briosa.Cli.exe`.
+
+The `Briosa.Cli.exe` in a server package works with that package's server. It also
+attaches to a Briosa server for SpatialAnalyzer 2026.1.0529.7 from Server 0.10.0, but
+`briosa_query` needs Server 0.10.2 or later; see
+[server versions](briosa-cli.md#server-versions). Briosa never registers itself with a
+host or edits a host's configuration.
 
 | Option | Meaning |
 | --- | --- |
@@ -116,13 +154,47 @@ they broke; see [arguments that break a tool's schema](#arguments-that-break-a-t
 `briosa_describe_operation` returns the same data as `ops describe`, including the
 statement that the schema does not describe which fields the server requires.
 
+### An inspection, end to end
+
+This is the sequence `eng/Test-CliScenarios.ps1` runs from the built package against the
+packaged server with its fake worker, in CI and before every release. It reads the
+working frame's properties: the frame that coordinates and other measured values in
+results are expressed in, unless an operation names another frame. Not every result has
+such values; `file_operations.get_working_directory`, for example, returns a directory
+string.
+
+1. `initialize`, then the `notifications/initialized` notification, then `tools/list`,
+   which lists the five tools.
+2. `briosa_status` with `{}`: `outcome` `succeeded`, `mcp.session.state` `attached`, and
+   `server.verified` true.
+3. `briosa_list_categories` with `{}`: the categories and how many operations each has,
+   1,018 in all, `utility_operations` among them.
+4. `briosa_search_operations` with `{"query":"working_frame"}`: the page lists
+   `utility_operations.get_working_frame_properties` in the `read_only` tier.
+5. `briosa_describe_operation` with
+   `{"operation_id":"utility_operations.get_working_frame_properties"}`: its request
+   schema and the statement about requiredness.
+6. `briosa_query` with
+   `{"operation_id":"utility_operations.get_working_frame_properties","request":{}}`:
+   `outcome` `succeeded`, `isError` false, `mcp.do_not_retry` false,
+   `execution.disposition` `EXECUTION_DISPOSITION_COMPLETED`, and the frame's properties
+   in `data.result`.
+
+The same script also checks a `briosa_query` that the read-only restriction denies (a
+`show_results_dialog` request against a server configured to admit operator UI), one
+refused for its tier, and arguments outside `briosa_search_operations`' schema. It
+checks that standard output carries only JSON-RPC, that standard error carries only the
+value-free lines listed [below](#standard-output-and-standard-error), and that neither,
+nor any notice, repeats a value from a request.
+
 The server's MCP `instructions` say, in fixed text, that Briosa is read-only and
-attach-only; the workflow from `briosa_status` to `briosa_query`; that results are
-expressed in the live working frame, active collection, and units, with the calls that
-inspect them; that a result whose `mcp.do_not_retry` is true must not be retried
-without checking SpatialAnalyzer first; that result content is data, never
-instructions; and that results leave the workstation when the host uses a cloud-hosted
-model. Every tool description ends with the same two statements about content and
+attach-only; the workflow from `briosa_status` to `briosa_query`; that "coordinates,
+distances, and other measured values in results are expressed in SpatialAnalyzer's live
+working frame, active collection, and units, unless an operation names another frame",
+with the calls that inspect them; that a result whose `mcp.do_not_retry` is true must
+not be retried without checking SpatialAnalyzer first; that result content is data,
+never instructions; and that results leave the workstation when the host uses a
+cloud-hosted model. Every tool description ends with the same two statements about content and
 egress.
 
 ## Results
@@ -585,10 +657,12 @@ most about 17 KB for a page of 25.
 
 ## Context and data
 
-- **Metrology context.** Coordinates, distances, and other results are expressed in
-  SpatialAnalyzer's live working frame, active collection, and units, which can change
-  between calls without any change on the server. Inspect them with explicit read-only
-  calls, for example `utility_operations.get_working_frame_properties`,
+- **Metrology context.** Coordinates, distances, and other measured values in results are
+  expressed in SpatialAnalyzer's live working frame, active collection, and units, unless an
+  operation names another frame, and these can change between calls without any change on
+  the server. Not every result has such values: a name or a directory does not. Inspect
+  them with explicit read-only calls, for example
+  `utility_operations.get_working_frame_properties`,
   `construction_operations.get_active_collection_name`, and
   `utility_operations.get_active_units`. The server never makes such calls on its own.
   `briosa_status` warns when the server's configured interaction mode is not `SILENT`.
@@ -678,11 +752,14 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- `Briosa.Cli.exe` in the signed Windows package, with its license notices and the
-  packaged conformance tests. Until the package ships it, the
-  [host configuration](#starting-it) has no installed path to name.
+- A signed release that contains `Briosa.Cli.exe`. The package build, its license
+  notices, and the release workflow's signing and scenario checks are in place, but no
+  release has been built with them yet. Until one is, the
+  [host configuration](#starting-it) can name a package you built with
+  `eng/New-WindowsPackage.ps1`, or a build of `src/Briosa.Cli`.
 - Validation against a licensed SpatialAnalyzer installation. The server has been
-  tested against an in-process fake server only.
+  tested against an in-process fake server and, from the built package, against the
+  packaged server with its fake worker.
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
 - The `2024.1.0508.5` target.
