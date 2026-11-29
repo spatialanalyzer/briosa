@@ -32,6 +32,10 @@ $serverProject = Join-Path $repositoryRoot "src\Briosa.Server\Briosa.Server.cspr
 $workerProject = Join-Path $repositoryRoot "src\Briosa.Worker\Briosa.Worker.csproj"
 $desktopProject = Join-Path $repositoryRoot "src\Briosa.ControlCenter\Briosa.ControlCenter.csproj"
 $desktopLauncherProject = Join-Path $repositoryRoot "src\Briosa.ControlCenter.Launcher\Briosa.ControlCenter.Launcher.csproj"
+$cliProject = Join-Path $repositoryRoot "src\Briosa.Cli\Briosa.Cli.csproj"
+# This target's package does not ship the Briosa CLI yet (#447).
+# Test-WindowsPackage.ps1 holds the same choice and checks it.
+$includeCli = $false
 $targetVersion = "2024.1.0508.5"
 $interopRoot = Join-Path $repositoryRoot "interop\SpatialAnalyzer\2024.1.0508.5"
 $interopProvenancePath = Join-Path $interopRoot "Briosa.SpatialAnalyzer.Interop.provenance.json"
@@ -65,7 +69,7 @@ function Copy-PublishTree {
             $sourceHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             $targetHash = (Get-FileHash -LiteralPath $targetPath -Algorithm SHA256).Hash
             if ($sourceHash -ne $targetHash) {
-                throw "Publish outputs disagree for shared file '$relativePath'."
+                throw "Publish outputs disagree for shared file '$relativePath': the '$(Split-Path -Leaf $Source)' publish differs from the file already in the package."
             }
 
             continue
@@ -172,6 +176,7 @@ try {
     $workerOutput = Join-Path $temporaryRoot "worker"
     $desktopOutput = Join-Path $temporaryRoot "desktop"
     $desktopLauncherOutput = Join-Path $temporaryRoot "desktop-launcher"
+    $cliOutput = Join-Path $temporaryRoot "cli"
     $packageRoot = Join-Path $temporaryRoot "package"
     [IO.Directory]::CreateDirectory($serverOutput) | Out-Null
     [IO.Directory]::CreateDirectory($workerOutput) | Out-Null
@@ -186,6 +191,10 @@ try {
             "restore", $desktopProject, "--locked-mode", "-r", "win-x64")
         Invoke-DotNet @(
             "restore", $desktopLauncherProject, "--locked-mode", "-r", "win-x64")
+        if ($includeCli) {
+            Invoke-DotNet @(
+                "restore", $cliProject, "--locked-mode", "-r", "win-x64")
+        }
     }
 
     $publishProperties = @(
@@ -223,11 +232,21 @@ try {
         Invoke-PublishWithReceipt (@("publish", $desktopLauncherProject, "-c", $Configuration, "-r", "win-x64",
             "--self-contained", "true", "--no-restore", "-o", $desktopLauncherOutput) + $publishProperties) $desktopLauncherOutput
     )
+    if ($includeCli) {
+        $publishes += Invoke-PublishWithReceipt (@("publish", $cliProject, "-c", $Configuration, "-r", "win-x64",
+            "--self-contained", "true", "--no-restore", "-o", $cliOutput) + $publishProperties) $cliOutput
+    }
 
     Copy-PublishTree $serverOutput $packageRoot
     Copy-PublishTree $workerOutput $packageRoot
     Copy-PublishTree $desktopLauncherOutput $packageRoot
     Copy-PublishTree $desktopOutput (Join-Path $packageRoot "desktop")
+    if ($includeCli) {
+        # The CLI shares the server's runtime files at the package root. A file that
+        # both publish but that differs fails the build here, naming the file; the
+        # fallback is an isolated folder, a maintainer decision (#445).
+        Copy-PublishTree $cliOutput $packageRoot
+    }
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "docs\operations\control-center.md") `
         -Destination (Join-Path $packageRoot "CONTROL-CENTER.md")
     $brandMetadata = Join-Path $packageRoot "metadata\desktop-brand"

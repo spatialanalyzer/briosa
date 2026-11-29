@@ -25,6 +25,36 @@ $protocolOutput = Join-Path $temporaryRoot "protocol"
 $extractRoot = Join-Path $temporaryRoot "extracted"
 $workerTestHostOutput = Join-Path $temporaryRoot "worker-test-host"
 $serverProcess = $null
+# The same choice as New-WindowsPackage.ps1: this target's package ships the Briosa
+# CLI and MCP server at its root (#445).
+$includeCli = $true
+# Every file the CLI adds to the server's. The rest of its publish is the server's own.
+$cliFiles = @(
+    "Briosa.Cli.exe",
+    "Briosa.Cli.dll",
+    "Briosa.Cli.deps.json",
+    "Briosa.Cli.runtimeconfig.json",
+    "ModelContextProtocol.Core.dll",
+    "Microsoft.Extensions.AI.Abstractions.dll")
+# The assemblies among them that the server's deps.json does not list.
+$cliOnlyAssemblies = @("Briosa.Cli.dll", "ModelContextProtocol.Core.dll", "Microsoft.Extensions.AI.Abstractions.dll")
+# Exactly the files Briosa signs in this package (eng/ReleasePackageSigning.psm1). Third-
+# party files keep their publishers' signatures, if any.
+$expectedSignedFiles = @(
+    "Briosa.ControlCenter.dll",
+    "Briosa.ControlCenter.exe",
+    "Briosa.Desktop.dll",
+    "Briosa.Protocol.dll",
+    "Briosa.Server.dll",
+    "Briosa.Server.exe",
+    "Briosa.SpatialAnalyzer.Interop.dll",
+    "Briosa.Worker.Control.dll",
+    "Briosa.Worker.dll",
+    "Briosa.Worker.exe",
+    "desktop/Briosa.ControlCenter.App.dll",
+    "desktop/Briosa.ControlCenter.App.exe",
+    "desktop/Briosa.Desktop.dll",
+    "desktop/Briosa.Protocol.dll") + $(if ($includeCli) { @("Briosa.Cli.dll", "Briosa.Cli.exe") } else { @() })
 
 function Assert-Condition {
     param(
@@ -61,6 +91,70 @@ function Invoke-DotNet {
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
     }
+}
+
+function Invoke-PackagedCli {
+    param(
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][string]$WorkingDirectory
+    )
+
+    # No server runs: the command must finish on its own within the bound.
+    $startInfo = [Diagnostics.ProcessStartInfo]::new($Executable)
+    foreach ($argument in $Arguments) { $startInfo.ArgumentList.Add($argument) }
+    $startInfo.WorkingDirectory = $WorkingDirectory
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $startInfo.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    # The package's own runtime starts it, whatever .NET this machine has.
+    foreach ($variable in @("DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT(x86)")) {
+        [void]$startInfo.Environment.Remove($variable)
+    }
+    $process = [Diagnostics.Process]::Start($startInfo)
+    try {
+        $process.StandardInput.Close()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill($true)
+            throw "The packaged CLI did not finish '$($Arguments -join ' ')' within 30 seconds."
+        }
+        $process.WaitForExit()
+        [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Output = $output.GetAwaiter().GetResult()
+            Error = $errors.GetAwaiter().GetResult()
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Get-DepsAssets {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # The runtime and native assets of a self-contained deps.json, by file name.
+    $deps = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    $libraries = $deps.targets[$deps.runtimeTarget.name]
+    $assets = @{}
+    foreach ($library in $libraries.Keys) {
+        foreach ($kind in @("runtime", "native")) {
+            if (-not $libraries[$library].ContainsKey($kind)) { continue }
+            foreach ($asset in $libraries[$library][$kind].Keys) {
+                $assets[[IO.Path]::GetFileName($asset)] = [pscustomobject]@{
+                    Library = $library
+                    AssemblyVersion = $libraries[$library][$kind][$asset]["assemblyVersion"]
+                    FileVersion = $libraries[$library][$kind][$asset]["fileVersion"]
+                }
+            }
+        }
+    }
+    $assets
 }
 
 function Get-ZipEntrySha256 {
@@ -153,7 +247,7 @@ try {
         Where-Object { $_.EndsWith("  $descriptorEntry", [StringComparison]::Ordinal) })
     Assert-Condition -Condition ($descriptorChecksums.Count -eq 1 -and $descriptorChecksums[0] -ieq "$firstDescriptorHash  $descriptorEntry") -Message "files.sha256 must list '$descriptorEntry' once with its SHA-256."
     Assert-WindowsPackageNotices $packageRoot $noticeExpectation
-    & (Join-Path $repositoryRoot '../../eng/Test-WindowsPackageNoticeGates.ps1') -PackageRoot $packageRoot -TargetDirectory $repositoryRoot -Expected $noticeExpectation
+    & (Join-Path $repositoryRoot '../../eng/Test-WindowsPackageNoticeGates.ps1') -PackageRoot $packageRoot -TargetDirectory $repositoryRoot -Expected $noticeExpectation -ExpectCli:$includeCli
 
     $manifest = Get-Content -LiteralPath (Join-Path $packageRoot "manifest.json") -Raw | ConvertFrom-Json
     Assert-Condition -Condition ($manifest.briosaVersion -eq $Version) -Message "The manifest Briosa version is incorrect."
@@ -205,6 +299,79 @@ try {
         Assert-Condition `
             -Condition (Test-Path -LiteralPath (Join-Path $packageRoot $requiredFile) -PathType Leaf) `
             -Message "The package is missing required runtime file '$requiredFile'."
+    }
+    Import-Module (Join-Path $repositoryRoot '../../eng/ReleasePackageSigning.psm1') -Force
+    $selectedForSigning = @(Get-ReleaseSigningFiles $packageRoot | ForEach-Object {
+            [IO.Path]::GetRelativePath($packageRoot, $_.FullName).Replace('\', '/') } | Sort-Object -CaseSensitive)
+    $expectedSigning = @($expectedSignedFiles | Sort-Object -CaseSensitive)
+    Assert-Condition `
+        -Condition (($selectedForSigning -join ',') -ceq ($expectedSigning -join ',')) `
+        -Message "The files selected for signing differ from this target's $($expectedSigning.Count): $($selectedForSigning -join ', ')."
+    Write-Host "The signing selection is this target's $($selectedForSigning.Count) first-party files."
+
+    $presentCliFiles = @($cliFiles | Where-Object { Test-Path -LiteralPath (Join-Path $packageRoot $_) })
+    if ($includeCli) {
+        Assert-Condition `
+            -Condition ($presentCliFiles.Count -eq $cliFiles.Count) `
+            -Message "The package is missing CLI files: $(@($cliFiles | Where-Object { $_ -notin $presentCliFiles }) -join ', ')."
+        # The CLI shares the server's runtime files. New-WindowsPackage.ps1 already
+        # refused any file the two publish with different bytes; here every assembly the
+        # CLI loads, other than its own three, must be one the server lists, at the same
+        # versions, and both must run on the same bundled runtime.
+        $cliAssets = Get-DepsAssets (Join-Path $packageRoot "Briosa.Cli.deps.json")
+        $serverAssets = Get-DepsAssets (Join-Path $packageRoot "Briosa.Server.deps.json")
+        foreach ($name in @($cliAssets.Keys | Sort-Object)) {
+            if ($name -cin $cliOnlyAssemblies) { continue }
+            $server = $serverAssets[$name]
+            Assert-Condition `
+                -Condition ($null -ne $server -and $server.AssemblyVersion -ceq $cliAssets[$name].AssemblyVersion -and
+                    $server.FileVersion -ceq $cliAssets[$name].FileVersion) `
+                -Message "The CLI loads '$name', which the server does not ship at the same version. Review the dependency and its license, or the isolated layout (#445)."
+        }
+        foreach ($name in $cliOnlyAssemblies) {
+            Assert-Condition -Condition $cliAssets.ContainsKey($name) -Message "The CLI's deps.json does not list '$name'."
+        }
+        $cliFrameworks = (Get-Content -LiteralPath (Join-Path $packageRoot "Briosa.Cli.runtimeconfig.json") -Raw |
+            ConvertFrom-Json).runtimeOptions.includedFrameworks | ConvertTo-Json -Compress
+        $serverFrameworks = (Get-Content -LiteralPath (Join-Path $packageRoot "Briosa.Server.runtimeconfig.json") -Raw |
+            ConvertFrom-Json).runtimeOptions.includedFrameworks | ConvertTo-Json -Compress
+        Assert-Condition -Condition ($cliFrameworks -ceq $serverFrameworks) -Message "The CLI and the server bundle different runtimes."
+        Write-Host "The CLI's $($cliAssets.Count - $cliOnlyAssemblies.Count) shared assemblies are the server's."
+
+        # It starts from the extracted package, on its bundled runtime, from a foreign
+        # working directory, with no server running.
+        $cliExecutable = Join-Path $packageRoot "Briosa.Cli.exe"
+        $cliWorkingDirectory = Join-Path $temporaryRoot "cli-cwd"
+        [IO.Directory]::CreateDirectory($cliWorkingDirectory) | Out-Null
+        foreach ($command in @("version", "help")) {
+            $run = Invoke-PackagedCli -Executable $cliExecutable -Arguments @($command) -WorkingDirectory $cliWorkingDirectory
+            Assert-Condition -Condition ($run.ExitCode -eq 0 -and $run.Error.Length -eq 0) -Message "The packaged CLI '$command' failed with exit code $($run.ExitCode)."
+            Assert-Condition `
+                -Condition ($run.Output.EndsWith("`n", [StringComparison]::Ordinal) -and $run.Output.IndexOf("`n") -eq $run.Output.Length - 1 -and
+                    $run.Output[0] -eq '{') `
+                -Message "The packaged CLI '$command' did not write exactly one JSON line."
+            $envelope = $run.Output | ConvertFrom-Json
+            Assert-Condition `
+                -Condition ($envelope.envelope_version -eq 1 -and $envelope.command -ceq $command -and
+                    $envelope.outcome -ceq "succeeded" -and $envelope.exit_code -eq 0) `
+                -Message "The packaged CLI '$command' wrote an unexpected envelope."
+            if ($command -eq "version") {
+                Assert-Condition `
+                    -Condition ($envelope.data.cli_version -ceq $Version -and $envelope.data.spatial_analyzer_target -ceq "2026.1.0529.7") `
+                    -Message "The packaged CLI reports the wrong version or target."
+            }
+            else {
+                Assert-Condition `
+                    -Condition (@($envelope.data.usage) -ccontains "  mcp [--max-inline-bytes N] [--endpoint URL]") `
+                    -Message "The packaged CLI's help does not list the mcp command."
+            }
+        }
+        Write-Host "The packaged CLI $Version starts from the package and prints its version and help without a server."
+    }
+    else {
+        Assert-Condition `
+            -Condition ($presentCliFiles.Count -eq 0 -and @(Get-ChildItem -LiteralPath $packageRoot -Recurse -File -Filter "Briosa.Cli*").Count -eq 0) `
+            -Message "This target's package must not contain the Briosa CLI yet (#447)."
     }
     Assert-Condition `
         -Condition (-not (Test-Path -LiteralPath (Join-Path $packageRoot "Properties\launchSettings.json"))) `
@@ -384,7 +551,7 @@ try {
     Invoke-DotNet @("build", $desktopSmoke, "-c", "Release", "--no-restore")
     Invoke-DotNet @("run", "--project", $desktopSmoke, "-c", "Release", "--no-build", "--no-restore", "--",
         "--package", $packageRoot, (Join-Path $workerTestHostOutput "Briosa.Worker.TestHost.exe"))
-    Write-Host "Package reproducibility, protocol descriptor, checksums, diagnostics, desktop ownership, and launch smoke tests passed."
+    Write-Host "Package reproducibility, protocol descriptor, checksums, signing selection, $(if ($includeCli) { 'CLI layout and start, ' } else { 'absence of the CLI, ' })diagnostics, desktop ownership, and launch smoke tests passed."
 }
 finally {
     if ($null -ne $serverProcess -and -not $serverProcess.HasExited) {

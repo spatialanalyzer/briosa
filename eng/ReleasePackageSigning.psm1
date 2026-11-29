@@ -75,15 +75,45 @@ function Assert-ReleaseChecksums {
     }
 }
 
+function Assert-FileSignature {
+    param([Parameter(Mandatory)][IO.FileInfo]$File, [Parameter(Mandatory)][string]$ExpectedPublisher)
+    $signature = Get-AuthenticodeSignature -LiteralPath $File.FullName
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
+        $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $ExpectedPublisher) {
+        throw "Missing, invalid, untimestamped, or unexpected-publisher signature: $($File.Name)"
+    }
+}
+
 function Assert-ReleaseSignatures {
     param([Parameter(Mandatory)][string]$PackageRoot, [Parameter(Mandatory)][string]$ExpectedPublisher)
     Assert-ReleaseTree $PackageRoot
     foreach ($file in Get-ReleaseSigningFiles $PackageRoot) {
-        $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
-        if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
-            $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $ExpectedPublisher) {
-            throw "Missing, invalid, untimestamped, or unexpected-publisher signature: $($file.Name)"
+        Assert-FileSignature $file $ExpectedPublisher
+    }
+}
+
+# Files a particular package must ship signed, at these exact relative paths, such as the
+# SA 2026.1.0529.7 package's Briosa.Cli.exe. Get-ReleaseSigningFiles signs whatever
+# first-party files are present and requires only those every server package has, so
+# packages without them (earlier releases, other targets) stay valid; a caller that
+# knows a package must contain more names them here.
+function Assert-ReleaseFileSignatures {
+    param(
+        [Parameter(Mandatory)][string]$PackageRoot,
+        [Parameter(Mandatory)][string]$ExpectedPublisher,
+        [Parameter(Mandatory)][string[]]$RelativePaths
+    )
+    Assert-ReleaseTree $PackageRoot
+    $root = (Resolve-Path -LiteralPath $PackageRoot).Path
+    $selected = @(Get-ReleaseSigningFiles $root | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') })
+    foreach ($relativePath in $RelativePaths) {
+        $path = [IO.Path]::GetFullPath((Join-Path $root $relativePath))
+        if (-not $path.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing first-party release file: $relativePath"
         }
+        if ($selected -cnotcontains $relativePath) { throw "Release file is not one Briosa signs: $relativePath" }
+        Assert-FileSignature (Get-Item -LiteralPath $path) $ExpectedPublisher
     }
 }
 
@@ -110,4 +140,4 @@ function New-ReleaseArchive {
     } finally { $stream.Dispose() }
 }
 
-Export-ModuleMember -Function Get-ReleaseSigningFiles, Assert-ServerCompatibilityMetadata, Assert-ReleaseTree, Assert-ReleaseChecksums, Assert-ReleaseSignatures, New-ReleaseArchive
+Export-ModuleMember -Function Get-ReleaseSigningFiles, Assert-ServerCompatibilityMetadata, Assert-ReleaseTree, Assert-ReleaseChecksums, Assert-ReleaseSignatures, Assert-ReleaseFileSignatures, New-ReleaseArchive
