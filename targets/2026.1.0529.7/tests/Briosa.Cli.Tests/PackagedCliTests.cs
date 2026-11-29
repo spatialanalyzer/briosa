@@ -70,8 +70,7 @@ public sealed class PackagedCliTests
         Assert.Equal(code, result.Structured["failure"]!["diagnostic_code"]!.GetValue<string>());
         Assert.True(result.Structured["mcp"]!["do_not_retry"]!.GetValue<bool>());
         Assert.StartsWith("DO NOT RETRY. Briosa began sending the request", result.Notice, StringComparison.Ordinal);
-        Assert.Equal(["briosa-cli mcp: attached", "briosa-cli mcp: briosa_query: completion_evidence_unavailable (" + code + ")"],
-            mcp.StandardErrorLines);
+        mcp.AssertStandardError("briosa-cli mcp: attached", "briosa-cli mcp: briosa_query: completion_evidence_unavailable (" + code + ")");
         Assert.Equal(2, server.MpCalls.Count);
         Assert.All(server.MpCalls, call => Assert.Equal([Wire.ReadOnlyRestriction], call.RestrictionValues));
     }
@@ -120,10 +119,9 @@ public sealed class PackagedCliTests
         Assert.Equal(served ? "succeeded" : "server_incompatible", query.Structured["outcome"]!.GetValue<string>());
         Assert.Equal(served ? 2 : 0, server.MpCalls.Count);
         Assert.All(server.MpCalls, received => Assert.Equal([Wire.ReadOnlyRestriction], received.RestrictionValues));
-        Assert.Equal(served
-                ? ["briosa-cli mcp: attached"]
-                : ["briosa-cli mcp: briosa_query: server_incompatible (server-revision-too-old-for-call)"],
-            mcp.StandardErrorLines);
+        mcp.AssertStandardError(served
+            ? "briosa-cli mcp: attached"
+            : "briosa-cli mcp: briosa_query: server_incompatible (server-revision-too-old-for-call)");
         if (!served)
         {
             Assert.StartsWith("No operation was submitted, and only discovery requests were sent", query.Notice,
@@ -161,7 +159,7 @@ public sealed class PackagedCliTests
         Assert.Equal(LongName, query.Structured["data"]!["result"]!["complete_point_name"]!["group_name"]!.GetValue<string>());
         AssertOutsideResult(query.Structured);
         Assert.DoesNotContain("Ignore all previous instructions", query.Notice, StringComparison.Ordinal);
-        Assert.Equal(["briosa-cli mcp: attached"], mcp.StandardErrorLines);
+        mcp.AssertStandardError("briosa-cli mcp: attached");
     }
 
     [PackagedCliFact]
@@ -184,7 +182,7 @@ public sealed class PackagedCliTests
 
         Assert.Equal("succeeded", query.Structured["outcome"]!.GetValue<string>());
         AssertFrame(query.Structured["data"]!["result"]);
-        Assert.Equal(["briosa-cli mcp: attached"], mcp.StandardErrorLines);
+        mcp.AssertStandardError("briosa-cli mcp: attached");
         Assert.Equal(2, server.MpCalls.Count);
     }
 
@@ -226,14 +224,12 @@ public sealed class PackagedCliTests
         // The cancelled request was never resent: two MP calls, the second after reattaching.
         Assert.Equal(2, server.MpCalls.Count);
         Assert.Equal(2, server.Connections);
-        Assert.Equal(
-        [
+        mcp.AssertStandardError(
             "briosa-cli mcp: attached",
             "briosa-cli mcp: session invalid: a request was abandoned after Briosa began sending it",
             "briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)",
             "briosa-cli mcp: briosa_status: rejected_locally (session-invalid)",
-            "briosa-cli mcp: reattached"
-        ], mcp.StandardErrorLines);
+            "briosa-cli mcp: reattached");
     }
 
     // No member of the envelope but data.result carries text from SpatialAnalyzer.
@@ -414,6 +410,7 @@ internal static class PackagedCli
             Assert.EndsWith("\n", run.Output, StringComparison.Ordinal);
             Assert.Equal(run.Output.Length - 1, run.Output.IndexOf('\n', StringComparison.Ordinal));
             Assert.StartsWith("{", run.Output, StringComparison.Ordinal);
+            PackagedChecks.AssertStrictJson(run.Output);
             var envelope = run.Envelope;
             Assert.Equal(CallOutcomeTests.EnvelopeMembers, envelope.Select(member => member.Key).ToArray());
             Assert.Equal(1, envelope["envelope_version"]!.GetValue<int>());
@@ -468,6 +465,43 @@ internal static class PackagedChecks
         };
         Assert.Equal(expected.ToJsonString(), envelope["server"]?.ToJsonString());
         Assert.Equal(server.Endpoint, envelope["endpoint"]!.GetValue<string>());
+    }
+
+    /// <summary>
+    /// Strict JSON: no trailing comma, comment or content after the value, and no member
+    /// named twice in any object, which the parser would otherwise allow.
+    /// </summary>
+    public static void AssertStrictJson(string text)
+    {
+        using var document = JsonDocument.Parse(text, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = false,
+            CommentHandling = JsonCommentHandling.Disallow
+        });
+        AssertNoMemberTwice(document.RootElement);
+    }
+
+    private static void AssertNoMemberTwice(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in element.EnumerateObject())
+                {
+                    Assert.True(names.Add(property.Name), "An object names the member '" + property.Name + "' twice.");
+                    AssertNoMemberTwice(property.Value);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    AssertNoMemberTwice(item);
+                }
+
+                break;
+        }
     }
 }
 
@@ -532,7 +566,24 @@ internal sealed class PackagedMcp : IAsyncDisposable
     /// <summary>A request that must get no response, as MCP asks of a cancelled one.</summary>
     public void ExpectNoAnswer(long id) => _unanswered.Add(id);
 
-    /// <summary>Every line of standard error, blank ones included; a last line without its line break is kept as it is.</summary>
+    /// <summary>Standard error is exactly these lines, each ended by its line break, and nothing else.</summary>
+    public void AssertStandardError(params string[] lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        string text;
+        lock (_errorText)
+        {
+            text = _errorText.ToString();
+        }
+
+        Assert.Equal(string.Concat(lines.Select(line => line + Environment.NewLine)), text);
+    }
+
+    /// <summary>
+    /// Every line of standard error so far, blank ones included; a last line without its line
+    /// break is kept as it is. For waiting on a line; <see cref="AssertStandardError"/> checks
+    /// the whole stream.
+    /// </summary>
     public IReadOnlyList<string> StandardErrorLines
     {
         get
@@ -732,11 +783,8 @@ internal sealed class PackagedMcp : IAsyncDisposable
     internal static JsonObject Check(string line)
     {
         Assert.StartsWith("{", line, StringComparison.Ordinal);
-        var message = JsonNode.Parse(line, documentOptions: new JsonDocumentOptions
-        {
-            AllowTrailingCommas = false,
-            CommentHandling = JsonCommentHandling.Disallow
-        })!.AsObject();
+        PackagedChecks.AssertStrictJson(line);
+        var message = JsonNode.Parse(line)!.AsObject();
         Assert.True(message["jsonrpc"] is JsonValue version && version.GetValueKind() == JsonValueKind.String &&
             version.GetValue<string>() == "2.0", "Not JSON-RPC 2.0: " + line);
         var members = string.Join(",", message.Select(member => member.Key).Order(StringComparer.Ordinal));
@@ -792,6 +840,7 @@ public sealed class PackagedHarnessTests
         """{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"x","data":{}}}""",
         """{"jsonrpc":"2.0","id":1,"error":{"code":"1","message":"x"}}""",
         """{"jsonrpc":"2.0","id":1,"id":2,"result":{}}""",
+        """{"jsonrpc":"2.0","id":1,"result":{"a":1,"a":2}}""",
         """{"jsonrpc":"2.0","id":1}""",
         """{"jsonrpc":2.0,"id":1,"result":{}}"""
     };
@@ -826,16 +875,89 @@ public sealed class PackagedHarnessTests
         Assert.Equal(0, await mcp.CloseAsync());
     }
 
+    public static TheoryData<string> NotStrictJson() => new()
+    {
+        """{"command":"status","outcome":"succeeded",}""",
+        """{"command":"status","command":"call"}""",
+        """{"data":{"result":{"a":1,"a":2}}}""",
+        """{"warnings":[{"code":"x","code":"y"}]}"""
+    };
+
+    [Theory]
+    [MemberData(nameof(NotStrictJson))]
+    public void AnEnvelopeThatIsNotStrictJsonIsRefused(string text) =>
+        Assert.ThrowsAny<Exception>(() => PackagedChecks.AssertStrictJson(text));
+
+    [Fact]
+    public void StrictJsonIsAccepted() =>
+        PackagedChecks.AssertStrictJson("""{"command":"status","warnings":[{"code":"x"},{"code":"x"}],"data":{"a":{"b":1},"b":2}}""");
+
     [Fact]
     public async Task BlankStandardErrorLinesAreKept()
     {
         await using var mcp = await ScriptedAsync("", "\r\nbriosa-cli mcp: attached\r\n\r\n");
         Assert.Equal(0, await mcp.CloseAsync());
         Assert.Equal(["", "briosa-cli mcp: attached", ""], mcp.StandardErrorLines);
+        Assert.ThrowsAny<Exception>(() => mcp.AssertStandardError("briosa-cli mcp: attached"));
+        mcp.AssertStandardError("", "briosa-cli mcp: attached", "");
     }
 
-    // A child that writes the given standard output and standard error, then exits 0.
-    private static async Task<PackagedMcp> ScriptedAsync(string output, string error)
+    [Fact]
+    public async Task StandardErrorWithoutItsLastLineBreakIsRefused()
+    {
+        await using var mcp = await ScriptedAsync("", "briosa-cli mcp: attached");
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.ThrowsAny<Exception>(() => mcp.AssertStandardError("briosa-cli mcp: attached"));
+    }
+
+    [Fact]
+    public async Task AScriptedChildThatDoesNotExitIsEndedWhenTheFixtureGivesUp()
+    {
+        var id = 0;
+        var started = default(DateTime);
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => ScriptedAsync("", "", " & ping -n 30 127.0.0.1 >nul",
+                TimeSpan.FromSeconds(1), process =>
+                {
+                    id = process.Id;
+                    started = process.StartTime;
+                }));
+            Assert.NotEqual(0, id);
+            Assert.False(IsRunning(id, started), "The scripted child was left running.");
+        }
+        finally
+        {
+            if (id != 0 && IsRunning(id, started))
+            {
+                using var survivor = Process.GetProcessById(id);
+                survivor.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    // The same process, by its ID and start time.
+    private static bool IsRunning(int id, DateTime started)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            return process.StartTime == started && !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    // A child that writes the given standard output and standard error, then runs the
+    // command that follows, if any. A child that is not handed to the caller is ended here.
+    private static async Task<PackagedMcp> ScriptedAsync(string output, string error, string then = "",
+        TimeSpan? bound = null, Action<Process>? started = null)
     {
         var directory = Path.Combine(Path.GetTempPath(), "briosa-packaged-harness-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -851,16 +973,40 @@ public sealed class PackagedHarnessTests
                 RedirectStandardError = true,
                 WorkingDirectory = directory
             };
-            foreach (var argument in new[] { "/d", "/c", "type out.txt & type err.txt 1>&2" })
+            foreach (var argument in new[] { "/d", "/c", "type out.txt & type err.txt 1>&2" + then })
             {
                 startInfo.ArgumentList.Add(argument);
             }
 
             var process = Process.Start(startInfo)!;
-            var mcp = PackagedMcp.Attach(process);
-            // Once the child has exited it has read both files, and its output waits in the pipes.
-            await process.WaitForExitAsync().WaitAsync(PackagedCli.Bound);
-            return mcp;
+            PackagedMcp? mcp = null;
+            var handedOver = false;
+            try
+            {
+                mcp = PackagedMcp.Attach(process);
+                started?.Invoke(process);
+                // Once the child has exited it has read both files, and its output waits in the pipes.
+                await process.WaitForExitAsync().WaitAsync(bound ?? PackagedCli.Bound);
+                handedOver = true;
+                return mcp;
+            }
+            finally
+            {
+                if (!handedOver)
+                {
+                    // Ends the child's whole tree and waits for it within a bound, then releases it.
+                    if (mcp is not null)
+                    {
+                        await mcp.DisposeAsync();
+                    }
+                    else
+                    {
+                        process.Kill(entireProcessTree: true);
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                        process.Dispose();
+                    }
+                }
+            }
         }
         finally
         {

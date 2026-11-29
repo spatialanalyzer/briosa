@@ -664,6 +664,7 @@ function Read-Envelope {
         -Condition ($Run.Output.Length -gt 1 -and $Run.Output[0] -eq '{' -and $Run.Output.EndsWith("}`n", [StringComparison]::Ordinal) -and
             $Run.Output.IndexOf("`n") -eq $Run.Output.Length - 1 -and $Run.Output.IndexOf("`r") -lt 0) `
         -Message "CLI scenario '$name' did not write exactly one JSON line to standard output."
+    Assert-StrictJson $Run.Output "The standard output of CLI scenario '$name'"
     $envelope = $Run.Output | ConvertFrom-Json
     Assert-Condition `
         -Condition ((@($envelope.PSObject.Properties.Name) -join ',') -ceq ($envelopeMembers -join ',')) `
@@ -815,6 +816,44 @@ function Start-Mcp {
     Start-McpProcess (New-CliProcessStartInfo -Arguments @("mcp", "--endpoint", $endpoint) -CliProfile $CliProfile)
 }
 
+function Assert-StrictJson {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Subject)
+
+    # Strict JSON, before ConvertFrom-Json reads it: no trailing comma, comment or content
+    # after the value, which ConvertFrom-Json accepts, and no member named twice in any
+    # object, which JsonDocument accepts and ConvertFrom-Json collapses.
+    try {
+        $document = [Text.Json.JsonDocument]::Parse($Text)
+    }
+    catch {
+        throw "$Subject is not strict JSON."
+    }
+    try {
+        $pending = [Collections.Generic.Stack[Text.Json.JsonElement]]::new()
+        $pending.Push($document.RootElement)
+        while ($pending.Count -gt 0) {
+            $element = $pending.Pop()
+            if ($element.ValueKind -eq [Text.Json.JsonValueKind]::Object) {
+                $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($property in $element.EnumerateObject()) {
+                    if (-not $names.Add($property.Name)) {
+                        throw "$Subject names a member twice in one object."
+                    }
+                    $pending.Push($property.Value)
+                }
+            }
+            elseif ($element.ValueKind -eq [Text.Json.JsonValueKind]::Array) {
+                foreach ($item in $element.EnumerateArray()) {
+                    $pending.Push($item)
+                }
+            }
+        }
+    }
+    finally {
+        $document.Dispose()
+    }
+}
+
 function ConvertFrom-McpLine {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
 
@@ -822,13 +861,7 @@ function ConvertFrom-McpLine {
     # request value. The server sends no requests of its own.
     Assert-Condition -Condition ($Line.Length -gt 0 -and $Line[0] -eq '{') -Message "The MCP server wrote a line that is not a JSON object."
     Assert-Condition -Condition (-not $Line.Contains($requestMarker, [StringComparison]::Ordinal)) -Message "The MCP server repeated a request value."
-    # Strict JSON first: ConvertFrom-Json also accepts trailing commas and comments.
-    try {
-        ([Text.Json.JsonDocument]::Parse($Line)).Dispose()
-    }
-    catch {
-        throw "The MCP server wrote a line that is not strict JSON."
-    }
+    Assert-StrictJson $Line "The MCP server wrote a line that"
     $message = $Line | ConvertFrom-Json -AsHashtable
     $members = @($message.Keys | Sort-Object -CaseSensitive) -join ','
     Assert-Condition -Condition ($message["jsonrpc"] -is [string] -and $message["jsonrpc"] -ceq "2.0") -Message "The MCP server wrote a line that is not JSON-RPC 2.0."
@@ -1176,6 +1209,8 @@ function Test-ScenarioHarness {
             '{"jsonrpc":"2.0","id":1,"result":{},}',
             '{"jsonrpc":"2.0","id":1,"result":{}} // comment',
             '{"jsonrpc":"2.0","id":1,"result":{}}{}',
+            '{"jsonrpc":"2.0","id":1,"id":2,"result":{}}',
+            '{"jsonrpc":"2.0","id":1,"result":{"a":1,"a":2}}',
             '[]')) {
         $current = $line
         Assert-Rejected "the line $current" { ConvertFrom-McpLine $current } "The MCP server *"
@@ -1201,6 +1236,14 @@ function Test-ScenarioHarness {
         [pscustomobject]@{ Name = "harness"; ExitCode = $Exit; Output = ($Envelope | ConvertTo-Json -Depth 10 -Compress) + "`n"; Error = $StandardError }
     }
     $null = Read-Envelope (New-Run $good) "ops search" "succeeded" 0 $discoveryMethod "OK"
+    # Standard output that ConvertFrom-Json alone would read.
+    $goodOutput = (New-Run $good).Output
+    foreach ($case in @(
+            @{ Name = "a trailing comma"; Output = $goodOutput.Substring(0, $goodOutput.Length - 2) + ",}`n"; Pattern = "*is not strict JSON*" },
+            @{ Name = "a member named twice"; Output = '{"outcome":"failed",' + $goodOutput.Substring(1); Pattern = "*names a member twice*" })) {
+        $current = [pscustomobject]@{ Name = "harness"; ExitCode = 0; Output = $case.Output; Error = "" }
+        Assert-Rejected "standard output with $($case.Name)" { Read-Envelope $current "ops search" "succeeded" 0 $discoveryMethod "OK" } $case.Pattern
+    }
     foreach ($case in @(
             @{ Name = "no server"; Change = { param($e) $e.server = $null } },
             @{ Name = "another endpoint"; Change = { param($e) $e.endpoint = "http://127.0.0.1:2" } },
@@ -1299,7 +1342,21 @@ function Test-ScenarioHarness {
     [IO.File]::WriteAllText((Join-Path "$held-2" "own.txt"), "x")
     Assert-Condition -Condition ((Remove-RunDirectory -Handle $handle -Path "$held-2") -eq $true -and -not (Test-Path -LiteralPath "$held-2")) `
         -Message "Harness check 'a directory this run created and holds' was not deleted."
-    Write-Host "Passed harness checks: bounded MCP requests and shutdown, strict JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe, real results directory, run directory ownership ($($stopwatch.ElapsedMilliseconds) ms)"
+    # The packaged test results are saved into a new directory and never over a file.
+    $savedFrom = Join-Path $harnessRoot "test-results"
+    [IO.Directory]::CreateDirectory((Join-Path $savedFrom "attachments")) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $savedFrom "packaged-cli.trx"), "new")
+    [IO.File]::WriteAllText((Join-Path $savedFrom "attachments\a.txt"), "a")
+    $savedTo = Join-Path $harnessRoot "diagnostics\packaged-cli-tests"
+    Save-PackagedTestResults -Results $savedFrom -Destination $savedTo
+    Assert-Condition -Condition ([IO.File]::ReadAllText((Join-Path $savedTo "packaged-cli.trx")) -ceq "new" -and
+        [IO.File]::ReadAllText((Join-Path $savedTo "attachments\a.txt")) -ceq "a") `
+        -Message "Harness check 'saving the packaged test results' did not copy them."
+    [IO.File]::WriteAllText((Join-Path $savedTo "packaged-cli.trx"), "earlier")
+    Assert-Rejected "saving over existing test results" { Save-PackagedTestResults -Results $savedFrom -Destination $savedTo } "*could not be created as a new directory*"
+    Assert-Condition -Condition ([IO.File]::ReadAllText((Join-Path $savedTo "packaged-cli.trx")) -ceq "earlier") `
+        -Message "Harness check 'saving over existing test results' overwrote them."
+    Write-Host "Passed harness checks: bounded MCP requests and shutdown, strict JSON-RPC shapes and CLI output, envelope server identity, exact standard error, frame result, result-file ownership, profile probe, real results directory, run directory ownership, saved test results ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Scenarios against the packaged server ------------------------------------------
@@ -1650,6 +1707,20 @@ function Invoke-ResultFileScenarios {
     Write-Host "Passed MCP scenarios: result spilled to a matched file, and a result that could not be written (do not retry)"
 }
 
+function Save-PackagedTestResults {
+    param([Parameter(Mandatory)][string]$Results, [Parameter(Mandatory)][string]$Destination)
+
+    # Into a directory this creates new, file by file, never over an existing file: a
+    # destination that already exists, or a file that cannot be written, stops the copy.
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $Destination)) | Out-Null
+    ([BriosaRunDirectory]::Create($Destination)).Dispose()
+    foreach ($file in @(Get-ChildItem -LiteralPath $Results -Recurse -File -Force)) {
+        $target = Join-Path $Destination ([IO.Path]::GetRelativePath($Results, $file.FullName))
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+        [IO.File]::Copy($file.FullName, $target, $false)
+    }
+}
+
 function Invoke-PackagedCliTests {
     # What only a controllable server can produce: tests/Briosa.Cli.Tests/PackagedCliTests.cs
     # against this package's Briosa.Cli.exe. Each case must have run and passed; a
@@ -1700,13 +1771,18 @@ function Invoke-PackagedCliTests {
     }
     catch {
         # The test results, kept for the diagnostics upload before this run's directory goes.
+        $failure = $_
         if (Test-Path -LiteralPath $results) {
             $destination = Join-Path $diagnosticsRoot "packaged-cli-tests"
-            [IO.Directory]::CreateDirectory($destination) | Out-Null
-            Copy-Item -Path (Join-Path $results "*") -Destination $destination -Recurse -Force
-            Write-Host "Saved the packaged CLI test results to '$destination'."
+            try {
+                Save-PackagedTestResults -Results $results -Destination $destination
+                Write-Host "Saved the packaged CLI test results to '$destination'."
+            }
+            catch {
+                throw "The packaged CLI tests failed ($($failure.Exception.Message)), and their results could not be saved to '$destination': $($_.Exception.Message)"
+            }
         }
-        throw
+        throw $failure
     }
     Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, older servers, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
 }
