@@ -181,6 +181,80 @@ function Get-ZipEntrySha256 {
     }
 }
 
+function Test-PublishMergeGuard {
+    # The package script's own merge and visibility rules (#445): a shared file whose bytes
+    # differ stops the build, named, whether or not it is hidden, and no hidden or system
+    # file or folder from any publish reaches the package. Run on the script's functions,
+    # read from it, before anything is built.
+    $ast = [Management.Automation.Language.Parser]::ParseFile($packageScript, [ref]$null, [ref]$null)
+    foreach ($name in @("Assert-VisibleTree", "Copy-PublishTree")) {
+        $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true)
+        Assert-Condition -Condition ($null -ne $definition) -Message "New-WindowsPackage.ps1 no longer defines $name."
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $root = Join-Path $temporaryRoot "merge-guard"
+    function New-Publish([string]$Name, [hashtable]$Files) {
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $root $Name)).FullName
+        foreach ($entry in $Files.GetEnumerator()) {
+            [IO.File]::WriteAllBytes((Join-Path $directory $entry.Key), [byte[]]$entry.Value)
+        }
+        $directory
+    }
+    function Reset-MergeFixture {
+        if (Test-Path -LiteralPath $root) {
+            Get-ChildItem -LiteralPath $root -Recurse -Force | ForEach-Object {
+                $_.Attributes = $_.Attributes -band -bnot ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)
+            }
+            Remove-Item -LiteralPath $root -Recurse -Force
+        }
+    }
+    function Assert-MergeRejected([string]$Case, [scriptblock]$Prepare, [string]$Pattern) {
+        Reset-MergeFixture
+        $server = New-Publish "server" @{ "Shared.dll" = @(1, 2); "Server.dll" = @(3) }
+        $cli = New-Publish "cli" @{ "Shared.dll" = @(1, 2); "Cli.dll" = @(4) }
+        $package = [IO.Directory]::CreateDirectory((Join-Path $root "package")).FullName
+        Copy-PublishTree $server $package
+        & $Prepare $cli $server
+        $failure = $null
+        try { Copy-PublishTree $cli $package } catch { $failure = $_.Exception.Message }
+        Assert-Condition -Condition ($null -ne $failure -and $failure -like $Pattern) -Message "The publish merge accepted $Case."
+    }
+
+    Reset-MergeFixture
+    $server = New-Publish "server" @{ "Shared.dll" = @(1, 2); "Server.dll" = @(3) }
+    $cli = New-Publish "cli" @{ "sHARED.dll" = @(1, 2); "Cli.dll" = @(4) }
+    $package = [IO.Directory]::CreateDirectory((Join-Path $root "package")).FullName
+    Copy-PublishTree $server $package
+    Copy-PublishTree $cli $package
+    Assert-Condition -Condition (@(Get-ChildItem -LiteralPath $package -File -Force).Count -eq 3) -Message "The publish merge lost a file."
+    Assert-MergeRejected "a shared file with other bytes" {
+        param($c, $s) [IO.File]::WriteAllBytes((Join-Path $c "Shared.dll"), [byte[]]@(1, 3))
+    } "*shared file 'Shared.dll'*'cli' publish*"
+    Assert-MergeRejected "a hidden shared file with other bytes, the same length and time" {
+        param($c, $s)
+        $path = Join-Path $c "Shared.dll"
+        [IO.File]::WriteAllBytes($path, [byte[]]@(1, 3))
+        [IO.File]::SetLastWriteTimeUtc($path, [IO.File]::GetLastWriteTimeUtc((Join-Path $s "Shared.dll")))
+        [IO.File]::SetAttributes($path, [IO.FileAttributes]::Hidden)
+    } "*'cli' publish contains the hidden or system item 'Shared.dll'*"
+    Assert-MergeRejected "a hidden file of its own" {
+        param($c, $s)
+        [IO.File]::WriteAllBytes((Join-Path $c "Extra.dll"), [byte[]]@(5))
+        [IO.File]::SetAttributes((Join-Path $c "Extra.dll"), [IO.FileAttributes]::Hidden)
+    } "*hidden or system item 'Extra.dll'*"
+    Assert-MergeRejected "a system file" {
+        param($c, $s) [IO.File]::SetAttributes((Join-Path $c "Cli.dll"), [IO.FileAttributes]::System)
+    } "*hidden or system item 'Cli.dll'*"
+    Assert-MergeRejected "a hidden folder" {
+        param($c, $s)
+        $folder = [IO.Directory]::CreateDirectory((Join-Path $c "sub"))
+        [IO.File]::WriteAllBytes((Join-Path $folder.FullName "Nested.dll"), [byte[]]@(6))
+        $folder.Attributes = $folder.Attributes -bor [IO.FileAttributes]::Hidden
+    } "*hidden or system item 'sub'*"
+    Reset-MergeFixture
+    Write-Host "The publish merge refused a differing shared file, hidden or not, and hidden or system publish files and folders."
+}
+
 $safeRepositoryRoot = $repositoryRoot.Replace('\', '/')
 $sourceRevision = (& git -c "safe.directory=$safeRepositoryRoot" -C $repositoryRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $sourceRevision -notmatch '^[0-9a-fA-F]{40}$') {
@@ -194,6 +268,7 @@ $secondZip = Join-Path $secondOutput $zipName
 
 [IO.Directory]::CreateDirectory($temporaryRoot) | Out-Null
 try {
+    Test-PublishMergeGuard
     Invoke-DotNet @("restore", $workerTestHostProject, "--locked-mode")
     Invoke-DotNet @(
         "build", $workerTestHostProject,

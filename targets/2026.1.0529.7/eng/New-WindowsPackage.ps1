@@ -52,13 +52,30 @@ function Invoke-DotNet {
     }
 }
 
+function Assert-VisibleTree {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$What
+    )
+
+    # The package ships no hidden or system file or folder. An enumeration without -Force
+    # skips them, so the publish merge, files.sha256 and the ZIP could each see a different
+    # set; refusing them keeps the three inventories the same.
+    foreach ($item in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
+        if ($item.Attributes -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) {
+            throw "$What contains the hidden or system item '$([IO.Path]::GetRelativePath($Root, $item.FullName))'."
+        }
+    }
+}
+
 function Copy-PublishTree {
     param(
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$Destination
     )
 
-    foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse |
+    Assert-VisibleTree $Source "The '$(Split-Path -Leaf $Source)' publish"
+    foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse -Force |
         Where-Object Extension -NE ".pdb" |
         Sort-Object FullName) {
         $relativePath = [IO.Path]::GetRelativePath($Source, $file.FullName)
@@ -125,7 +142,7 @@ function New-DeterministicZip {
                 0,
                 0,
                 [TimeSpan]::Zero)
-            foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse |
+            foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse -Force |
                 Sort-Object { [IO.Path]::GetRelativePath($Source, $_.FullName) }) {
                 $relativePath = ([IO.Path]::GetRelativePath($Source, $file.FullName)).Replace('\', '/')
                 $entry = $archive.CreateEntry(
@@ -293,8 +310,9 @@ try {
     $manifestPath = Join-Path $packageRoot "manifest.json"
     Write-Utf8File $manifestPath (($manifest | ConvertTo-Json -Depth 10) + "`n")
 
+    Assert-VisibleTree $packageRoot "The package"
     $fileChecksumPath = Join-Path $packageRoot "files.sha256"
-    $fileChecksums = Get-ChildItem -LiteralPath $packageRoot -File -Recurse |
+    $fileChecksums = Get-ChildItem -LiteralPath $packageRoot -File -Recurse -Force |
         Where-Object FullName -NE $fileChecksumPath |
         ForEach-Object {
             $relativePath = ([IO.Path]::GetRelativePath($packageRoot, $_.FullName)).Replace('\', '/')
