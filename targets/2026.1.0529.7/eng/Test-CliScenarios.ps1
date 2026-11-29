@@ -18,14 +18,17 @@ param(
 # test fake server for what only a controllable server can produce. Nothing here starts,
 # attaches to, or needs SpatialAnalyzer.
 #
-# Every packaged CLI and MCP process runs with a profile this run created: Windows
-# expands a process's Local AppData folder from USERPROFILE in its own environment, so
-# setting it for the child moves Environment.GetFolderPath(LocalApplicationData), and
-# with it the CLI's result files, into the run's temporary directory. The script checks
-# that redirection before any call that can write a result file and refuses to continue
-# without it, checks that every result file the CLI names is a new file in that
-# profile, and checks that the real per-user results directory is unchanged at the end.
-# Every process wait and every read of a child's output has a deadline.
+# The run's temporary directory is created new and held open until cleanup, which
+# deletes it only while its path still names it. Every packaged CLI and MCP process, the
+# PackagedCliTests cases' included, runs with a profile this run created below it:
+# Windows expands a process's Local AppData folder from USERPROFILE in its own
+# environment, so setting it for the child moves
+# Environment.GetFolderPath(LocalApplicationData), and with it the CLI's result files,
+# into that profile. The script checks that redirection for each profile before any call
+# that can write a result file and refuses to continue without it, checks that every
+# result file the CLI names is a new file in that profile, and checks that the real
+# per-user results directory is unchanged at the end. Every process wait, every read of
+# a child's output, and every write to the MCP server has a deadline.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -97,6 +100,7 @@ $packagedTests = @(
     "OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(version: `"0.10.1`", revision: 1, served: False)",
     "OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(version: `"0.10.2`", revision: 2, served: True)",
     "HostileTextFromSpatialAnalyzerStaysData",
+    "TheWorkingFrameIsDeliveredWholeThroughBothTransports",
     "ACancelledMcpQueryInvalidatesTheSessionAndOnlyReattachmentContinues")
 
 function Invoke-DotNet {
@@ -117,6 +121,111 @@ function Assert-Condition {
     if (-not $Condition) {
         throw $Message
     }
+}
+
+# The run's own directory: created only when nothing has its name yet, and held open
+# without sharing delete access from creation until cleanup, so that nothing can rename,
+# move, replace or delete it meanwhile. Cleanup deletes it only while its path still
+# names the directory the handle holds.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class BriosaRunDirectory
+{
+    private const uint ListDirectory = 0x0001, ReadAttributes = 0x0080;
+    private const uint ShareRead = 0x1, ShareWrite = 0x2, ShareDelete = 0x4;
+    private const uint OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+    private const uint ReparsePointAttribute = 0x400;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, WrittenLow, WrittenHigh;
+        public uint VolumeSerial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string path, IntPtr attributes);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool RemoveDirectoryW(string path);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr attributes,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
+
+    public static SafeFileHandle Create(string path)
+    {
+        if (!CreateDirectoryW(path, IntPtr.Zero))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The directory could not be created as a new directory.");
+        }
+
+        var handle = CreateFileW(path, ListDirectory | ReadAttributes, ShareRead | ShareWrite, IntPtr.Zero, OpenExisting,
+            BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            RemoveDirectoryW(path);
+            throw new Win32Exception(error, "The new directory could not be held open.");
+        }
+
+        return handle;
+    }
+
+    // Whether the path still names the directory the handle holds, and not a link to it.
+    public static bool Names(SafeFileHandle handle, string path)
+    {
+        FileInformation held, named;
+        if (handle.IsInvalid || handle.IsClosed || !GetFileInformationByHandle(handle, out held))
+        {
+            return false;
+        }
+
+        using (var other = CreateFileW(path, ReadAttributes, ShareRead | ShareWrite | ShareDelete, IntPtr.Zero,
+            OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero))
+        {
+            if (other.IsInvalid || !GetFileInformationByHandle(other, out named))
+            {
+                return false;
+            }
+        }
+
+        return held.VolumeSerial == named.VolumeSerial && held.IndexHigh == named.IndexHigh &&
+            held.IndexLow == named.IndexLow && (named.Attributes & ReparsePointAttribute) == 0;
+    }
+}
+'@
+
+function Remove-RunDirectory {
+    param(
+        [Parameter(Mandatory)][Microsoft.Win32.SafeHandles.SafeFileHandle]$Handle,
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    # Deletes a directory this run created and holds, only while its path still names it;
+    # otherwise leaves whatever is there and returns false. The handle is released either
+    # way. The directory itself is removed only once empty, so removing it cannot remove
+    # anything else.
+    try {
+        if (-not [BriosaRunDirectory]::Names($Handle, $Path)) {
+            return $false
+        }
+        foreach ($item in @(Get-ChildItem -LiteralPath $Path -Force)) {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+        }
+    }
+    finally {
+        $Handle.Dispose()
+    }
+    [IO.Directory]::Delete($Path, $false)
+    $true
 }
 
 # The server process helpers below mirror Test-ClientScenarios.ps1.
@@ -375,19 +484,36 @@ function New-CliProfile {
 }
 
 function Get-RealResultsState {
+    param(
+        # Only the harness's own check passes another directory.
+        [string]$Path = (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) `
+                "Briosa\cli\$targetVersion\results")
+    )
+
     # The real per-user results directory, which no scenario may touch: whether it exists,
-    # its security descriptor, and its entries. Only compared, never printed.
-    $path = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) `
-        "Briosa\cli\$targetVersion\results"
-    if (-not (Test-Path -LiteralPath $path)) {
+    # its owner and access rules, and each entry, file or directory. Only compared, never
+    # printed.
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $file = [IO.FileInfo]::new($Path)
+        return "file|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
+    }
+    if (-not (Test-Path -LiteralPath $Path)) {
         return "absent"
     }
-    $item = Get-Item -LiteralPath $path -Force
+    $directory = [IO.DirectoryInfo]::new($Path)
     $sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
-    $descriptor = $item.GetAccessControl($sections).GetSecurityDescriptorSddlForm($sections)
-    $entries = @(Get-ChildItem -LiteralPath $path -Force | ForEach-Object { "$($_.Name)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } |
-        Sort-Object) -join "`n"
-    "present`n$descriptor`n$entries"
+    $descriptor = [IO.FileSystemAclExtensions]::GetAccessControl($directory, $sections).GetSecurityDescriptorSddlForm($sections)
+    $entries = [Collections.Generic.List[string]]::new()
+    foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+        $entries.Add($(if ($entry -is [IO.DirectoryInfo]) {
+                    "directory|$($entry.Name)|$($entry.LastWriteTimeUtc.Ticks)"
+                }
+                else {
+                    "file|$($entry.Name)|$($entry.Length)|$($entry.LastWriteTimeUtc.Ticks)"
+                }))
+    }
+    $entries.Sort([StringComparer]::Ordinal)
+    "present`n$descriptor`n$($entries -join "`n")"
 }
 
 function Assert-RealResultsUnchanged {
@@ -678,6 +804,7 @@ function Start-McpProcess {
         Answered = [Collections.Generic.List[long]]::new()
         Unanswered = [Collections.Generic.HashSet[long]]::new()
         PendingRead = $null
+        Stopped = $false
         Result = $null
     }
 }
@@ -695,6 +822,13 @@ function ConvertFrom-McpLine {
     # request value. The server sends no requests of its own.
     Assert-Condition -Condition ($Line.Length -gt 0 -and $Line[0] -eq '{') -Message "The MCP server wrote a line that is not a JSON object."
     Assert-Condition -Condition (-not $Line.Contains($requestMarker, [StringComparison]::Ordinal)) -Message "The MCP server repeated a request value."
+    # Strict JSON first: ConvertFrom-Json also accepts trailing commas and comments.
+    try {
+        ([Text.Json.JsonDocument]::Parse($Line)).Dispose()
+    }
+    catch {
+        throw "The MCP server wrote a line that is not strict JSON."
+    }
     $message = $Line | ConvertFrom-Json -AsHashtable
     $members = @($message.Keys | Sort-Object -CaseSensitive) -join ','
     Assert-Condition -Condition ($message["jsonrpc"] -is [string] -and $message["jsonrpc"] -ceq "2.0") -Message "The MCP server wrote a line that is not JSON-RPC 2.0."
@@ -726,7 +860,11 @@ function ConvertFrom-McpLine {
 function Read-McpMessage {
     param([Parameter(Mandatory)]$Mcp, [Parameter(Mandatory)][DateTime]$Deadline, [Parameter(Mandatory)][string]$Waiting)
 
-    # One read at a time, kept across calls, and never waited for past the deadline.
+    # One read at a time, kept across calls, and never waited for or accepted past the
+    # deadline, even when a line is already waiting.
+    if ([DateTime]::UtcNow -ge $Deadline) {
+        throw "The MCP server did not $Waiting within its deadline."
+    }
     if ($null -eq $Mcp.PendingRead) {
         $Mcp.PendingRead = $Mcp.Process.StandardOutput.ReadLineAsync()
     }
@@ -751,13 +889,21 @@ function Read-McpMessage {
 }
 
 function Send-McpMessage {
-    param([Parameter(Mandatory)]$Mcp, [Parameter(Mandatory)]$Message)
+    param([Parameter(Mandatory)]$Mcp, [Parameter(Mandatory)]$Message, [Parameter(Mandatory)][DateTime]$Deadline)
 
+    # The write counts against the same deadline: a server that does not read its
+    # standard input cannot hold the harness.
     if ($Message.Contains("id")) {
         Assert-Condition -Condition ($Mcp.Sent.Add([long]$Message["id"])) -Message "A request ID was used twice."
     }
-    $Mcp.Process.StandardInput.Write(($Message | ConvertTo-Json -Depth 20 -Compress) + "`n")
-    $Mcp.Process.StandardInput.Flush()
+    $what = if ($Message.Contains("id")) { "request $($Message["id"]) ($($Message["method"]))" } else { "the notification $($Message["method"])" }
+    $writer = $Mcp.Process.StandardInput
+    foreach ($operation in @({ $writer.WriteAsync(($Message | ConvertTo-Json -Depth 20 -Compress) + "`n") }, { $writer.FlushAsync() })) {
+        $remaining = [int][Math]::Max(0, ($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if (-not (& $operation).Wait($remaining)) {
+            throw "The MCP server did not accept $what within its deadline."
+        }
+    }
 }
 
 function Invoke-Mcp {
@@ -769,9 +915,10 @@ function Invoke-Mcp {
         [int]$TimeoutSeconds = $mcpRequestTimeoutSeconds
     )
 
-    # One deadline for the whole request, whatever else the server writes meanwhile.
-    Send-McpMessage $Mcp ([ordered]@{ jsonrpc = "2.0"; id = $Id; method = $Method; params = $Params })
+    # One deadline for the whole request, its write included, whatever else the server
+    # writes meanwhile.
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    Send-McpMessage $Mcp ([ordered]@{ jsonrpc = "2.0"; id = $Id; method = $Method; params = $Params }) $deadline
     while ($true) {
         $message = Read-McpMessage $Mcp $deadline "answer request $Id ($Method)"
         if ($null -eq $message) {
@@ -790,7 +937,7 @@ function Invoke-Mcp {
 function Send-McpNotification {
     param([Parameter(Mandatory)]$Mcp, [Parameter(Mandatory)][string]$Method)
 
-    Send-McpMessage $Mcp ([ordered]@{ jsonrpc = "2.0"; method = $Method })
+    Send-McpMessage $Mcp ([ordered]@{ jsonrpc = "2.0"; method = $Method }) ([DateTime]::UtcNow.AddSeconds($mcpRequestTimeoutSeconds))
 }
 
 function Invoke-McpTool {
@@ -856,6 +1003,9 @@ function Stop-Mcp {
     if ($null -ne $Mcp.Result) {
         return $Mcp.Result
     }
+    if ($Mcp.Stopped) {
+        throw "The MCP server was already stopped after a failure."
+    }
     $failure = $null
     $exitCode = $null
     $errors = ""
@@ -863,7 +1013,9 @@ function Stop-Mcp {
         try {
             $Mcp.Process.StandardInput.Close()
         }
-        catch [IO.IOException] {
+        catch [IO.IOException], [InvalidOperationException] {
+            # The server already closed its end, or a write that missed its deadline is
+            # still pending; the server is ended below either way.
         }
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         while ($null -ne (Read-McpMessage $Mcp $deadline "end its output after standard input closed")) { }
@@ -893,6 +1045,7 @@ function Stop-Mcp {
             $failure = "The MCP server's standard error did not end within $drainTimeoutSeconds seconds."
         }
         $Mcp.Process.Dispose()
+        $Mcp.Stopped = $true
         if ($null -ne $script:logRoot -and (Test-Path -LiteralPath $script:logRoot)) {
             [IO.File]::WriteAllLines((Join-Path $script:logRoot "mcp-$($Mcp.ProcessId).stdout.txt"), $Mcp.Lines)
             [IO.File]::WriteAllText((Join-Path $script:logRoot "mcp-$($Mcp.ProcessId).stderr.txt"), $errors)
@@ -915,8 +1068,12 @@ function Assert-McpSession {
     $expectedAnswers = @($Mcp.Sent | Where-Object { -not $Mcp.Unanswered.Contains($_) } | Sort-Object) -join ','
     Assert-Condition -Condition ((@($Mcp.Answered | Sort-Object) -join ',') -ceq $expectedAnswers) `
         -Message "The MCP server did not answer every request exactly once."
-    $lines = @($stopped.Error -split "\r?\n" | Where-Object { $_.Length -gt 0 })
-    Assert-Condition -Condition (($lines -join "`n") -ceq ($ExpectedErrorLines -join "`n")) `
+    # Every line, blank ones included, each ended by a line break.
+    $text = $stopped.Error
+    $lines = @(if ($text.Length -gt 0) { ($text -replace '\r?\n\z', '') -split '\r?\n' })
+    Assert-Condition `
+        -Condition (($text.Length -eq 0 -or $text.EndsWith("`n", [StringComparison]::Ordinal)) -and
+            $lines.Count -eq $ExpectedErrorLines.Count -and ($lines -join "`n") -ceq ($ExpectedErrorLines -join "`n")) `
         -Message "The MCP server's standard error differs from its expected value-free lines."
     Assert-Condition -Condition (-not $stopped.Error.Contains($requestMarker, [StringComparison]::Ordinal)) `
         -Message "The MCP server wrote a request value to standard error."
@@ -938,7 +1095,8 @@ function Test-ScenarioHarness {
     # answering or never ends, and the checks reject what a wrong result would look like.
     [IO.Directory]::CreateDirectory($harnessRoot) | Out-Null
     $children = [ordered]@{
-        "chatty" = "while (`$true) { [Console]::Out.WriteLine('{`"jsonrpc`":`"2.0`",`"method`":`"notifications/message`",`"params`":{}}'); [Console]::Out.Flush(); Start-Sleep -Milliseconds 50 }"
+        # Notifications without a pause, so a line is nearly always waiting.
+        "chatty" = "while (`$true) { [Console]::Out.WriteLine('{`"jsonrpc`":`"2.0`",`"method`":`"notifications/message`",`"params`":{}}') }"
         "silent" = "Start-Sleep -Seconds 600"
         "wrong-id" = "`$null = [Console]::In.ReadLine(); [Console]::Out.WriteLine('{`"jsonrpc`":`"2.0`",`"id`":999,`"result`":{}}'); [Console]::Out.Flush(); Start-Sleep -Seconds 600"
         "bare" = "`$null = [Console]::In.ReadLine(); [Console]::Out.WriteLine('{`"jsonrpc`":`"2.0`"}'); [Console]::Out.Flush(); Start-Sleep -Seconds 600"
@@ -960,12 +1118,28 @@ function Test-ScenarioHarness {
 
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     $chatty = Start-Child "chatty"
-    Assert-Rejected "a request answered only by notifications" { Invoke-Mcp $chatty 1 "ping" ([ordered]@{}) -TimeoutSeconds 2 } "*did not answer request 1*"
-    Assert-Rejected "a child that never ends its output" { Stop-Mcp $chatty -TimeoutSeconds 2 } "*did not end its output*"
+    try {
+        Assert-Rejected "a request answered only by notifications" { Invoke-Mcp $chatty 1 "ping" ([ordered]@{}) -TimeoutSeconds 2 } "*did not answer request 1*"
+        Assert-Rejected "a child that never ends its output" { Stop-Mcp $chatty -TimeoutSeconds 2 } "*did not end its output*"
+    }
+    finally {
+        if (-not $chatty.Stopped) { try { $null = Stop-Mcp $chatty -TimeoutSeconds 2 } catch { } }
+    }
     Assert-Ended $chatty "chatty"
     $silent = Start-Child "silent"
-    Assert-Rejected "a child that ignores closed standard input" { Stop-Mcp $silent -TimeoutSeconds 2 } "*did not end its output*"
+    try {
+        # A request too large for the pipe, to a child that never reads it.
+        Assert-Rejected "a child that does not read its requests" { Invoke-Mcp $silent 1 "ping" ([ordered]@{ padding = "x" * 4MB }) -TimeoutSeconds 2 } "*did not accept request 1*"
+        Assert-Rejected "a child that ignores closed standard input" { Stop-Mcp $silent -TimeoutSeconds 2 } "*did not end its output*"
+    }
+    finally {
+        if (-not $silent.Stopped) { try { $null = Stop-Mcp $silent -TimeoutSeconds 2 } catch { } }
+    }
     Assert-Ended $silent "silent"
+    # A line that is already waiting is not accepted after the deadline.
+    $waiting = [pscustomobject]@{ PendingRead = [Threading.Tasks.Task]::FromResult([string]'{"jsonrpc":"2.0","method":"notifications/message","params":{}}')
+        Lines = [Collections.Generic.List[string]]::new() }
+    Assert-Rejected "a waiting line after the deadline" { Read-McpMessage $waiting ([DateTime]::UtcNow.AddSeconds(-1)) "answer" } "*within its deadline*"
     $wrong = Start-Child "wrong-id"
     try {
         Assert-Rejected "a response to a request not sent" { Invoke-Mcp $wrong 1 "ping" ([ordered]@{}) -TimeoutSeconds 30 } "*answered a request it was not sent*"
@@ -998,6 +1172,10 @@ function Test-ScenarioHarness {
             '{"jsonrpc":"2.0","id":5,"method":"ping"}',
             '{"jsonrpc":"2.0","method":7}',
             "$([char]0xFEFF){`"jsonrpc`":`"2.0`",`"id`":1,`"result`":{}}",
+            '{"jsonrpc":"2.0","method":"notifications/message",}',
+            '{"jsonrpc":"2.0","id":1,"result":{},}',
+            '{"jsonrpc":"2.0","id":1,"result":{}} // comment',
+            '{"jsonrpc":"2.0","id":1,"result":{}}{}',
             '[]')) {
         $current = $line
         Assert-Rejected "the line $current" { ConvertFrom-McpLine $current } "The MCP server *"
@@ -1043,6 +1221,16 @@ function Test-ScenarioHarness {
     $fake = [pscustomobject]@{ Result = [pscustomobject]@{ ExitCode = 0; Error = "briosa-cli mcp: attached`r`nbriosa-cli mcp: anything`r`n" }
         Sent = [Collections.Generic.HashSet[long]]::new(); Answered = [Collections.Generic.List[long]]::new(); Unanswered = [Collections.Generic.HashSet[long]]::new() }
     Assert-Rejected "MCP standard error with an extra prefixed line" { Assert-McpSession $fake @("briosa-cli mcp: attached") } "*expected value-free lines*"
+    foreach ($text in @("`r`nbriosa-cli mcp: attached`r`n", "briosa-cli mcp: attached`r`n`r`n", "briosa-cli mcp: attached", "`r`n")) {
+        $fake.Result = [pscustomobject]@{ ExitCode = 0; Error = $text }
+        Assert-Rejected "MCP standard error with a blank or unended line" { Assert-McpSession $fake @("briosa-cli mcp: attached") } "*expected value-free lines*"
+    }
+    $fake.Result = [pscustomobject]@{ ExitCode = 0; Error = "`r`n" }
+    Assert-Rejected "MCP standard error with only a blank line" { Assert-McpSession $fake @() } "*expected value-free lines*"
+    $fake.Result = [pscustomobject]@{ ExitCode = 0; Error = "briosa-cli mcp: attached`r`n" }
+    Assert-McpSession $fake @("briosa-cli mcp: attached")
+    $fake.Result = [pscustomobject]@{ ExitCode = 0; Error = "" }
+    Assert-McpSession $fake @()
     Assert-Rejected "a working frame result of null" { Assert-Frame $null "harness" } "*working frame*"
     # A result file is accepted only as the one file this call added to the profile's
     # results directory: an earlier file of the same operation, named by the envelope, is
@@ -1076,7 +1264,42 @@ function Test-ScenarioHarness {
     Assert-Rejected "the real results directory created during the run" { Assert-RealResultsUnchanged -Before "absent" -After "present`nO:BA`n" } "Another process changed the real per-user results directory during the run.*"
     Assert-Rejected "an entry added to the real results directory" { Assert-RealResultsUnchanged -Before "present`nO:BA`na" -After "present`nO:BA`na`nb" } "Another process changed the real per-user results directory during the run.*"
     Assert-Rejected "the real results directory's permissions changed" { Assert-RealResultsUnchanged -Before "present`nO:BA`na" -After "present`nO:SY`na" } "Another process changed the real per-user results directory during the run.*"
-    Write-Host "Passed harness checks: bounded MCP requests and shutdown, JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe, real results directory ($($stopwatch.ElapsedMilliseconds) ms)"
+    # The snapshot of an existing results directory, with files and a subdirectory, here in
+    # the run's own directory.
+    $snapshotted = Join-Path $harnessRoot "existing-results"
+    [IO.Directory]::CreateDirectory((Join-Path $snapshotted "subdirectory")) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $snapshotted "20260101T000000000Z-a-0123abcd.json"), "{}")
+    [IO.File]::WriteAllText((Join-Path $snapshotted "subdirectory\inner.json"), "{}")
+    $first = Get-RealResultsState -Path $snapshotted
+    Assert-Condition -Condition ($first.StartsWith("present`nO:", [StringComparison]::Ordinal) -and $first.Contains("directory|subdirectory|", [StringComparison]::Ordinal) -and
+        $first.Contains("file|20260101T000000000Z-a-0123abcd.json|2|", [StringComparison]::Ordinal) -and $first -ceq (Get-RealResultsState -Path $snapshotted)) `
+        -Message "Harness check 'the snapshot of an existing results directory' did not describe it, or not the same way twice."
+    [IO.File]::WriteAllText((Join-Path $snapshotted "20260101T000000001Z-a-4567cdef.json"), "{}")
+    Assert-Rejected "a file added to an existing results directory" { Assert-RealResultsUnchanged -Before $first -After (Get-RealResultsState -Path $snapshotted) } "Another process changed*"
+    Assert-Condition -Condition ((Get-RealResultsState -Path (Join-Path $harnessRoot "no-results")) -ceq "absent") `
+        -Message "Harness check 'the snapshot of a missing results directory' did not report it absent."
+    # A directory this run creates is new, held, and deleted only while its path names it.
+    $held = Join-Path $harnessRoot "held"
+    $handle = [BriosaRunDirectory]::Create($held)
+    try {
+        Assert-Rejected "creating a directory that already exists" { [BriosaRunDirectory]::Create($held) } "*could not be created as a new directory*"
+        Assert-Rejected "moving a held directory" { [IO.Directory]::Move($held, "$held-moved") } "*"
+        Assert-Condition -Condition (Test-Path -LiteralPath $held -PathType Container) -Message "Harness check 'moving a held directory' moved it."
+        $other = Join-Path $harnessRoot "someone-elses"
+        [IO.Directory]::CreateDirectory($other) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other "kept.txt"), "x")
+        $removed = Remove-RunDirectory -Handle $handle -Path $other
+        Assert-Condition -Condition ($removed -eq $false -and (Test-Path -LiteralPath (Join-Path $other "kept.txt"))) `
+            -Message "Harness check 'a directory this run did not create' deleted it."
+    }
+    finally {
+        $handle.Dispose()
+    }
+    $handle = [BriosaRunDirectory]::Create("$held-2")
+    [IO.File]::WriteAllText((Join-Path "$held-2" "own.txt"), "x")
+    Assert-Condition -Condition ((Remove-RunDirectory -Handle $handle -Path "$held-2") -eq $true -and -not (Test-Path -LiteralPath "$held-2")) `
+        -Message "Harness check 'a directory this run created and holds' was not deleted."
+    Write-Host "Passed harness checks: bounded MCP requests and shutdown, strict JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe, real results directory, run directory ownership ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Scenarios against the packaged server ------------------------------------------
@@ -1219,8 +1442,8 @@ function Invoke-InspectionCli {
 }
 
 function Invoke-InspectionMcp {
-    # initialize; tools/list; the inspection workflow docs/operations/briosa-mcp.md
-    # describes; a query the restriction denies, one refused for its tier, one the server's
+    # initialize; tools/list; all five tools, in the inspection workflow
+    # docs/operations/briosa-mcp.md describes; a query the restriction denies, one refused for its tier, one the server's
     # validation rejects; and arguments outside a tool's schema.
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     $mcp = Start-Mcp
@@ -1246,18 +1469,23 @@ function Invoke-InspectionMcp {
         $status = Invoke-McpTool $mcp 3 "briosa_status" ([ordered]@{}) "succeeded" $false $false $discoveryMethod "OK"
         Assert-Condition -Condition ($status.data.call_available -eq $true -and $status.mcp.notice.StartsWith("Succeeded.", [StringComparison]::Ordinal)) `
             -Message "briosa_status did not report the packaged server usable."
-        $search = Invoke-McpTool $mcp 4 "briosa_search_operations" ([ordered]@{ query = "working_frame" }) "succeeded" $false $false $discoveryMethod "OK"
+        $categories = Invoke-McpTool $mcp 4 "briosa_list_categories" ([ordered]@{}) "succeeded" $false $false $discoveryMethod "OK"
+        Assert-Condition `
+            -Condition ((@($categories.data.categories) | Measure-Object -Property operations -Sum).Sum -eq 1018 -and
+                @($categories.data.categories | ForEach-Object category) -ccontains "utility_operations") `
+            -Message "briosa_list_categories did not list the packaged server's 1,018 operations."
+        $search = Invoke-McpTool $mcp 5 "briosa_search_operations" ([ordered]@{ query = "working_frame" }) "succeeded" $false $false $discoveryMethod "OK"
         $found = @($search.data.operations | Where-Object operation_id -ceq $readOperation)
         Assert-Condition `
             -Condition ($found.Count -eq 1 -and $found[0].tier -ceq "read_only" -and $search.data.limit -eq 10 -and
                 @($search.data.operations | Where-Object { $_.operation_id -notlike "*working_frame*" }).Count -eq 0) `
             -Message "briosa_search_operations did not find $readOperation in the read-only tier."
-        $describe = Invoke-McpTool $mcp 5 "briosa_describe_operation" ([ordered]@{ operation_id = $readOperation }) "succeeded" $false $false $discoveryMethod "OK"
+        $describe = Invoke-McpTool $mcp 6 "briosa_describe_operation" ([ordered]@{ operation_id = $readOperation }) "succeeded" $false $false $discoveryMethod "OK"
         Assert-Condition `
             -Condition ($describe.data.operation.operation_id -ceq $readOperation -and $null -ne $describe.data.request_schema -and
                 -not [string]::IsNullOrWhiteSpace($describe.data.requiredness)) `
             -Message "briosa_describe_operation did not describe $readOperation."
-        $query = Invoke-McpTool $mcp 6 "briosa_query" ([ordered]@{ operation_id = $readOperation; request = [ordered]@{} }) "succeeded" $false $false $readMethod "OK"
+        $query = Invoke-McpTool $mcp 7 "briosa_query" ([ordered]@{ operation_id = $readOperation; request = [ordered]@{} }) "succeeded" $false $false $readMethod "OK"
         Assert-Condition `
             -Condition ($query.execution.request_sent -eq $true -and $query.execution.caller_restriction -ceq $callerRestriction -and
                 $query.execution.disposition -ceq "EXECUTION_DISPOSITION_COMPLETED" -and $query.execution.mp_execution.mp_result_code -eq 2 -and
@@ -1266,7 +1494,7 @@ function Invoke-InspectionMcp {
             -Message "briosa_query did not run a read-only operation."
         Assert-Frame $query.data.result "MCP briosa_query"
 
-        $denied = Invoke-McpTool $mcp 7 "briosa_query" ([ordered]@{
+        $denied = Invoke-McpTool $mcp 8 "briosa_query" ([ordered]@{
                 operation_id = $optionOperation
                 request = [ordered]@{
                     object_name_list = @([ordered]@{ collection_name = $requestMarker; object_name = $requestMarker; object_type = "OBJECT_TYPE_POINT_GROUP" })
@@ -1278,13 +1506,13 @@ function Invoke-InspectionMcp {
                 $denied.failure.policy_denial.request_option_field -ceq "show_results_dialog" -and
                 $denied.execution.request_sent -eq $true -and $denied.mcp.notice.StartsWith("Nothing ran:", [StringComparison]::Ordinal)) `
             -Message "briosa_query was not denied by the read-only restriction."
-        $tier = Invoke-McpTool $mcp 8 "briosa_query" ([ordered]@{ operation_id = $restrictedOperation; request = [ordered]@{} }) `
+        $tier = Invoke-McpTool $mcp 9 "briosa_query" ([ordered]@{ operation_id = $restrictedOperation; request = [ordered]@{} }) `
             "rejected_locally" $true $false $discoveryMethod "OK"
         Assert-Condition `
             -Condition ($tier.failure.diagnostic_code -ceq "operation-tier-not-served" -and $tier.execution.request_sent -eq $false -and
                 $tier.mcp.notice.StartsWith("No operation was submitted, and only discovery requests were sent", [StringComparison]::Ordinal)) `
             -Message "briosa_query was not refused for its tier."
-        $invalid = Invoke-McpTool $mcp 9 "briosa_query" ([ordered]@{ operation_id = $validationOperation; request = [ordered]@{ point_index = 0 } }) `
+        $invalid = Invoke-McpTool $mcp 10 "briosa_query" ([ordered]@{ operation_id = $validationOperation; request = [ordered]@{ point_index = 0 } }) `
             "invalid_request" $true $false $validationMethod "INVALID_ARGUMENT"
         Assert-Condition `
             -Condition ($invalid.failure.request_validation.field_path -ceq "group_name" -and
@@ -1292,7 +1520,7 @@ function Invoke-InspectionMcp {
                 $invalid.mcp.notice.StartsWith($validationNotice, [StringComparison]::Ordinal) -and
                 (@($invalid.guidance) -join "`n") -ceq $namedFieldGuidance) `
             -Message "briosa_query did not report the server's field-level validation failure."
-        $arguments = Invoke-McpTool $mcp 10 "briosa_search_operations" ([ordered]@{ limit = 99 }) "usage_error" $true $false -NothingSent
+        $arguments = Invoke-McpTool $mcp 11 "briosa_search_operations" ([ordered]@{ limit = 99 }) "usage_error" $true $false -NothingSent
         Assert-Condition `
             -Condition ($arguments.failure.diagnostic_code -ceq "tool-arguments-invalid" -and $arguments.mcp.argument_error.argument -ceq "limit" -and
                 $arguments.mcp.argument_error.rule -ceq "range" -and $arguments.mcp.session.state -ceq "attached") `
@@ -1307,7 +1535,7 @@ function Invoke-InspectionMcp {
         "briosa-cli mcp: briosa_query: rejected_locally (operation-tier-not-served)",
         "briosa-cli mcp: briosa_query: invalid_request (request-validation-failed)",
         "briosa-cli mcp: briosa_search_operations: usage_error (tool-arguments-invalid)")
-    Write-Host "Passed MCP scenarios: initialize, tools/list, status, search, describe, query succeeded, denied by the restriction, refused for its tier, rejected by server validation, schema-invalid arguments ($($stopwatch.ElapsedMilliseconds) ms)"
+    Write-Host "Passed MCP scenarios: initialize, tools/list, status, categories, search, describe, query succeeded, denied by the restriction, refused for its tier, rejected by server validation, schema-invalid arguments ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 function Invoke-PartialSuccessCli {
@@ -1425,30 +1653,62 @@ function Invoke-ResultFileScenarios {
 function Invoke-PackagedCliTests {
     # What only a controllable server can produce: tests/Briosa.Cli.Tests/PackagedCliTests.cs
     # against this package's Briosa.Cli.exe. Each case must have run and passed; a
-    # skipped case fails this step.
+    # skipped case fails this step. Each case claims one profile from a pool below this
+    # run's directory, each probed here first; without the pool the class skips.
     $results = Join-Path $temporaryRoot "packaged-cli-tests"
-    $previous = [Environment]::GetEnvironmentVariable("BRIOSA_PACKAGED_CLI")
-    [Environment]::SetEnvironmentVariable("BRIOSA_PACKAGED_CLI", $cliExecutable)
+    $pool = Join-Path $profilesRoot "packaged"
+    $poolProfiles = @(for ($index = 1; $index -le $packagedTests.Count; $index++) {
+            $cliProfile = New-CliProfile (Join-Path "packaged" $index)
+            [IO.File]::WriteAllBytes((Join-Path $cliProfile "probed"), [byte[]]@())
+            $cliProfile
+        })
+    $variables = [ordered]@{ BRIOSA_PACKAGED_CLI = $cliExecutable; BRIOSA_PACKAGED_PROFILES = $pool }
+    $previous = @{}
+    foreach ($name in $variables.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $variables[$name])
+    }
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     try {
-        Invoke-DotNet @("test", $cliTestsProject, "-c", $Configuration, "--no-build", "--no-restore",
-            "--filter", "FullyQualifiedName~Briosa.Cli.Tests.PackagedCliTests",
-            "--logger", "trx;LogFileName=packaged-cli.trx", "--results-directory", $results,
-            "--blame-hang-timeout", "3m", "--blame-hang-dump-type", "none")
+        try {
+            Invoke-DotNet @("test", $cliTestsProject, "-c", $Configuration, "--no-build", "--no-restore",
+                "--filter", "FullyQualifiedName~Briosa.Cli.Tests.PackagedCliTests",
+                "--logger", "trx;LogFileName=packaged-cli.trx", "--results-directory", $results,
+                "--blame-hang-timeout", "3m", "--blame-hang-dump-type", "none")
+        }
+        finally {
+            foreach ($name in $variables.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $previous[$name])
+            }
+        }
+        [xml]$trx = Get-Content -LiteralPath (Join-Path $results "packaged-cli.trx") -Raw
+        $outcomes = @{}
+        foreach ($result in @($trx.TestRun.Results.UnitTestResult)) {
+            $outcomes[$result.testName.Replace("Briosa.Cli.Tests.PackagedCliTests.", "")] = $result.outcome
+        }
+        foreach ($test in $packagedTests) {
+            Assert-Condition -Condition ($outcomes[$test] -ceq "Passed") -Message "The packaged CLI test '$test' did not run and pass."
+        }
+        Assert-Condition -Condition ($outcomes.Count -eq $packagedTests.Count) -Message "The packaged CLI tests ran other cases than this script expects."
+        # Every case used a profile of the pool, and none of them writes a result file.
+        foreach ($cliProfile in $poolProfiles) {
+            Assert-Condition -Condition (Test-Path -LiteralPath (Join-Path $cliProfile "claimed") -PathType Leaf) `
+                -Message "A packaged CLI test did not use the profile this run probed for it."
+            Assert-Condition -Condition (@(Get-ResultFiles $cliProfile).Count -eq 0) `
+                -Message "A packaged CLI test wrote a result file, which none of them should."
+        }
     }
-    finally {
-        [Environment]::SetEnvironmentVariable("BRIOSA_PACKAGED_CLI", $previous)
+    catch {
+        # The test results, kept for the diagnostics upload before this run's directory goes.
+        if (Test-Path -LiteralPath $results) {
+            $destination = Join-Path $diagnosticsRoot "packaged-cli-tests"
+            [IO.Directory]::CreateDirectory($destination) | Out-Null
+            Copy-Item -Path (Join-Path $results "*") -Destination $destination -Recurse -Force
+            Write-Host "Saved the packaged CLI test results to '$destination'."
+        }
+        throw
     }
-    [xml]$trx = Get-Content -LiteralPath (Join-Path $results "packaged-cli.trx") -Raw
-    $outcomes = @{}
-    foreach ($result in @($trx.TestRun.Results.UnitTestResult)) {
-        $outcomes[$result.testName.Replace("Briosa.Cli.Tests.PackagedCliTests.", "")] = $result.outcome
-    }
-    foreach ($test in $packagedTests) {
-        Assert-Condition -Condition ($outcomes[$test] -ceq "Passed") -Message "The packaged CLI test '$test' did not run and pass."
-    }
-    Assert-Condition -Condition ($outcomes.Count -eq $packagedTests.Count) -Message "The packaged CLI tests ran other cases than this script expects."
-    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, older servers, hostile text, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
+    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, older servers, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Main ---------------------------------------------------------------------------
@@ -1467,7 +1727,8 @@ $logRoot = $null
 $cliWorkingDirectory = $harnessRoot
 $failure = $null
 
-[IO.Directory]::CreateDirectory($temporaryRoot) | Out-Null
+# A new directory, held until cleanup. If this fails, nothing of this run exists yet.
+$temporaryRootHandle = [BriosaRunDirectory]::Create($temporaryRoot)
 try {
     if (-not $NoBuild) {
         Invoke-DotNet @("restore", $lifecycleClientProject, "--locked-mode")
@@ -1627,19 +1888,18 @@ catch {
     $failure = $_
 }
 finally {
-    # Everything this run wrote is below its temporary directory, the run's profiles and
-    # result files included.
+    # Everything this run wrote is below its own directory, every profile and result file
+    # included, and that directory is deleted only while its path still names it.
     $cleanupFailure = $null
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($resolvedTemporaryRoot.StartsWith($temporaryBase, [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        try {
-            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+    try {
+        if (-not (Remove-RunDirectory -Handle $temporaryRootHandle -Path $temporaryRoot)) {
+            $cleanupFailure = "Left '$temporaryRoot' in place: it is no longer the directory this run created, so this run does not delete it."
+            Write-Host $cleanupFailure
         }
-        catch {
-            $cleanupFailure = $_
-            Write-Host "Could not remove this run's temporary directory '$resolvedTemporaryRoot': $($_.Exception.Message)"
-        }
+    }
+    catch {
+        $cleanupFailure = $_
+        Write-Host "Could not remove this run's temporary directory '$temporaryRoot', which is left in place: $($_.Exception.Message)"
     }
 }
 if ($null -ne $failure) {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Briosa.Cli.Tests.Mcp;
 using Grpc.Core;
 
 namespace Briosa.Cli.Tests;
@@ -10,16 +11,26 @@ namespace Briosa.Cli.Tests;
 /// Runs the <c>Briosa.Cli.exe</c> of a built Windows server package as its own process,
 /// as a command line and as a stdio MCP server, against the fake server, for the cases
 /// only a server under test control can produce: malformed and missing error trailers,
-/// an older server's metadata, hostile text from SpatialAnalyzer, and a cancelled MCP
-/// call. <c>eng/Test-CliScenarios.ps1</c> sets <c>BRIOSA_PACKAGED_CLI</c> to the extracted
-/// executable and runs this class; without it every test here is reported as skipped,
-/// never as passed. Each process gets a profile of its own, so nothing it could write
-/// below <c>%LOCALAPPDATA%</c> reaches the real one, and every wait is bounded.
+/// an older server's metadata, hostile text from SpatialAnalyzer, the working frame
+/// whole, and a cancelled MCP call. <c>eng/Test-CliScenarios.ps1</c> sets
+/// <c>BRIOSA_PACKAGED_CLI</c> to the extracted executable and
+/// <c>BRIOSA_PACKAGED_PROFILES</c> to a pool of profiles it created and probed below its
+/// own directory, and runs this class; without both, every test here is reported as
+/// skipped, never as passed. Each case claims one profile, so nothing it could write below
+/// <c>%LOCALAPPDATA%</c> reaches the real one, and every wait is bounded. Every CLI run
+/// and every tool result is checked for its whole envelope, the fake server's verified
+/// identity at its endpoint, and exact standard error.
 /// </summary>
 public sealed class PackagedCliTests
 {
     private const string Query = """{"operation_id":"analysis_operations.get_ith_point_from_group","request":""" +
         CallOutcomeTests.Request + "}";
+
+    private const string FrameOperation = "utility_operations.get_working_frame_properties";
+
+    // What Test-CliScenarios.ps1 expects of the same operation from the packaged server.
+    private const string FrameJson =
+        """{"frame_name":"scripted-output","collection_name":"scripted-output","working_frame":{"collection_name":"Collection","object_name":"Object","object_type":"OBJECT_TYPE_POINT_GROUP"}}""";
 
     // Long, and still under the MCP server's 16,384-byte inline cap with the rest of the result.
     private static readonly string LongName = new('N', 12_000);
@@ -35,9 +46,9 @@ public sealed class PackagedCliTests
             ? FakeReply.Status(StatusCode.InvalidArgument)
             : FakeReply.WithTrailers(StatusCode.InvalidArgument, (Wire.OperationErrorTrailer, "Cv8="));
         var code = trailer == "missing" ? "transport-invalid-argument" : Codes.TrailerMalformed;
-        using var profile = new PackagedProfile();
+        var profile = PackagedProfile.Claim();
 
-        var run = await PackagedCli.RunAsync(profile, CallOutcomeTests.CallArguments(server));
+        var run = await PackagedCli.RunAsync(profile, server, CallOutcomeTests.CallArguments(server));
 
         Assert.Equal(10, run.ExitCode);
         Assert.Equal("completion_evidence_unavailable", run.Envelope["outcome"]!.GetValue<string>());
@@ -48,9 +59,8 @@ public sealed class PackagedCliTests
         Assert.Contains(run.Envelope["warnings"]!.AsArray(), warning =>
             warning!["code"]!.GetValue<string>() == "completion-evidence-unavailable" &&
             warning["message"]!.GetValue<string>() == CallOutcomeTests.CompletionEvidenceUnavailableMessage);
-        Assert.Equal("briosa-cli: completion_evidence_unavailable (" + code + ")" + Environment.NewLine, run.StandardError);
 
-        await using var mcp = PackagedMcp.Start(server.Endpoint, profile);
+        await using var mcp = PackagedMcp.Start(server, profile);
         await mcp.InitializeAsync();
         var result = await mcp.ToolAsync(2, "briosa_query", Query);
         Assert.Equal(0, await mcp.CloseAsync());
@@ -83,15 +93,14 @@ public sealed class PackagedCliTests
         info.Version.BriosaVersion = version;
         server.ServerInfo = info;
         server.Reply = _ => FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
-        using var profile = new PackagedProfile();
+        var profile = PackagedProfile.Claim();
 
-        var status = await PackagedCli.RunAsync(profile, "status", "--endpoint", server.Endpoint);
-        var call = await PackagedCli.RunAsync(profile, CallOutcomeTests.CallArguments(server));
+        var status = await PackagedCli.RunAsync(profile, server, "status", "--endpoint", server.Endpoint);
+        var call = await PackagedCli.RunAsync(profile, server, CallOutcomeTests.CallArguments(server));
 
         Assert.Equal(0, status.ExitCode);
         Assert.Equal(version, status.Envelope["server"]!["briosa_version"]!.GetValue<string>());
         Assert.Equal(revision, status.Envelope["server"]!["compatibility"]!["revision"]!.GetValue<uint>());
-        Assert.True(status.Envelope["server"]!["verified"]!.GetValue<bool>());
         Assert.Equal(served, status.Envelope["server"]!["execution_supported"]!.GetValue<bool>());
         Assert.Equal(served ? 0 : 5, call.ExitCode);
         Assert.Equal(served ? "succeeded" : "server_incompatible", call.Envelope["outcome"]!.GetValue<string>());
@@ -99,19 +108,22 @@ public sealed class PackagedCliTests
         if (!served)
         {
             Assert.Equal("server-revision-too-old-for-call", call.Envelope["failure"]!["diagnostic_code"]!.GetValue<string>());
-            Assert.Equal("briosa-cli: server_incompatible (server-revision-too-old-for-call)" + Environment.NewLine,
-                call.StandardError);
         }
 
-        await using var mcp = PackagedMcp.Start(server.Endpoint, profile);
+        await using var mcp = PackagedMcp.Start(server, profile);
         await mcp.InitializeAsync();
-        var query = await mcp.ToolAsync(2, "briosa_query", Query);
+        // An older server is verified and reported, but the session never attaches to it.
+        var query = await mcp.ToolAsync(2, "briosa_query", Query, session: served ? "attached" : "unattached");
         Assert.Equal(0, await mcp.CloseAsync());
 
         Assert.Equal(!served, query.IsError);
         Assert.Equal(served ? "succeeded" : "server_incompatible", query.Structured["outcome"]!.GetValue<string>());
         Assert.Equal(served ? 2 : 0, server.MpCalls.Count);
         Assert.All(server.MpCalls, received => Assert.Equal([Wire.ReadOnlyRestriction], received.RestrictionValues));
+        Assert.Equal(served
+                ? ["briosa-cli mcp: attached"]
+                : ["briosa-cli mcp: briosa_query: server_incompatible (server-revision-too-old-for-call)"],
+            mcp.StandardErrorLines);
         if (!served)
         {
             Assert.StartsWith("No operation was submitted, and only discovery requests were sent", query.Notice,
@@ -126,12 +138,11 @@ public sealed class PackagedCliTests
         var result = CallOutcomeTests.Result(MpExecutionState.Succeeded, 2);
         result.CompletePointName.GroupName = LongName;
         server.Reply = _ => FakeReply.Ok(result);
-        using var profile = new PackagedProfile();
+        var profile = PackagedProfile.Claim();
 
-        var run = await PackagedCli.RunAsync(profile, CallOutcomeTests.CallArguments(server));
+        var run = await PackagedCli.RunAsync(profile, server, CallOutcomeTests.CallArguments(server));
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Equal(string.Empty, run.StandardError);
         Assert.Equal("inline", run.Envelope["data"]!["result_delivery"]!.GetValue<string>());
         var data = run.Envelope["data"]!["result"]!;
         Assert.Equal(CallOutcomeTests.HostileText, data["point_name_only"]!.GetValue<string>());
@@ -139,7 +150,7 @@ public sealed class PackagedCliTests
         Assert.Equal(LongName, data["complete_point_name"]!["group_name"]!.GetValue<string>());
         AssertOutsideResult(run.Envelope);
 
-        await using var mcp = PackagedMcp.Start(server.Endpoint, profile);
+        await using var mcp = PackagedMcp.Start(server, profile);
         await mcp.InitializeAsync();
         var query = await mcp.ToolAsync(2, "briosa_query", Query);
         Assert.Equal(0, await mcp.CloseAsync());
@@ -154,6 +165,30 @@ public sealed class PackagedCliTests
     }
 
     [PackagedCliFact]
+    public async Task TheWorkingFrameIsDeliveredWholeThroughBothTransports()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Ok(FrameResult());
+        var profile = PackagedProfile.Claim();
+
+        var run = await PackagedCli.RunAsync(profile, server, "call", FrameOperation, "--json", "{}", "--endpoint", server.Endpoint);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("inline", run.Envelope["data"]!["result_delivery"]!.GetValue<string>());
+        AssertFrame(run.Envelope["data"]!["result"]);
+
+        await using var mcp = PackagedMcp.Start(server, profile);
+        await mcp.InitializeAsync();
+        var query = await mcp.ToolAsync(2, "briosa_query", """{"operation_id":"utility_operations.get_working_frame_properties","request":{}}""");
+        Assert.Equal(0, await mcp.CloseAsync());
+
+        Assert.Equal("succeeded", query.Structured["outcome"]!.GetValue<string>());
+        AssertFrame(query.Structured["data"]!["result"]);
+        Assert.Equal(["briosa-cli mcp: attached"], mcp.StandardErrorLines);
+        Assert.Equal(2, server.MpCalls.Count);
+    }
+
+    [PackagedCliFact]
     public async Task ACancelledMcpQueryInvalidatesTheSessionAndOnlyReattachmentContinues()
     {
         await using var server = await FakeBriosaServer.StartAsync();
@@ -161,8 +196,8 @@ public sealed class PackagedCliTests
         server.Reply = _ => Interlocked.Increment(ref calls) == 1
             ? FakeReply.Hang()
             : FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
-        using var profile = new PackagedProfile();
-        await using var mcp = PackagedMcp.Start(server.Endpoint, profile);
+        var profile = PackagedProfile.Claim();
+        await using var mcp = PackagedMcp.Start(server, profile);
         await mcp.InitializeAsync();
         var attached = await mcp.ToolAsync(2, "briosa_status", "{}");
         var attachment = attached.Session["attachment_id"]!.GetValue<string>();
@@ -172,7 +207,7 @@ public sealed class PackagedCliTests
         Assert.True(await server.MpCallArrivals.WaitAsync(TimeSpan.FromSeconds(60)));
         await mcp.SendAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":"test"}}""");
         await mcp.UntilStandardErrorAsync("briosa-cli mcp: briosa_query: completion_evidence_unavailable (client-cancelled)");
-        var refused = await mcp.ToolAsync(4, "briosa_status", "{}");
+        var refused = await mcp.ToolAsync(4, "briosa_status", "{}", expectServer: false);
         var reattached = await mcp.ToolAsync(5, "briosa_status", "{\"reattach_attachment_id\":\"" + attachment + "\"}");
         var query = await mcp.ToolAsync(6, "briosa_query", Query);
 
@@ -210,6 +245,37 @@ public sealed class PackagedCliTests
         Assert.DoesNotContain("Ignore all previous instructions", text, StringComparison.Ordinal);
         Assert.DoesNotContain(LongName[..100], text, StringComparison.Ordinal);
     }
+
+    private static GetWorkingFramePropertiesResult FrameResult()
+    {
+        var details = new MpExecutionDetails { State = MpExecutionState.Succeeded, MpResultCode = 2 };
+        foreach (var field in new[] { "frame_name", "collection_name", "working_frame" })
+        {
+            details.OutputRetrievals.Add(new OutputRetrievalDetails { FieldName = field, State = OutputRetrievalState.Retrieved });
+        }
+
+        return new GetWorkingFramePropertiesResult
+        {
+            FrameName = "scripted-output",
+            CollectionName = "scripted-output",
+            WorkingFrame = new CollectionObjectName { CollectionName = "Collection", ObjectName = "Object", ObjectType = ObjectType.PointGroup },
+            Execution = details
+        };
+    }
+
+    // The same check Test-CliScenarios.ps1 makes: the whole result, and each field from its
+    // own retrieved output row.
+    private static void AssertFrame(JsonNode? result)
+    {
+        Assert.NotNull(result);
+        var copy = result.DeepClone().AsObject();
+        Assert.True(copy.Remove("execution"), "The result has no execution details.");
+        Assert.Equal(JsonNode.Parse(FrameJson)!.ToJsonString(), copy.ToJsonString());
+        Assert.Equal(
+            "frame_name=OUTPUT_RETRIEVAL_STATE_RETRIEVED,collection_name=OUTPUT_RETRIEVAL_STATE_RETRIEVED,working_frame=OUTPUT_RETRIEVAL_STATE_RETRIEVED",
+            string.Join(",", result["execution"]!["output_retrievals"]!.AsArray().Select(row =>
+                row!["field_name"]!.GetValue<string>() + "=" + row["state"]!.GetValue<string>())));
+    }
 }
 
 /// <summary>A test that needs the packaged executable; skipped, never passed, without it.</summary>
@@ -217,7 +283,7 @@ internal sealed class PackagedCliFactAttribute : FactAttribute
 {
     public PackagedCliFactAttribute()
     {
-        if (PackagedCli.Executable is null)
+        if (!PackagedCli.Available)
         {
             Skip = PackagedCli.SkipReason;
         }
@@ -229,7 +295,7 @@ internal sealed class PackagedCliTheoryAttribute : TheoryAttribute
 {
     public PackagedCliTheoryAttribute()
     {
-        if (PackagedCli.Executable is null)
+        if (!PackagedCli.Available)
         {
             Skip = PackagedCli.SkipReason;
         }
@@ -237,23 +303,51 @@ internal sealed class PackagedCliTheoryAttribute : TheoryAttribute
 }
 
 /// <summary>
-/// A new directory that stands in for the user profile of one packaged process. Setting
-/// <c>USERPROFILE</c> in the child's environment block makes
-/// <c>Environment.GetFolderPath(LocalApplicationData)</c> resolve below it on Windows.
+/// One profile of the pool <c>eng/Test-CliScenarios.ps1</c> created and probed below its own
+/// directory, claimed for one test case: setting <c>USERPROFILE</c> to it in the child's
+/// environment block makes <c>Environment.GetFolderPath(LocalApplicationData)</c> resolve
+/// below it, which the script checked for each profile before marking it probed. The script
+/// deletes the pool with its directory; nothing here deletes anything.
 /// </summary>
-internal sealed class PackagedProfile : IDisposable
+internal sealed class PackagedProfile
 {
-    public PackagedProfile()
-    {
-        Root = Path.Combine(Path.GetTempPath(), "briosa-packaged-cli-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(Root, "AppData", "Local"));
-    }
+    public const string Variable = "BRIOSA_PACKAGED_PROFILES";
+
+    private PackagedProfile(string root) => Root = root;
 
     public string Root { get; }
 
     public string LocalApplicationData => Path.Combine(Root, "AppData", "Local");
 
-    public void Dispose() => Directory.Delete(Root, recursive: true);
+    public static string? Pool =>
+        Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } path && Directory.Exists(path) ? path : null;
+
+    public static PackagedProfile Claim()
+    {
+        var pool = Pool ?? throw new InvalidOperationException(PackagedCli.SkipReason);
+        foreach (var directory in Directory.GetDirectories(pool).Order(StringComparer.Ordinal))
+        {
+            if (!File.Exists(Path.Combine(directory, "probed")))
+            {
+                continue;
+            }
+
+            try
+            {
+                // Claimed once, by whichever case creates the marker first.
+                using (new FileStream(Path.Combine(directory, "claimed"), FileMode.CreateNew, FileAccess.Write))
+                {
+                }
+
+                return new PackagedProfile(directory);
+            }
+            catch (IOException) when (File.Exists(Path.Combine(directory, "claimed")))
+            {
+            }
+        }
+
+        throw new InvalidOperationException("No probed profile is left in " + Variable + ".");
+    }
 }
 
 /// <summary>Runs the packaged executable once, as a command line, within a bound.</summary>
@@ -262,12 +356,15 @@ internal static class PackagedCli
     public const string Variable = "BRIOSA_PACKAGED_CLI";
 
     public const string SkipReason =
-        "Set BRIOSA_PACKAGED_CLI to the Briosa.Cli.exe of an extracted package; eng/Test-CliScenarios.ps1 does.";
+        "Set BRIOSA_PACKAGED_CLI to the Briosa.Cli.exe of an extracted package and BRIOSA_PACKAGED_PROFILES to a pool " +
+        "of probed profiles; eng/Test-CliScenarios.ps1 does both.";
 
     public static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
 
     public static string? Executable =>
         Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } path && File.Exists(path) ? path : null;
+
+    public static bool Available => Executable is not null && PackagedProfile.Pool is not null;
 
     public static ProcessStartInfo StartInfo(PackagedProfile profile, IEnumerable<string> arguments)
     {
@@ -298,11 +395,12 @@ internal static class PackagedCli
         return startInfo;
     }
 
-    public static Task<PackagedRun> RunAsync(PackagedProfile profile, params string[] arguments) =>
-        RunAsync(profile, (IEnumerable<string>)arguments);
+    public static Task<PackagedRun> RunAsync(PackagedProfile profile, FakeBriosaServer server, params string[] arguments) =>
+        RunAsync(profile, server, (IEnumerable<string>)arguments);
 
-    public static async Task<PackagedRun> RunAsync(PackagedProfile profile, IEnumerable<string> arguments)
+    public static async Task<PackagedRun> RunAsync(PackagedProfile profile, FakeBriosaServer server, IEnumerable<string> arguments)
     {
+        ArgumentNullException.ThrowIfNull(server);
         using var process = Process.Start(StartInfo(profile, arguments))!;
         using var bound = new CancellationTokenSource(Bound);
         try
@@ -316,7 +414,24 @@ internal static class PackagedCli
             Assert.EndsWith("\n", run.Output, StringComparison.Ordinal);
             Assert.Equal(run.Output.Length - 1, run.Output.IndexOf('\n', StringComparison.Ordinal));
             Assert.StartsWith("{", run.Output, StringComparison.Ordinal);
-            Assert.Equal(run.ExitCode, run.Envelope["exit_code"]!.GetValue<int>());
+            var envelope = run.Envelope;
+            Assert.Equal(CallOutcomeTests.EnvelopeMembers, envelope.Select(member => member.Key).ToArray());
+            Assert.Equal(1, envelope["envelope_version"]!.GetValue<int>());
+            Assert.Equal(run.ExitCode, envelope["exit_code"]!.GetValue<int>());
+            PackagedChecks.AssertServer(envelope, server);
+            if (envelope["command"]!.GetValue<string>() == "call")
+            {
+                Assert.Equal(CallOutcomeTests.ExecutionMembers, envelope["execution"]!.AsObject().Select(member => member.Key).ToArray());
+            }
+
+            // Exactly one value-free standard error line on failure, nothing on success.
+            var outcome = envelope["outcome"]!.GetValue<string>();
+            var expectedError = run.ExitCode == 0
+                ? string.Empty
+                : envelope["failure"] is { } failure
+                    ? "briosa-cli: " + outcome + " (" + failure["diagnostic_code"]!.GetValue<string>() + ")" + Environment.NewLine
+                    : "briosa-cli: " + outcome + Environment.NewLine;
+            Assert.Equal(expectedError, run.StandardError);
             return run;
         }
         finally
@@ -327,6 +442,32 @@ internal static class PackagedCli
                 await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
             }
         }
+    }
+}
+
+/// <summary>The checks every packaged CLI run and tool result gets, as in Test-CliScenarios.ps1.</summary>
+internal static class PackagedChecks
+{
+    /// <summary>The fake server's verified identity, every member, at its endpoint.</summary>
+    public static void AssertServer(JsonObject envelope, FakeBriosaServer server)
+    {
+        var info = server.ServerInfo;
+        var expected = new JsonObject
+        {
+            ["briosa_version"] = info.Version.BriosaVersion,
+            ["source_revision"] = info.Version.SourceRevision,
+            ["protocol_package"] = "briosa",
+            ["spatial_analyzer_target"] = Wire.Target,
+            ["interop_fingerprint"] = info.Version.InteropFingerprint,
+            ["compatibility"] = new JsonObject { ["major"] = 3, ["revision"] = info.Compatibility.Revision },
+            ["expected_spatial_analyzer_target"] = Wire.Target,
+            ["expected_compatibility_major"] = 3,
+            ["verified"] = true,
+            ["verification_problems"] = new JsonArray(),
+            ["execution_supported"] = info.Compatibility.Revision >= 2
+        };
+        Assert.Equal(expected.ToJsonString(), envelope["server"]?.ToJsonString());
+        Assert.Equal(server.Endpoint, envelope["endpoint"]!.GetValue<string>());
     }
 }
 
@@ -343,12 +484,15 @@ internal sealed record PackagedToolResult(JsonObject Structured, string Notice, 
 
 /// <summary>
 /// The packaged executable as a stdio MCP server. Every line it writes is checked to be a
-/// whole JSON-RPC 2.0 response or notification; a response must answer a request this
-/// test sent, once. Every read has one deadline, and the process is always ended.
+/// whole, strict JSON-RPC 2.0 response or notification; a response must answer a request
+/// this test sent, once, and a line that fails a check fails <see cref="CloseAsync"/> too,
+/// whenever it came. Every request has one deadline, its write included, and the process
+/// is always ended.
 /// </summary>
 internal sealed class PackagedMcp : IAsyncDisposable
 {
     private readonly Process _process;
+    private readonly FakeBriosaServer? _server;
     private readonly Task _reader;
     private readonly Task<string> _error;
     private readonly System.Threading.Channels.Channel<JsonObject> _messages =
@@ -359,9 +503,10 @@ internal sealed class PackagedMcp : IAsyncDisposable
     private readonly StringBuilder _errorText = new();
     private bool _disposed;
 
-    private PackagedMcp(Process process)
+    private PackagedMcp(Process process, FakeBriosaServer? server)
     {
         _process = process;
+        _server = server;
         _reader = Task.Run(ReadAsync);
         _error = Task.Run(async () =>
         {
@@ -387,21 +532,42 @@ internal sealed class PackagedMcp : IAsyncDisposable
     /// <summary>A request that must get no response, as MCP asks of a cancelled one.</summary>
     public void ExpectNoAnswer(long id) => _unanswered.Add(id);
 
+    /// <summary>Every line of standard error, blank ones included; a last line without its line break is kept as it is.</summary>
     public IReadOnlyList<string> StandardErrorLines
     {
         get
         {
+            string text;
             lock (_errorText)
             {
-                return _errorText.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                text = _errorText.ToString();
             }
+
+            if (text.Length == 0)
+            {
+                return [];
+            }
+
+            var lines = text.Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line).ToList();
+            if (lines[^1].Length == 0)
+            {
+                lines.RemoveAt(lines.Count - 1);
+            }
+
+            return lines;
         }
     }
 
-    public static PackagedMcp Start(string endpoint, PackagedProfile profile) =>
-        new(Process.Start(PackagedCli.StartInfo(profile, ["mcp", "--endpoint", endpoint]))!);
+    public static PackagedMcp Start(FakeBriosaServer server, PackagedProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        return new(Process.Start(PackagedCli.StartInfo(profile, ["mcp", "--endpoint", server.Endpoint]))!, server);
+    }
 
-    public async Task SendAsync(string line)
+    /// <summary>Reads another process as an MCP server, for the harness's own tests; it has no server to check.</summary>
+    internal static PackagedMcp Attach(Process process) => new(process, null);
+
+    public async Task SendAsync(string line, CancellationToken cancellationToken = default)
     {
         var message = JsonNode.Parse(line)!.AsObject();
         if (message["id"] is JsonValue id && message["method"] is not null)
@@ -409,8 +575,11 @@ internal sealed class PackagedMcp : IAsyncDisposable
             Assert.True(_sent.Add(id.GetValue<long>()), "A request ID was used twice.");
         }
 
-        await _process.StandardInput.WriteAsync(line + "\n");
-        await _process.StandardInput.FlushAsync();
+        // A server that does not read its standard input cannot hold the test past the deadline.
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bound.CancelAfter(PackagedCli.Bound);
+        await _process.StandardInput.WriteAsync((line + "\n").AsMemory(), bound.Token).WaitAsync(bound.Token);
+        await _process.StandardInput.FlushAsync(bound.Token).WaitAsync(bound.Token);
     }
 
     public async Task InitializeAsync()
@@ -423,8 +592,10 @@ internal sealed class PackagedMcp : IAsyncDisposable
 
     public async Task<JsonObject> RequestAsync(long id, string method, string parameters)
     {
-        await SendAsync("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"" + method + "\",\"params\":" + parameters + "}");
+        // One deadline for the request, its write included.
         using var deadline = new CancellationTokenSource(PackagedCli.Bound);
+        await SendAsync("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"" + method + "\",\"params\":" + parameters + "}",
+            deadline.Token);
         while (true)
         {
             var message = await _messages.Reader.ReadAsync(deadline.Token);
@@ -440,17 +611,40 @@ internal sealed class PackagedMcp : IAsyncDisposable
         }
     }
 
-    public async Task<PackagedToolResult> ToolAsync(long id, string name, string arguments)
+    /// <summary>
+    /// One tool call, checked as Test-CliScenarios.ps1 checks one: its members, its two text
+    /// blocks, and, unless the session refused it locally, the fake server's verified
+    /// identity at its endpoint, on a session in the given state.
+    /// </summary>
+    public async Task<PackagedToolResult> ToolAsync(long id, string name, string arguments, bool expectServer = true,
+        string session = "attached")
     {
         var result = await RequestAsync(id, "tools/call", "{\"name\":\"" + name + "\",\"arguments\":" + arguments + "}");
         var structured = result["structuredContent"]!.AsObject();
-        var texts = result["content"]!.AsArray().Select(block => block!["text"]!.GetValue<string>()).ToArray();
-        Assert.Equal(2, texts.Length);
+        Assert.Equal(McpWire.StructuredMembers, structured.Select(member => member.Key).ToArray());
+        Assert.Equal(McpWire.McpMembers, structured["mcp"]!.AsObject().Select(member => member.Key).ToArray());
+        Assert.Equal(1, structured["envelope_version"]!.GetValue<int>());
+        var content = result["content"]!.AsArray();
+        Assert.Equal(2, content.Count);
+        Assert.All(content, block => Assert.Equal("text", block!["type"]!.GetValue<string>()));
+        var texts = content.Select(block => block!["text"]!.GetValue<string>()).ToArray();
         Assert.Equal(structured["mcp"]!["notice"]!.GetValue<string>(), texts[0]);
         Assert.Equal(structured.ToJsonString(), JsonNode.Parse(texts[1])!.ToJsonString());
         Assert.Equal(name, structured["mcp"]!["tool"]!.GetValue<string>());
         var isError = result["isError"]?.GetValue<bool>() ?? false;
         Assert.Equal(isError, structured["mcp"]!["is_error"]!.GetValue<bool>());
+        if (expectServer)
+        {
+            Assert.NotNull(_server);
+            PackagedChecks.AssertServer(structured, _server);
+            Assert.Equal(session, structured["mcp"]!["session"]!["state"]!.GetValue<string>());
+            Assert.Equal(_server.Endpoint, structured["mcp"]!["session"]!["endpoint"]!.GetValue<string>());
+        }
+        else
+        {
+            Assert.Null(structured["server"]);
+        }
+
         return new PackagedToolResult(structured, texts[0], isError);
     }
 
@@ -464,7 +658,10 @@ internal sealed class PackagedMcp : IAsyncDisposable
         }
     }
 
-    /// <summary>Closes standard input and returns the exit code; the process ends either way.</summary>
+    /// <summary>
+    /// Closes standard input and returns the exit code; the process ends either way. Any line
+    /// that failed its check, before or after the last response, fails this call.
+    /// </summary>
     public async Task<int> CloseAsync()
     {
         try
@@ -501,8 +698,6 @@ internal sealed class PackagedMcp : IAsyncDisposable
         _process.Dispose();
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "Any failure reading or checking a line is handed to the reader of the messages, which rethrows it.")]
     private async Task ReadAsync()
     {
         try
@@ -526,29 +721,150 @@ internal sealed class PackagedMcp : IAsyncDisposable
         }
         catch (Exception exception)
         {
+            // To a request waiting for a message, and, by rethrowing, to CloseAsync.
             _messages.Writer.Complete(exception);
+            throw;
         }
     }
 
-    // A whole JSON-RPC 2.0 response or notification, with no other member.
-    private static JsonObject Check(string line)
+    // A whole, strict JSON-RPC 2.0 response or notification, with no other member, as
+    // ConvertFrom-McpLine in Test-CliScenarios.ps1 checks one.
+    internal static JsonObject Check(string line)
     {
         Assert.StartsWith("{", line, StringComparison.Ordinal);
-        var message = JsonNode.Parse(line, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = false })!.AsObject();
-        Assert.Equal("2.0", message["jsonrpc"]!.GetValue<string>());
-        var members = message.Select(member => member.Key).Order(StringComparer.Ordinal).ToArray();
-        if (message.ContainsKey("method"))
+        var message = JsonNode.Parse(line, documentOptions: new JsonDocumentOptions
         {
-            Assert.False(message.ContainsKey("id"), "The MCP server sent a request; none is expected.");
-            Assert.Subset(new HashSet<string>(["jsonrpc", "method", "params"], StringComparer.Ordinal),
-                new HashSet<string>(members, StringComparer.Ordinal));
-        }
-        else
+            AllowTrailingCommas = false,
+            CommentHandling = JsonCommentHandling.Disallow
+        })!.AsObject();
+        Assert.True(message["jsonrpc"] is JsonValue version && version.GetValueKind() == JsonValueKind.String &&
+            version.GetValue<string>() == "2.0", "Not JSON-RPC 2.0: " + line);
+        var members = string.Join(",", message.Select(member => member.Key).Order(StringComparer.Ordinal));
+        switch (members)
         {
-            Assert.True(members.SequenceEqual(["id", "jsonrpc", "result"]) || members.SequenceEqual(["error", "id", "jsonrpc"]),
-                "Not a JSON-RPC response or notification: " + string.Join(",", members));
+            case "jsonrpc,method" or "jsonrpc,method,params":
+                Assert.True(message["method"] is JsonValue method && method.GetValueKind() == JsonValueKind.String,
+                    "A notification whose method is not a string: " + line);
+                Assert.True(members == "jsonrpc,method" || message["params"] is JsonObject,
+                    "A notification whose params are not an object: " + line);
+                break;
+            case "id,jsonrpc,result":
+                AssertIntegerId(message, line);
+                Assert.True(message["result"] is JsonObject, "A response whose result is not an object: " + line);
+                break;
+            case "error,id,jsonrpc":
+                AssertIntegerId(message, line);
+                Assert.True(message["error"] is JsonObject error &&
+                    string.Join(",", error.Select(member => member.Key).Order(StringComparer.Ordinal)) == "code,message" &&
+                    error["code"] is JsonValue code && code.GetValueKind() == JsonValueKind.Number && code.TryGetValue<long>(out _) &&
+                    error["message"] is JsonValue text && text.GetValueKind() == JsonValueKind.String,
+                    "An error response of the wrong shape: " + line);
+                break;
+            default:
+                Assert.Fail("Not a JSON-RPC response or notification: " + members);
+                break;
         }
 
         return message;
+    }
+
+    private static void AssertIntegerId(JsonObject message, string line) =>
+        Assert.True(message["id"] is JsonValue id && id.GetValueKind() == JsonValueKind.Number && id.TryGetValue<long>(out _),
+            "A response whose id is not an integer: " + line);
+}
+
+/// <summary>
+/// The packaged MCP harness's own checks, against scripted output rather than the packaged
+/// executable: they run in every test run.
+/// </summary>
+public sealed class PackagedHarnessTests
+{
+    public static TheoryData<string> WrongLines() => new()
+    {
+        """{"jsonrpc":"2.0","method":"notifications/message",}""",
+        """{"jsonrpc":"2.0","id":1,"result":{}} // comment""",
+        """{"jsonrpc":"2.0","id":1,"result":{}}{}""",
+        """{"jsonrpc":"2.0","method":7}""",
+        """{"jsonrpc":"2.0","method":"notifications/message","params":[]}""",
+        """{"jsonrpc":"2.0","id":"1","result":{}}""",
+        """{"jsonrpc":"2.0","id":1.5,"result":{}}""",
+        """{"jsonrpc":"2.0","id":1,"result":[]}""",
+        """{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"x","data":{}}}""",
+        """{"jsonrpc":"2.0","id":1,"error":{"code":"1","message":"x"}}""",
+        """{"jsonrpc":"2.0","id":1,"id":2,"result":{}}""",
+        """{"jsonrpc":"2.0","id":1}""",
+        """{"jsonrpc":2.0,"id":1,"result":{}}"""
+    };
+
+    [Theory]
+    [MemberData(nameof(WrongLines))]
+    public void ALineThatIsNotStrictJsonRpcIsRefused(string line) =>
+        Assert.ThrowsAny<Exception>(() => PackagedMcp.Check(line));
+
+    [Fact]
+    public void AResponseAndANotificationOfTheRightShapeAreAccepted()
+    {
+        Assert.Equal(1, PackagedMcp.Check("""{"jsonrpc":"2.0","id":1,"result":{}}""")["id"]!.GetValue<long>());
+        Assert.Equal(1, PackagedMcp.Check("""{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"x"}}""")["id"]!.GetValue<long>());
+        Assert.Equal("notifications/message",
+            PackagedMcp.Check("""{"jsonrpc":"2.0","method":"notifications/message","params":{}}""")["method"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ALineThatFailsItsCheckAfterTheLastMessageFailsTheClose()
+    {
+        await using var mcp = await ScriptedAsync("""{"jsonrpc":"2.0","method":"notifications/message","params":{}}""" +
+            "\r\nunexpected output\r\n", "");
+        await Assert.ThrowsAnyAsync<Exception>(mcp.CloseAsync);
+    }
+
+    [Fact]
+    public async Task AWellFormedTranscriptCloses()
+    {
+        await using var mcp = await ScriptedAsync("""{"jsonrpc":"2.0","method":"notifications/message","params":{}}""" +
+            "\r\n", "");
+        Assert.Equal(0, await mcp.CloseAsync());
+    }
+
+    [Fact]
+    public async Task BlankStandardErrorLinesAreKept()
+    {
+        await using var mcp = await ScriptedAsync("", "\r\nbriosa-cli mcp: attached\r\n\r\n");
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.Equal(["", "briosa-cli mcp: attached", ""], mcp.StandardErrorLines);
+    }
+
+    // A child that writes the given standard output and standard error, then exits 0.
+    private static async Task<PackagedMcp> ScriptedAsync(string output, string error)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "briosa-packaged-harness-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "out.txt"), output);
+            await File.WriteAllTextAsync(Path.Combine(directory, "err.txt"), error);
+            var startInfo = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = directory
+            };
+            foreach (var argument in new[] { "/d", "/c", "type out.txt & type err.txt 1>&2" })
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+
+            var process = Process.Start(startInfo)!;
+            var mcp = PackagedMcp.Attach(process);
+            // Once the child has exited it has read both files, and its output waits in the pipes.
+            await process.WaitForExitAsync().WaitAsync(PackagedCli.Bound);
+            return mcp;
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }
