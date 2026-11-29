@@ -94,11 +94,16 @@ The evidence records the responses from that endpoint. The `licensed` label reco
 about the worker, which Server `0.10.2` discovery cannot verify.
 Use an open, idle job with at least one collection and a working frame. A single-collection job also lets the
 check compare the active collection with collection zero. Keep the server and job steady for the full run.
-The server must report exact matching SDK and SpatialAnalyzer identities and compatibility `3.2` or a later `3.x`
-revision. An already running Server `0.10.2` qualifies, as does a compatible local build.
+Use the released Server `0.10.2` package or a later compatible release. The check requires exact matching SDK and
+SpatialAnalyzer identities, compatibility `3.2` or a later `3.x` revision, and a reported `source_revision`.
+A local server build may omit `source_revision`.
+The server's own policy must admit Get Number of Collections, Get Active Collection Name, Get Active Units,
+Get i-th Collection Name, Get Working Frame Properties, Get Defined Report Tags, and
+`analysis_operations.query_points_to_objects` as operations. If any is denied outright, the description
+checks stop the run before any MP call.
 
-The check verifies status and discovery on both surfaces, runs six fixed read-only operations, and accepts
-inline or verified file delivery. It requests a spill from the active-units read to exercise file delivery.
+The check verifies status and discovery on both surfaces and runs six fixed read-only operations.
+The active-units read must spill to a verified file. The other five accept inline or verified file delivery.
 It also checks that a mutating request and a request with an operator dialog are refused before MP execution.
 If the server already denies the dialog under its own policy, the script checks
 that denial. The portable scenarios exercise both that case and denial by the caller restriction.
@@ -119,6 +124,7 @@ The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory 
 Keep both the evidence directory and the system temporary directory separate from the real per-user results
 directory and its ancestors and descendants. The final record is published only after its temporary file is
 flushed and closed. If publication fails, the console names the temporary file left in the evidence directory.
+A leftover `.tmp` file is unpublished and cannot be used as the run result, even if its JSON is complete.
 The record contains identities, disposition, timings, counts and check results. A companion `.progress.jsonl`
 file records each started step and the disposition before and after each MP request. If the harness stops
 unexpectedly, use its last complete line and the console to determine what may have run. The script warns
