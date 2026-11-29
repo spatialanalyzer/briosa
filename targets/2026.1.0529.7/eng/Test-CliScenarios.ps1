@@ -390,6 +390,20 @@ function Get-RealResultsState {
     "present`n$descriptor`n$entries"
 }
 
+function Assert-RealResultsUnchanged {
+    param([Parameter(Mandatory)][string]$Before, [Parameter(Mandatory)][string]$After)
+
+    # Every CLI and MCP process of this run has a profile of its own, so a change here came
+    # from another process. The run fails rather than guess whether one of its own writes
+    # went astray.
+    if ($After -cne $Before) {
+        throw ("Another process changed the real per-user results directory during the run. Every CLI and MCP " +
+            "process of this run writes to a profile of its own, which the probe confirmed, so the change came " +
+            "from elsewhere, for example another Briosa CLI or MCP server under this account. Run the scenarios " +
+            "again when nothing else is using that directory.")
+    }
+}
+
 # --- Child processes ----------------------------------------------------------------
 
 function Stop-ChildProcess {
@@ -1056,7 +1070,13 @@ function Test-ScenarioHarness {
     [IO.Directory]::CreateDirectory((Join-Path $probeProfile "AppData\Local")) | Out-Null
     Assert-CliProfile $probeProfile
     Assert-Rejected "a child without the profile redirection" { Assert-CliProfile $probeProfile -WithoutRedirect } "*Refusing to run the scenarios*"
-    Write-Host "Passed harness checks: bounded MCP requests and shutdown, JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe ($($stopwatch.ElapsedMilliseconds) ms)"
+    # A change to the real per-user results directory is reported as another process's.
+    Assert-RealResultsUnchanged -Before "absent" -After "absent"
+    Assert-RealResultsUnchanged -Before "present`nO:BA`na" -After "present`nO:BA`na"
+    Assert-Rejected "the real results directory created during the run" { Assert-RealResultsUnchanged -Before "absent" -After "present`nO:BA`n" } "Another process changed the real per-user results directory during the run.*"
+    Assert-Rejected "an entry added to the real results directory" { Assert-RealResultsUnchanged -Before "present`nO:BA`na" -After "present`nO:BA`na`nb" } "Another process changed the real per-user results directory during the run.*"
+    Assert-Rejected "the real results directory's permissions changed" { Assert-RealResultsUnchanged -Before "present`nO:BA`na" -After "present`nO:SY`na" } "Another process changed the real per-user results directory during the run.*"
+    Write-Host "Passed harness checks: bounded MCP requests and shutdown, JSON-RPC shapes, envelope server identity, exact standard error, frame result, result-file ownership, profile probe, real results directory ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Scenarios against the packaged server ------------------------------------------
@@ -1600,9 +1620,7 @@ try {
     $cliWorkingDirectory = $harnessRoot
     Invoke-PackagedCliTests
 
-    $realResultsAfter = Get-RealResultsState
-    Assert-Condition -Condition ($realResultsAfter -ceq $realResultsBefore) `
-        -Message "The real per-user results directory changed during the run, by this run or another process."
+    Assert-RealResultsUnchanged -Before $realResultsBefore -After (Get-RealResultsState)
     Write-Host "All packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results directory is unchanged."
 }
 catch {
