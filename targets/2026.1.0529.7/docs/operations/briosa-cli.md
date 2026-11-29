@@ -9,8 +9,11 @@ hosts; see [Briosa MCP server](briosa-mcp.md).
 Briosa does not replace SpatialAnalyzer, and the CLI runs only read-only operations. What
 works depends on what is running:
 
-- **Nothing else:** `version` and `help` work offline. Every other command reports that
-  the Briosa server could not be reached (`server_unreachable`).
+- **Nothing else:** `version` and `help` work offline. A `status`, `ops` or `call` command
+  that passes the checks the CLI makes before sending anything reports that the Briosa
+  server could not be reached (`server_unreachable`). One that fails them, for example
+  with an invalid operation ID, is refused first (`usage_error` or `rejected_locally`),
+  and nothing is sent.
 - **A running Briosa server:** `status`, `ops categories`, `ops search` and `ops describe`
   work whether or not SpatialAnalyzer is connected; `status` reports whether the server is
   ready for MP work.
@@ -448,7 +451,7 @@ outputs, or whole result, the server could not deliver, for example
 | 4 | `server_unreachable` | The server could not be reached, or discovery failed with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, or `UNKNOWN`. No operation was sent. |
 | 5 | `server_incompatible` | The server answered but is not one this command can use: the wrong target, package, or compatibility major; older than Server 0.10.2, for `call`; an inconsistent listing (`capabilities-inconsistent`: a duplicate operation ID or method, a row whose method is not its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)); a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`); or another discovery status, including a `RESOURCE_EXHAUSTED` status without that evidence (`transport-resource-exhausted`). No operation was sent. |
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
-| 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance says which of the three applies. |
+| 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance names the field when the server named one, says that it named none when the path is empty, and otherwise only says to correct the request. When the server rejected the restriction header the CLI sent (`caller-restriction-invalid`), the guidance instead says that this is a defect in the CLI, not in the request, and not to retry. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |
 | 9 | `partial_success` or `outputs_incomplete` | MP code 4, or the server reported that the operation completed but at least one output, or its whole result, was not delivered. Completed; do not replay to change the outcome or to recover an output. |
 | 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved), or a blocked resend. The operation may have run. |

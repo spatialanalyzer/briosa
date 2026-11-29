@@ -11,8 +11,10 @@ transport differs.
 Briosa does not replace SpatialAnalyzer. All five tools are read-only: none changes
 SpatialAnalyzer, the job, or the Briosa server. What works depends on what is running:
 
-- **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. Each
-  tool call reports that the Briosa server could not be reached (`server_unreachable`).
+- **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. A
+  tool call whose arguments fit the tool's schema reports that the Briosa server could not
+  be reached (`server_unreachable`); arguments outside the schema get a `usage_error`, and
+  nothing is sent.
 - **A running Briosa server**, for example started from the Control Center:
   `briosa_status`, `briosa_list_categories`, `briosa_search_operations` and
   `briosa_describe_operation` work whether or not SpatialAnalyzer is connected;
@@ -161,12 +163,14 @@ string.
    which lists the five tools.
 2. `briosa_status` with `{}`: `outcome` `succeeded`, `mcp.session.state` `attached`, and
    `server.verified` true.
-3. `briosa_search_operations` with `{"query":"working_frame"}`: the page lists
+3. `briosa_list_categories` with `{}`: the categories and how many operations each has,
+   1,018 in all, `utility_operations` among them.
+4. `briosa_search_operations` with `{"query":"working_frame"}`: the page lists
    `utility_operations.get_working_frame_properties` in the `read_only` tier.
-4. `briosa_describe_operation` with
+5. `briosa_describe_operation` with
    `{"operation_id":"utility_operations.get_working_frame_properties"}`: its request
    schema and the statement about requiredness.
-5. `briosa_query` with
+6. `briosa_query` with
    `{"operation_id":"utility_operations.get_working_frame_properties","request":{}}`:
    `outcome` `succeeded`, `isError` false, `mcp.do_not_retry` false,
    `execution.disposition` `EXECUTION_DISPOSITION_COMPLETED`, and the frame's properties
