@@ -1923,16 +1923,14 @@ try {
                 . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
                 $scriptCommit = git -C $PSScriptRoot rev-parse HEAD
                 if ($LASTEXITCODE -ne 0) { throw 'Could not identify the CLI smoke script revision.' }
-                $smokeProfile = New-CliProfile $session.Name
                 $smokeArguments = @{
                     Mode = 'fake-worker'
                     PackageDirectory = $packageRoot
                     ServerAddress = $endpoint
                     EvidenceDirectory = $logRoot
                     ScriptCommit = $scriptCommit
-                    VerifiedLocalAppData = Join-Path $smokeProfile 'AppData\Local'
                 }
-                Invoke-CliSmoke @smokeArguments
+                Invoke-CliSmokeWithProfile @smokeArguments
             }
 
             if ($fakeApplication.HasExited) {

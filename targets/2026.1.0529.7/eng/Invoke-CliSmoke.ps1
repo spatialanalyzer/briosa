@@ -1,4 +1,237 @@
 # Shared by the authorized attach-only entry point and the owned fake-worker scenario.
+function New-CliSmokeProfile {
+    if (-not ('BriosaCliSmokeProfile' -as [type])) {
+        # Like the package scenario harness, hold the directory objects during the
+        # run. Create them atomically and remove them by identity. Never recurse.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+
+public sealed class BriosaCliSmokeProfile
+{
+    private const uint ListDirectory = 1, ReadAttributes = 0x80, Delete = 0x10000;
+    private const uint GenericRead = 0x80000000, Synchronize = 0x100000;
+    private const uint ShareReadWrite = 3, ShareAll = 7;
+    private const uint OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+    private const uint ReparsePoint = 0x400, Directory = 0x10;
+    private const uint FileOpen = 1, FileCreate = 2, DirectoryFile = 1, NonDirectoryFile = 0x40;
+    private const uint SynchronousIo = 0x20, CaseInsensitive = 0x40;
+    private const int FileDispositionInfo = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock { public IntPtr Status, Information; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, WrittenLow, WrittenHigh;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    private sealed class HeldDirectory
+    {
+        public string Name;
+        public SafeFileHandle Parent, Created, Guard;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+    [DllImport("ntdll.dll")]
+    private static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes,
+        out IoStatusBlock status, IntPtr allocationSize, uint fileAttributes, uint share, uint disposition,
+        uint options, IntPtr extendedAttributes, uint extendedAttributesLength);
+    [DllImport("ntdll.dll")]
+    private static extern uint RtlNtStatusToDosError(int status);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref byte delete, uint length);
+
+    private readonly SafeFileHandle temporaryParent;
+    private readonly List<HeldDirectory> directories = new List<HeldDirectory>();
+    private bool? removed;
+    public string LocalAppData { get; }
+
+    public BriosaCliSmokeProfile(string tempPath, string target)
+    {
+        var rootName = "briosa-cli-smoke-" + Guid.NewGuid().ToString("N");
+        LocalAppData = Path.Combine(tempPath, rootName, "AppData", "Local");
+        temporaryParent = CreateFileW(tempPath, ListDirectory | ReadAttributes, ShareReadWrite, IntPtr.Zero,
+            OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        try
+        {
+            RequireDirectory(temporaryParent);
+            var parent = temporaryParent;
+            foreach (var name in new[] { rootName, "AppData", "Local", "Briosa", "cli", target, "results" })
+            {
+                var owned = new HeldDirectory { Name = name, Parent = parent,
+                    Created = OpenAt(parent, name, ListDirectory | ReadAttributes, ShareAll, FileCreate, DirectoryFile) };
+                directories.Add(owned);
+                // Keep the creation handle to identify the exact object at cleanup.
+                // A second handle prevents delete/rename until cleanup begins.
+                owned.Guard = OpenAt(parent, name, ListDirectory | ReadAttributes, ShareReadWrite, FileOpen, DirectoryFile);
+                if (!SameDirectory(owned.Created, owned.Guard))
+                    throw new IOException("A smoke profile directory changed during creation.");
+                parent = owned.Created;
+            }
+        }
+        catch
+        {
+            TryRemove();
+            throw;
+        }
+    }
+
+    private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, uint access,
+        uint share, uint disposition, uint options)
+    {
+        if (string.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0)
+            throw new ArgumentException("Expected a single profile path component.");
+        var text = Marshal.StringToHGlobalUni(name);
+        var reference = IntPtr.Zero;
+        try
+        {
+            var bytes = checked((ushort)(name.Length * 2));
+            reference = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+            Marshal.StructureToPtr(new UnicodeString { Length = bytes, MaximumLength = bytes, Buffer = text }, reference, false);
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(),
+                RootDirectory = parent.DangerousGetHandle(), ObjectName = reference, Attributes = CaseInsensitive };
+            var result = NtCreateFile(out var handle, access | Synchronize, ref attributes, out _, IntPtr.Zero,
+                0, share, disposition, options | OpenReparsePoint | SynchronousIo, IntPtr.Zero, 0);
+            GC.KeepAlive(parent);
+            if (result < 0)
+            {
+                handle.Dispose();
+                throw new Win32Exception((int)RtlNtStatusToDosError(result));
+            }
+            return handle;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(reference);
+            Marshal.FreeHGlobal(text);
+        }
+    }
+
+    private static FileInformation Info(SafeFileHandle handle)
+    {
+        if (!GetFileInformationByHandle(handle, out var info))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return info;
+    }
+
+    private static FileInformation RequireDirectory(SafeFileHandle handle)
+    {
+        var info = Info(handle);
+        if ((info.Attributes & (Directory | ReparsePoint)) != Directory)
+            throw new IOException("A smoke profile directory is not an ordinary directory.");
+        return info;
+    }
+
+    private static bool SameDirectory(SafeFileHandle first, SafeFileHandle second)
+    {
+        var a = RequireDirectory(first);
+        var b = RequireDirectory(second);
+        return a.Volume == b.Volume && a.IndexHigh == b.IndexHigh && a.IndexLow == b.IndexLow;
+    }
+
+    private static void MarkForDeletion(SafeFileHandle handle)
+    {
+        byte delete = 1;
+        if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 1))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    public byte[] ReadAndRemoveSpill(string name, int size, string sha256)
+    {
+        // Read, verify, and delete the same open object, relative to the held
+        // results directory. A replacement, link, or unverified file stays put.
+        using var handle = OpenAt(directories[directories.Count - 1].Created, name,
+            GenericRead | Delete, 0, FileOpen, NonDirectoryFile);
+        var info = Info(handle);
+        if ((info.Attributes & (Directory | ReparsePoint)) != 0 || info.Links != 1)
+            throw new IOException("The spill is not an ordinary file with a single link.");
+        using var stream = new FileStream(handle, FileAccess.Read);
+        if (size <= 1 || stream.Length != size)
+            throw new IOException("The spill size differs from the envelope.");
+        var bytes = new byte[size];
+        stream.ReadExactly(bytes);
+        if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), sha256, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The spill hash differs from the envelope.");
+        MarkForDeletion(handle);
+        return bytes;
+    }
+
+    public bool TryRemove()
+    {
+        if (removed.HasValue)
+            return removed.Value;
+        var success = true;
+        for (int index = directories.Count - 1; index >= 0; --index)
+        {
+            var owned = directories[index];
+            owned.Guard?.Dispose();
+            try
+            {
+                using var deleting = OpenAt(owned.Parent, owned.Name, ReadAttributes | Delete, ShareAll, FileOpen, DirectoryFile);
+                if (SameDirectory(owned.Created, deleting))
+                    MarkForDeletion(deleting);
+                else
+                    success = false;
+            }
+            catch (Win32Exception) { success = false; }
+            catch (IOException) { success = false; }
+            finally { owned.Created.Dispose(); }
+        }
+        temporaryParent.Dispose();
+        removed = success;
+        return success;
+    }
+}
+'@
+    }
+    $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+    if ($temp.StartsWith('\\') -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($temp)).DriveType -eq 'Network') {
+        throw 'The disposable profile requires a local temporary directory.'
+    }
+    [BriosaCliSmokeProfile]::new($temp, '2026.1.0529.7')
+}
+
+function Invoke-CliSmokeWithProfile {
+    param(
+        [ValidateSet('licensed', 'fake-worker')][string]$Mode,
+        [string]$PackageDirectory,
+        [uri]$ServerAddress,
+        [string]$EvidenceDirectory,
+        [string]$ScriptCommit
+    )
+
+    try { $profile = New-CliSmokeProfile }
+    catch { throw 'Not started. Could not create and hold a new disposable CLI profile.' }
+    try {
+        Invoke-CliSmoke @PSBoundParameters -VerifiedLocalAppData $profile.LocalAppData -OwnedProfile $profile
+    }
+    finally {
+        if (-not $profile.TryRemove()) {
+            Write-Warning 'The disposable CLI profile could not be fully removed. Unverified entries were left in place.'
+        }
+    }
+}
+
 function Invoke-CliSmoke {
     param(
         [ValidateSet('licensed', 'fake-worker')][string]$Mode,
@@ -6,7 +239,8 @@ function Invoke-CliSmoke {
         [uri]$ServerAddress,
         [string]$EvidenceDirectory,
         [string]$ScriptCommit,
-        [string]$VerifiedLocalAppData
+        [string]$VerifiedLocalAppData,
+        [BriosaCliSmokeProfile]$OwnedProfile
     )
 
     $ErrorActionPreference = 'Stop'
@@ -45,28 +279,33 @@ function Invoke-CliSmoke {
         }
     }
 
-    function Start-CliChild([string[]]$Arguments, [switch]$Stdio) {
-        $info = [Diagnostics.ProcessStartInfo]::new($exe)
-        $info.WorkingDirectory = $packageRoot
+    function New-SmokeStartInfo([string]$Executable, [string]$WorkingDirectory) {
+        $info = [Diagnostics.ProcessStartInfo]::new($Executable)
+        $info.WorkingDirectory = $WorkingDirectory
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true
-        $info.RedirectStandardInput = $Stdio.IsPresent
         $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
-        if ($Stdio) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false, $true) }
         $info.Environment['LOCALAPPDATA'] = $VerifiedLocalAppData
         $info.Environment['USERPROFILE'] = [IO.DirectoryInfo]::new($VerifiedLocalAppData).Parent.Parent.FullName
         foreach ($name in @('DOTNET_ROOT', 'DOTNET_ROOT_X64', 'DOTNET_ROOT(x86)')) {
             $null = $info.Environment.Remove($name)
         }
+        $info
+    }
+
+    function Start-CliChild([string[]]$Arguments, [switch]$Stdio) {
+        $info = New-SmokeStartInfo $exe $packageRoot
+        $info.RedirectStandardInput = $Stdio.IsPresent
+        if ($Stdio) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false, $true) }
         foreach ($argument in ($Arguments + @('--endpoint', $endpoint))) {
             $info.ArgumentList.Add($argument)
         }
         [Diagnostics.Process]::Start($info)
     }
 
-    function Stop-CliChild([Diagnostics.Process]$Child) {
+    function Stop-SmokeChild([Diagnostics.Process]$Child) {
         try {
             if (-not $Child.HasExited) {
                 $Child.Kill()
@@ -76,6 +315,53 @@ function Invoke-CliSmoke {
         finally {
             $Child.Dispose()
         }
+    }
+
+    function Get-RedirectedLocalAppData {
+        # Windows expands its known folder in the fresh child. Use the same
+        # profile environment as the CLI, before sending anything to the server.
+        $info = New-SmokeStartInfo (Join-Path $PSHOME 'pwsh.exe') $VerifiedLocalAppData
+        $info.Environment['POWERSHELL_TELEMETRY_OPTOUT'] = '1'
+        foreach ($arg in @('-NoProfile', '-NonInteractive', '-Command',
+                '[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)')) {
+            $info.ArgumentList.Add($arg)
+        }
+        # PowerShell may populate a startup cache under Local AppData\Microsoft.
+        # Block it for this probe with a new file that Windows removes by handle.
+        $cacheBlocker = [IO.FileStream]::new((Join-Path $VerifiedLocalAppData 'Microsoft'),
+            [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096,
+            [IO.FileOptions]::DeleteOnClose)
+        $probe = $null
+        try {
+            $probe = [Diagnostics.Process]::Start($info)
+            $output = $probe.StandardOutput.ReadToEndAsync()
+            $errors = $probe.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+            if (-not $probe.WaitForExit(10000) -or $probe.ExitCode -ne 0) {
+                throw 'The profile probe did not finish successfully.'
+            }
+            $null = $errors.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult()
+            $output.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult().Trim()
+        }
+        finally {
+            try { if ($null -ne $probe) { Stop-SmokeChild $probe } }
+            finally { $cacheBlocker.Dispose() }
+        }
+    }
+
+    function Get-ResultsSnapshot([string]$Path) {
+        try { $entry = Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { return 'absent' }
+        if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The per-user results directory is not an ordinary directory.'
+        }
+        $rows = [Collections.Generic.List[string]]::new()
+        foreach ($item in $entry.EnumerateFileSystemInfos()) {
+            $length = if ($item -is [IO.FileInfo]) { $item.Length }
+            $rows.Add("$($item.Name)|$($item.Attributes)|$length|$($item.LastWriteTimeUtc.Ticks)")
+        }
+        $rows.Sort([StringComparer]::Ordinal)
+        # The snapshot is used only for comparison and is never printed or recorded.
+        "present|$($entry.LastWriteTimeUtc.Ticks)" + [string]::Join([char]0, $rows)
     }
 
     function Start-SmokeStep([string]$Surface, [string]$Command, [string]$OperationId) {
@@ -145,7 +431,7 @@ function Invoke-CliSmoke {
         }
         finally {
             $state.current.duration_ms = $timer.ElapsedMilliseconds
-            if ($null -ne $child) { Stop-CliChild $child }
+            if ($null -ne $child) { Stop-SmokeChild $child }
         }
     }
 
@@ -291,6 +577,7 @@ function Invoke-CliSmoke {
     # Validate destinations before starting children. Evidence never contains private
     # file paths or the CLI's unfiltered stdout, stderr, or error text.
     $record = $null
+    $realResultsBefore = $null
     try {
         $workingDirectory = (Get-Location).ProviderPath
         $evidenceRoot = [IO.Path]::GetFullPath($EvidenceDirectory, $workingDirectory)
@@ -317,9 +604,17 @@ function Invoke-CliSmoke {
             -not $ServerAddress.Query -and -not $ServerAddress.Fragment)
         $endpoint = $ServerAddress.GetLeftPart([UriPartial]::Authority)
         Assert-NoReparsePoint $VerifiedLocalAppData
-        Test-Check 'fresh_profile' ([IO.Directory]::Exists($VerifiedLocalAppData) -and
-            -not (Test-Path -LiteralPath (Join-Path $VerifiedLocalAppData 'Briosa')))
         $resultsDirectory = Join-Path $VerifiedLocalAppData "Briosa\cli\$target\results"
+        Test-Check 'fresh_profile' ($OwnedProfile.LocalAppData -ceq $VerifiedLocalAppData -and
+            [IO.Directory]::Exists($resultsDirectory) -and @(Get-ChildItem -LiteralPath $resultsDirectory -Force).Count -eq 0)
+        $state.check = 'redirected_profile'
+        $realLocalAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+        Test-Check 'redirected_profile' ($realLocalAppData -and $realLocalAppData -ne $VerifiedLocalAppData -and
+            (Get-RedirectedLocalAppData) -eq $VerifiedLocalAppData)
+        $state.check = 'real_results_snapshot'
+        $realResultsPath = Join-Path $realLocalAppData "Briosa\cli\$target\results"
+        Assert-NoReparsePoint $realResultsPath
+        $realResultsBefore = Get-ResultsSnapshot $realResultsPath
 
         Test-Check 'script_commit' ($ScriptCommit -cmatch '^[0-9a-f]{40}$')
         foreach ($file in @('Test-LicensedCliSmoke.ps1', 'Invoke-CliSmoke.ps1')) {
@@ -484,12 +779,12 @@ function Invoke-CliSmoke {
                 Test-Check 'spill_owned' ($null -eq $result -and $call.data.inline_cap_bytes -eq 1 -and
                     [IO.Path]::GetDirectoryName($path) -eq $resultsDirectory -and $files.Count -eq 1 -and
                     $files[0].FullName -eq $path -and -not $files[0].PSIsContainer -and
-                    -not ($files[0].Attributes -band [IO.FileAttributes]::ReparsePoint))
-                $bytes = [IO.File]::ReadAllBytes($path)
-                Test-Check 'spill_integrity' ($bytes.Length -gt 1 -and $bytes.Length -eq $file.bytes -and
-                    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -eq $file.sha256)
+                    -not ($files[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                    $files[0].Name -cmatch '^[0-9]{8}T[0-9]{9}Z-utility_operations-get_active_units-[0-9a-f]+\.json$')
+                $state.check = 'spill_integrity'
+                $bytes = $OwnedProfile.ReadAndRemoveSpill($files[0].Name, $file.bytes, $file.sha256)
+                Test-Check 'spill_integrity' ($bytes.Length -gt 1)
                 $result = ConvertFrom-Json -AsHashtable -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($bytes))
-                [IO.File]::Delete($path)
             } else {
                 Assert-Completed $call $spec
                 Test-Check 'inline_result' ($null -ne $result -and $null -eq $call.data.result_file)
@@ -543,17 +838,38 @@ function Invoke-CliSmoke {
         throw "CLI smoke stopped at step $($last.step) ($($last.surface) $($last.command)), check '$($state.check)'. MP disposition $($last.disposition). No request was retried."
     }
     finally {
+        $wasSuccessful = $evidence.passed
+        $cleanupFailure = $null
         try {
-            if ($null -ne $state.mcp) { Stop-CliChild $state.mcp }
+            if ($null -ne $state.mcp) { Stop-SmokeChild $state.mcp }
         }
-        finally {
-            if ($null -ne $record) {
-                try {
-                    $json = $evidence | ConvertTo-Json -Depth 12
-                    $record.Write([Text.Encoding]::UTF8.GetBytes($json + [Environment]::NewLine))
-                }
-                finally { $record.Dispose() }
+        catch { $cleanupFailure = 'mcp_cleanup' }
+        if ($null -ne $realResultsBefore) {
+            $unchanged = $false
+            try {
+                Assert-NoReparsePoint $realResultsPath
+                $unchanged = (Get-ResultsSnapshot $realResultsPath) -ceq $realResultsBefore
             }
+            catch { }
+            $checks.Add([ordered]@{ step = $null; name = 'real_results_unchanged'; passed = $unchanged })
+            if (-not $unchanged) { $cleanupFailure = 'real_results_unchanged' }
+        }
+        $profileRemoved = $OwnedProfile.TryRemove()
+        $checks.Add([ordered]@{ step = $null; name = 'disposable_profile_removed'; passed = $profileRemoved })
+        if (-not $profileRemoved -and -not $cleanupFailure) { $cleanupFailure = 'disposable_profile_removed' }
+        if ($cleanupFailure -and $wasSuccessful) {
+            $evidence.failed_check = $cleanupFailure
+            $evidence.passed = $false
+        }
+        if ($null -ne $record) {
+            try {
+                $json = $evidence | ConvertTo-Json -Depth 12
+                $record.Write([Text.Encoding]::UTF8.GetBytes($json + [Environment]::NewLine))
+            }
+            finally { $record.Dispose() }
+        }
+        if ($cleanupFailure -and $wasSuccessful) {
+            throw "All expected responses arrived. CLI smoke failed its '$cleanupFailure' check. No request was retried."
         }
     }
     Write-Host "CLI smoke passed ($Mode), $($calls.Count) steps. Evidence file $recordName"

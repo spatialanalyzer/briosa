@@ -19,17 +19,19 @@ if (-not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory -
     throw 'Not started. Provide -PackageDirectory, -ServerAddress, -EvidenceDirectory and the reviewed SHA in -ScriptCommit.'
 }
 
-# The caller starts this PowerShell process with the disposable profile already in
-# its environment. Check the same known folder the CLI uses before starting children.
-$localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-$profile = Get-Item -LiteralPath $env:USERPROFILE -ErrorAction SilentlyContinue
-if (-not $profile -or -not $profile.PSIsContainer -or
-    $profile.Name -cnotmatch '^briosa-cli-smoke-[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)?$' -or
-    $profile.Parent.FullName -ne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') -or
-    $localAppData -ne (Join-Path $profile.FullName 'AppData\Local') -or $env:LOCALAPPDATA -ne $localAppData) {
-    throw 'Not started. Start PowerShell with the fresh smoke profile described in eng/README.md.'
+# Compare the working file bytes as Git sees them, including checkout line-ending
+# normalization. This also detects edits to files marked assume-unchanged.
+$git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $git) { throw 'Not started. Git is required to verify the reviewed checkout.' }
+$reviewed = @(& $git.Source -C $PSScriptRoot rev-parse HEAD HEAD:./Test-LicensedCliSmoke.ps1 HEAD:./Invoke-CliSmoke.ps1 2>$null)
+if ($LASTEXITCODE -ne 0 -or $reviewed.Count -ne 3 -or $reviewed[0] -cne $ScriptCommit) {
+    throw 'Not started. Checkout HEAD must equal the reviewed -ScriptCommit and contain both smoke scripts.'
+}
+$working = @(& $git.Source -C $PSScriptRoot hash-object -- Test-LicensedCliSmoke.ps1 Invoke-CliSmoke.ps1 2>$null)
+if ($LASTEXITCODE -ne 0 -or $working.Count -ne 2 -or $working[0] -cne $reviewed[1] -or $working[1] -cne $reviewed[2]) {
+    throw 'Not started. Both smoke scripts must match the reviewed commit.'
 }
 
 . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
-Invoke-CliSmoke -Mode licensed -PackageDirectory $PackageDirectory -ServerAddress $ServerAddress `
-    -EvidenceDirectory $EvidenceDirectory -ScriptCommit $ScriptCommit -VerifiedLocalAppData $localAppData
+Invoke-CliSmokeWithProfile -Mode licensed -PackageDirectory $PackageDirectory -ServerAddress $ServerAddress `
+    -EvidenceDirectory $EvidenceDirectory -ScriptCommit $ScriptCommit

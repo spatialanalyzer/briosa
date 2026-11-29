@@ -101,41 +101,21 @@ that denial. The portable scenarios exercise both that case and denial by the ca
 
 From this target directory, set the package directory, loopback address and evidence directory for the
 authorized run. The package directory is the extracted Windows package root that contains `Briosa.Cli.exe`.
-The fresh PowerShell process checks that Windows resolves Local AppData inside the disposable profile
-before it launches any CLI child.
+Use Git on PATH and pass the full reviewed commit SHA. The script checks that the checkout's HEAD and both
+smoke scripts match it before starting.
 
 ```powershell
-$scriptCommit = git rev-parse HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the reviewed checkout.' }
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-$profile = [IO.Directory]::CreateTempSubdirectory('briosa-cli-smoke-')
-$localAppData = $profile.CreateSubdirectory('AppData\Local').FullName
-$previousProfile = $env:USERPROFILE
-$previousLocalAppData = $env:LOCALAPPDATA
-try {
-    $env:USERPROFILE = $profile.FullName
-    $env:LOCALAPPDATA = $localAppData
-    pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
-        -PackageDirectory 'C:\staging\briosa-package' -ServerAddress 'http://127.0.0.1:50051' `
-        -EvidenceDirectory 'C:\staging\cli-smoke-evidence' -ScriptCommit $scriptCommit `
-        -ConfirmLicensedSpatialAnalyzerTest
-    $smokeExit = $LASTEXITCODE
-} finally {
-    $env:USERPROFILE = $previousProfile
-    $env:LOCALAPPDATA = $previousLocalAppData
-    $profile.Refresh()
-    if ($profile.Exists -and $profile.Parent.FullName -eq $tempRoot -and
-        -not ($profile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        $profile.Delete($true)
-    }
-}
-if ($smokeExit -ne 0) { throw "CLI smoke exited with code $smokeExit." }
+pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
+    -PackageDirectory 'C:\staging\briosa-package' -ServerAddress 'http://127.0.0.1:50051' `
+    -EvidenceDirectory 'C:\staging\cli-smoke-evidence' -ScriptCommit '<reviewed-commit-sha>' `
+    -ConfirmLicensedSpatialAnalyzerTest
 ```
 
 The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory outside the repository.
-The record contains identities, disposition, timings, counts and check results. The script verifies the spill
-in the disposable profile and removes it. The example discards the profile, including any remaining local
-result files, when the script exits. Keep the evidence directory separate from the profile.
+The record contains identities, disposition, timings, counts and check results. The script creates a disposable
+profile and verifies Windows resolves Local AppData there before starting the CLI. It verifies the spill in that
+profile and compares the real per-user results listing and file metadata before and after the run. It attempts
+profile cleanup on success and failure, leaving any unverified entries in place and reporting incomplete cleanup.
 The package scenarios exercise the same fixed requests against a fake worker and label their records `fake-worker`.
 
 ## Removed pipeline
