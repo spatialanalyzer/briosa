@@ -63,6 +63,47 @@ foreach ($gate in @(
     }
 }
 
+# The SA 2026.1.0529.7 package ships Briosa.Cli.exe, and ordinary CI runs its packaged CLI
+# and MCP scenarios (#445) on that target's package leg only: the 2024.1.0508.5 package has
+# no CLI yet (#447). The step comes after the package build and before the diagnostics
+# upload, which keeps its output on failure. Read as parsed YAML in the subset
+# WorkflowYaml.psm1 accepts; a construct outside it fails here with its file and line.
+Import-Module (Join-Path $PSScriptRoot 'WorkflowYaml.psm1') -Force
+$cliScenarioRun = './eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-${{ matrix.target.sa_version }}-win-x64.zip'
+$cliScenarioCondition = "matrix.target.sa_version == '2026.1.0529.7'"
+$cliFindings = [Collections.Generic.List[string]]::new()
+$ciYaml = ConvertFrom-WorkflowYaml -Path $resolvedWorkflowPath
+foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
+    $steps = @(if ($jobEntry.Value -is [Collections.IDictionary] -and $jobEntry.Value['steps'] -is [Collections.IEnumerable]) { $jobEntry.Value['steps'] })
+    $runs = @($steps | ForEach-Object { if ($_ -is [Collections.IDictionary]) { (([string]$_['run']) -replace '\s+', ' ').Trim() } else { '' } })
+    $cli = @(for ($index = 0; $index -lt $runs.Count; $index++) { if ($runs[$index] -match '\./eng/Test-CliScenarios\.ps1\b') { $index } })
+    if ($jobEntry.Key -cne 'package-smoke') {
+        if ($cli.Count) { $cliFindings.Add("job '$($jobEntry.Key)' runs them") }
+        continue
+    }
+    $legs = @($jobEntry.Value['strategy']['matrix']['target'] | ForEach-Object { $_['sa_version'] })
+    if ($legs -cnotcontains '2026.1.0529.7') { $cliFindings.Add('the package job has no 2026.1.0529.7 leg') }
+    if ($cli.Count -ne 1) {
+        $cliFindings.Add("the package job runs them $($cli.Count) times")
+        continue
+    }
+    $step = $steps[$cli[0]]
+    if ([string]$step['if'] -cne $cliScenarioCondition) { $cliFindings.Add("their step's condition is not ""$cliScenarioCondition""") }
+    if ([string]$step['shell'] -cne 'pwsh') { $cliFindings.Add('their step does not use pwsh') }
+    if ($runs[$cli[0]] -cne $cliScenarioRun) { $cliFindings.Add("their step does not run '$cliScenarioRun'") }
+    $build = [Array]::FindIndex([string[]]$runs, [Predicate[string]] { param($run) $run -match '^\./eng/Test-WindowsPackage\.ps1\b' })
+    $upload = -1
+    for ($index = 0; $index -lt $steps.Count; $index++) {
+        if ($steps[$index]['if'] -ceq 'failure()' -and $steps[$index]['with'] -is [Collections.IDictionary] -and
+            [string]$steps[$index]['with']['path'] -ceq '${{ matrix.target.path }}/artifacts/client-scenarios-diagnostics') { $upload = $index }
+    }
+    if ($build -lt 0 -or $build -gt $cli[0]) { $cliFindings.Add('they do not follow the package build') }
+    if ($upload -lt $cli[0]) { $cliFindings.Add('the client scenario diagnostics upload does not follow them') }
+}
+if ($cliFindings.Count -gt 0) {
+    throw "Ordinary CI workflow must run the packaged CLI and MCP scenarios once, in the package job's SA 2026.1.0529.7 leg, after the package build and before the diagnostics upload: $($cliFindings -join '; ')."
+}
+
 $resolvedRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)
 
 # Every dotnet test that ordinary CI or the release workflow can reach reports a hung test
@@ -247,5 +288,6 @@ foreach ($file in Get-ChildItem -LiteralPath $githubDirectory -Recurse -File -In
 Write-Host (
     "Ordinary CI workflow runs pull-request validation once, limits push validation to main, " +
     "cancels superseded runs, retains read-only contents permission, and runs the reviewed table gates. " +
+    "The SA 2026.1.0529.7 package leg runs the packaged CLI and MCP scenarios. " +
     "Every dotnet test in CI, the release workflow and the eng scripts reports a hung test host. " +
     "External workflow and composite actions use immutable commit SHAs.")
