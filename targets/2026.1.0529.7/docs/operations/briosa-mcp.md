@@ -12,9 +12,13 @@ Briosa does not replace SpatialAnalyzer. All five tools are read-only: none chan
 SpatialAnalyzer, the job, or the Briosa server. What works depends on what is running:
 
 - **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. A
-  tool call whose arguments fit the tool's schema reports that the Briosa server could not
-  be reached (`server_unreachable`); arguments outside the schema get a `usage_error`, and
-  nothing is sent.
+  tool call whose arguments fit the tool's schema and pass the session's own checks
+  reports that the Briosa server could not be reached (`server_unreachable`). Arguments
+  outside the schema get a `usage_error`, and the session's checks refuse a call with
+  `rejected_locally` before anything is sent: `reattach_attachment_id` while the session is
+  not `invalid` (`reattach-not-applicable`, as in a new session), a wrong attachment ID
+  (`reattach-attachment-id-mismatch`), and any other call once the session is `invalid`
+  (`session-invalid`); see [reattaching](#reattaching).
 - **A running Briosa server**, for example started from the Control Center:
   `briosa_status`, `briosa_list_categories`, `briosa_search_operations` and
   `briosa_describe_operation` work whether or not SpatialAnalyzer is connected;
