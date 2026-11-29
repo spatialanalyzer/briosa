@@ -85,6 +85,59 @@ in [`../docs/licensed-local-lifecycle-validation.md`](../docs/licensed-local-lif
 
 `Test-LicensedRunnerState.ps1` and `Verify-LicensedRunnerWorkflow.ps1` protect the separately dispatched self-hosted runner workflow.
 
+### Packaged CLI and MCP smoke check
+
+Run this check only after the maintainer authorizes the reviewed script and its fixed requests. Start SpatialAnalyzer
+`2026.1.0529.7` and have the loopback Briosa server connected and ready for MP work before the check.
+Use an open, idle job with at least one collection and a working frame. A single-collection job also lets the
+check compare the active collection with collection zero. Keep the server and job steady for the full run.
+The server must report exact matching SDK and SpatialAnalyzer identities and compatibility `3.2` or a later `3.x`
+revision. An already running Server `0.10.2` qualifies, as does a compatible local build.
+
+The check verifies status and discovery on both surfaces, runs six fixed read-only operations, checks a spill
+from the active-units read, and checks that a mutating request and a request with an operator dialog are
+refused before MP execution. If the server already denies the dialog under its own policy, the script checks
+that denial. The portable scenarios exercise both that case and denial by the caller restriction.
+
+From this target directory, set the package directory, loopback address and evidence directory for the
+authorized run. The package directory is the extracted Windows package root that contains `Briosa.Cli.exe`.
+The fresh PowerShell process checks that Windows resolves Local AppData inside the disposable profile
+before it launches any CLI child.
+
+```powershell
+$scriptCommit = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the reviewed checkout.' }
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$profile = [IO.Directory]::CreateTempSubdirectory('briosa-cli-smoke-')
+$localAppData = $profile.CreateSubdirectory('AppData\Local').FullName
+$previousProfile = $env:USERPROFILE
+$previousLocalAppData = $env:LOCALAPPDATA
+try {
+    $env:USERPROFILE = $profile.FullName
+    $env:LOCALAPPDATA = $localAppData
+    pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
+        -PackageDirectory 'C:\staging\briosa-package' -ServerAddress 'http://127.0.0.1:50051' `
+        -EvidenceDirectory 'C:\staging\cli-smoke-evidence' -ScriptCommit $scriptCommit `
+        -ConfirmLicensedSpatialAnalyzerTest
+    $smokeExit = $LASTEXITCODE
+} finally {
+    $env:USERPROFILE = $previousProfile
+    $env:LOCALAPPDATA = $previousLocalAppData
+    $profile.Refresh()
+    if ($profile.Exists -and $profile.Parent.FullName -eq $tempRoot -and
+        -not ($profile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $profile.Delete($true)
+    }
+}
+if ($smokeExit -ne 0) { throw "CLI smoke exited with code $smokeExit." }
+```
+
+The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory outside the repository.
+The record contains identities, disposition, timings, counts and check results. The script verifies the spill
+in the disposable profile and removes it. The example discards the profile, including any remaining local
+result files, when the script exits. Keep the evidence directory separate from the profile.
+The package scenarios exercise the same fixed requests against a fake worker and label their records `fake-worker`.
+
 ## Removed pipeline
 
 Issue #132 retired the custom catalog generator, disposition-completeness checks, generated operation documentation, generated conformance manifests, release audit, and stale-artifact gates. Git history preserves those tools and outputs. The retained `inventory`, `bindings`, and `values` trees are reference snapshots, not inputs to these scripts.

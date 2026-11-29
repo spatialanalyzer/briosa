@@ -399,6 +399,8 @@ internal static class SmokeWorkerProgram
         return output.Kind switch
         {
             WorkerMpValueKind.WholeNumber => new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerIntegerValue(3)),
+            WorkerMpValueKind.StringList => new WorkerRetrievedOutput(output.Name, output.Kind,
+                new WorkerStringListValue(["scripted-tag-one", "scripted-tag-two"])),
             WorkerMpValueKind.CollectionObjectName => new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerCollectionObjectNameValue(
                     "Collection",
                     "Object",

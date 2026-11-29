@@ -1859,6 +1859,7 @@ try {
 
     foreach ($session in @(
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
+            [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "partial-success-cli"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessCli } },
             [pscustomobject]@{ Name = "partial-success-mcp"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessMcp } },
             [pscustomobject]@{ Name = "large-result"; Worker = "large-result"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ResultFileScenarios } })) {
@@ -1914,7 +1915,25 @@ try {
                 throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
             }
 
-            & $session.Run
+            if ($null -ne $session.Run) { & $session.Run }
+
+            if ($session.Name -cin @('inspection', 'fixed-smoke-server-policy')) {
+                # Use the same fixed requests as the licensed smoke check. Only this
+                # harness owns the fake server and connects its fake worker.
+                . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
+                $scriptCommit = git -C $PSScriptRoot rev-parse HEAD
+                if ($LASTEXITCODE -ne 0) { throw 'Could not identify the CLI smoke script revision.' }
+                $smokeProfile = New-CliProfile $session.Name
+                $smokeArguments = @{
+                    Mode = 'fake-worker'
+                    PackageDirectory = $packageRoot
+                    ServerAddress = $endpoint
+                    EvidenceDirectory = $logRoot
+                    ScriptCommit = $scriptCommit
+                    VerifiedLocalAppData = Join-Path $smokeProfile 'AppData\Local'
+                }
+                Invoke-CliSmoke @smokeArguments
+            }
 
             if ($fakeApplication.HasExited) {
                 throw "The CLI scenarios terminated the externally owned fake application in session '$($session.Name)'."
