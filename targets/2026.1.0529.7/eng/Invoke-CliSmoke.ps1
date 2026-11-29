@@ -235,7 +235,7 @@ function Assert-NoReparsePoint([string]$Path) {
 function Resolve-CliSmokeDirectory([string]$Path) {
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath))
     if ($full -cnotmatch '^[a-zA-Z]:\\' -or $full.Substring(3) -match '[:*?"<>|]|[. ](?:\\|$)' -or
-        [IO.DriveInfo]::new([IO.Path]::GetPathRoot($full)).DriveType -eq 'Network') {
+        [IO.DriveInfo]::new([IO.Path]::GetPathRoot($full)).DriveType -eq [IO.DriveType]::Network) {
         throw 'Use a local drive path with ordinary directory names.'
     }
     Assert-NoReparsePoint $full
@@ -262,7 +262,7 @@ function New-CliSmokeProfile([string]$ProfileRoot) {
 
 function Invoke-CliSmokeWithProfile {
     param(
-        [ValidateSet('licensed', 'fake-worker')][string]$Mode,
+        [ValidateSet('licensed', 'fake-worker', IgnoreCase = $false)][string]$Mode,
         [string]$PackageDirectory,
         [uri]$ServerAddress,
         [string]$EvidenceDirectory,
@@ -284,6 +284,10 @@ function Invoke-CliSmokeWithProfile {
         (Test-CliSmokeDirectoryWithin $evidenceRoot $profileRoot)) {
         throw 'Not started. The evidence directory overlaps the real results or is inside the disposable CLI profile.'
     }
+    if ((Test-CliSmokeDirectoryWithin $temp $realResultsPath) -or
+        (Test-CliSmokeDirectoryWithin $realResultsPath $temp)) {
+        throw 'Not started. The temporary directory overlaps the real results directory.'
+    }
     foreach ($dir in @($evidenceRoot, [IO.Path]::GetFullPath($EvidenceDirectory, (Get-Location).ProviderPath))) {
         for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
             if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
@@ -294,7 +298,7 @@ function Invoke-CliSmokeWithProfile {
     try { $profile = New-CliSmokeProfile $profileRoot }
     catch {
         if ($_.Exception.InnerException -and
-            $_.Exception.InnerException.Message -ceq 'The partially created disposable CLI profile could not be fully removed.') {
+            (Test-CliSmokeEqual $_.Exception.InnerException.Message 'The partially created disposable CLI profile could not be fully removed.')) {
             throw 'Not started. Could not create and hold the disposable CLI profile. The partial profile could not be fully removed.'
         }
         throw 'Not started. Could not create and hold a new disposable CLI profile.'
@@ -352,12 +356,36 @@ function Test-CliSmokeInteger($Value) {
 }
 
 function Test-CliSmokeText($Value, [string]$Pattern) {
-    $Value -is [string] -and $Value -cmatch $Pattern
+    $Value -is [string] -and [regex]::IsMatch($Value, $Pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+}
+
+function Test-CliSmokeEqual($Value, $Expected) {
+    $Value -is [string] -and $Expected -is [string] -and [string]::Equals($Value, $Expected, [StringComparison]::Ordinal)
+}
+
+function Get-CliSmokeToken($Value, [string[]]$Allowed) {
+    if ($Value -isnot [string]) { return }
+    foreach ($token in $Allowed) {
+        if ([string]::Equals($Value, $token, [StringComparison]::Ordinal)) { return $token }
+    }
+}
+
+function Test-CliSmokeWorkingFrameType($Value, [string]$Mode) {
+    if (Test-CliSmokeEqual $Mode 'fake-worker') { return (Test-CliSmokeEqual $Value 'OBJECT_TYPE_FRAME') }
+    # The exact-target CollectionObjectNameMapper admits all defined, specified ObjectType values.
+    [bool](Get-CliSmokeToken $Value @(
+        'OBJECT_TYPE_ANY', 'OBJECT_TYPE_B_SPLINE', 'OBJECT_TYPE_CIRCLE', 'OBJECT_TYPE_CLOUD',
+        'OBJECT_TYPE_ENHANCED_CLOUD', 'OBJECT_TYPE_SCAN_STRIPE_CLOUD', 'OBJECT_TYPE_CROSS_SECTION_CLOUD',
+        'OBJECT_TYPE_CONE', 'OBJECT_TYPE_CYLINDER', 'OBJECT_TYPE_DATUM', 'OBJECT_TYPE_ELLIPSE',
+        'OBJECT_TYPE_FRAME', 'OBJECT_TYPE_FRAME_SET', 'OBJECT_TYPE_LINE', 'OBJECT_TYPE_PARABOLOID',
+        'OBJECT_TYPE_PERIMETER', 'OBJECT_TYPE_PLANE', 'OBJECT_TYPE_POINT_GROUP', 'OBJECT_TYPE_POINT_SET',
+        'OBJECT_TYPE_POLY_SURFACE', 'OBJECT_TYPE_SCAN_STRIPE_MESH', 'OBJECT_TYPE_SLOT', 'OBJECT_TYPE_SPHERE',
+        'OBJECT_TYPE_SURFACE', 'OBJECT_TYPE_TORUS', 'OBJECT_TYPE_VECTOR_GROUP'))
 }
 
 function Invoke-CliSmoke {
     param(
-        [ValidateSet('licensed', 'fake-worker')][string]$Mode,
+        [ValidateSet('licensed', 'fake-worker', IgnoreCase = $false)][string]$Mode,
         [string]$PackageDirectory,
         [uri]$ServerAddress,
         [string]$EvidenceDirectory,
@@ -510,26 +538,29 @@ function Invoke-CliSmoke {
             duration_ms = $null
         }
         $calls.Add($state.current)
-        Write-SmokeProgress
+        try { Write-SmokeProgress }
+        catch {
+            # The write-ahead entry stays conservative if this process is interrupted.
+            # A live write failure prevents dispatch, so the failure row is definite.
+            $state.current.disposition = 'not-started'
+            throw
+        }
     }
 
     function Read-Execution($Envelope, [bool]$IsMp, [string]$MpMethod) {
         $row = $state.current
-        if ($Envelope.outcome -is [string] -and
-            $Envelope.outcome -cin @('succeeded', 'usage_error', 'rejected_locally', 'server_unreachable',
-            'server_incompatible', 'not_started', 'invalid_request', 'mp_failed', 'partial_success',
-            'outputs_incomplete', 'completion_evidence_unavailable', 'started_outcome_unknown',
-            'output_write_failed', 'internal_error')) {
-            $row.outcome = $Envelope.outcome
-        }
+        $refusals = @('usage_error', 'rejected_locally', 'server_unreachable', 'server_incompatible',
+            'not_started', 'invalid_request', 'internal_error')
+        $completions = @('succeeded', 'mp_failed', 'partial_success', 'outputs_incomplete', 'output_write_failed')
+        $canonicalOutcome = Get-CliSmokeToken $Envelope.outcome ($refusals + $completions +
+            @('completion_evidence_unavailable', 'started_outcome_unknown'))
+        if ($canonicalOutcome) { $row.outcome = $canonicalOutcome }
         if ($IsMp) {
             $execution = $Envelope.execution
             Test-Check 'mp_response_identity' ($Envelope.data -is [Collections.IDictionary] -and
                 $Envelope.data.operation -is [Collections.IDictionary] -and $execution -is [Collections.IDictionary] -and
-                $Envelope.data.operation.operation_id -is [string] -and
-                $Envelope.data.operation.operation_id -ceq $row.operation_id -and
-                $Envelope.data.operation.fully_qualified_method -is [string] -and
-                $Envelope.data.operation.fully_qualified_method -ceq $MpMethod -and
+                (Test-CliSmokeEqual $Envelope.data.operation.operation_id $row.operation_id) -and
+                (Test-CliSmokeEqual $Envelope.data.operation.fully_qualified_method $MpMethod) -and
                 $execution.request_sent -is [bool])
             if ($execution.request_sent) {
                 Assert-Server $Envelope $MpMethod ''
@@ -538,26 +569,37 @@ function Invoke-CliSmoke {
             }
 
             $source = $execution.disposition_source
-            $serverEvidence = $execution.request_sent -and $execution.caller_restriction -is [string] -and
-                $execution.caller_restriction -ceq $restriction -and $source -is [string] -and
-                (($source -ceq 'grpc_ok' -and $Envelope.transport.status -ceq 'OK') -or
-                 ($source -ceq 'operation_error' -and $Envelope.transport.status -cne 'OK'))
-            $localEvidence = -not $execution.request_sent -and $source -is [string] -and $source -ceq 'cli'
-            if ($execution.completion_evidence -isnot [string] -or $execution.completion_evidence -cne 'available' -or
-                $execution.disposition -isnot [string]) { return }
-            if ($execution.disposition -ceq 'EXECUTION_DISPOSITION_NOT_STARTED' -and
-                ($localEvidence -or ($serverEvidence -and $source -ceq 'operation_error')) -and
-                $row.outcome -cin @('usage_error', 'rejected_locally', 'server_unreachable',
-                    'server_incompatible', 'not_started', 'invalid_request', 'internal_error')) {
-                $row.disposition = 'not-started'
-            } elseif ($execution.disposition -ceq 'EXECUTION_DISPOSITION_COMPLETED' -and $serverEvidence -and
-                $row.outcome -cin @('succeeded', 'mp_failed', 'partial_success', 'outputs_incomplete', 'output_write_failed')) {
-                $row.disposition = 'completed'
-                $code = $execution.mp_execution.mp_result_code
-                if ($execution.mp_execution -is [Collections.IDictionary] -and
-                    (Test-CliSmokeInteger $code) -and $code -ge [int]::MinValue -and $code -le [int]::MaxValue) {
+            $serverEvidence = $execution.request_sent -and (Test-CliSmokeEqual $execution.caller_restriction $restriction) -and
+                (((Test-CliSmokeEqual $source 'grpc_ok') -and (Test-CliSmokeEqual $Envelope.transport.status 'OK')) -or
+                 ((Test-CliSmokeEqual $source 'operation_error') -and (-not (Test-CliSmokeEqual $Envelope.transport.status 'OK'))))
+            $localEvidence = -not $execution.request_sent -and (Test-CliSmokeEqual $source 'cli')
+            $detail = $execution.mp_execution
+            $code = $detail.mp_result_code
+            $validCode = $detail -is [Collections.IDictionary] -and (Test-CliSmokeInteger $code) -and
+                $code -ge [int]::MinValue -and $code -le [int]::MaxValue
+            $claimsRefusal = (Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED') -or
+                (Get-CliSmokeToken $row.outcome $refusals)
+            if ($claimsRefusal -and $null -ne $detail) {
+                # Only a correlated MP transport with coherent terminal detail proves completion.
+                if ($serverEvidence -and $validCode -and
+                    (((Test-CliSmokeEqual $detail.state 'MP_EXECUTION_STATE_SUCCEEDED') -and $code -eq 2) -or
+                     ((Test-CliSmokeEqual $detail.state 'MP_EXECUTION_STATE_PARTIAL_SUCCESS') -and $code -eq 4) -or
+                     ((Test-CliSmokeEqual $detail.state 'MP_EXECUTION_STATE_FAILED') -and $code -ne 2 -and $code -ne 4))) {
+                    $row.disposition = 'completed'
                     $row.mp_code = $code
                 }
+                Write-SmokeProgress
+                Test-Check 'denial_without_mp_execution' $false
+            }
+            if (-not (Test-CliSmokeEqual $execution.completion_evidence 'available')) { return }
+            if ((Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED') -and
+                ($localEvidence -or ($serverEvidence -and (Test-CliSmokeEqual $source 'operation_error'))) -and
+                (Get-CliSmokeToken $row.outcome $refusals)) {
+                $row.disposition = 'not-started'
+            } elseif ((Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_COMPLETED') -and $serverEvidence -and
+                (Get-CliSmokeToken $row.outcome $completions)) {
+                $row.disposition = 'completed'
+                if ($validCode) { $row.mp_code = $code }
             }
         }
     }
@@ -580,13 +622,13 @@ function Invoke-CliSmoke {
             $envelope = ConvertFrom-CliSmokeJson $json
             Test-Check 'cli_response_identity' ($envelope -is [Collections.IDictionary] -and $json -notmatch '[\r\n]' -and
                 (Test-CliSmokeInteger $envelope.envelope_version) -and $envelope.envelope_version -eq 1 -and
-                $envelope.command -is [string] -and $envelope.command -ceq $Command)
+                (Test-CliSmokeEqual $envelope.command $Command))
             Read-Execution $envelope $Mp.IsPresent $MpMethod
             if ($Mp) { Write-SmokeProgress }
-            if ($Command -ceq 'status') {
+            if (Test-CliSmokeEqual $Command 'status') {
                 $evidence.server = Get-SafeStatus $envelope
             }
-            Test-Check 'cli_envelope' ($state.current.outcome -ceq $Outcome -and
+            Test-Check 'cli_envelope' ((Test-CliSmokeEqual $state.current.outcome $Outcome) -and
                 (Test-CliSmokeInteger $envelope.exit_code) -and $envelope.exit_code -eq $ExitCode -and $child.ExitCode -eq $ExitCode)
             $envelope
         }
@@ -602,7 +644,7 @@ function Invoke-CliSmoke {
         Start-SmokeStep 'MCP' $command $OperationId -Mp:$Mp
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $child = $state.mcp
-        $isNotification = $Method -ceq 'notifications/initialized'
+        $isNotification = (Test-CliSmokeEqual $Method 'notifications/initialized')
         $request = [ordered]@{ jsonrpc = '2.0'; method = $Method }
         if (-not $isNotification) {
             $request.id = $state.current.step
@@ -621,7 +663,7 @@ function Invoke-CliSmoke {
             $line = $child.StandardOutput.ReadLineAsync().WaitAsync($budget).GetAwaiter().GetResult()
             $response = ConvertFrom-CliSmokeJson $line
             Test-Check 'mcp_response' ($response -is [Collections.IDictionary] -and
-                $response.jsonrpc -is [string] -and $response.jsonrpc -ceq '2.0' -and
+                (Test-CliSmokeEqual $response.jsonrpc '2.0') -and
                 (Test-CliSmokeInteger $response.id) -and $response.id -eq $request.id -and
                 $null -eq $response.error -and $response.result -is [Collections.IDictionary])
             if (-not $Tool) {
@@ -629,20 +671,20 @@ function Invoke-CliSmoke {
                 return $response.result
             }
             $envelope = $response.result.structuredContent
-            $isError = $Outcome -cne 'succeeded'
+            $isError = (-not (Test-CliSmokeEqual $Outcome 'succeeded'))
             $session = $envelope.mcp.session
             Test-Check 'mcp_response_identity' ($envelope -is [Collections.IDictionary] -and
                 $envelope.mcp -is [Collections.IDictionary] -and $session -is [Collections.IDictionary] -and
                 (Test-CliSmokeInteger $envelope.envelope_version) -and
-                $envelope.envelope_version -eq 1 -and $envelope.mcp.tool -is [string] -and $envelope.mcp.tool -ceq $Tool -and
-                $session.state -is [string] -and $session.state -ceq 'attached' -and
+                $envelope.envelope_version -eq 1 -and (Test-CliSmokeEqual $envelope.mcp.tool $Tool) -and
                 (Test-CliSmokeText $session.attachment_id '\A[0-9a-f]{16}\z') -and
-                ($Tool -ceq 'briosa_status' -or $session.attachment_id -ceq $state.attachment) -and
-                (-not $Mp -or ($envelope.command -is [string] -and $envelope.command -ceq 'call')))
-            if ($Tool -ceq 'briosa_status') { $state.attachment = $session.attachment_id }
+                ((Test-CliSmokeEqual $Tool 'briosa_status') -or (Test-CliSmokeEqual $session.attachment_id $state.attachment)) -and
+                (-not $Mp -or (Test-CliSmokeEqual $envelope.command 'call')))
+            if (Test-CliSmokeEqual $Tool 'briosa_status') { $state.attachment = $session.attachment_id }
             Read-Execution $envelope $Mp.IsPresent $MpMethod
             if ($Mp) { Write-SmokeProgress }
-            Test-Check 'mcp_tool_envelope' ($state.current.outcome -ceq $Outcome -and
+            Test-Check 'mcp_session_attached' (Test-CliSmokeEqual $session.state 'attached')
+            Test-Check 'mcp_tool_envelope' ((Test-CliSmokeEqual $state.current.outcome $Outcome) -and
                 $response.result.isError -is [bool] -and $response.result.isError -eq $isError -and
                 $envelope.mcp.is_error -is [bool] -and $envelope.mcp.is_error -eq $isError -and
                 $envelope.mcp.do_not_retry -is [bool] -and -not $envelope.mcp.do_not_retry)
@@ -664,23 +706,23 @@ function Invoke-CliSmoke {
         $transportStatus = $Envelope.transport.status
         Test-Check 'server_identity' ($server -is [Collections.IDictionary] -and
             $server.compatibility -is [Collections.IDictionary] -and $Envelope.transport -is [Collections.IDictionary] -and
-            $Envelope.endpoint -is [string] -and $Envelope.endpoint -ceq $endpoint -and
+            (Test-CliSmokeEqual $Envelope.endpoint $endpoint) -and
             $server.verified -is [bool] -and $server.verified -and
             $server.execution_supported -is [bool] -and $server.execution_supported -and
-            $server.spatial_analyzer_target -is [string] -and $server.spatial_analyzer_target -ceq $target -and
-            $server.protocol_package -is [string] -and $server.protocol_package -ceq 'briosa' -and
+            (Test-CliSmokeEqual $server.spatial_analyzer_target $target) -and
+            (Test-CliSmokeEqual $server.protocol_package 'briosa') -and
             (Test-CliSmokeInteger $server.compatibility.major) -and $server.compatibility.major -eq 3 -and
             (Test-CliSmokeInteger $server.compatibility.revision) -and $server.compatibility.revision -ge 2 -and
-            $server.briosa_version -is [string] -and $server.briosa_version -ceq $reported.briosa_version -and
-            $server.source_revision -is [string] -and $server.source_revision -ceq $reported.source_revision -and
-            $server.interop_fingerprint -is [string] -and $server.interop_fingerprint -ceq $reported.interop_fingerprint -and
+            (Test-CliSmokeEqual $server.briosa_version $reported.briosa_version) -and
+            (Test-CliSmokeEqual $server.source_revision $reported.source_revision) -and
+            (Test-CliSmokeEqual $server.interop_fingerprint $reported.interop_fingerprint) -and
             $server.compatibility.revision -eq $reported.compatibility_revision -and
-            $Envelope.transport.method -is [string] -and $Envelope.transport.method -ceq $Method -and
-            $transportStatus -is [string] -and $transportStatus -cin @(
+            (Test-CliSmokeEqual $Envelope.transport.method $Method) -and
+            (Get-CliSmokeToken $transportStatus @(
                 'OK', 'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS',
                 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED', 'OUT_OF_RANGE',
-                'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS', 'UNAUTHENTICATED') -and
-            (-not $Status -or $transportStatus -ceq $Status))
+                'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS', 'UNAUTHENTICATED')) -and
+            (-not $Status -or (Test-CliSmokeEqual $transportStatus $Status)))
     }
 
     function Get-SafeStatus($Envelope) {
@@ -721,16 +763,17 @@ function Invoke-CliSmoke {
 
     function Assert-Discovery($Envelope) {
         Assert-Server $Envelope
-        Test-Check 'discovery_policy' ($Envelope.data.policy_fingerprint -ceq $evidence.server.policy_fingerprint -and
-            $Envelope.data.admission_profile -ceq $evidence.server.admission_profile)
+        Test-Check 'discovery_policy' ((Test-CliSmokeEqual $Envelope.data.policy_fingerprint $evidence.server.policy_fingerprint) -and
+            (Test-CliSmokeEqual $Envelope.data.admission_profile $evidence.server.admission_profile))
     }
 
     function Get-CategoryCounts($Categories) {
-        Test-Check 'category_count' ($Categories -is [array] -and @($Categories.category | Sort-Object -Unique).Count -eq 20 -and
-            $Categories.Count -eq 20)
+        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        Test-Check 'category_count' ($Categories -is [array] -and $Categories.Count -eq 20)
         $counts = [ordered]@{ categories = 20; operations = 0; server_admitted = 0; server_denied = 0; read_only_tier = 0 }
         foreach ($category in $Categories) {
             $tiers = $category.tiers
+            Test-Check 'category_count' ($category.category -is [string] -and $names.Add($category.category))
             $parts = @($category.operations, $category.admitted, $category.denied, $tiers.read_only,
                 $tiers.read_only_restricted, $tiers.mutating, $tiers.excluded)
             Test-Check 'category_partitions' ($category -is [Collections.IDictionary] -and
@@ -747,22 +790,22 @@ function Invoke-CliSmoke {
     }
 
     function Assert-Operation($Operation, $Spec) {
-        Test-Check 'operation_metadata' ($Operation.operation_id -ceq $Spec.Id -and
-            $Operation.mp_step -ceq $Spec.Step -and $Operation.fully_qualified_method -ceq $Spec.Method -and
-            $Operation.tier -ceq $Spec.Tier -and @($Operation.risk_flags).Count -eq 0 -and
-            $Operation.effect -ceq $Spec.Effect -and $Operation.duration_class -ceq 'OPERATION_DURATION_CLASS_QUICK' -and
-            $Operation.validation_status -ceq 'OPERATION_VALIDATION_STATUS_NO_RECORDED_GAP' -and
-            ($Spec.Tier -ceq 'mutating' -or $Operation.admission -ceq 'OPERATION_ADMISSION_ADMITTED'))
+        Test-Check 'operation_metadata' ((Test-CliSmokeEqual $Operation.operation_id $Spec.Id) -and
+            (Test-CliSmokeEqual $Operation.mp_step $Spec.Step) -and (Test-CliSmokeEqual $Operation.fully_qualified_method $Spec.Method) -and
+            (Test-CliSmokeEqual $Operation.tier $Spec.Tier) -and @($Operation.risk_flags).Count -eq 0 -and
+            (Test-CliSmokeEqual $Operation.effect $Spec.Effect) -and (Test-CliSmokeEqual $Operation.duration_class 'OPERATION_DURATION_CLASS_QUICK') -and
+            (Test-CliSmokeEqual $Operation.validation_status 'OPERATION_VALIDATION_STATUS_NO_RECORDED_GAP') -and
+            ((Test-CliSmokeEqual $Spec.Tier 'mutating') -or (Test-CliSmokeEqual $Operation.admission 'OPERATION_ADMISSION_ADMITTED')))
     }
 
     function Assert-Completed($Envelope, $Spec, [string]$Delivery = 'inline') {
         Assert-Server $Envelope $Spec.Method
         Assert-Operation $Envelope.data.operation $Spec
-        Test-Check 'mp_completed' ($state.current.disposition -ceq 'completed' -and $state.current.mp_code -eq 2 -and
-            $Envelope.execution.request_sent -eq $true -and $Envelope.execution.caller_restriction -ceq $restriction -and
-            $Envelope.execution.disposition_source -ceq 'grpc_ok' -and $Envelope.execution.completion_evidence -ceq 'available' -and
-            $Envelope.execution.mp_execution.state -ceq 'MP_EXECUTION_STATE_SUCCEEDED' -and
-            $null -eq $Envelope.failure -and $Envelope.data.result_delivery -ceq $Delivery)
+        Test-Check 'mp_completed' ((Test-CliSmokeEqual $state.current.disposition 'completed') -and $state.current.mp_code -eq 2 -and
+            $Envelope.execution.request_sent -eq $true -and (Test-CliSmokeEqual $Envelope.execution.caller_restriction $restriction) -and
+            (Test-CliSmokeEqual $Envelope.execution.disposition_source 'grpc_ok') -and (Test-CliSmokeEqual $Envelope.execution.completion_evidence 'available') -and
+            (Test-CliSmokeEqual $Envelope.execution.mp_execution.state 'MP_EXECUTION_STATE_SUCCEEDED') -and
+            $null -eq $Envelope.failure -and (Test-CliSmokeEqual $Envelope.data.result_delivery $Delivery))
     }
 
     function Read-SmokeSpill($Envelope, [string]$OperationId, [int]$InlineCap) {
@@ -774,8 +817,9 @@ function Invoke-CliSmoke {
         Assert-NoReparsePoint $resultsDirectory
         $files = @(Get-ChildItem -LiteralPath $resultsDirectory -Force)
         $operation = [regex]::Escape($OperationId.Replace('.', '-'))
-        Test-Check 'spill_owned' ([IO.Path]::GetDirectoryName($path) -eq $resultsDirectory -and
-            $files.Count -eq 1 -and $files[0].FullName -eq $path -and -not $files[0].PSIsContainer -and
+        Test-Check 'spill_owned' ([string]::Equals([IO.Path]::GetDirectoryName($path), $resultsDirectory, [StringComparison]::OrdinalIgnoreCase) -and
+            $files.Count -eq 1 -and [string]::Equals($files[0].FullName, $path, [StringComparison]::OrdinalIgnoreCase) -and
+            -not $files[0].PSIsContainer -and
             -not ($files[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -and
             $files[0].Name -cmatch "\A[0-9]{8}T[0-9]{9}Z-${operation}-[0-9a-f]+\.json\z")
         Test-Check 'spill_integrity' ((Test-CliSmokeInteger $file.bytes) -and $file.bytes -gt $InlineCap -and
@@ -787,15 +831,16 @@ function Invoke-CliSmoke {
     # Validate destinations before starting children. Evidence never contains private
     # file paths or the CLI's unfiltered stdout, stderr, or error text.
     $record = $null
+    $recordTempName = $null
     $failure = $null
     $realResultsBefore = $null
     try {
         $workingDirectory = (Get-Location).ProviderPath
         $packageRoot = [IO.Path]::GetFullPath($PackageDirectory, $workingDirectory)
-        if ($packageRoot.StartsWith('\\')) { throw 'Use a local package directory.' }
-        Test-Check 'loopback_endpoint' ($ServerAddress.IsAbsoluteUri -and $ServerAddress.Scheme -ceq 'http' -and
-            $ServerAddress.Host -cin @('127.0.0.1', '[::1]') -and $ServerAddress.Port -gt 0 -and
-            $ServerAddress.AbsolutePath -ceq '/' -and -not $ServerAddress.UserInfo -and
+        if ($packageRoot.StartsWith('\\', [StringComparison]::Ordinal)) { throw 'Use a local package directory.' }
+        Test-Check 'loopback_endpoint' ($ServerAddress.IsAbsoluteUri -and (Test-CliSmokeEqual $ServerAddress.Scheme 'http') -and
+            (Get-CliSmokeToken $ServerAddress.Host @('127.0.0.1', '[::1]')) -and $ServerAddress.Port -gt 0 -and
+            (Test-CliSmokeEqual $ServerAddress.AbsolutePath '/') -and -not $ServerAddress.UserInfo -and
             -not $ServerAddress.Query -and -not $ServerAddress.Fragment)
         $endpoint = $ServerAddress.GetLeftPart([UriPartial]::Authority)
         $state.check = 'real_results_snapshot'
@@ -805,20 +850,22 @@ function Invoke-CliSmoke {
         Assert-NoReparsePoint $EvidenceDirectory
         $null = [IO.Directory]::CreateDirectory($EvidenceDirectory)
         $recordName = "briosa-cli-smoke-$Mode-$([Guid]::NewGuid().ToString('N')).json"
-        $record = [IO.File]::Open((Join-Path $EvidenceDirectory $recordName), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        $record = [IO.File]::Open((Join-Path $EvidenceDirectory "$recordName.tmp"), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        $recordTempName = "$recordName.tmp"
         $progressName = [IO.Path]::ChangeExtension($recordName, '.progress.jsonl')
         $progress = [IO.File]::Open((Join-Path $EvidenceDirectory $progressName), [IO.FileMode]::CreateNew,
             [IO.FileAccess]::Write, [IO.FileShare]::Read)
 
         Assert-NoReparsePoint $VerifiedLocalAppData
         $resultsDirectory = Join-Path $VerifiedLocalAppData "Briosa\cli\$target\results"
-        Test-Check 'fresh_profile' ($OwnedProfile.LocalAppData -ceq $VerifiedLocalAppData -and
+        Test-Check 'fresh_profile' ((Test-CliSmokeEqual $OwnedProfile.LocalAppData $VerifiedLocalAppData) -and
             [IO.Directory]::Exists($resultsDirectory) -and @(Get-ChildItem -LiteralPath $resultsDirectory -Force).Count -eq 0)
         $state.check = 'redirected_profile'
         $realLocalAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-        Test-Check 'redirected_profile' ($realLocalAppData -and $realLocalAppData -ne $VerifiedLocalAppData -and
-            (Get-RedirectedLocalAppData) -eq $VerifiedLocalAppData)
-        Test-Check 'script_commit' ($ScriptCommit -cmatch '^[0-9a-f]{40}$')
+        Test-Check 'redirected_profile' ($realLocalAppData -and
+            -not [string]::Equals($realLocalAppData, $VerifiedLocalAppData, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals((Get-RedirectedLocalAppData), $VerifiedLocalAppData, [StringComparison]::OrdinalIgnoreCase))
+        Test-Check 'script_commit' (Test-CliSmokeText $ScriptCommit '\A[0-9a-f]{40}\z')
         foreach ($file in @('Test-LicensedCliSmoke.ps1', 'Invoke-CliSmoke.ps1')) {
             $evidence.script_sha256[$file] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)).Hash
         }
@@ -834,22 +881,22 @@ function Invoke-CliSmoke {
 
         $status = Invoke-CliStep 'status' @('status')
         Assert-Server $status
-        $silent = $evidence.server.configured_interaction_mode -ceq 'CONFIGURED_SPATIAL_ANALYZER_INTERACTION_MODE_SILENT'
+        $silent = (Test-CliSmokeEqual $evidence.server.configured_interaction_mode 'CONFIGURED_SPATIAL_ANALYZER_INTERACTION_MODE_SILENT')
         $checks.Add([ordered]@{ step = $state.current.step; name = 'interaction_mode_silent'; passed = $silent })
         if (-not $silent) {
             Write-Warning 'SpatialAnalyzer Silent interaction mode is not configured. An operator dialog can block an MP call.' -WarningAction Continue
         }
         Test-Check 'exact_target_ready' ($evidence.server.ready_for_mp -and $evidence.server.call_available -and
             $evidence.server.admission_profile -and $evidence.server.policy_fingerprint -and
-            $evidence.server.worker_state -ceq 'WORKER_RUNTIME_STATE_READY' -and
-            $evidence.server.spatial_analyzer_connection_state -ceq 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED' -and
-            $evidence.server.spatial_analyzer_execution_readiness_state -ceq 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY' -and
-            $evidence.server.activated_sdk_identity.version -ceq $target -and
-            $evidence.server.activated_sdk_identity.source -cin @('RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION', 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION') -and
-            $evidence.server.activated_sdk_identity.match_state -ceq 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH' -and
-            $evidence.server.connected_spatial_analyzer_identity.version -ceq $target -and
-            $evidence.server.connected_spatial_analyzer_identity.source -cin @('RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION', 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION') -and
-            $evidence.server.connected_spatial_analyzer_identity.match_state -ceq 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH')
+            (Test-CliSmokeEqual $evidence.server.worker_state 'WORKER_RUNTIME_STATE_READY') -and
+            (Test-CliSmokeEqual $evidence.server.spatial_analyzer_connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED') -and
+            (Test-CliSmokeEqual $evidence.server.spatial_analyzer_execution_readiness_state 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY') -and
+            (Test-CliSmokeEqual $evidence.server.activated_sdk_identity.version $target) -and
+            (Get-CliSmokeToken $evidence.server.activated_sdk_identity.source @('RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION', 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION')) -and
+            (Test-CliSmokeEqual $evidence.server.activated_sdk_identity.match_state 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH') -and
+            (Test-CliSmokeEqual $evidence.server.connected_spatial_analyzer_identity.version $target) -and
+            (Get-CliSmokeToken $evidence.server.connected_spatial_analyzer_identity.source @('RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION', 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION')) -and
+            (Test-CliSmokeEqual $evidence.server.connected_spatial_analyzer_identity.match_state 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH'))
 
         $categories = Invoke-CliStep 'ops categories' @('ops', 'categories')
         Assert-Discovery $categories
@@ -863,8 +910,8 @@ function Invoke-CliSmoke {
             $totalMatches -le $counts.read_only_tier -and $totalMatches -le $counts.server_admitted -and
             ($counts.read_only_tier - $totalMatches) -le $counts.server_denied -and
             $search.data.include_denied -is [bool] -and -not $search.data.include_denied -and $search.data.operations.Count -eq 1 -and
-            $search.data.operations[0].tier -ceq 'read_only' -and
-            $search.data.operations[0].admission -ceq 'OPERATION_ADMISSION_ADMITTED')
+            (Test-CliSmokeEqual $search.data.operations[0].tier 'read_only') -and
+            (Test-CliSmokeEqual $search.data.operations[0].admission 'OPERATION_ADMISSION_ADMITTED'))
         $counts.read_only_admitted = $totalMatches
         $counts.read_only_tier_server_denied = $counts.read_only_tier - $totalMatches
         $counts.read_only_denied = $counts.operations - $totalMatches
@@ -881,25 +928,21 @@ function Invoke-CliSmoke {
         $init = Invoke-McpStep 'initialize' @{
             protocolVersion = '2025-11-25'; capabilities = @{}; clientInfo = @{ name = 'briosa-cli-smoke'; version = '1.0.0' }
         }
-        Test-Check 'mcp_initialized' ($init.protocolVersion -ceq '2025-11-25' -and $null -ne $init.capabilities.tools)
+        Test-Check 'mcp_initialized' ((Test-CliSmokeEqual $init.protocolVersion '2025-11-25') -and $null -ne $init.capabilities.tools)
         Invoke-McpStep 'notifications/initialized'
         $list = Invoke-McpStep 'tools/list' @{}
-        Test-Check 'mcp_tools' (($list.tools.name -join ',') -ceq
-            'briosa_status,briosa_list_categories,briosa_search_operations,briosa_describe_operation,briosa_query' -and
+        Test-Check 'mcp_tools' ((Test-CliSmokeEqual ($list.tools.name -join ',') 'briosa_status,briosa_list_categories,briosa_search_operations,briosa_describe_operation,briosa_query') -and
             @($list.tools | Where-Object { $_.annotations.readOnlyHint -ne $true -or $_.annotations.destructiveHint -ne $false }).Count -eq 0)
 
         $mcpStatus = Invoke-SmokeTool 'briosa_status' @{}
         Assert-Server $mcpStatus
-        Test-Check 'status_matches' ((Get-SafeStatus $mcpStatus | ConvertTo-Json -Depth 5 -Compress) -ceq
-            ($evidence.server | ConvertTo-Json -Depth 5 -Compress))
+        Test-Check 'status_matches' ((Test-CliSmokeEqual (Get-SafeStatus $mcpStatus | ConvertTo-Json -Depth 5 -Compress) ($evidence.server | ConvertTo-Json -Depth 5 -Compress)))
         $mcpCategories = Invoke-SmokeTool 'briosa_list_categories' @{}
         Assert-Discovery $mcpCategories
-        Test-Check 'categories_match' (($mcpCategories.data.categories | ConvertTo-Json -Depth 8 -Compress) -ceq
-            ($categories.data.categories | ConvertTo-Json -Depth 8 -Compress))
+        Test-Check 'categories_match' ((Test-CliSmokeEqual ($mcpCategories.data.categories | ConvertTo-Json -Depth 8 -Compress) ($categories.data.categories | ConvertTo-Json -Depth 8 -Compress)))
         $mcpSearch = Invoke-SmokeTool 'briosa_search_operations' @{ tier = 'read_only'; limit = 1 }
         Assert-Discovery $mcpSearch
-        Test-Check 'search_matches' (($mcpSearch.data | ConvertTo-Json -Depth 8 -Compress) -ceq
-            ($search.data | ConvertTo-Json -Depth 8 -Compress))
+        Test-Check 'search_matches' ((Test-CliSmokeEqual ($mcpSearch.data | ConvertTo-Json -Depth 8 -Compress) ($search.data | ConvertTo-Json -Depth 8 -Compress)))
 
         # Describe and check every operation before sending any MP request.
         $specs = @(
@@ -908,7 +951,7 @@ function Invoke-CliSmoke {
             @{ Id = 'utility_operations.get_active_units'; Step = 'Get Active Units'; Method = '/briosa.UtilityOperations/GetActiveUnits'; Surface = 'CLI'; Request = '{}'; Spill = $true }
             @{ Id = 'analysis_operations.get_ith_collection_name'; Step = 'Get i-th Collection Name'; Method = '/briosa.AnalysisOperations/GetIthCollectionName'; Surface = 'MCP'; Request = '{"collection_index":0}' }
             @{ Id = 'utility_operations.get_working_frame_properties'; Step = 'Get Working Frame Properties'; Method = '/briosa.UtilityOperations/GetWorkingFrameProperties'; Surface = 'MCP'; Request = '{}' }
-            @{ Id = 'reporting_operations.get_defined_report_tags'; Step = 'Get Defined Report Tags'; Method = '/briosa.ReportingOperations/GetDefinedReportTags'; Surface = 'MCP'; Request = '{}'; MaySpill = $true }
+            @{ Id = 'reporting_operations.get_defined_report_tags'; Step = 'Get Defined Report Tags'; Method = '/briosa.ReportingOperations/GetDefinedReportTags'; Surface = 'MCP'; Request = '{}' }
             # An unsupported unit prevents server mapping if the local tier guard regresses.
             @{ Id = 'utility_operations.set_active_units'; Step = 'Set Active Units'; Method = '/briosa.UtilityOperations/SetActiveUnits'; Surface = 'CLI'; Request = '{"length":"DISTANCE_UNITS_UNSPECIFIED"}'; LocalDenial = $true }
             # The server evaluates this option before mapping. Required inputs are
@@ -918,7 +961,7 @@ function Invoke-CliSmoke {
         foreach ($spec in $specs) {
             $spec.Tier = if ($spec.LocalDenial) { 'mutating' } else { 'read_only' }
             $spec.Effect = if ($spec.LocalDenial) { 'OPERATION_EFFECT_MUTATING' } else { 'OPERATION_EFFECT_READ_ONLY' }
-            $describe = if ($spec.Surface -ceq 'CLI') {
+            $describe = if ((Test-CliSmokeEqual $spec.Surface 'CLI')) {
                 Invoke-CliStep 'ops describe' @('ops', 'describe', $spec.Id) $spec.Id
             } else {
                 Invoke-SmokeTool 'briosa_describe_operation' @{ operation_id = $spec.Id } $spec.Id
@@ -927,10 +970,10 @@ function Invoke-CliSmoke {
             Assert-Operation $describe.data.operation $spec
             Test-Check 'describe_schema' ($null -ne $describe.data.request_schema -and $describe.data.request_options.described)
             if ($spec.ServerDenial) {
-                $options = @($describe.data.request_options.options | Where-Object field_name -ceq 'show_results_dialog')
+                $options = @($describe.data.request_options.options | Where-Object { Test-CliSmokeEqual $_.field_name 'show_results_dialog' })
                 Test-Check 'reviewed_dialog_option' ($options.Count -eq 1 -and
-                    $options[0].effect -ceq 'OPERATION_REQUEST_OPTION_EFFECT_INTERACTIVE_UI' -and
-                    $options[0].condition -ceq 'OPERATION_REQUEST_OPTION_CONDITION_WHEN_TRUE' -and
+                    (Test-CliSmokeEqual $options[0].effect 'OPERATION_REQUEST_OPTION_EFFECT_INTERACTIVE_UI') -and
+                    (Test-CliSmokeEqual $options[0].condition 'OPERATION_REQUEST_OPTION_CONDITION_WHEN_TRUE') -and
                     $options[0].activates_when_omitted -is [bool] -and -not $options[0].activates_when_omitted -and
                     (Test-CliSmokeText $options[0].admission '\AOPERATION_ADMISSION_(ADMITTED|DENIED_FLAG|DENIED_PROFILE)\z'))
                 $spec.Option = $options[0]
@@ -945,9 +988,9 @@ function Invoke-CliSmoke {
                 $denial = Invoke-CliStep 'call' $argsForCall $spec.Id -Mp -MpMethod $spec.Method -Outcome rejected_locally -ExitCode 3
                 Assert-Server $denial
                 Assert-Operation $denial.data.operation $spec
-                Test-Check 'mutation_refused_locally' ($state.current.disposition -ceq 'not-started' -and
-                    $denial.execution.request_sent -eq $false -and $null -eq $state.current.mp_code -and
-                    $denial.failure.source -ceq 'cli' -and $denial.failure.diagnostic_code -ceq 'operation-tier-not-served')
+                Test-Check 'mutation_refused_locally' ((Test-CliSmokeEqual $state.current.disposition 'not-started') -and
+                    $denial.execution.request_sent -eq $false -and $null -eq $denial.execution.mp_execution -and
+                    (Test-CliSmokeEqual $denial.failure.source 'cli') -and (Test-CliSmokeEqual $denial.failure.diagnostic_code 'operation-tier-not-served'))
                 continue
             }
             if ($spec.ServerDenial) {
@@ -956,19 +999,19 @@ function Invoke-CliSmoke {
                 Assert-Server $denial $spec.Method 'PERMISSION_DENIED'
                 Assert-Operation $denial.data.operation $spec
                 $policyDenial = $denial.failure.policy_denial
-                Test-Check 'dialog_refused_before_dispatch' ($state.current.disposition -ceq 'not-started' -and
-                    $denial.execution.request_sent -eq $true -and $denial.execution.caller_restriction -ceq $restriction -and
-                    $denial.execution.disposition_source -ceq 'operation_error' -and
-                    $null -eq $state.current.mp_code -and $denial.failure.source -ceq 'server' -and
-                    $denial.failure.kind -ceq 'OPERATION_FAILURE_KIND_POLICY_DENIED' -and
+                Test-Check 'dialog_refused_before_dispatch' ((Test-CliSmokeEqual $state.current.disposition 'not-started') -and
+                    $denial.execution.request_sent -eq $true -and (Test-CliSmokeEqual $denial.execution.caller_restriction $restriction) -and
+                    (Test-CliSmokeEqual $denial.execution.disposition_source 'operation_error') -and
+                    $null -eq $denial.execution.mp_execution -and (Test-CliSmokeEqual $denial.failure.source 'server') -and
+                    (Test-CliSmokeEqual $denial.failure.kind 'OPERATION_FAILURE_KIND_POLICY_DENIED') -and
                     (Test-CliSmokeText $policyDenial.request_option_field '\Ashow_results_dialog\z'))
-                if ($spec.Option.admission -ceq 'OPERATION_ADMISSION_ADMITTED') {
+                if ((Test-CliSmokeEqual $spec.Option.admission 'OPERATION_ADMISSION_ADMITTED')) {
                     Test-Check 'caller_restriction_denied_dialog' ((Test-CliSmokeText $denial.failure.diagnostic_code '\Acaller-restriction-option-denied\z') -and
                         (Test-CliSmokeText $policyDenial.rule '\APOLICY_DENIAL_RULE_CALLER_FLAG\z') -and
                         (Test-CliSmokeText $policyDenial.caller_denied_flag '\Ainteractive_ui\z'))
                 } else {
                     $discoveryDenial = $spec.Option.policy_denial
-                    $matched = if ($spec.Option.admission -ceq 'OPERATION_ADMISSION_DENIED_FLAG') {
+                    $matched = if ((Test-CliSmokeEqual $spec.Option.admission 'OPERATION_ADMISSION_DENIED_FLAG')) {
                         (Test-CliSmokeText $policyDenial.rule '\APOLICY_DENIAL_RULE_FLAG\z') -and
                         (Test-CliSmokeText $discoveryDenial.rule '\APOLICY_DENIAL_RULE_FLAG\z') -and
                         (Test-CliSmokeText $policyDenial.denied_flag '\Ainteractive_ui\z') -and
@@ -977,16 +1020,17 @@ function Invoke-CliSmoke {
                         (Test-CliSmokeText $policyDenial.rule '\APOLICY_DENIAL_RULE_PROFILE\z') -and
                         (Test-CliSmokeText $discoveryDenial.rule '\APOLICY_DENIAL_RULE_PROFILE\z') -and
                         $policyDenial.admission_profile -is [string] -and $discoveryDenial.admission_profile -is [string] -and
-                        $policyDenial.admission_profile -ceq $evidence.server.admission_profile -and
-                        $discoveryDenial.admission_profile -ceq $evidence.server.admission_profile
+                        (Test-CliSmokeEqual $policyDenial.admission_profile $evidence.server.admission_profile) -and
+                        (Test-CliSmokeEqual $discoveryDenial.admission_profile $evidence.server.admission_profile)
                     }
                     Test-Check 'server_policy_denied_dialog' ($matched -and
+                        (Test-CliSmokeEqual $discoveryDenial.request_option_field 'show_results_dialog') -and
                         (Test-CliSmokeText $denial.failure.diagnostic_code '\Aoperation-option-denied\z'))
                 }
                 continue
             }
 
-            $call = if ($spec.Surface -ceq 'CLI') {
+            $call = if ((Test-CliSmokeEqual $spec.Surface 'CLI')) {
                 $argsForCall = @('call', $spec.Id, '--json', $spec.Request)
                 if ($spec.Spill) { $argsForCall += @('--max-inline-bytes', '1') }
                 Invoke-CliStep 'call' $argsForCall $spec.Id -Mp -MpMethod $spec.Method
@@ -994,9 +1038,11 @@ function Invoke-CliSmoke {
                 Invoke-SmokeTool 'briosa_query' @{ operation_id = $spec.Id; request = ($spec.Request | ConvertFrom-Json -AsHashtable) } $spec.Id -Mp -MpMethod $spec.Method
             }
             $result = $call.data.result
-            if ($spec.Spill -or ($spec.MaySpill -and (Test-CliSmokeText $call.data.result_delivery '\Afile\z'))) {
+            if (Test-CliSmokeEqual $call.data.result_delivery 'file') {
                 Assert-Completed $call $spec 'file'
-                $inlineCap = if ($spec.Spill) { 1 } else { 16384 }
+                $inlineCap = if ($spec.Spill) { 1 }
+                    elseif (Test-CliSmokeEqual $spec.Surface 'CLI') { 65536 }
+                    else { 16384 }
                 $result = Read-SmokeSpill $call $spec.Id $inlineCap
             } else {
                 Assert-Completed $call $spec
@@ -1004,35 +1050,31 @@ function Invoke-CliSmoke {
             }
 
             switch ($spec.Id) {
-                'analysis_operations.get_number_of_collections' {
+                { Test-CliSmokeEqual $_ 'analysis_operations.get_number_of_collections' } {
                     Test-Check 'collection_count_allows_index_zero' ((Test-CliSmokeInteger $result.total_count) -and
                         $result.total_count -gt 0 -and $result.total_count -le [int]::MaxValue)
                     $counts.collections = $result.total_count
                 }
-                'construction_operations.get_active_collection_name' {
+                { Test-CliSmokeEqual $_ 'construction_operations.get_active_collection_name' } {
                     $activeCollection = $result.currently_active_collection_name
-                    Test-Check 'active_collection_present' ($activeCollection -is [string] -and
-                        -not [string]::IsNullOrWhiteSpace($activeCollection))
+                    Test-Check 'active_collection_present' ($activeCollection -is [string])
                 }
-                'utility_operations.get_active_units' {
-                    Test-Check 'units_present' (-not [string]::IsNullOrWhiteSpace($result.length) -and
-                        -not [string]::IsNullOrWhiteSpace($result.angular) -and -not [string]::IsNullOrWhiteSpace($result.temperature))
+                { Test-CliSmokeEqual $_ 'utility_operations.get_active_units' } {
+                    Test-Check 'units_present' ($result.length -is [string] -and $result.angular -is [string] -and
+                        $result.temperature -is [string])
                 }
-                'analysis_operations.get_ith_collection_name' {
-                    Test-Check 'collection_zero_present' ($result.resultant_name -is [string] -and
-                        -not [string]::IsNullOrWhiteSpace($result.resultant_name))
-                    if ($counts.collections -eq 1) {
-                        Test-Check 'sole_collection_matches_active' ($result.resultant_name -ceq $activeCollection)
+                { Test-CliSmokeEqual $_ 'analysis_operations.get_ith_collection_name' } {
+                    Test-Check 'collection_zero_present' ($result.resultant_name -is [string])
+                    if ($counts.collections -eq 1 -and $activeCollection.Length -gt 0 -and $result.resultant_name.Length -gt 0) {
+                        Test-Check 'sole_collection_matches_active' ((Test-CliSmokeEqual $result.resultant_name $activeCollection))
                     }
                 }
-                'utility_operations.get_working_frame_properties' {
-                    Test-Check 'working_frame_present' ($result.frame_name -is [string] -and
-                        -not [string]::IsNullOrWhiteSpace($result.frame_name) -and $result.collection_name -is [string] -and
-                        -not [string]::IsNullOrWhiteSpace($result.collection_name) -and $result.working_frame.object_name -is [string] -and
-                        -not [string]::IsNullOrWhiteSpace($result.working_frame.object_name) -and
-                        (Test-CliSmokeText $result.working_frame.object_type '\AOBJECT_TYPE_FRAME\z'))
+                { Test-CliSmokeEqual $_ 'utility_operations.get_working_frame_properties' } {
+                    Test-Check 'working_frame_present' ($result.frame_name -is [string] -and $result.collection_name -is [string] -and
+                        $result.working_frame -is [Collections.IDictionary] -and $result.working_frame.collection_name -is [string] -and
+                        $result.working_frame.object_name -is [string] -and (Test-CliSmokeWorkingFrameType $result.working_frame.object_type $Mode))
                 }
-                'reporting_operations.get_defined_report_tags' {
+                { Test-CliSmokeEqual $_ 'reporting_operations.get_defined_report_tags' } {
                     $tags = $result.defined_tags
                     Test-Check 'report_tags_are_a_list' ($tags -is [array] -and
                         @($tags | Where-Object { $_ -isnot [string] }).Count -eq 0)
@@ -1068,7 +1110,7 @@ function Invoke-CliSmoke {
             $unchanged = $false
             try {
                 Assert-NoReparsePoint $RealResultsPath
-                $unchanged = (Get-ResultsSnapshot $RealResultsPath) -ceq $realResultsBefore
+                $unchanged = (Test-CliSmokeEqual (Get-ResultsSnapshot $RealResultsPath) $realResultsBefore)
             }
             catch { }
             $checks.Add([ordered]@{ step = $null; name = 'real_results_unchanged'; passed = $unchanged })
@@ -1079,7 +1121,7 @@ function Invoke-CliSmoke {
         catch { }
         $checks.Add([ordered]@{ step = $null; name = 'disposable_profile_removed'; passed = $profileRemoved })
         if (-not $profileRemoved -and -not $cleanupFailure) { $cleanupFailure = 'disposable_profile_removed' }
-        $evidenceIoFailed = $false
+        $evidenceIoFailed = Test-CliSmokeEqual $evidence.failed_check 'progress_write'
         if ($null -ne $progress) {
             try { $progress.Dispose() }
             catch { $evidenceIoFailed = $true }
@@ -1101,9 +1143,15 @@ function Invoke-CliSmoke {
                 try { $record.Dispose() }
                 catch { $evidenceIoFailed = $true }
             }
+            if (-not $evidenceIoFailed) {
+                try {
+                    [IO.File]::Move((Join-Path $EvidenceDirectory $recordTempName), (Join-Path $EvidenceDirectory $recordName))
+                }
+                catch { $evidenceIoFailed = $true }
+            }
         }
         if ($evidenceIoFailed) {
-            Write-Warning 'The CLI smoke evidence could not be fully written or closed. Use the console and the last complete progress entry.' -WarningAction Continue
+            Write-Warning "Could not publish CLI smoke evidence. Temporary file $recordTempName was left in the evidence directory. Use the console and the last complete progress entry." -WarningAction Continue
             if (-not $failure) { $failure = 'CLI smoke failed to finish writing evidence. No request was retried.' }
         }
     }

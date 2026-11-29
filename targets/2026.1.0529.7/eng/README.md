@@ -97,10 +97,10 @@ check compare the active collection with collection zero. Keep the server and jo
 The server must report exact matching SDK and SpatialAnalyzer identities and compatibility `3.2` or a later `3.x`
 revision. An already running Server `0.10.2` qualifies, as does a compatible local build.
 
-The check verifies status and discovery on both surfaces, runs six fixed read-only operations, checks a spill
-from the active-units read, accepts inline or verified file delivery for the report-tag count, and checks that
-a mutating request and a request with an operator dialog are
-refused before MP execution. If the server already denies the dialog under its own policy, the script checks
+The check verifies status and discovery on both surfaces, runs six fixed read-only operations, and accepts
+inline or verified file delivery. It requests a spill from the active-units read to exercise file delivery.
+It also checks that a mutating request and a request with an operator dialog are refused before MP execution.
+If the server already denies the dialog under its own policy, the script checks
 that denial. The portable scenarios exercise both that case and denial by the caller restriction.
 
 From this target directory, set the package directory, loopback address and evidence directory for the
@@ -116,7 +116,9 @@ pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
 ```
 
 The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory outside the repository.
-Use an evidence directory separate from the real per-user results directory and its ancestors and descendants.
+Keep both the evidence directory and the system temporary directory separate from the real per-user results
+directory and its ancestors and descendants. The final record is published only after its temporary file is
+flushed and closed. If publication fails, the console names the temporary file left in the evidence directory.
 The record contains identities, disposition, timings, counts and check results. A companion `.progress.jsonl`
 file records each started step and the disposition before and after each MP request. If the harness stops
 unexpectedly, use its last complete line and the console to determine what may have run. The script warns
