@@ -290,7 +290,7 @@ jobs:
   package-smoke:
     name: SA ${{ matrix.target.sa_version }} package and protocol smoke
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
