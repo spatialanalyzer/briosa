@@ -57,12 +57,14 @@
       "file": "mcp-sdk-2.4.0-LICENSE.txt",
       "url": "https://raw.githubusercontent.com/modelcontextprotocol/csharp-sdk/4cbf42ef107763f0bc75c358af8cb2dfe47a769a/LICENSE",
       "retrieved": "2026-11-27",
+      "upstreamComparison": "Byte for byte the file at the pinned commit (12,227 bytes), compared with it by an independent review on 2026-11-28.",
       "sha256": "7c6a686d2b34b86ad8c726e0ac4d76903b525f251d73e617f8db3879fa8f11fc"
     },
     "MCP C# SDK 2.4.0 notices": {
       "file": "mcp-sdk-2.4.0-THIRD-PARTY-NOTICES.txt",
       "url": "https://raw.githubusercontent.com/modelcontextprotocol/csharp-sdk/4cbf42ef107763f0bc75c358af8cb2dfe47a769a/THIRD-PARTY-NOTICES.txt",
       "retrieved": "2026-11-27",
+      "upstreamComparison": "The file at the pinned commit (3,313 bytes, rawSha256) with one final line feed added, as the package's text normalization writes every text; nothing else differs. Compared with it by an independent review on 2026-11-28.",
       "rawSha256": "b9c35f6ab075077d5c2b644fdc58eb5696b8b70f539947f9e1e57331599fc5ce",
       "sha256": "2f7f668d285953d085a0050b6350358ef490300298f2d712fdcdd0438d53a751"
     },
@@ -70,6 +72,7 @@
       "file": "dotnet-extensions-ai-10.11.0-MIT.txt",
       "url": "https://raw.githubusercontent.com/dotnet/extensions/25f07afa51034e37b334210642d7dc5f191c142d/LICENSE",
       "retrieved": "2026-11-27",
+      "upstreamComparison": "Byte for byte the file at the pinned commit (1,121 bytes), compared with it by an independent review on 2026-11-28.",
       "sha256": "47f0ad8ba753eae5de6178291cd8f38bbb42d2368b177f8e11714ad17c701275"
     },
     ".NET Foundation MIT": {
@@ -89,7 +92,8 @@
       "expression": "MIT",
       "repository": "https://github.com/dotnet/extensions",
       "commit": "25f07afa51034e37b334210642d7dc5f191c142d",
-      "text": ".NET extensions 10.11.0 MIT"
+      "text": ".NET extensions 10.11.0 MIT",
+      "unverifiedOrigins": "The net10.0 assembly also defines types outside the package's own namespaces, read from its metadata: Microsoft.Shared.Collections (4), Microsoft.Shared.Diagnostics (1), Microsoft.Shared.DiagnosticIds (1) and System.Net.Mime.MediaTypeMap. Where each comes from, and whether any carries a notice of its own, is not established; no obligation is inferred from the names."
     },
     "ModelContextProtocol.Core/2.4.0": {
       "expression": "Apache-2.0",
@@ -102,9 +106,12 @@
           "namespace": "System.Net.ServerSentEvents",
           "origin": "https://github.com/dotnet/runtime",
           "license": "MIT",
-          "attributedBy": "MCP C# SDK 2.4.0 notices"
+          "attributedBy": "MCP C# SDK 2.4.0 notices",
+          "established": "The net10.0 assembly defines five types in this namespace (ArrayBuffer, PooledByteBufferWriter, SseEventWriter, SseEventWriterHelpers, SseItem), read from its metadata; the independent review of the #441 spike identified them as dotnet/runtime code under MIT.",
+          "notEstablished": "Their source paths at the pinned commit, and which section of the notices file credits them: no section names System.Net.ServerSentEvents. That it is the Polyfills section (MIT, Copyright (c) .NET Foundation and Contributors) is a reading, not a verified fact."
         }
-      ]
+      ],
+      "unverifiedOrigins": "The net10.0 assembly also defines System.IdHelpers, outside the package's own namespaces, read from its metadata. Where it comes from is not established; no obligation is inferred from the name."
     },
     "System.Diagnostics.DiagnosticSource/11.0.0": {
       "expression": "MIT",

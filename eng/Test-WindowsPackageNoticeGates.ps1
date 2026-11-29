@@ -46,6 +46,10 @@ function New-FixturePackage($Identity, $Declaration, $Files, $Repository = '', $
 $cliAttribution = [ordered]@{
     'ModelContextProtocol.Core/2.4.0' = @{
         DeclaredLicense = 'Apache-2.0'
+        # The SHA-256 of each normalized text, as the package stores it: the whole reviewed
+        # text, not only the lines checked below.
+        LicenseSha256 = '7c6a686d2b34b86ad8c726e0ac4d76903b525f251d73e617f8db3879fa8f11fc'
+        NoticeSha256 = '2f7f668d285953d085a0050b6350358ef490300298f2d712fdcdd0438d53a751'
         PackageCopyright = "$([char]0xA9) Model Context Protocol a Series of LF Projects, LLC."
         Files = @('ModelContextProtocol.Core.dll')
         License = @(
@@ -65,6 +69,8 @@ $cliAttribution = [ordered]@{
     }
     'Microsoft.Extensions.AI.Abstractions/10.11.0' = @{
         DeclaredLicense = 'MIT'
+        LicenseSha256 = '47f0ad8ba753eae5de6178291cd8f38bbb42d2368b177f8e11714ad17c701275'
+        NoticeSha256 = $null
         PackageCopyright = "$([char]0xA9) Microsoft Corporation. All rights reserved."
         Files = @('Microsoft.Extensions.AI.Abstractions.dll')
         License = @(
@@ -87,6 +93,14 @@ function Assert-CliAttribution($Identity, $Row, [string]$Root) {
     $licenses = @($Row['licenseFiles'])
     $notices = @($Row['noticeFiles'])
     if ($licenses.Count -ne 1) { $problems.Add('license text count') }
+    foreach ($pair in @(@($licenses, $review.LicenseSha256), @($notices, $review.NoticeSha256))) {
+        foreach ($path in @($pair[0])) {
+            $digest = (Get-FileHash -LiteralPath (Join-Path $Root $path) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($null -eq $pair[1] -or $path -cne "licenses/texts/$($pair[1]).txt" -or $digest -cne $pair[1]) {
+                $problems.Add("text '$path' is not the reviewed text")
+            }
+        }
+    }
     if ($notices.Count -ne [Math]::Min(1, $review.Notices.Count)) { $problems.Add('notice text count') }
     foreach ($pair in @(@($licenses, $review.License), @($notices, $review.Notices))) {
         $text = (@($pair[0]) | ForEach-Object { [IO.File]::ReadAllText((Join-Path $Root $_)) }) -join "`n"
@@ -244,6 +258,19 @@ try {
                 Assert-CliAttribution $core $row $fixture
             }
         }
+    }
+    # A notice reduced to exactly the lines checked above and stored under its own digest,
+    # as a later evidence update could pin it: every checked line is there, the MIT terms are
+    # not, and the reviewed digest refuses it (#473 review).
+    $reduced = ($cliAttribution[$core].Notices -join "`n") + "`n"
+    $reducedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($reduced))).ToLowerInvariant()
+    $reducedPath = "licenses/texts/$reducedDigest.txt"
+    [IO.File]::WriteAllText((Join-Path $fixture $reducedPath), $reduced, [Text.UTF8Encoding]::new($false))
+    $reducedRow = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $core $coreDirectory @('ModelContextProtocol.Core.dll')
+    $reducedRow['noticeFiles'] = @($reducedPath)
+    $reducedRow['includedSources'][0]['noticeFile'] = $reducedPath
+    Assert-Rejected "$core with a notice reduced to the checked lines" 'Reviewed attribution differs*' {
+        Assert-CliAttribution $core $reducedRow $fixture
     }
 
     $indexPath = Join-Path $PackageRoot 'licenses/index.json'
