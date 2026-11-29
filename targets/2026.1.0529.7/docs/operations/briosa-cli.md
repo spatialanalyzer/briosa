@@ -6,9 +6,17 @@ without writing a program. It writes one JSON document per command to standard
 output. `Briosa.Cli.exe mcp` runs the same engine as a local stdio MCP server for AI
 hosts; see [Briosa MCP server](briosa-mcp.md).
 
-Briosa does not replace SpatialAnalyzer. The CLI needs a separately installed and
-licensed SpatialAnalyzer 2026.1.0529.7 and a running Briosa server that is connected to
-it, and it runs only read-only operations.
+Briosa does not replace SpatialAnalyzer, and the CLI runs only read-only operations. What
+works depends on what is running:
+
+- **Nothing else:** `version` and `help` work offline. Every other command reports that
+  the Briosa server could not be reached (`server_unreachable`).
+- **A running Briosa server:** `status`, `ops categories`, `ops search` and `ops describe`
+  work whether or not SpatialAnalyzer is connected; `status` reports whether the server is
+  ready for MP work.
+- **MP work:** `call` runs an MP operation in SpatialAnalyzer, which needs a separately
+  installed and licensed SpatialAnalyzer 2026.1.0529.7 that the Briosa server is connected
+  to and ready for. Until it is, the server does not start the operation and says why.
 
 `Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
 2026.1.0529.7, beside `Briosa.Server.exe`, from the first release that ships it
@@ -160,13 +168,21 @@ field kinds; a field of any other kind is refused with
 
 A local rejection is `rejected_locally` with exit code 3. No operation was submitted, so
 `execution.disposition` is `EXECUTION_DISPOSITION_NOT_STARTED` with
-`disposition_source: "cli"`. That does not always mean nothing was sent: `call` checks
-the input only after its discovery requests, `GetServerInfo` and `ListCapabilities`,
-were answered, because it needs the operation's listing first. Those two requests were
-sent; the MP request was not. The same holds for an unknown operation, an operation
-outside the read-only tier, and cancellation after discovery. A usage error, an
-operation ID that is not well formed, an input file that cannot be read, a rejected
-endpoint, and an `--output` file that cannot be created are refused before any RPC. `failure.input` gives the field path (protobuf
+`disposition_source: "cli"`. Whether anything at all was sent depends on the check that
+refused it:
+
+- **Before any RPC, nothing is sent:** a usage error, a rejected endpoint, an operation ID
+  that is not well formed, an `--output` file that cannot be created, and the input's
+  byte checks. Those are `input-too-large` for more than 262,144 bytes, whether given with
+  `--json` or `--input`; `input-invalid-string` for `--json` text that cannot be encoded
+  as UTF-8, such as a lone surrogate; and `input-file-unreadable`.
+- **After discovery, only the discovery requests were sent:** `call` checks the request
+  against the operation's schema, and every other input rule in the table above, only
+  after `GetServerInfo` and `ListCapabilities` were answered, because it needs the
+  operation's listing first. The same holds for an unknown operation, an operation outside
+  the read-only tier, and cancellation after discovery. The MP request was not sent.
+
+`failure.input` gives the field path (protobuf
 names joined by dots, as the server writes them, or null at the top level), the
 byte offset in the input as given, counting a leading byte order mark, and the
 line and column. It never repeats the offending text, not even an unknown key.
@@ -428,11 +444,11 @@ outputs, or whole result, the server could not deliver, for example
 | 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved. |
 | 1 | `internal_error` | The CLI failed unexpectedly before sending any operation. |
 | 2 | `usage_error` | The command line could not be read. Nothing was sent. |
-| 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending. Not started. |
+| 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
 | 4 | `server_unreachable` | The server could not be reached, or discovery failed with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, or `UNKNOWN`. No operation was sent. |
 | 5 | `server_incompatible` | The server answered but is not one this command can use: the wrong target, package, or compatibility major; older than Server 0.10.2, for `call`; an inconsistent listing (`capabilities-inconsistent`: a duplicate operation ID or method, a row whose method is not its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)); a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`); or another discovery status, including a `RESOURCE_EXHAUSTED` status without that evidence (`transport-resource-exhausted`). No operation was sent. |
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
-| 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint, and the guidance says so. |
+| 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance says which of the three applies. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |
 | 9 | `partial_success` or `outputs_incomplete` | MP code 4, or the server reported that the operation completed but at least one output, or its whole result, was not delivered. Completed; do not replay to change the outcome or to recover an output. |
 | 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved), or a blocked resend. The operation may have run. |
@@ -725,9 +741,11 @@ invalid input, and a server it could not verify or that is too old.
 
 ## Context and data
 
-- **Metrology context.** Coordinates, distances, and other results are expressed
-  in SpatialAnalyzer's live working frame, active collection, and units, which
-  can change between calls without any change on the server. Inspect them with
+- **Metrology context.** Coordinates, distances, and other measured values in
+  results are expressed in SpatialAnalyzer's live working frame, active
+  collection, and units, unless an operation names another frame, and these can
+  change between calls without any change on the server. Not every result has such
+  values: a name or a directory does not. Inspect them with
   explicit read-only calls, for example
   `utility_operations.get_working_frame_properties`,
   `construction_operations.get_active_collection_name`, and

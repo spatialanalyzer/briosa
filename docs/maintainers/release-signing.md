@@ -488,7 +488,7 @@ text. Their evidence entries pin the exact nuspec expression, repository and
 commit, the license text from that commit, and for the MCP SDK its
 third-party notices and the dotnet/runtime sources its assembly compiles in
 (`includedSources`). `eng/Test-WindowsPackageNoticeGates.ps1` holds the reviewed
-attribution of both separately from the evidence, so a later version, another
+attribution of both, with each text's SHA-256, separately from the evidence, so a later version, another
 commit, or evidence naming another valid text fails the gate. Briosa signs
 `Briosa.Cli.exe` and `Briosa.Cli.dll` with the rest of its first-party files and
 neither third-party assembly. The release workflow's signing job also refuses an

@@ -190,9 +190,11 @@ The descriptor describes the schema, which does not depend on configuration. `Li
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer session
 through this package's running server: as a command line that writes one JSON document
 per command, and, as `Briosa.Cli.exe mcp`, as a local stdio MCP server for AI hosts. It
-only attaches to a server that is already running and connected to a separately
-installed, licensed SpatialAnalyzer; it never starts one, and it runs read-only
-operations only. See `docs/operations/briosa-cli.md` and `docs/operations/briosa-mcp.md`
+runs read-only operations only, and only attaches: it never starts a server, the SDK or
+SpatialAnalyzer. Its `version` and `help` work offline, and the MCP server starts and lists
+its tools without a Briosa server. Status and discovery need a running Briosa server, not
+SpatialAnalyzer. Running an MP operation needs a separately installed and licensed
+SpatialAnalyzer 2026.1.0529.7 that the server is connected to and ready for. See `docs/operations/briosa-cli.md` and `docs/operations/briosa-mcp.md`
 in the Briosa repository; the MCP page gives a host configuration for an installed
 package.
 
@@ -253,7 +255,7 @@ The Debug source-host composition is not a packaging input. The Release package 
 
 Run `./eng/Test-WindowsPackage.ps1 -Version 0.1.0-test` to build twice and verify identical archive hashes, the protocol descriptor, all checksums, the license notices, the exact set of files Briosa signs, the CLI's files and its shared runtime, manifest/default configuration, offline diagnostics, `Briosa.Cli.exe version` and `help` from the extracted package, and host launch without SpatialAnalyzer.
 
-Run `./eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1.0-test-sa-2026.1.0529.7-win-x64.zip` to run the packaged CLI and MCP server against the packaged server with a fake application and worker. A result it spills to a file is written to `%LOCALAPPDATA%\Briosa\cli\2026.1.0529.7\results`, as the CLI always does; the script removes that file, and any directory it created there that is then empty.
+Run `./eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1.0-test-sa-2026.1.0529.7-win-x64.zip` to run the packaged CLI and MCP server against the packaged server with a fake application and worker, and, through the `PackagedCliTests` class, against a test server for what only it can produce: broken or missing error trailers, older servers, hostile text, and a cancelled MCP call. Every CLI and MCP process it starts gets a profile the script created (`USERPROFILE` set for that process), so the files the CLI writes below `%LOCALAPPDATA%` go to the script's temporary directory; the script checks that before any call that can write one, refuses to continue without it, and checks at the end that the real per-user results directory is unchanged.
 
 ## Release production
 
