@@ -160,25 +160,37 @@ Probe outcomes on `targets/2026.1.0529.7`:
   holds the attachment back. It is not a fault: the worker stays alive,
   supervised, answers heartbeats, and stops cleanly; no interaction-mode or
   ordinary MP command is sent; published state is lifecycle `Ready`, execution
-  readiness `Unverified`, diagnostic `runtime-identity-not-ready`, and failure
-  `IdentityRejected`; Connect fails with `IDENTITY_MISMATCH` and Reconnect on
-  the attached generation returns `STOP_SDK_FIRST`; discovery reports the
-  observed version with `VERIFIED_MISMATCH` (or `UNAVAILABLE` for unrecognized
-  text with no attestation). Recovery stops the SDK, runs the matching
-  SpatialAnalyzer as the SDK owner, and starts and connects again.
+  readiness `Unverified`, diagnostic `runtime-identity-not-ready` (for both
+  Connect and a pre-connected Start; a pre-connected Start rejected before any
+  probe because the activated-SDK claim is not an exact match keeps
+  `worker-ready-identity-not-ready`), and failure `IdentityRejected`; Connect
+  fails with `IDENTITY_MISMATCH` and Reconnect on the attached generation
+  returns `STOP_SDK_FIRST`; discovery reports the observed version with
+  `VERIFIED_MISMATCH` (or `UNAVAILABLE` for unrecognized text with no
+  attestation). Recovery stops the SDK, runs the matching SpatialAnalyzer as the
+  SDK owner, and starts and connects again.
 - **Unrecognized-text fallback**: MP code `2` with retrieved text that does not
   match the recognized format leaves the runtime connected-SA version
-  unavailable and writes a value-free server warning (event `1204`, recording
-  only the worker generation and whether a matching attestation is configured);
-  the worker arms `ExecutionReady` only when a matching connected-SA attestation
-  is configured, and otherwise holds the attachment back.
+  unavailable and writes a value-free server warning (event `1204`,
+  `ConnectedSaVersionUnrecognized`, recording only the worker generation and
+  whether a matching attestation is configured); the worker arms
+  `ExecutionReady` only when a matching connected-SA attestation is configured,
+  and otherwise holds the attachment back.
 
-Connected-SA runtime evidence belongs to one attachment: it is cleared on SDK
-loss, fault, a new connection attempt, stop, or worker replacement, and kept
-across an idempotent Start or Connect. A second verification on the same
-attachment sends no second probe. On `targets/2026.1.0529.7` the private worker
-protocol is version `27` (version `26` on `targets/2024.1.0508.5`); a host and
-worker on different versions fail at `Ready`.
+Only the readiness probe supplies a connected-SA version: a worker `Ready` or
+`Connect` reply that already claims one is refused (`worker-startup-failed` or
+`sdk-connection-control-failed`). Connected-SA runtime evidence belongs to one
+attachment: the worker clears it on SDK loss, fault, a new connection attempt,
+stop, or worker replacement, and keeps it across an idempotent Start or Connect.
+The server's published state also drops the connected-SA version when a worker
+generation is retired, quarantined, left with incomplete cleanup, or stopped, so
+discovery then shows `UNAVAILABLE` (or a configured attestation, if any) instead
+of `VERIFIED_MATCH` or `VERIFIED_MISMATCH`, while earlier history snapshots keep
+the version they observed. A second verification on the same attachment sends no
+second probe. On `targets/2026.1.0529.7` the private worker protocol is version
+`27` (version `26` on `targets/2024.1.0508.5`): both new verification-request
+fields are required, a frame carrying another message kind's payload is refused,
+and a host and worker on different versions fail at `Ready`.
 
 On `targets/2024.1.0508.5`, both exact-match claims are still required before
 the worker runs its bounded read-only probe and discards its returned value at

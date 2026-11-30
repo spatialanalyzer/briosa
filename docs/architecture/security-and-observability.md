@@ -113,7 +113,8 @@ debug logs, traces, status messages, discovery, and error metadata exclude:
 - raw SDK exceptions or arbitrary vendor text (including the raw text returned
   by the `targets/2026.1.0529.7` readiness probe, which is discarded inside the
   worker while only a canonical four-part version is published and an
-  unrecognized string logs value-free warning event `1204`).
+  unrecognized string logs value-free warning event `1204`,
+  `ConnectedSaVersionUnrecognized`).
 
 Operators own log sink access, collection, and retention. Retention should be no
 longer than operational or compliance requirements demand.

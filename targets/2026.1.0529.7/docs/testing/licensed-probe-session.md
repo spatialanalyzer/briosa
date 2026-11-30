@@ -43,12 +43,15 @@ maintained lifecycle client.
 
 The worker path is a minimal host, like the server supervisor. The worker owns
 the only SDK client on its single STA. It reports the runtime-verified activated
-SDK version, which must equal the target. It attaches with one `ConnectEx`
-attempt and proves execution readiness with the bounded `Make a System String`
-(`SA Version`) probe before any step, reading the connected SA version at
-runtime (the harness still accepts the operator's non-sensitive attestation
-reference until its options and evidence schema are updated). The worker reports
-diagnostic codes only, never raw exception text.
+SDK version, which must equal the target; the harness rechecks that identity at
+Connect and on the armed verification reply, refusing with
+`activated-sdk-identity-mismatch`, or `worker-startup-failed` for an invalid
+attachment. It attaches with one `ConnectEx` attempt and proves execution
+readiness with the bounded `Make a System String` (`SA Version`) probe before
+any step, reading the connected SA version at runtime (until #481 passes the
+fallback flag to the harness, the operator's connected-SA attestation is still
+required and recorded by the harness, but it does not admit unrecognized version
+text). The worker reports diagnostic codes only, never raw exception text.
 
 Every worker command starts from the target's own shipped command builder for
 the same request that the public phase uses. At most one explicit variation is

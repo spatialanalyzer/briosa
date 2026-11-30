@@ -158,6 +158,12 @@ writes only the exception type and HRESULT to standard error and exits without a
 response. The supervisor then retires the generation and reports
 `StartedOutcomeUnknown` with worker replacement.
 
+On `targets/2026.1.0529.7`, an execution, interaction-mode, or heartbeat reply
+that reports a typed SDK fault with the connected-SA version cleared retires the
+worker under that fault (for example `sdk-process-exited`) rather than as an
+invalid reply, and keeps the reply's own execution disposition: a command that
+did not start stays `NotStarted`, and one that completed stays `Completed`.
+
 ## Public result and error model
 
 Every strongly typed result contains `MpExecutionDetails execution = 1000`. On

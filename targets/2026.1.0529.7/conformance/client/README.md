@@ -16,9 +16,12 @@ The packaged fake worker (`Briosa.SmokeWorker`) leaves the connected
 SpatialAnalyzer version unavailable by default, so the packaged conformance
 scenarios (`v1/`, which are unchanged) continue to exercise the
 operator-attestation fallback and published clients see no change. For
-server-side testing of runtime-verified identities without attestation, the
-fake worker also supports `BRIOSA_TEST_WORKER_SCENARIO=runtime-verified-match`
-and `runtime-verified-mismatch`.
+server-side testing through the real supervisor without attestation of either
+kind, the fake worker also supports
+`BRIOSA_TEST_WORKER_SCENARIO=runtime-verified-match` and
+`runtime-verified-mismatch`, which report both identities as runtime-verified
+(the activated SDK from `Ready` on, and the connected SA after the readiness
+probe).
 
 The v1/scenarios.json file is handwritten test source. It is not a generated
 operation manifest and is deliberately excluded from the public protocol
