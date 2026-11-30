@@ -204,6 +204,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
     [Theory]
     [InlineData((int)SdkFaultPhase.SetStep)]
+    // The probe's SA Version argument goes through SetSystemStringArg.
+    [InlineData((int)SdkFaultPhase.Setter)]
     [InlineData((int)SdkFaultPhase.ExecuteStep)]
     [InlineData((int)SdkFaultPhase.GetMPStepResult)]
     [InlineData((int)SdkFaultPhase.Getter)]
