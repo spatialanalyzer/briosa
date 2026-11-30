@@ -21,6 +21,8 @@ You can install these servers side by side. On a fresh start, a 0.5.x client wit
 
 ## Version convention
 
+This convention applies starting with Server `0.10.1`. Earlier releases worked only with the client versions listed in the table above.
+
 A server patch release changes the third number and keeps working with clients that supported the preceding release on that server line. A server minor release changes the second number. It can add features while keeping the same clients, as Server 0.11.0 does, or it can require a client upgrade. Each release's notes state which client versions work with it. Features introduced in a newer server release require that release or a later compatible release.
 
 If you use gRPC directly, use the protocol artifact for your exact SpatialAnalyzer target. Bindings generated for Server 0.10.2 continue to work with Server 0.11.0.
