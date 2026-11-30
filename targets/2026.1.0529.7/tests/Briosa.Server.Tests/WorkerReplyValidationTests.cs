@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using Briosa.Server.Operations;
 using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
+using Microsoft.Extensions.Logging;
 
 namespace Briosa.Server.Tests;
 
@@ -268,6 +270,222 @@ public sealed class WorkerReplyValidationTests
     }
 
     [Theory]
+    [InlineData("execution")]
+    [InlineData("interaction-mode")]
+    [InlineData("heartbeat")]
+    [InlineData("connect")]
+    public async Task TypedSdkFaultPublishesOnlyItsKnownDiagnostic(string path)
+    {
+        const string Sentinel = "review-sentinel";
+        var failure = path == "connect" ? WorkerConnectionFailure.ConnectFailed : WorkerConnectionFailure.ProcessExited;
+        var faulted = (WorkerConnectionSnapshot connection) => connection with
+        {
+            State = WorkerConnectionState.Faulted,
+            ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+            DiagnosticCode = Sentinel,
+            Failure = failure
+        };
+        var clock = new HeartbeatTestClock();
+        var logger = new ScriptedLogger();
+        var process = new ScriptedWorkerProcess(connectedAtReady: path != "connect")
+        {
+            TransformReply = reply => (path, reply) switch
+            {
+                ("execution" or "interaction-mode", { ExecutionResponse: { } response }) => RoundTrip(reply,
+                    new(WorkerExecutionResponseStatus.Unavailable, Execution: null, faulted(response.Connection),
+                        "sdk-connection-not-ready")),
+                ("heartbeat", { Kind: WorkerControlMessageKind.Pong }) or
+                    ("connect", { Kind: WorkerControlMessageKind.ConnectionResult }) =>
+                    RoundTrip(reply with { Connection = faulted(reply.Connection!) }),
+                _ => reply
+            }
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, clock, logger: logger,
+            interactionMode: path == "interaction-mode"
+                ? SpatialAnalyzerInteractionMode.Silent : SpatialAnalyzerInteractionMode.Unchanged);
+
+        var started = await supervisor.StartAsync().WaitAsync(HangGuard);
+
+        Assert.Equal(path != "interaction-mode", started.Succeeded);
+        switch (path)
+        {
+            case "execution":
+                await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard);
+                break;
+            case "heartbeat":
+                await clock.FireNextAsync(HeartbeatInterval).WaitAsync(HangGuard);
+                break;
+            case "connect":
+                Assert.False((await supervisor.ConnectAsync(1).WaitAsync(HangGuard)).Succeeded);
+                break;
+        }
+
+        await process.WaitForExitAsync().WaitAsync(HangGuard);
+        var expected = path == "connect" ? "connect-ex-failed" : "sdk-process-exited";
+        var current = supervisor.Current;
+        Assert.Equal(WorkerLifecycleState.Degraded, current.State);
+        Assert.Equal(expected, current.DiagnosticCode);
+        Assert.Equal(expected, current.LastIncident?.DiagnosticCode);
+        Assert.Equal(expected, current.Connection?.DiagnosticCode);
+        Assert.Equal(failure, current.Connection?.Failure);
+        Assert.Equal(path == "connect" ? WorkerIncidentKind.SdkConnectionLost : WorkerIncidentKind.SdkProcessExited,
+            current.LastIncident?.Kind);
+        Assert.DoesNotContain(supervisor.History, snapshot =>
+            snapshot.DiagnosticCode == Sentinel || snapshot.LastIncident?.DiagnosticCode == Sentinel ||
+            SpatialAnalyzerSdkLifecycleStateProjection.ToPublicState(snapshot).ToString().Contains(Sentinel,
+                StringComparison.Ordinal));
+        Assert.NotEmpty(logger.Messages);
+        Assert.DoesNotContain(logger.Messages, message => message.Contains(Sentinel, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("format")]
+    [InlineData("cancelled")]
+    public async Task FailedInteractionModeAuditDoesNotDecideReadiness(string failure)
+    {
+        var thrown = 0;
+        var logger = new ScriptedLogger((eventId, _) => eventId.Id == 1202 && Interlocked.Exchange(ref thrown, 1) == 0
+            ? failure == "format" ? new FormatException("Scripted log failure.") : new OperationCanceledException()
+            : null);
+        var process = new ScriptedWorkerProcess();
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, new HeartbeatTestClock(), logger: logger,
+            interactionMode: SpatialAnalyzerInteractionMode.Silent);
+
+        var result = await supervisor.StartAsync().WaitAsync(HangGuard);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, Volatile.Read(ref thrown));
+        Assert.True(supervisor.Current.ReadyForExecution);
+        Assert.Null(supervisor.Current.LastIncident);
+        Assert.False(process.HasExited);
+    }
+
+    [Fact]
+    public async Task FailedInteractionModeWarningStillQuarantines()
+    {
+        var logger = new ScriptedLogger((eventId, _) =>
+            eventId.Id == 1202 ? new FormatException("Scripted log failure.") : null);
+        var process = new ScriptedWorkerProcess(_ => ScriptedWorkerProcess.Completed(4));
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, new HeartbeatTestClock(), logger: logger,
+            interactionMode: SpatialAnalyzerInteractionMode.Silent);
+
+        var result = await supervisor.StartAsync().WaitAsync(HangGuard);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+        Assert.Equal(WorkerLifecycleFailure.ReadinessFailed, result.Snapshot.LifecycleFailure);
+        Assert.Equal("interaction-mode-not-applied", result.Snapshot.DiagnosticCode);
+        Assert.DoesNotContain(supervisor.History, snapshot => snapshot.ReadyForExecution);
+        Assert.True(process.HasExited);
+    }
+
+    [Theory]
+    [InlineData("execution", "connecting")]
+    [InlineData("interaction-mode", "connecting")]
+    [InlineData("execution", "stopping")]
+    [InlineData("interaction-mode", "stopping")]
+    public async Task RetirementNeverPublishesATransitionalConnection(string path, string state)
+    {
+        var connecting = state == "connecting";
+        var process = new ScriptedWorkerProcess
+        {
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply, new(WorkerExecutionResponseStatus.Unavailable, Execution: null,
+                    response.Connection with
+                    {
+                        State = connecting ? WorkerConnectionState.Connecting : WorkerConnectionState.Stopping,
+                        ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+                        Failure = connecting ? WorkerConnectionFailure.ProcessExited : WorkerConnectionFailure.None
+                    }, "sdk-connection-not-ready"))
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, new HeartbeatTestClock(),
+            interactionMode: path == "interaction-mode"
+                ? SpatialAnalyzerInteractionMode.Silent : SpatialAnalyzerInteractionMode.Unchanged);
+
+        var started = await supervisor.StartAsync().WaitAsync(HangGuard);
+        if (path == "execution")
+        {
+            Assert.True(started.Succeeded);
+            Assert.Equal(WorkerExecutionDisposition.NotStarted,
+                (await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard)).ExecutionDisposition);
+        }
+
+        var current = supervisor.Current;
+        Assert.True(process.HasExited);
+        Assert.Equal(WorkerLifecycleState.Degraded, current.State);
+        Assert.Equal(WorkerConnectionState.Faulted, current.Connection?.State);
+        Assert.Equal(SpatialAnalyzerConnectionState.Faulted,
+            SpatialAnalyzerSdkLifecycleStateProjection.ToPublicState(current).ConnectionState);
+        Assert.Equal(connecting ? WorkerConnectionFailure.ProcessExited : WorkerConnectionFailure.None,
+            current.Connection?.Failure);
+        Assert.Equal(WorkerExecutionDisposition.NotStarted, current.LastIncident?.ExecutionDisposition);
+        Assert.Equal(connecting ? WorkerIncidentKind.SdkProcessExited : WorkerIncidentKind.ControlChannelLost,
+            current.LastIncident?.Kind);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task UnavailableReplyWithoutDiagnosticReportsNotReady(string? diagnosticCode)
+    {
+        var process = new ScriptedWorkerProcess
+        {
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply, new(WorkerExecutionResponseStatus.Unavailable, Execution: null,
+                    response.Connection, diagnosticCode))
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, new HeartbeatTestClock());
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+
+        var outcome = await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard);
+
+        Assert.Equal(WorkerExecutionStatus.Unavailable, outcome.Status);
+        Assert.Equal(WorkerExecutionDisposition.NotStarted, outcome.ExecutionDisposition);
+        Assert.Equal("sdk-connection-not-ready", outcome.DiagnosticCode);
+    }
+
+    [Fact]
+    public async Task IncompleteQuarantineCleanupKeepsTheReportedSdkFault()
+    {
+        var process = new ScriptedWorkerProcess
+        {
+            RefuseTermination = true,
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply, new(WorkerExecutionResponseStatus.Unavailable, Execution: null,
+                    response.Connection with
+                    {
+                        State = WorkerConnectionState.Faulted,
+                        ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+                        DiagnosticCode = "sdk-process-exited",
+                        Failure = WorkerConnectionFailure.ProcessExited
+                    }, "sdk-connection-not-ready"))
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, new HeartbeatTestClock(),
+            interactionMode: SpatialAnalyzerInteractionMode.Silent);
+
+        Assert.False((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+
+        var current = supervisor.Current;
+        Assert.Equal(WorkerCleanupStatus.ExitUnconfirmed, current.CleanupStatus);
+        Assert.Equal(WorkerLifecycleFailure.CleanupIncomplete, current.LifecycleFailure);
+        Assert.Equal(WorkerConnectionState.Faulted, current.Connection?.State);
+        Assert.Equal(WorkerConnectionFailure.ProcessExited, current.Connection?.Failure);
+        Assert.Equal(WorkerExecutionReadinessState.OperatorRecoveryRequired, current.Connection?.ExecutionReadinessState);
+        Assert.Equal(WorkerIncidentKind.SdkProcessExited, current.LastIncident?.Kind);
+        Assert.Equal(WorkerExecutionDisposition.NotStarted, current.LastIncident?.ExecutionDisposition);
+        Assert.False(process.HasExited);
+    }
+
+    [Theory]
     [InlineData("completed")]
     [InlineData("unknown")]
     [InlineData("unavailable")]
@@ -371,11 +589,15 @@ public sealed class WorkerReplyValidationTests
         Assert.Contains(WorkerControlMessageKind.Stop, process.Received);
     }
 
-    private static WorkerControlMessage RoundTrip(WorkerControlMessage reply, WorkerExecutionResponse response)
+    private static WorkerControlMessage RoundTrip(WorkerControlMessage reply, WorkerExecutionResponse response) =>
+        RoundTrip(reply with { ExecutionResponse = response });
+
+    // Each scripted reply passes the production encoder and decoder.
+    private static WorkerControlMessage RoundTrip(WorkerControlMessage reply)
     {
         using var stream = new MemoryStream();
         using var channel = new WorkerControlChannel(stream, leaveOpen: true);
-        channel.Send(reply with { ExecutionResponse = response });
+        channel.Send(reply);
         stream.Position = 0;
         return channel.Receive();
     }
@@ -404,16 +626,35 @@ public sealed class WorkerReplyValidationTests
         ScriptedWorkerProcess process,
         HeartbeatTestClock clock,
         bool requireRuntimeIdentity = false,
-        SpatialAnalyzerInteractionMode interactionMode = SpatialAnalyzerInteractionMode.Unchanged) =>
+        SpatialAnalyzerInteractionMode interactionMode = SpatialAnalyzerInteractionMode.Unchanged,
+        ILogger<WorkerProcessSupervisor>? logger = null) =>
         new(new ScriptedWorkerProcessFactory(_ => process),
             new WorkerLifecyclePolicy(HeartbeatInterval, TimeSpan.FromSeconds(3),
                 TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(3), readinessProbeTimeout: TimeSpan.FromSeconds(3)),
-            TestDurationClasses.SyntheticQuickPolicy(), clock,
+            TestDurationClasses.SyntheticQuickPolicy(), clock, logger,
             identityPolicy: requireRuntimeIdentity
                 ? ExactTargetIdentityPolicy.CreateRuntimeOnly(SpatialAnalyzerApi.TargetVersion)
                 : ExactTargetIdentityPolicy.CreateForTesting(SpatialAnalyzerApi.TargetVersion,
                     SpatialAnalyzerApi.TargetVersion, SpatialAnalyzerApi.TargetVersion),
             interactionMode: interactionMode);
+
+    // Records each formatted entry, or throws the exception the script returns for it.
+    private sealed class ScriptedLogger(Func<EventId, LogLevel, Exception?>? fail = null)
+        : ILogger<WorkerProcessSupervisor>
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (fail?.Invoke(eventId, logLevel) is { } failure) throw failure;
+            Messages.Enqueue(formatter(state, exception));
+        }
+    }
 
     private sealed class AbsentApplication : ISpatialAnalyzerLifecycleStateProvider
     {

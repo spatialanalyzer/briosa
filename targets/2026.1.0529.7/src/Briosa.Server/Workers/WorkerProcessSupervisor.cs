@@ -336,7 +336,7 @@ internal sealed partial class WorkerProcessSupervisor :
             if (RequiresSdkRecovery(connection))
             {
                 await RetireWorkerAsync(
-                    connection.DiagnosticCode,
+                    SdkFailureDiagnostic(connection.Failure, "sdk-connection-control-failed"),
                     connection, lifecycleFailure: WorkerLifecycleFailure.ConnectionFailed).ConfigureAwait(false);
             }
             else
@@ -1339,16 +1339,43 @@ internal sealed partial class WorkerProcessSupervisor :
         IWorkerProcess worker, WorkerConnectionSnapshot verified, CancellationToken readinessBound)
     {
         if (SpatialAnalyzerInteractionModeCommand.Create(_interactionMode) is not { } command) return true;
+        WorkerExecutionResponse? response = null;
+        var canContinueExecuting = false;
         int? mpResultCode = null;
         WorkerExecutionDisposition? disposition = null;
         var quarantined = verified;
-        string diagnosticCode;
+        var diagnosticCode = "execution-readiness-control-failed";
         var failure = WorkerLifecycleFailure.ReadinessFailed;
         // The step runs within the readiness probe's bound; duration-class budgets never apply.
+        // Only the exchange is guarded, so its audit record can never decide readiness.
         try
         {
-            var (response, canContinueExecuting) = await WorkerCommandExchange.RunAsync(
+            (response, canContinueExecuting) = await WorkerCommandExchange.RunAsync(
                 worker, command, Guid.NewGuid(), verified.RuntimeIdentity, readinessBound).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Only the bound can cancel this exchange.
+            diagnosticCode = StalledExchangeDiagnostic("interaction-mode-apply-timeout");
+            failure = WorkerLifecycleFailure.ReadinessTimeout;
+        }
+        catch (WorkerMessageRejectedException)
+        {
+            diagnosticCode = "interaction-mode-not-applied";
+        }
+        catch (Exception exception) when (IsRecoverableProcessFailure(exception))
+        {
+            diagnosticCode = worker.HasExited
+                ? "execution-readiness-worker-exited"
+                : "execution-readiness-control-failed";
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Any other exchange failure still quarantines, so the generation never stays verifying.
+        }
+
+        if (response is not null)
+        {
             mpResultCode = response.Execution?.MpResultCode;
             if (!canContinueExecuting)
             {
@@ -1369,27 +1396,6 @@ internal sealed partial class WorkerProcessSupervisor :
 
                 diagnosticCode = "interaction-mode-not-applied";
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // Only the bound can cancel this exchange.
-            diagnosticCode = StalledExchangeDiagnostic("interaction-mode-apply-timeout");
-            failure = WorkerLifecycleFailure.ReadinessTimeout;
-        }
-        catch (WorkerMessageRejectedException)
-        {
-            diagnosticCode = "interaction-mode-not-applied";
-        }
-        catch (Exception exception) when (IsRecoverableProcessFailure(exception))
-        {
-            diagnosticCode = worker.HasExited
-                ? "execution-readiness-worker-exited"
-                : "execution-readiness-control-failed";
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // Any other failure still quarantines, so the generation never stays verifying.
-            diagnosticCode = "execution-readiness-control-failed";
         }
 
         LogInteractionMode(LogLevel.Warning, mpResultCode, diagnosticCode);
@@ -1426,11 +1432,15 @@ internal sealed partial class WorkerProcessSupervisor :
         }
     }
 
-    private void LogInteractionMode(LogLevel level, int? mpResultCode, string diagnosticCode) =>
-        LogInteractionModeApplied(level, _interactionMode,
+    // An audit record only; a failing logger never changes the readiness outcome.
+    private void LogInteractionMode(LogLevel level, int? mpResultCode, string diagnosticCode)
+    {
+        var generation = Current.Generation;
+        BestEffortDiagnostics.Record(() => LogInteractionModeApplied(level, _interactionMode,
             SpatialAnalyzerInteractionModeCommand.MpInteractionMode,
             SpatialAnalyzerInteractionModeCommand.MpDialogInteractionMode,
-            Current.Generation, mpResultCode, diagnosticCode);
+            generation, mpResultCode, diagnosticCode));
+    }
 
     // Called with _gate held, inside the accepted Connect, before readiness is
     // published. The startup bound limits it: the association is evidence about the
@@ -1478,6 +1488,12 @@ internal sealed partial class WorkerProcessSupervisor :
         WorkerLifecycleFailure failure = WorkerLifecycleFailure.ReadinessFailed,
         WorkerIncidentSnapshot? incident = null)
     {
+        // The quarantined worker is terminated, so no transitional SDK state outlives it.
+        if (connection.State is WorkerConnectionState.Connecting or WorkerConnectionState.Stopping)
+        {
+            connection = connection with { State = WorkerConnectionState.Faulted };
+        }
+
         if (competingClientSuspected)
         {
             Transition(
@@ -1494,7 +1510,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 }, lifecycleFailure: failure);
         }
 
-        if (!await CleanupWorkerAsync(force: true, incident).ConfigureAwait(false)) return;
+        if (!await CleanupWorkerAsync(force: true, incident, connection).ConfigureAwait(false)) return;
         Transition(
             WorkerLifecycleState.Degraded,
             processId: null,
@@ -1546,7 +1562,7 @@ internal sealed partial class WorkerProcessSupervisor :
 
             if (connection.State == WorkerConnectionState.Faulted && RequiresSdkRecovery(connection))
             {
-                return (false, connection.DiagnosticCode, connection);
+                return (false, SdkFailureDiagnostic(connection.Failure, "worker-invalid-heartbeat"), connection);
             }
 
             if (connection.State != expectedConnection.State ||
@@ -1594,6 +1610,11 @@ internal sealed partial class WorkerProcessSupervisor :
                 DiagnosticCode = diagnosticCode,
                 TransitionedAt = ReportingTime(faultedConnection.TransitionedAt)
             };
+        }
+        else if (faultedConnection is not null)
+        {
+            // A faulted connection keeps its typed evidence, under the retirement's diagnostic.
+            faultedConnection = faultedConnection with { DiagnosticCode = diagnosticCode };
         }
 
         Transition(
@@ -1684,7 +1705,10 @@ internal sealed partial class WorkerProcessSupervisor :
             diagnosticCode, lifecycleFailure: failure);
     }
 
-    private async Task<bool> CleanupWorkerAsync(bool force, WorkerIncidentSnapshot? incident = null)
+    // A caller that has not yet published its connection evidence passes it, so an
+    // incomplete cleanup keeps that evidence.
+    private async Task<bool> CleanupWorkerAsync(
+        bool force, WorkerIncidentSnapshot? incident = null, WorkerConnectionSnapshot? evidence = null)
     {
         var lifetime = _processLifetime;
         if (lifetime is null) return true;
@@ -1697,7 +1721,7 @@ internal sealed partial class WorkerProcessSupervisor :
             Transition(WorkerLifecycleState.Degraded,
                 _reportedProcessId == 0 ? null : _reportedProcessId,
                 WorkerTerminationKind.Forced, diagnostic,
-                Current.Connection is { } connection ? connection with
+                (evidence ?? Current.Connection) is { } connection ? connection with
                 {
                     State = WorkerConnectionState.Faulted,
                     ExecutionReadinessState = WorkerExecutionReadinessState.OperatorRecoveryRequired,
@@ -1895,11 +1919,23 @@ internal sealed partial class WorkerProcessSupervisor :
     private static bool RequiresSdkRecovery(WorkerConnectionSnapshot connection) =>
         connection.Failure != WorkerConnectionFailure.None;
 
-    // A reply reporting a typed SDK fault keeps the worker's diagnostic, as heartbeat
-    // and Connect replies do. Any other loss of readiness is a control failure.
+    // A typed SDK fault is named by its type, never by the reply's free-form text. Each
+    // code is the one the worker's connection manager reports for that failure.
+    private static string SdkFailureDiagnostic(WorkerConnectionFailure failure, string fallback) => failure switch
+    {
+        WorkerConnectionFailure.ActivationFailed => "sdk-client-activation-failed",
+        WorkerConnectionFailure.NotStarted => "sdk-not-started",
+        WorkerConnectionFailure.ConnectFailed => "connect-ex-failed",
+        WorkerConnectionFailure.ProcessExited => "sdk-process-exited",
+        WorkerConnectionFailure.LivenessUnavailable => "sdk-process-liveness-unavailable",
+        _ => fallback
+    };
+
+    // A reply reporting a typed SDK fault retires under that fault, as heartbeat and
+    // Connect replies do. Any other loss of readiness is a control failure.
     private static string ReplyRetirementDiagnostic(
         WorkerConnectionSnapshot connection, string controlFailureDiagnostic) =>
-        RequiresSdkRecovery(connection) ? connection.DiagnosticCode : controlFailureDiagnostic;
+        SdkFailureDiagnostic(connection.Failure, controlFailureDiagnostic);
 
     [LoggerMessage(EventId = 1300, Level = LogLevel.Information,
         Message = "Dispatch {CorrelationId} operation {OperationId} on generation {Generation} with duration class {DurationClass} and execution budget {ExecutionBudgetMilliseconds} ms.")]

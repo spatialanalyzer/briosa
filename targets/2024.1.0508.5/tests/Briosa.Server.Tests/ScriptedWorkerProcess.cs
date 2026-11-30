@@ -55,6 +55,9 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
     public Func<WorkerControlMessage, WorkerControlMessage> TransformReply { get; init; } = reply => reply;
 
+    /// <summary>Fails each termination and keeps running until disposed, as a stuck child does.</summary>
+    public bool RefuseTermination { get; init; }
+
     /// <summary>Completes when a probe or command is being held.</summary>
     public Task Held => _held.Task;
 
@@ -129,6 +132,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
     public ValueTask TerminateAsync(CancellationToken cancellationToken = default)
     {
+        if (RefuseTermination) throw new InvalidOperationException("The scripted worker refused termination.");
         MarkExited();
         return ValueTask.CompletedTask;
     }

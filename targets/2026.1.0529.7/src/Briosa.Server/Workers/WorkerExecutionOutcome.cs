@@ -68,15 +68,16 @@ internal sealed record WorkerExecutionOutcome
         Guid correlationId)
     {
         ArgumentNullException.ThrowIfNull(response);
+        var completed = response.Status == WorkerExecutionResponseStatus.Completed;
         return new(
-            response.Status == WorkerExecutionResponseStatus.Completed
-                ? WorkerExecutionStatus.Completed : WorkerExecutionStatus.Unavailable,
+            completed ? WorkerExecutionStatus.Completed : WorkerExecutionStatus.Unavailable,
             DispositionFor(response),
             response.Execution,
             response.Connection,
-            // Both diagnostics are optional on the wire, so a blank one counts as absent.
+            // Both diagnostics are optional on the wire, so a blank one counts as absent
+            // and the fallback follows the reply's status.
             NonBlank(response.DiagnosticCode) ?? NonBlank(response.Execution?.DiagnosticCode) ??
-                "worker-execution-completed",
+                (completed ? "worker-execution-completed" : "sdk-connection-not-ready"),
             generation,
             correlationId);
     }
