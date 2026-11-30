@@ -114,6 +114,126 @@ public sealed class RuntimeConnectedVersionProcessTests
         }
     }
 
+    // P2 (#492 review): the conformance fake worker's scenarios, through the real
+    // supervisor and pipe. It starts disconnected and reports its activated SDK
+    // observation from Ready on, so Connect keeps the generation's evidence.
+    [Theory]
+    [InlineData("runtime-verified-match", "runtime-only", true, "RuntimeVerification")]
+    [InlineData("runtime-verified-mismatch", "both-attested", false, "RuntimeVerification")]
+    [InlineData("ready", "both-attested", true, "OperatorAttestation")]
+    [InlineData("ready", "sdk-attested", false, "Unavailable")]
+    public async Task TheConformanceFakeWorkerScenariosWorkEndToEnd(
+        string scenario, string attestation, bool ready, string connectedSource)
+    {
+        ArgumentNullException.ThrowIfNull(scenario);
+        // The fake worker built in this test run's configuration, beside this project:
+        // tests/Briosa.SmokeWorker/bin/<configuration>/<framework>.
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var smokeWorker = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.FullName,
+            "Briosa.SmokeWorker", "bin", output.Parent.Name, output.Name, "Briosa.SmokeWorker.exe");
+        Assert.True(File.Exists(smokeWorker), $"The conformance fake worker was not built at '{smokeWorker}'.");
+        var previous = Environment.GetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO");
+        // This collection runs alone, so no other test's worker inherits the scenario.
+        Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", scenario);
+        try
+        {
+            var supervisor = new WorkerProcessSupervisor(
+                new NamedPipeWorkerProcessFactory(_ => new WorkerProcessLaunch(smokeWorker, [],
+                    Path.GetDirectoryName(smokeWorker))),
+                new WorkerLifecyclePolicy(
+                    heartbeatInterval: TimeSpan.FromHours(1),
+                    heartbeatTimeout: TimeSpan.FromSeconds(5),
+                    startupTimeout: TimeSpan.FromSeconds(20),
+                    shutdownTimeout: TimeSpan.FromSeconds(5),
+                    readinessProbeTimeout: TimeSpan.FromSeconds(10)),
+                TestDurationClasses.SyntheticQuickPolicy(),
+                identityPolicy: attestation switch
+                {
+                    "runtime-only" => ExactTargetIdentityPolicy.CreateRuntimeOnly(Target),
+                    "both-attested" => ExactTargetIdentityPolicy.CreateForTesting(Target, Target, Target),
+                    _ => ExactTargetIdentityPolicy.CreateForTesting(Target, Target)
+                });
+            await using var supervisorScope = supervisor.ConfigureAwait(true);
+
+            Assert.True((await supervisor.StartAsync().WaitAsync(ProcessBound)).Succeeded,
+                supervisor.Current.DiagnosticCode);
+            Assert.Equal(WorkerConnectionState.Disconnected, supervisor.Current.Connection!.State);
+            var connected = await supervisor.ConnectAsync(1).WaitAsync(ProcessBound);
+
+            Assert.Equal(ready, connected.Succeeded);
+            Assert.Equal(ready, supervisor.Current.ReadyForExecution);
+            Assert.Equal(Enum.Parse<ServerIdentitySource>(connectedSource),
+                supervisor.Current.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
+            if (ready)
+            {
+                Assert.Equal(WorkerExecutionStatus.Completed,
+                    (await supervisor.ExecuteAsync(Command()).WaitAsync(ProcessBound)).Status);
+            }
+            else
+            {
+                Assert.Equal(WorkerLifecycleState.Ready, supervisor.Current.State);
+                Assert.Equal(WorkerLifecycleFailure.IdentityRejected, supervisor.Current.LifecycleFailure);
+                Assert.Equal("runtime-identity-not-ready", supervisor.Current.DiagnosticCode);
+            }
+
+            if (scenario.StartsWith("runtime-verified", StringComparison.Ordinal))
+            {
+                Assert.Equal(ServerIdentitySource.RuntimeVerification, supervisor.Current.RuntimeIdentity.ActivatedSdk.Source);
+                Assert.Equal(scenario == "runtime-verified-match" ? Target : "2024.1.0508.5",
+                    supervisor.Current.RuntimeIdentity.ConnectedSpatialAnalyzer.Version);
+            }
+
+            await supervisor.StopAsync().WaitAsync(ProcessBound);
+            Assert.Equal(WorkerTerminationKind.Graceful, supervisor.Current.LastTermination);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", previous);
+        }
+    }
+
+    // P3 (#492 review): the performance fake keeps its verification decision. Held back,
+    // it reports Unverified on Ping and refuses work, as the production worker does.
+    [Fact]
+    public async Task ThePerformanceFakeKeepsAHeldBackDecision()
+    {
+        var executable = Path.Combine(AppContext.BaseDirectory, "worker-test-host", "Briosa.Worker.TestHost.exe");
+        var report = Path.GetTempFileName();
+        try
+        {
+            var worker = await new NamedPipeWorkerProcessFactory(_ => new WorkerProcessLaunch(executable,
+                    ["--performance", "--report", report], Path.GetDirectoryName(executable)))
+                .StartAsync(1).ConfigureAwait(true);
+            await using var workerScope = worker.ConfigureAwait(true);
+            using var bound = new CancellationTokenSource(ProcessBound);
+            await worker.WaitForControlConnectionAsync(bound.Token).ConfigureAwait(true);
+            Assert.Equal(WorkerControlMessageKind.Ready, (await worker.ReceiveAsync(bound.Token).ConfigureAwait(true)).Kind);
+
+            async Task<WorkerControlMessage> Exchange(WorkerControlMessage request)
+            {
+                await worker.SendAsync(request, bound.Token).ConfigureAwait(true);
+                return await worker.ReceiveAsync(bound.Token).ConfigureAwait(true);
+            }
+
+            var verified = await Exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
+                new WorkerExecutionVerificationRequest("2024.1.0508.5", false))).ConfigureAwait(true);
+            var pong = await Exchange(WorkerControlMessage.Ping(Guid.NewGuid())).ConfigureAwait(true);
+            var executed = await Exchange(WorkerControlMessage.Execute(Guid.NewGuid(), Command())).ConfigureAwait(true);
+            var stopped = await Exchange(WorkerControlMessage.Stop(Guid.NewGuid())).ConfigureAwait(true);
+
+            Assert.Equal(WorkerExecutionReadinessState.Unverified, verified.Connection!.ExecutionReadinessState);
+            Assert.Equal(WorkerExecutionReadinessState.Unverified, pong.Connection!.ExecutionReadinessState);
+            Assert.Equal(verified.Connection.RuntimeIdentity, pong.Connection.RuntimeIdentity);
+            Assert.Equal(WorkerExecutionResponseStatus.Unavailable, executed.ExecutionResponse!.Status);
+            Assert.Null(executed.ExecutionResponse.Execution);
+            Assert.Equal(WorkerControlMessageKind.Stopped, stopped.Kind);
+        }
+        finally
+        {
+            File.Delete(report);
+        }
+    }
+
     private static WorkerMpCommand Command() =>
         new("file_operations.get_working_directory", "Get Working Directory", [],
             [new WorkerMpOutputArgument("Directory", WorkerMpValueKind.Text, "GetStringArg")]);

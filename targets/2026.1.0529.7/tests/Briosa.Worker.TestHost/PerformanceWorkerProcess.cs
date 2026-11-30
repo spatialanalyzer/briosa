@@ -24,6 +24,9 @@ internal static class PerformanceWorkerProcess
             DateTimeOffset.UtcNow, identity);
         await channel.SendAsync(WorkerControlMessage.Ready(Environment.ProcessId,
             Snapshot(WorkerExecutionReadinessState.Unverified))).ConfigureAwait(false);
+        // The verification decision, as the production worker keeps it: Ping and Execute
+        // report it, and only an armed attachment runs work.
+        var readiness = WorkerExecutionReadinessState.Unverified;
         var values = new WorkerDoubleArrayValue([]);
         var executed = 0;
         var pings = 0;
@@ -39,15 +42,16 @@ internal static class PerformanceWorkerProcess
                     {
                         ConnectedSpatialAnalyzer = new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
                     };
+                    readiness = message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
+                        ? WorkerExecutionReadinessState.ExecutionReady
+                        : WorkerExecutionReadinessState.Unverified;
                     await channel.SendAsync(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
-                        Snapshot(message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
-                            ? WorkerExecutionReadinessState.ExecutionReady
-                            : WorkerExecutionReadinessState.Unverified))).ConfigureAwait(false);
+                        Snapshot(readiness))).ConfigureAwait(false);
                     break;
                 case WorkerControlMessageKind.Ping:
                     pings++;
                     await channel.SendAsync(WorkerControlMessage.Pong(message.CorrelationId,
-                        Snapshot(WorkerExecutionReadinessState.ExecutionReady))).ConfigureAwait(false);
+                        Snapshot(readiness))).ConfigureAwait(false);
                     break;
                 case WorkerControlMessageKind.Stop:
                     using (var process = Process.GetCurrentProcess())
@@ -65,6 +69,11 @@ internal static class PerformanceWorkerProcess
                     }
                     await channel.SendAsync(WorkerControlMessage.Stopped(message.CorrelationId)).ConfigureAwait(false);
                     return 0;
+                case WorkerControlMessageKind.Execute when readiness != WorkerExecutionReadinessState.ExecutionReady:
+                    await channel.SendAsync(WorkerControlMessage.ExecutionResult(message.CorrelationId, new(
+                        WorkerExecutionResponseStatus.Unavailable, null, Snapshot(readiness),
+                        "sdk-connection-not-ready"))).ConfigureAwait(false);
+                    break;
                 case WorkerControlMessageKind.Execute:
                     executed++;
                     var command = message.Command!;

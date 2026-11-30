@@ -212,7 +212,7 @@ internal static class SmokeWorkerProgram
                 PipeOptions.None);
             pipe.Connect(15_000);
             using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
-            var connection = DisconnectedSnapshot();
+            var connection = DisconnectedSnapshot(options.Scenario);
             channel.Send(WorkerControlMessage.Ready(
                 Environment.ProcessId,
                 connection));
@@ -479,18 +479,19 @@ internal static class SmokeWorkerProgram
             MaximumAttempts: 1,
             connected ? "connect-ex-connected" : "sdk-connection-not-ready",
             DateTimeOffset.UtcNow,
-            new WorkerRuntimeIdentitySnapshot(
-                // The runtime-verified scenarios also observe the activated SDK, so
-                // they need no attestation of either kind.
-                RecognizedVersion(scenario) is null
-                    ? UnavailableEvidence
-                    : new WorkerRuntimeIdentityEvidence(
-                        "2026.1.0529.7",
-                        WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-                connectedSpatialAnalyzer));
+            new WorkerRuntimeIdentitySnapshot(ActivatedSdk(scenario), connectedSpatialAnalyzer));
     }
 
-    private static WorkerConnectionSnapshot DisconnectedSnapshot() =>
+    // The worker observes the activated SDK once, at SDK start, and reports the same
+    // observation in every snapshot of the generation, Ready included. The
+    // runtime-verified scenarios observe it, so they need no attestation of either
+    // kind; every other scenario leaves it unavailable.
+    private static WorkerRuntimeIdentityEvidence ActivatedSdk(SmokeWorkerScenario scenario) =>
+        RecognizedVersion(scenario) is null
+            ? UnavailableEvidence
+            : new WorkerRuntimeIdentityEvidence("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified);
+
+    private static WorkerConnectionSnapshot DisconnectedSnapshot(SmokeWorkerScenario scenario) =>
         new(
             WorkerConnectionState.Disconnected,
             WorkerExecutionReadinessState.Unverified,
@@ -499,13 +500,7 @@ internal static class SmokeWorkerProgram
             MaximumAttempts: 1,
             "sdk-started",
             DateTimeOffset.UtcNow,
-            new WorkerRuntimeIdentitySnapshot(
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable),
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable)));
+            new WorkerRuntimeIdentitySnapshot(ActivatedSdk(scenario), UnavailableEvidence));
 
     private static bool ClaimFirstExecution(string? statePath)
     {
