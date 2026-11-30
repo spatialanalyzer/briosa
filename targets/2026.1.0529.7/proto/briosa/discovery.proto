@@ -26,6 +26,11 @@ message GetServerInfoResponse {
   bool ready_for_mp = 4;
 
   // Present only when a reviewed runtime probe established the connected release.
+  // From the server release that reads the connected SpatialAnalyzer version with
+  // its readiness probe (Make a System String with SA Version), it is that
+  // version in canonical form: four dot-separated groups of ASCII digits, with
+  // the vendor's zero padding kept (for example 2026.1.0529.7). The probe's raw
+  // text is never published.
   optional string connected_spatial_analyzer_version = 5;
   ConnectedSpatialAnalyzerVersionState connected_spatial_analyzer_version_state = 6;
   SpatialAnalyzerExecutionReadinessState spatial_analyzer_execution_readiness_state = 7;
@@ -157,7 +162,9 @@ message CompatibilityContract {
 
 message RuntimeIdentityEvidence {
   // Present only when runtime verification or an explicit operator attestation
-  // supplied a version. It is never copied from the configured target.
+  // supplied a version. It is never copied from the configured target. A
+  // runtime-verified version takes precedence over an operator attestation; an
+  // attestation applies only when runtime evidence is unavailable.
   optional string version = 1;
   RuntimeIdentityEvidenceSource source = 2;
   RuntimeIdentityMatchState match_state = 3;

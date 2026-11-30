@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Briosa.Worker.Control;
 using Briosa.Worker.Sdk;
+using Briosa.Worker.Testing;
 
 namespace Briosa.Worker.Tests;
 
@@ -216,7 +217,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         await manager.StartAsync();
         await manager.ConnectAsync();
 
-        var verified = await manager.VerifyExecutionAsync();
+        var verified = await manager.VerifyExecutionAsync(VerificationRequests.Unattested);
 
         Assert.Equal(SdkExecutionReadinessState.OperatorRecoveryRequired, verified.ExecutionReadinessState);
         Assert.Equal("execution-readiness-probe-failed", verified.DiagnosticCode);

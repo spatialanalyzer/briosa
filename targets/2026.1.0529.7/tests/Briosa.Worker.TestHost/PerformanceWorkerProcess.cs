@@ -14,9 +14,11 @@ internal static class PerformanceWorkerProcess
             PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(10000).ConfigureAwait(false);
         using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+        // As the production worker does, it reports the activated SDK from the start
+        // and the connected SA version only once its readiness probe has read it.
         var identity = new WorkerRuntimeIdentitySnapshot(
             new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-            new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified));
+            new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable));
         WorkerConnectionSnapshot Snapshot(WorkerExecutionReadinessState readiness) => new(
             WorkerConnectionState.Connected, readiness, 0, 1, 1, "synthetic-performance-worker",
             DateTimeOffset.UtcNow, identity);
@@ -33,8 +35,14 @@ internal static class PerformanceWorkerProcess
             switch (message.Kind)
             {
                 case WorkerControlMessageKind.VerifyExecution:
+                    identity = identity with
+                    {
+                        ConnectedSpatialAnalyzer = new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                    };
                     await channel.SendAsync(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
-                        Snapshot(WorkerExecutionReadinessState.ExecutionReady))).ConfigureAwait(false);
+                        Snapshot(message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
+                            ? WorkerExecutionReadinessState.ExecutionReady
+                            : WorkerExecutionReadinessState.Unverified))).ConfigureAwait(false);
                     break;
                 case WorkerControlMessageKind.Ping:
                     pings++;

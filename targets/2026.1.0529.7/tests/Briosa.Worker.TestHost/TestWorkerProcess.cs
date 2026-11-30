@@ -73,6 +73,7 @@ internal static class TestWorkerProcess
                         scenario: options.Scenario)
             };
             var connectCount = 0;
+            var verifyCount = 0;
             if (options.ProtocolVersionOffset is { } offset and not 0)
             {
                 // A worker built for another private protocol version: the host
@@ -103,16 +104,41 @@ internal static class TestWorkerProcess
                             Environment.Exit(44);
                         }
 
-                        var verificationFailed =
-                            options.Scenario == TestWorkerScenario.RejectVerify;
-                        connection = ConnectionSnapshot(
-                            verificationFailed
-                                ? WorkerExecutionReadinessState.OperatorRecoveryRequired
-                                : WorkerExecutionReadinessState.ExecutionReady,
-                            verificationFailed
-                                ? "execution-readiness-probe-mp-failed"
-                                : "execution-readiness-verified",
-                            options.Scenario);
+                        verifyCount++;
+                        if (options.Scenario == TestWorkerScenario.RejectVerify)
+                        {
+                            connection = ConnectionSnapshot(
+                                WorkerExecutionReadinessState.OperatorRecoveryRequired,
+                                "execution-readiness-probe-mp-failed",
+                                options.Scenario);
+                        }
+                        else
+                        {
+                            // The production worker's rule: a recognized version arms only
+                            // on an exact match; an unrecognized one (Normal) arms only
+                            // when the host reports a matching connected-SA attestation.
+                            var request = message.Verification!;
+                            s_connectedSpatialAnalyzer = RecognizedVersion(options.Scenario) is { } recognized
+                                ? new WorkerRuntimeIdentityEvidence(recognized, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                                : UnavailableEvidence;
+                            var armed = s_connectedSpatialAnalyzer.Version is { } version
+                                ? version == request.ExpectedSpatialAnalyzerVersion
+                                : request.MatchingConnectedSpatialAnalyzerAttestation;
+                            connection = ConnectionSnapshot(
+                                armed
+                                    ? WorkerExecutionReadinessState.ExecutionReady
+                                    : WorkerExecutionReadinessState.Unverified,
+                                armed ? "execution-readiness-verified" : "runtime-identity-not-ready",
+                                options.Scenario);
+                        }
+
+                        if (options.VerificationRecordPath is not null)
+                        {
+                            File.AppendAllText(options.VerificationRecordPath, string.Create(
+                                System.Globalization.CultureInfo.InvariantCulture,
+                                $"{verifyCount} {message.Verification!.ExpectedSpatialAnalyzerVersion} {message.Verification.MatchingConnectedSpatialAnalyzerAttestation}{Environment.NewLine}"));
+                        }
+
                         channel.Send(WorkerControlMessage.ExecutionVerificationResult(
                             message.CorrelationId,
                             connection));
@@ -227,6 +253,8 @@ internal static class TestWorkerProcess
                         }
 
                         connectCount++;
+                        // A new attachment starts without connected-SA evidence.
+                        s_connectedSpatialAnalyzer = UnavailableEvidence;
                         connection = options.Scenario ==
                                 TestWorkerScenario.ConnectUnavailableOnce &&
                             connectCount == 1
@@ -390,6 +418,22 @@ internal static class TestWorkerProcess
             new WorkerToleranceLimit(Enabled: false, Value: -3),
             new WorkerToleranceLimit(Enabled: false, Value: -4));
 
+    private static readonly WorkerRuntimeIdentityEvidence UnavailableEvidence =
+        new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable);
+
+    // The connected-SA evidence of the current attachment: set by the readiness probe,
+    // cleared by Connect. One worker process serves one generation.
+    private static WorkerRuntimeIdentityEvidence s_connectedSpatialAnalyzer = UnavailableEvidence;
+
+    // The version the scenario's readiness probe recognizes, or null when its text is
+    // not in the recognized format.
+    private static string? RecognizedVersion(TestWorkerScenario scenario) => scenario switch
+    {
+        TestWorkerScenario.RuntimeVerifiedMatch => "2026.1.0529.7",
+        TestWorkerScenario.RuntimeVerifiedMismatch => "2024.1.0508.5",
+        _ => null
+    };
+
     private static WorkerConnectionSnapshot ConnectionSnapshot(
         WorkerExecutionReadinessState readinessState,
         string diagnosticCode = "connect-ex-connected",
@@ -420,13 +464,19 @@ internal static class TestWorkerProcess
                         new WorkerRuntimeIdentityEvidence(
                             Version: null,
                             WorkerRuntimeIdentityEvidenceSource.Unavailable)),
+                // The runtime-verified scenarios report the activated SDK as observed,
+                // so they need no attestation at all.
+                TestWorkerScenario.RuntimeVerifiedMatch or TestWorkerScenario.RuntimeVerifiedMismatch =>
+                    new WorkerRuntimeIdentitySnapshot(
+                        new WorkerRuntimeIdentityEvidence(
+                            "2026.1.0529.7",
+                            WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
+                        s_connectedSpatialAnalyzer),
                 _ => new WorkerRuntimeIdentitySnapshot(
                     new WorkerRuntimeIdentityEvidence(
                         Version: null,
                         WorkerRuntimeIdentityEvidenceSource.Unavailable),
-                    new WorkerRuntimeIdentityEvidence(
-                        Version: null,
-                        WorkerRuntimeIdentityEvidenceSource.Unavailable))
+                    s_connectedSpatialAnalyzer)
             });
 
     private static WorkerConnectionSnapshot DisconnectedSnapshot() =>
@@ -546,7 +596,9 @@ internal enum TestWorkerScenario
     SdkProcessExitOnPing,
     UnexpectedKindOnExecute,
     MismatchedCorrelationOnExecute,
-    TruncatedFrameOnExecute
+    TruncatedFrameOnExecute,
+    RuntimeVerifiedMatch,
+    RuntimeVerifiedMismatch
 }
 
 internal sealed record TestWorkerOptions(
@@ -557,7 +609,8 @@ internal sealed record TestWorkerOptions(
     int? OutputTextLength = null,
     int? ProtocolVersionOffset = null,
     string? SdkFaultOutput = null,
-    IReadOnlyList<int>? OutputTextLengths = null)
+    IReadOnlyList<int>? OutputTextLengths = null,
+    string? VerificationRecordPath = null)
 {
     public static TestWorkerOptions Parse(string[] arguments)
     {
@@ -587,8 +640,13 @@ internal sealed record TestWorkerOptions(
         IReadOnlyList<int>? outputTextLengths = TryGetArgument(arguments, "--output-text-lengths", out var lengths)
             ? [.. lengths.Split(',').Select(item => int.Parse(item, System.Globalization.CultureInfo.InvariantCulture))]
             : null;
+        // --verification-record appends one line per readiness request: its ordinal,
+        // the expected version and the attestation flag the host sent.
+        var verificationRecordPath = TryGetArgument(arguments, "--verification-record", out var verificationRecord)
+            ? verificationRecord
+            : null;
         return new TestWorkerOptions(pipeName, scenario, recordPath, pipeRecordPath, outputTextLength,
-            protocolVersionOffset, sdkFaultOutput, outputTextLengths);
+            protocolVersionOffset, sdkFaultOutput, outputTextLengths, verificationRecordPath);
     }
 
     private static TestWorkerScenario ParseScenario(string value) =>
@@ -619,6 +677,8 @@ internal sealed record TestWorkerOptions(
             "unexpected-kind-on-execute" => TestWorkerScenario.UnexpectedKindOnExecute,
             "mismatched-correlation-on-execute" => TestWorkerScenario.MismatchedCorrelationOnExecute,
             "truncated-frame-on-execute" => TestWorkerScenario.TruncatedFrameOnExecute,
+            "runtime-verified-match" => TestWorkerScenario.RuntimeVerifiedMatch,
+            "runtime-verified-mismatch" => TestWorkerScenario.RuntimeVerifiedMismatch,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(value),
                 value,

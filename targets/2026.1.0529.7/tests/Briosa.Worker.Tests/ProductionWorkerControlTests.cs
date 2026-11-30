@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using Briosa.Worker.Control;
 using Briosa.Worker.Sdk;
+using Briosa.Worker.Testing;
 
 namespace Briosa.Worker.Tests;
 
@@ -83,7 +84,7 @@ public sealed class ProductionWorkerControlTests
             Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(timeout.Token)).Kind);
             var connected = await Exchange(channel, WorkerControlMessage.Connect(Guid.NewGuid()), timeout.Token);
             Assert.Equal(WorkerConnectionState.Connected, connected.Connection!.State);
-            var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid()), timeout.Token);
+            var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Unattested), timeout.Token);
             Assert.Equal(WorkerExecutionReadinessState.ExecutionReady, verified.Connection!.ExecutionReadinessState);
 
             var response = await Exchange(channel, WorkerControlMessage.Execute(Guid.NewGuid(),
@@ -455,7 +456,7 @@ public sealed class ProductionWorkerControlTests
         Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(token).ConfigureAwait(false)).Kind);
         var connected = await Exchange(channel, WorkerControlMessage.Connect(Guid.NewGuid()), token).ConfigureAwait(false);
         Assert.Equal(WorkerConnectionState.Connected, connected.Connection!.State);
-        var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid()), token).ConfigureAwait(false);
+        var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Unattested), token).ConfigureAwait(false);
         Assert.Equal(WorkerExecutionReadinessState.ExecutionReady, verified.Connection!.ExecutionReadinessState);
     }
 
@@ -489,7 +490,8 @@ public sealed class ProductionWorkerControlTests
             Observe();
             if (command.OperationId == SdkConnectionManager.VerificationOperationId)
                 return new WorkerMpResultAvailable(2, 1,
-                    [new WorkerRetrievedOutput(SdkConnectionManager.VerificationOutputName, WorkerMpValueKind.Text, new WorkerTextValue("fake"))], null);
+                    [new WorkerRetrievedOutput(SdkConnectionManager.VerificationOutputName, WorkerMpValueKind.Text,
+                        new WorkerTextValue(ScriptedSdkPlan.ObservedSaVersionText))], null);
             OperationCalls++;
             LastCommand = command;
             WorkerMpOutputValue value = command.OperationId switch

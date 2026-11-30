@@ -22,7 +22,7 @@ public sealed class SdkConnectionManagerTests
             var attached = await manager.ConnectAsync();
             var rejected = await manager.ExecuteAsync(
                 new WorkerMpCommand("before-verification", "before-verification", [], []));
-            var verified = await manager.VerifyExecutionAsync();
+            var verified = await manager.VerifyExecutionAsync(VerificationRequests.Unattested);
             var request = await manager.ExecuteAsync(
                 new WorkerMpCommand("connected-operation", "connected-operation", [], []));
 
@@ -77,7 +77,7 @@ public sealed class SdkConnectionManagerTests
         await manager.StartAsync();
         await manager.ConnectAsync();
 
-        var verification = manager.VerifyExecutionAsync();
+        var verification = manager.VerifyExecutionAsync(VerificationRequests.Unattested);
         try
         {
             Assert.True(SpinWait.SpinUntil(
@@ -108,12 +108,12 @@ public sealed class SdkConnectionManagerTests
         await manager.StartAsync();
         await manager.ConnectAsync();
 
-        var first = manager.VerifyExecutionAsync();
+        var first = manager.VerifyExecutionAsync(VerificationRequests.Unattested);
         Task<SdkConnectionSnapshot> second;
         try
         {
             Assert.Equal(SdkExecutionReadinessState.Verifying, manager.Current.ExecutionReadinessState);
-            second = manager.VerifyExecutionAsync();
+            second = manager.VerifyExecutionAsync(VerificationRequests.Unattested);
             Assert.False(second.IsCompleted);
         }
         finally
@@ -149,7 +149,7 @@ public sealed class SdkConnectionManagerTests
         await manager.ConnectAsync();
         if (verified)
         {
-            await manager.VerifyExecutionAsync();
+            await manager.VerifyExecutionAsync(VerificationRequests.Unattested);
         }
 
         var liveness = manager.ProbeLivenessAsync();
@@ -167,7 +167,7 @@ public sealed class SdkConnectionManagerTests
             }
             else
             {
-                var verify = manager.VerifyExecutionAsync();
+                var verify = manager.VerifyExecutionAsync(VerificationRequests.Unattested);
                 Assert.False(verify.IsCompleted);
                 release.Set();
                 Assert.Same(await liveness.WaitAsync(HangGuard), await verify.WaitAsync(HangGuard));
@@ -209,7 +209,7 @@ public sealed class SdkConnectionManagerTests
         await manager.StartAsync();
         await manager.ConnectAsync();
 
-        var connection = await manager.VerifyExecutionAsync();
+        var connection = await manager.VerifyExecutionAsync(VerificationRequests.Unattested);
         var rejected = await manager.ExecuteAsync(new WorkerMpCommand("after-failed-probe", "after-failed-probe", [], []));
 
         Assert.Equal(

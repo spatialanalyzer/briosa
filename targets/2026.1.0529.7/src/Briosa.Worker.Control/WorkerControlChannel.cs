@@ -248,11 +248,25 @@ public sealed class WorkerControlChannel(
                 "A connection result requires a connection snapshot.");
         }
 
+        // Only a verification request carries the host's expected version and
+        // attestation flag, and it must carry both.
+        if ((message.Kind == WorkerControlMessageKind.VerifyExecution) != (message.Verification is not null) ||
+            message.Verification is { } verification &&
+            !WorkerSpatialAnalyzerVersion.IsCanonical(verification.ExpectedSpatialAnalyzerVersion))
+        {
+            throw new InvalidDataException(
+                "An execution-verification request requires a canonical expected version.");
+        }
+
+        // A verification ends attached, in one of three states: armed
+        // (ExecutionReady), held back by the identity rule with the worker still
+        // healthy (Unverified), or failed (OperatorRecoveryRequired).
         if (message.Kind == WorkerControlMessageKind.ExecutionVerificationResult &&
             (message.Connection is null ||
                 message.Connection.State != WorkerConnectionState.Connected ||
                 message.Connection.ExecutionReadinessState is not
                     (WorkerExecutionReadinessState.ExecutionReady or
+                        WorkerExecutionReadinessState.Unverified or
                         WorkerExecutionReadinessState.OperatorRecoveryRequired)))
         {
             throw new InvalidDataException(
@@ -279,25 +293,31 @@ public sealed class WorkerControlChannel(
         }
 
         if (connection.RuntimeIdentity is { } identity &&
-            (!IsValidIdentityEvidence(identity.ActivatedSdk) ||
-                !IsValidIdentityEvidence(identity.ConnectedSpatialAnalyzer)))
+            (!IsValidIdentityEvidence(identity.ActivatedSdk, IsSafeVersionText) ||
+                !IsValidIdentityEvidence(identity.ConnectedSpatialAnalyzer, WorkerSpatialAnalyzerVersion.IsCanonical)))
         {
             throw new InvalidDataException(
                 "The worker runtime identity evidence has an invalid shape.");
         }
     }
 
-    private static bool IsValidIdentityEvidence(WorkerRuntimeIdentityEvidence? evidence) =>
+    // The connected SpatialAnalyzer version comes from SpatialAnalyzer output, so a
+    // runtime-verified one must be canonical: digits and dots only. The activated SDK
+    // version comes from the SDK file and keeps its own bounded shape.
+    private static bool IsValidIdentityEvidence(
+        WorkerRuntimeIdentityEvidence? evidence, Func<string?, bool> isValidVersion) =>
         evidence is not null && Enum.IsDefined(evidence.Source) && evidence.Source switch
         {
             WorkerRuntimeIdentityEvidenceSource.Unavailable => evidence.Version is null,
-            WorkerRuntimeIdentityEvidenceSource.RuntimeVerified =>
-                !string.IsNullOrWhiteSpace(evidence.Version) &&
-                evidence.Version.Length <= 128 &&
-                !evidence.Version.Contains('\r', StringComparison.Ordinal) &&
-                !evidence.Version.Contains('\n', StringComparison.Ordinal),
+            WorkerRuntimeIdentityEvidenceSource.RuntimeVerified => isValidVersion(evidence.Version),
             _ => false
         };
+
+    private static bool IsSafeVersionText(string? version) =>
+        !string.IsNullOrWhiteSpace(version) &&
+        version.Length <= 128 &&
+        !version.Contains('\r', StringComparison.Ordinal) &&
+        !version.Contains('\n', StringComparison.Ordinal);
 
     private static void ValidateCommand(WorkerMpCommand? command)
     {

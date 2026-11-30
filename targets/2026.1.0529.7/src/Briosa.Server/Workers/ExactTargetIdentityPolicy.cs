@@ -65,10 +65,27 @@ internal sealed class ExactTargetIdentityPolicy
                 runtimeIdentity?.ConnectedSpatialAnalyzer,
                 _connectedSpatialAnalyzerAttestation));
 
+    /// <summary>
+    /// Whether an operator attestation of the connected SpatialAnalyzer names exactly
+    /// the target release. Only this flag reaches the worker; the attestation's
+    /// reference stays in the host.
+    /// </summary>
+    public bool HasMatchingConnectedSpatialAnalyzerAttestation =>
+        _connectedSpatialAnalyzerAttestation is { } attestation &&
+        string.Equals(attestation.Version, TargetVersion, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The request for the one readiness exchange: the target release and whether a
+    /// matching connected-SA attestation may stand in for a version the probe could
+    /// not recognize. The worker applies the same rule as <see cref="Evaluate"/>.
+    /// </summary>
+    public WorkerExecutionVerificationRequest CreateVerificationRequest() =>
+        new(TargetVersion, HasMatchingConnectedSpatialAnalyzerAttestation);
+
     public static bool IsWellFormed(WorkerRuntimeIdentitySnapshot? runtimeIdentity) =>
         runtimeIdentity is null ||
-        IsWellFormed(runtimeIdentity.ActivatedSdk) &&
-        IsWellFormed(runtimeIdentity.ConnectedSpatialAnalyzer);
+        IsWellFormed(runtimeIdentity.ActivatedSdk, IsValidVersion) &&
+        IsWellFormed(runtimeIdentity.ConnectedSpatialAnalyzer, WorkerSpatialAnalyzerVersion.IsCanonical);
 
     private RuntimeIdentityEvidence Evaluate(
         WorkerRuntimeIdentityEvidence? runtimeEvidence,
@@ -101,12 +118,16 @@ internal sealed class ExactTargetIdentityPolicy
                 ? RuntimeIdentityMatchState.ExactMatch
                 : RuntimeIdentityMatchState.Mismatch);
 
-    private static bool IsWellFormed(WorkerRuntimeIdentityEvidence? evidence) =>
+    // A runtime-verified connected SpatialAnalyzer version is derived from
+    // SpatialAnalyzer output, so it must be canonical (digits and dots only) before it
+    // can reach discovery, the CLI or a log. The activated SDK version keeps its shape.
+    private static bool IsWellFormed(
+        WorkerRuntimeIdentityEvidence? evidence, Func<string?, bool> isValidVersion) =>
         evidence is not null && evidence.Source switch
         {
             WorkerRuntimeIdentityEvidenceSource.Unavailable => evidence.Version is null,
             WorkerRuntimeIdentityEvidenceSource.RuntimeVerified =>
-                IsValidVersion(evidence.Version),
+                isValidVersion(evidence.Version),
             _ => false
         };
 

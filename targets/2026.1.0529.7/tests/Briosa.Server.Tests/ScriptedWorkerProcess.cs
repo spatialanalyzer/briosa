@@ -9,14 +9,18 @@ namespace Briosa.Server.Tests;
 /// An in-memory worker generation that reports a connected SDK at Ready, answers the
 /// readiness probe, and executes each command through a test-supplied script. A
 /// script that returns <see langword="null"/> holds the exchange until the
-/// supervisor terminates the process, as a blocked STA does.
+/// supervisor terminates the process, as a blocked STA does. Its readiness probe
+/// applies the production worker's rule: with <see cref="ConnectedSpatialAnalyzerVersion"/>
+/// set it reports that runtime-verified version and arms only on an exact match;
+/// otherwise the version is unavailable (unrecognized text) and it arms only when the
+/// host reports a matching connected-SA attestation.
 /// </summary>
 internal sealed class ScriptedWorkerProcess : IWorkerProcess
 {
-    private static readonly WorkerRuntimeIdentitySnapshot Identity = new(
-        new WorkerRuntimeIdentityEvidence(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable),
-        new WorkerRuntimeIdentityEvidence(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable));
+    private static readonly WorkerRuntimeIdentityEvidence Unavailable =
+        new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable);
 
+    private WorkerRuntimeIdentitySnapshot _identity = new(Unavailable, Unavailable);
     private readonly Func<WorkerMpCommand, WorkerMpExecutionResult?> _execute;
     private readonly bool _holdVerification;
     private readonly Channel<WorkerControlMessage> _responses =
@@ -53,6 +57,12 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
     /// <summary>Runs as each answered readiness probe arrives, before its response is written.</summary>
     public Action? OnVerify { get; set; }
 
+    /// <summary>Each readiness request the host sent, in order.</summary>
+    public ConcurrentQueue<WorkerExecutionVerificationRequest> VerificationRequests { get; } = new();
+
+    /// <summary>The canonical version the probe recognizes; null leaves it unavailable.</summary>
+    public string? ConnectedSpatialAnalyzerVersion { get; init; }
+
     public Func<WorkerControlMessage, WorkerControlMessage> TransformReply { get; init; } = reply => reply;
 
     /// <summary>Fails each termination and keeps running until disposed, as a stuck child does.</summary>
@@ -75,11 +85,25 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         switch (message.Kind)
         {
             case WorkerControlMessageKind.VerifyExecution when _holdVerification:
+                VerificationRequests.Enqueue(message.Verification!);
                 _held.TrySetResult();
                 break;
             case WorkerControlMessageKind.VerifyExecution:
+                VerificationRequests.Enqueue(message.Verification!);
                 OnVerify?.Invoke();
-                _connection = Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified");
+                var request = message.Verification!;
+                var armed = ConnectedSpatialAnalyzerVersion is { } version
+                    ? version == request.ExpectedSpatialAnalyzerVersion
+                    : request.MatchingConnectedSpatialAnalyzerAttestation;
+                _identity = _identity with
+                {
+                    ConnectedSpatialAnalyzer = ConnectedSpatialAnalyzerVersion is { } recognized
+                        ? new WorkerRuntimeIdentityEvidence(recognized, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                        : Unavailable
+                };
+                _connection = armed
+                    ? Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified")
+                    : Connection(WorkerExecutionReadinessState.Unverified, "runtime-identity-not-ready");
                 Write(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId, _connection));
                 break;
             case WorkerControlMessageKind.Execute:
@@ -98,6 +122,8 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
                 break;
             case WorkerControlMessageKind.Connect:
+                // A new attachment starts without connected-SA evidence.
+                _identity = _identity with { ConnectedSpatialAnalyzer = Unavailable };
                 _connection = Connection(WorkerExecutionReadinessState.Unverified, "connect-ex-connected");
                 Write(WorkerControlMessage.ConnectionResult(message.CorrelationId, _connection));
                 break;
@@ -143,10 +169,10 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         return ValueTask.CompletedTask;
     }
 
-    private static WorkerConnectionSnapshot Connection(
+    private WorkerConnectionSnapshot Connection(
         WorkerExecutionReadinessState readiness, string diagnosticCode) =>
         new(WorkerConnectionState.Connected, readiness, StatusCode: 0, Attempt: 1, MaximumAttempts: 1,
-            diagnosticCode, DateTimeOffset.UnixEpoch, Identity);
+            diagnosticCode, DateTimeOffset.UnixEpoch, _identity);
 
     private void Write(WorkerControlMessage message) => Assert.True(_responses.Writer.TryWrite(TransformReply(message)));
 

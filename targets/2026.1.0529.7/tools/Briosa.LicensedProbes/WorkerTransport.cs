@@ -15,8 +15,11 @@ namespace Briosa.LicensedProbes;
 /// the existing private control protocol, exactly as the server supervisor does:
 /// the worker owns the only SDK client on its single STA, reports runtime SDK
 /// identity, attaches with one ConnectEx attempt, and proves execution readiness
-/// before any probe. The harness sends each command once, never retries, and
-/// terminates the worker after an unknown outcome instead of replaying. Like the
+/// before any probe. Its readiness probe also reads the connected SpatialAnalyzer
+/// version, and the harness, like the server, accepts the worker's armed reply
+/// only when that evidence satisfies the exact-target rule. The harness sends
+/// each command once, never retries, and terminates the worker after an unknown
+/// outcome instead of replaying. Like the
 /// server supervisor, it checks for a SpatialAnalyzer modal dialog when a step's
 /// deadline elapses (#313), with the server's own detector. Once the operator's
 /// license-abort signal is raised (#402) it launches, sends and terminates nothing more,
@@ -36,6 +39,7 @@ internal sealed class WorkerTransport : IProbeTransport
     private readonly TimeSpan _stepTimeout;
     private readonly IProcessCensus _census;
     private readonly Func<bool>? _modalDialogOpen;
+    private readonly bool _matchingConnectedSaAttestation;
     private LicenseAbortSignal _licenseAbort = LicenseAbortSignal.Never;
     private NamedPipeServerStream? _pipe;
     private CountingStream? _counter;
@@ -44,7 +48,15 @@ internal sealed class WorkerTransport : IProbeTransport
     private bool _faulted;
     private bool _abandoned;
 
-    public WorkerTransport(string workerPath, TimeSpan stepTimeout, IProcessCensus census, Func<bool>? modalDialogOpen = null)
+    /// <param name="matchingConnectedSaAttestation">
+    /// Whether the operator attested the connected SpatialAnalyzer as exactly the
+    /// probe target. It is sent to the worker as a flag only, never the reference, and
+    /// lets an armed reply stand on that attestation when the readiness probe could not
+    /// recognize the version text. It defaults to <see langword="false"/>, which fails
+    /// closed: the harness then admits only a runtime-verified exact match.
+    /// </param>
+    public WorkerTransport(string workerPath, TimeSpan stepTimeout, IProcessCensus census,
+        Func<bool>? modalDialogOpen = null, bool matchingConnectedSaAttestation = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workerPath);
         ArgumentNullException.ThrowIfNull(census);
@@ -52,7 +64,25 @@ internal sealed class WorkerTransport : IProbeTransport
         _stepTimeout = stepTimeout;
         _census = census;
         _modalDialogOpen = modalDialogOpen;
+        _matchingConnectedSaAttestation = matchingConnectedSaAttestation;
     }
+
+    /// <summary>The request the harness sends with its one VerifyExecution.</summary>
+    internal WorkerExecutionVerificationRequest VerificationRequest =>
+        new(ProbeTarget.SpatialAnalyzerTarget, _matchingConnectedSaAttestation);
+
+    /// <summary>
+    /// Whether an armed verification reply carries evidence the exact-target rule
+    /// accepts: a runtime-verified connected SA version equal to the target, or an
+    /// unavailable one together with a matching attestation. A recognized version
+    /// always takes precedence over the attestation.
+    /// </summary>
+    internal static bool AcceptsArmedReply(WorkerConnectionSnapshot? connection, bool matchingConnectedSaAttestation) =>
+        connection is { State: WorkerConnectionState.Connected, ExecutionReadinessState: WorkerExecutionReadinessState.ExecutionReady } &&
+        connection.RuntimeIdentity?.ConnectedSpatialAnalyzer is { } connected &&
+        (connected.Source == WorkerRuntimeIdentityEvidenceSource.RuntimeVerified
+            ? string.Equals(connected.Version, ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal)
+            : connected.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable && matchingConnectedSaAttestation);
 
     /// <summary>A step timeout checks for an open SpatialAnalyzer dialog.</summary>
     internal bool DetectsModalDialogs => _modalDialogOpen is not null;
@@ -136,9 +166,11 @@ internal sealed class WorkerTransport : IProbeTransport
             if (attached.Connection?.State != WorkerConnectionState.Connected)
                 throw new ProbeRefusedException("connect-ex-unavailable");
 
-            var verified = await RequestAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid()),
+            // A held-back reply (Unverified: a different or unrecognized connected SA
+            // version) leaves the worker healthy; disposal stops it gracefully.
+            var verified = await RequestAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequest),
                 WorkerControlMessageKind.ExecutionVerificationResult, AttachTimeout, cancellationToken).ConfigureAwait(false);
-            if (verified.Connection?.ExecutionReadinessState != WorkerExecutionReadinessState.ExecutionReady)
+            if (!AcceptsArmedReply(verified.Connection, _matchingConnectedSaAttestation))
                 throw new ProbeRefusedException("execution-readiness-not-verified");
 
             return new SessionIdentity
