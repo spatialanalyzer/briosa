@@ -960,7 +960,10 @@ internal sealed partial class WorkerProcessSupervisor :
             }
             else
             {
-                await RetireWorkerAsync("worker-execution-control-failed", operationId: command.OperationId,
+                // The reply's connection is the worker's latest account of the SDK.
+                var connection = reply.Response.Connection;
+                await RetireWorkerAsync(ReplyRetirementDiagnostic(connection, "worker-execution-control-failed"),
+                    connection, operationId: command.OperationId,
                     executionDisposition: outcome.ExecutionDisposition).ConfigureAwait(false);
             }
 
@@ -1338,20 +1341,21 @@ internal sealed partial class WorkerProcessSupervisor :
         if (SpatialAnalyzerInteractionModeCommand.Create(_interactionMode) is not { } command) return true;
         int? mpResultCode = null;
         WorkerExecutionDisposition? disposition = null;
+        var quarantined = verified;
         string diagnosticCode;
         var failure = WorkerLifecycleFailure.ReadinessFailed;
         // The step runs within the readiness probe's bound; duration-class budgets never apply.
         try
         {
-            var correlationId = Guid.NewGuid();
             var (response, canContinueExecuting) = await WorkerCommandExchange.RunAsync(
-                worker, command, correlationId, verified.RuntimeIdentity, readinessBound).ConfigureAwait(false);
+                worker, command, Guid.NewGuid(), verified.RuntimeIdentity, readinessBound).ConfigureAwait(false);
             mpResultCode = response.Execution?.MpResultCode;
             if (!canContinueExecuting)
             {
-                disposition = WorkerExecutionOutcome.FromWorkerResponse(response, Current.Generation, correlationId)
-                    .ExecutionDisposition;
-                diagnosticCode = "execution-readiness-control-failed";
+                // The reply's connection is the worker's latest account of the SDK.
+                disposition = WorkerExecutionOutcome.DispositionFor(response);
+                quarantined = response.Connection;
+                diagnosticCode = ReplyRetirementDiagnostic(quarantined, "execution-readiness-control-failed");
             }
             else
             {
@@ -1382,15 +1386,20 @@ internal sealed partial class WorkerProcessSupervisor :
                 ? "execution-readiness-worker-exited"
                 : "execution-readiness-control-failed";
         }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Any other failure still quarantines, so the generation never stays verifying.
+            diagnosticCode = "execution-readiness-control-failed";
+        }
 
         LogInteractionMode(LogLevel.Warning, mpResultCode, diagnosticCode);
         var termination = worker.HasExited ? WorkerTerminationKind.Crash : WorkerTerminationKind.Forced;
         var incident = disposition.HasValue
             ? new WorkerIncidentSnapshot(Current.Generation, termination, disposition,
-                command.OperationId, diagnosticCode, ClassifyIncident(termination, null))
+                command.OperationId, diagnosticCode, ClassifyIncident(termination, quarantined.Failure))
             : null;
         await QuarantineExecutionTargetAsync(
-            verified,
+            quarantined,
             termination,
             diagnosticCode,
             competingClientSuspected: false,
@@ -1577,7 +1586,11 @@ internal sealed partial class WorkerProcessSupervisor :
             faultedConnection = faultedConnection with
             {
                 State = WorkerConnectionState.Faulted,
-                ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+                // A reported need for operator recovery outlives the worker.
+                ExecutionReadinessState = faultedConnection.ExecutionReadinessState ==
+                    WorkerExecutionReadinessState.OperatorRecoveryRequired
+                        ? WorkerExecutionReadinessState.OperatorRecoveryRequired
+                        : WorkerExecutionReadinessState.Unverified,
                 DiagnosticCode = diagnosticCode,
                 TransitionedAt = ReportingTime(faultedConnection.TransitionedAt)
             };
@@ -1881,6 +1894,12 @@ internal sealed partial class WorkerProcessSupervisor :
 
     private static bool RequiresSdkRecovery(WorkerConnectionSnapshot connection) =>
         connection.Failure != WorkerConnectionFailure.None;
+
+    // A reply reporting a typed SDK fault keeps the worker's diagnostic, as heartbeat
+    // and Connect replies do. Any other loss of readiness is a control failure.
+    private static string ReplyRetirementDiagnostic(
+        WorkerConnectionSnapshot connection, string controlFailureDiagnostic) =>
+        RequiresSdkRecovery(connection) ? connection.DiagnosticCode : controlFailureDiagnostic;
 
     [LoggerMessage(EventId = 1300, Level = LogLevel.Information,
         Message = "Dispatch {CorrelationId} operation {OperationId} on generation {Generation} with duration class {DurationClass} and execution budget {ExecutionBudgetMilliseconds} ms.")]

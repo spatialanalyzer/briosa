@@ -71,15 +71,22 @@ internal sealed record WorkerExecutionOutcome
         return new(
             response.Status == WorkerExecutionResponseStatus.Completed
                 ? WorkerExecutionStatus.Completed : WorkerExecutionStatus.Unavailable,
-            response.Execution is null
-                ? WorkerExecutionDisposition.NotStarted : DispositionFor(response.Execution),
+            DispositionFor(response),
             response.Execution,
             response.Connection,
-            response.DiagnosticCode ?? response.Execution?.DiagnosticCode ??
+            // Both diagnostics are optional on the wire, so a blank one counts as absent.
+            NonBlank(response.DiagnosticCode) ?? NonBlank(response.Execution?.DiagnosticCode) ??
                 "worker-execution-completed",
             generation,
             correlationId);
     }
+
+    // Classifies a decoded reply without building an outcome, so it cannot throw.
+    internal static WorkerExecutionDisposition DispositionFor(WorkerExecutionResponse response) =>
+        response.Execution is null ? WorkerExecutionDisposition.NotStarted : DispositionFor(response.Execution);
+
+    private static string? NonBlank(string? diagnosticCode) =>
+        string.IsNullOrWhiteSpace(diagnosticCode) ? null : diagnosticCode;
 
     // An SDK call fault proves its phase: before ExecuteStep nothing started, and
     // only an output-getter fault follows a retrieved MP result.
