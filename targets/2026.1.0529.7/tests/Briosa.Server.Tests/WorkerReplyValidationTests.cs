@@ -429,6 +429,77 @@ public sealed class WorkerReplyValidationTests
     }
 
     [Theory]
+    [InlineData("start", 2)]
+    [InlineData("start", 4)]
+    [InlineData("connect", 2)]
+    [InlineData("connect", 4)]
+    public async Task ClockFailureAfterInteractionModeReplyDoesNotDecideReadiness(string lifecycle, int mpResultCode)
+    {
+        var clock = new FailingTimestampClock(new HeartbeatTestClock());
+        var process = new ScriptedWorkerProcess(_ => ScriptedWorkerProcess.Completed(mpResultCode),
+            connectedAtReady: lifecycle == "start")
+        {
+            TransformReply = reply => reply.ExecutionResponse is null ? reply : RoundTrip(reply),
+            // The next timestamp read after the reply is written fails once.
+            OnExecute = _ => clock.FailNextTimestamp()
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(
+            process, clock, interactionMode: SpatialAnalyzerInteractionMode.Silent);
+
+        var result = await supervisor.StartAsync().WaitAsync(HangGuard);
+        if (lifecycle == "connect")
+        {
+            Assert.True(result.Succeeded);
+            result = await supervisor.ConnectAsync(1).WaitAsync(HangGuard);
+        }
+
+        Assert.Equal(1, clock.Failures);
+        Assert.Equal("utility_operations.set_interaction_mode", Assert.Single(process.Commands).OperationId);
+        if (mpResultCode == 2)
+        {
+            Assert.True(result.Succeeded);
+            Assert.True(supervisor.Current.ReadyForExecution);
+            Assert.True(supervisor.Current.AdmissionOpen);
+            Assert.False(process.HasExited);
+            return;
+        }
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+        Assert.Equal(WorkerLifecycleFailure.ReadinessFailed, result.Snapshot.LifecycleFailure);
+        Assert.Equal("interaction-mode-not-applied", result.Snapshot.DiagnosticCode);
+        Assert.Equal(WorkerExecutionReadinessState.OperatorRecoveryRequired,
+            supervisor.Current.Connection?.ExecutionReadinessState);
+        Assert.DoesNotContain(supervisor.History, snapshot => snapshot.ReadyForExecution);
+        Assert.True(process.HasExited);
+    }
+
+    [Fact]
+    public async Task ClockFailureAfterExecutionReplyKeepsTheGenerationAndResult()
+    {
+        var clock = new FailingTimestampClock(new HeartbeatTestClock());
+        var process = new ScriptedWorkerProcess
+        {
+            TransformReply = reply => reply.ExecutionResponse is null ? reply : RoundTrip(reply),
+            OnExecute = _ => clock.FailNextTimestamp()
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, clock);
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+
+        var outcome = await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard);
+
+        Assert.Equal(1, clock.Failures);
+        Assert.Equal(WorkerExecutionStatus.Completed, outcome.Status);
+        Assert.Equal(WorkerExecutionDisposition.Completed, outcome.ExecutionDisposition);
+        Assert.Equal(2, outcome.Execution?.MpResultCode);
+        Assert.True(supervisor.Current.ReadyForExecution);
+        Assert.Null(supervisor.Current.LastIncident);
+        Assert.False(process.HasExited);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData(null)]
     public async Task UnavailableReplyWithoutDiagnosticReportsNotReady(string? diagnosticCode)
@@ -624,7 +695,7 @@ public sealed class WorkerReplyValidationTests
 
     private static WorkerProcessSupervisor CreateSupervisor(
         ScriptedWorkerProcess process,
-        HeartbeatTestClock clock,
+        TimeProvider clock,
         bool requireRuntimeIdentity = false,
         SpatialAnalyzerInteractionMode interactionMode = SpatialAnalyzerInteractionMode.Unchanged,
         ILogger<WorkerProcessSupervisor>? logger = null) =>
@@ -637,6 +708,31 @@ public sealed class WorkerReplyValidationTests
                 : ExactTargetIdentityPolicy.CreateForTesting(SpatialAnalyzerApi.TargetVersion,
                     SpatialAnalyzerApi.TargetVersion, SpatialAnalyzerApi.TargetVersion),
             interactionMode: interactionMode);
+
+    // Fails one timestamp read when armed; everything else is the virtual clock.
+    private sealed class FailingTimestampClock(HeartbeatTestClock inner) : TimeProvider
+    {
+        private int _armed;
+        private int _failures;
+
+        public int Failures => Volatile.Read(ref _failures);
+
+        public override long TimestampFrequency => inner.TimestampFrequency;
+
+        public void FailNextTimestamp() => Volatile.Write(ref _armed, 1);
+
+        public override long GetTimestamp()
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 0) return inner.GetTimestamp();
+            Interlocked.Increment(ref _failures);
+            throw new InvalidOperationException("Scripted clock failure.");
+        }
+
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            inner.CreateTimer(callback, state, dueTime, period);
+    }
 
     // Records each formatted entry, or throws the exception the script returns for it.
     private sealed class ScriptedLogger(Func<EventId, LogLevel, Exception?>? fail = null)

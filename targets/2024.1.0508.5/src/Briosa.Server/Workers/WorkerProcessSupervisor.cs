@@ -956,7 +956,8 @@ internal sealed partial class WorkerProcessSupervisor :
             item.ResolvedOutcome = outcome;
             if (reply.CanContinueExecuting)
             {
-                _lastSuccessfulExchange = _timeProvider.GetTimestamp();
+                // Heartbeat scheduling only; a failing clock keeps the previous proof of life.
+                _lastSuccessfulExchange = BestEffortDiagnostics.Timestamp(_timeProvider) ?? _lastSuccessfulExchange;
             }
             else
             {
@@ -1386,7 +1387,8 @@ internal sealed partial class WorkerProcessSupervisor :
             }
             else
             {
-                _lastSuccessfulExchange = _timeProvider.GetTimestamp();
+                // The readiness probe already recorded a proof of life, which a failing clock keeps.
+                _lastSuccessfulExchange = BestEffortDiagnostics.Timestamp(_timeProvider) ?? _lastSuccessfulExchange;
                 // Only code 2 shows the mode in place; a partial success does not.
                 if (response.Execution is { MpSucceeded: true, MpResultCode: 2 })
                 {
