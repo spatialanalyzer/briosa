@@ -367,8 +367,7 @@ internal static class SmokeWorkerProgram
         var outputs = !mpSucceeded
             ? []
             : message.Command!.OutputArguments.Select(output =>
-                CreateOutput(output, outputFailure,
-                    largeResult: options.Scenario == SmokeWorkerScenario.LargeResult))
+                CreateOutput(output, outputFailure, options.Scenario))
                 .ToArray();
         channel.Send(WorkerControlMessage.ExecutionResult(
             message.CorrelationId,
@@ -389,25 +388,36 @@ internal static class SmokeWorkerProgram
     private static WorkerMpOutputValue CreateOutput(
         WorkerMpOutputArgument output,
         bool outputFailure,
-        bool largeResult = false)
+        SmokeWorkerScenario scenario)
     {
         if (outputFailure)
         {
             return new WorkerUnavailableOutput(output.Name, output.Kind);
         }
 
+        var cliSmoke = scenario is SmokeWorkerScenario.CliSmokeInline or SmokeWorkerScenario.CliSmokeSpill;
         return output.Kind switch
         {
+            WorkerMpValueKind.WholeNumber when scenario == SmokeWorkerScenario.CliSmokeSpill =>
+                new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerIntegerValue(1)),
             WorkerMpValueKind.WholeNumber => new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerIntegerValue(3)),
+            WorkerMpValueKind.StringList when cliSmoke => new WorkerRetrievedOutput(output.Name, output.Kind,
+                new WorkerStringListValue(scenario == SmokeWorkerScenario.CliSmokeSpill ? CliSmokeSpillTags : CliSmokeTags)),
+            WorkerMpValueKind.StringList => new WorkerRetrievedOutput(output.Name, output.Kind,
+                new WorkerStringListValue(["scripted-tag-one", "scripted-tag-two"])),
             WorkerMpValueKind.CollectionObjectName => new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerCollectionObjectNameValue(
                     "Collection",
                     "Object",
-                    WorkerObjectTypeValue.PointGroup)),
-            WorkerMpValueKind.Text when largeResult => new WorkerRetrievedOutput(output.Name, output.Kind,
+                    cliSmoke ? WorkerObjectTypeValue.Frame : WorkerObjectTypeValue.PointGroup)),
+            WorkerMpValueKind.Text when scenario == SmokeWorkerScenario.LargeResult => new WorkerRetrievedOutput(output.Name, output.Kind,
                 new WorkerTextValue(LargeResultText.Value)),
             _ => new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerTextValue("scripted-output"))
         };
     }
+
+    private static readonly string[] CliSmokeTags = ["2024-05-04T00:00:00Z", "scripted-tag-two"];
+    private static readonly string[] CliSmokeSpillTags =
+        [.. CliSmokeTags, .. Enumerable.Range(0, 512).Select(index => $"scripted-report-tag-for-file-delivery-{index:D4}")];
 
     // large-result: every Text output is LargeResultLength characters of a fixed
     // ASCII pattern, so its frame is just under the 1 MiB response budget. The
@@ -497,7 +507,9 @@ internal static class SmokeWorkerProgram
         DelayFirstExecute,
         DelayFirstConnect,
         HangFirstExecute,
-        LargeResult
+        LargeResult,
+        CliSmokeInline,
+        CliSmokeSpill
     }
 
     private sealed record SmokeWorkerOptions(
@@ -530,6 +542,8 @@ internal static class SmokeWorkerProgram
                 "delay-first-connect" => SmokeWorkerScenario.DelayFirstConnect,
                 "hang-first-execute" => SmokeWorkerScenario.HangFirstExecute,
                 "large-result" => SmokeWorkerScenario.LargeResult,
+                "cli-smoke-inline" => SmokeWorkerScenario.CliSmokeInline,
+                "cli-smoke-spill" => SmokeWorkerScenario.CliSmokeSpill,
                 _ => throw new ArgumentOutOfRangeException(
                     nameof(arguments),
                     scenarioName,

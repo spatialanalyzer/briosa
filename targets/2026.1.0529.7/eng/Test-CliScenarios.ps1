@@ -1859,6 +1859,8 @@ try {
 
     foreach ($session in @(
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
+            [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
+            [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "partial-success-cli"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessCli } },
             [pscustomobject]@{ Name = "partial-success-mcp"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessMcp } },
             [pscustomobject]@{ Name = "large-result"; Worker = "large-result"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ResultFileScenarios } })) {
@@ -1914,7 +1916,46 @@ try {
                 throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
             }
 
-            & $session.Run
+            if ($null -ne $session.Run) { & $session.Run }
+
+            if ($session.Name -cin @('fixed-smoke-caller-restriction', 'fixed-smoke-server-policy')) {
+                # Use the same fixed requests as the licensed smoke check. Only this
+                # harness owns the fake server and connects its fake worker.
+                . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
+                $scriptCommit = git -C $PSScriptRoot rev-parse HEAD
+                if ($LASTEXITCODE -ne 0) { throw 'Could not identify the CLI smoke script revision.' }
+                $smokeArguments = @{
+                    Mode = 'fake-worker'
+                    PackageDirectory = $packageRoot
+                    ServerAddress = $endpoint
+                    EvidenceDirectory = $logRoot
+                    ScriptCommit = $scriptCommit
+                }
+                Invoke-CliSmokeWithProfile @smokeArguments
+                $records = @(Get-ChildItem -LiteralPath $logRoot -File -Filter 'briosa-cli-smoke-fake-worker-*.json')
+                Assert-Condition ($records.Count -eq 1) "Expected one fixed smoke evidence record."
+                $record = Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json
+                $spills = $session.Worker -ceq 'cli-smoke-spill'
+                $expectedCount = if ($spills) { 514 } else { 2 }
+                $expectedCollections = if ($spills) { 1 } else { 3 }
+                $expectedDenial = if ($spills) { 'server_policy_denied_dialog' } else { 'caller_restriction_denied_dialog' }
+                $required = @('redirected_profile', 'real_results_unchanged', 'disposable_profile_removed', $expectedDenial)
+                if ($spills) { $required += 'sole_collection_matches_active' }
+                $passed = @($record.checks | Where-Object passed -EQ $true | Select-Object -ExpandProperty name)
+                $tagSpill = @($record.checks | Where-Object { $_.step -eq 24 -and $_.name -ceq 'spill_integrity' })
+                Assert-Condition ($record.passed -and $record.calls.Count -eq 26 -and
+                    $record.counts.report_tags -eq $expectedCount -and $record.counts.collections -eq $expectedCollections -and
+                    ($tagSpill.Count -eq 1) -eq $spills -and @($required | Where-Object { $_ -cnotin $passed }).Count -eq 0) `
+                    "Fixed smoke evidence did not cover the expected delivery, fixture, policy and cleanup checks."
+                $journalPath = [IO.Path]::ChangeExtension($records[0].FullName, '.progress.jsonl')
+                $journal = @(Get-Content -LiteralPath $journalPath | ForEach-Object { ConvertFrom-Json -InputObject $_ })
+                foreach ($step in 19..26) {
+                    $entries = @($journal | Where-Object step -EQ $step)
+                    $expectedDisposition = if ($step -lt 25) { 'completed' } else { 'not-started' }
+                    Assert-Condition ($entries.Count -eq 2 -and $entries[0].disposition -ceq 'outcome-unknown' -and
+                        $entries[1].disposition -ceq $expectedDisposition) "Fixed smoke progress did not record both dispositions at step $step."
+                }
+            }
 
             if ($fakeApplication.HasExited) {
                 throw "The CLI scenarios terminated the externally owned fake application in session '$($session.Name)'."

@@ -85,6 +85,59 @@ in [`../docs/licensed-local-lifecycle-validation.md`](../docs/licensed-local-lif
 
 `Test-LicensedRunnerState.ps1` and `Verify-LicensedRunnerWorkflow.ps1` protect the separately dispatched self-hosted runner workflow.
 
+### Packaged CLI and MCP smoke check
+
+Run this check only after the maintainer authorizes the reviewed script and its fixed requests. Before authorizing,
+the maintainer confirms that the process listening at `-ServerAddress` is the installed `Briosa.Server.exe` for
+SpatialAnalyzer `2026.1.0529.7`, with its real worker connected to a running SpatialAnalyzer and ready for MP work.
+The evidence records the responses from that endpoint. The `licensed` label records the maintainer's assertion
+about the worker, which Server `0.10.2` discovery cannot verify.
+Use an open, idle job with at least one collection and a working frame. A single-collection job also lets the
+check compare the active collection with collection zero. Keep the server and job steady for the full run.
+Use the released Server `0.10.2` package or a later compatible release. The check requires exact matching SDK and
+SpatialAnalyzer identities, compatibility `3.2` or a later `3.x` revision, and a reported `source_revision`.
+A local server build may omit `source_revision`.
+The server's own policy must admit Get Number of Collections, Get Active Collection Name, Get Active Units,
+Get i-th Collection Name, Get Working Frame Properties, Get Defined Report Tags, and
+`analysis_operations.query_points_to_objects` as operations. If any is denied outright, the description
+checks stop the run before any MP call.
+
+The check verifies status and discovery on both surfaces and runs six fixed read-only operations.
+The active-units read must spill to a verified file. The other five accept inline or verified file delivery.
+It also checks that a mutating request and a request with an operator dialog are refused before MP execution.
+If the server already denies the dialog under its own policy, the script checks
+that denial. The portable scenarios exercise both that case and denial by the caller restriction.
+
+From this target directory, set the package directory, loopback address and evidence directory for the
+authorized run. The package directory is the extracted Windows package root that contains `Briosa.Cli.exe`.
+Use Git on PATH and pass the full reviewed commit SHA. The guard checks HEAD and the two smoke scripts
+at verification time. Other files, the package, and replacement between hashing and launch are outside its scope.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./eng/Test-LicensedCliSmoke.ps1 `
+    -PackageDirectory 'C:\staging\briosa-package' -ServerAddress 'http://127.0.0.1:50051' `
+    -EvidenceDirectory 'C:\staging\cli-smoke-evidence' -ScriptCommit '<reviewed-commit-sha>' `
+    -ConfirmLicensedSpatialAnalyzerTest
+```
+
+The script writes `briosa-cli-smoke-licensed-*.json` in the requested directory outside the repository.
+Keep both the evidence directory and the system temporary directory separate from the real per-user results
+directory and its ancestors and descendants. The final record is published only after its temporary file is
+flushed and closed. If publication fails, the console names the temporary file left in the evidence directory.
+A leftover `.tmp` file is unpublished and cannot be used as the run result, even if its JSON is complete.
+The record contains identities, disposition, timings, counts and check results. A companion `.progress.jsonl`
+file records each started step and the disposition before and after each MP request. If the harness stops
+unexpectedly, use its last complete line and the console to determine what may have run. The script warns
+when the configured interaction mode is other than Silent.
+
+The script creates a disposable
+profile and verifies Windows resolves Local AppData there before starting the CLI. It verifies the spill in that
+profile and compares the real per-user results listing and file metadata before and after the run. It attempts
+profile cleanup on success and failure, leaving any unverified entries in place and reporting incomplete cleanup.
+The spill is checked through one open file handle. An identical replacement made before the file is opened is
+indistinguishable from the original ([#474](https://github.com/spatialanalyzer/briosa/issues/474)).
+The package scenarios exercise the same fixed requests against a fake worker and label their records `fake-worker`.
+
 ## Removed pipeline
 
 Issue #132 retired the custom catalog generator, disposition-completeness checks, generated operation documentation, generated conformance manifests, release audit, and stale-artifact gates. Git history preserves those tools and outputs. The retained `inventory`, `bindings`, and `values` trees are reference snapshots, not inputs to these scripts.
