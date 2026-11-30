@@ -23,6 +23,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         Channel.CreateUnbounded<WorkerControlMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private WorkerConnectionSnapshot _connection;
     private int _exited;
 
     public ScriptedWorkerProcess(
@@ -32,14 +33,14 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
     {
         _execute = execute ?? (_ => Completed(2));
         _holdVerification = holdVerification;
-        Assert.True(_responses.Writer.TryWrite(WorkerControlMessage.Ready(
-            processId: 4321, connectedAtReady
-                ? Connection(WorkerExecutionReadinessState.Unverified, "connect-ex-connected")
-                : Connection(WorkerExecutionReadinessState.Unverified, "sdk-started") with
-                {
-                    State = WorkerConnectionState.Disconnected,
-                    StatusCode = null
-                })));
+        _connection = connectedAtReady
+            ? Connection(WorkerExecutionReadinessState.Unverified, "connect-ex-connected")
+            : Connection(WorkerExecutionReadinessState.Unverified, "sdk-started") with
+            {
+                State = WorkerConnectionState.Disconnected,
+                StatusCode = null
+            };
+        Assert.True(_responses.Writer.TryWrite(WorkerControlMessage.Ready(processId: 4321, _connection)));
     }
 
     public ConcurrentQueue<WorkerControlMessageKind> Received { get; } = new();
@@ -51,6 +52,11 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
     /// <summary>Runs as each answered readiness probe arrives, before its response is written.</summary>
     public Action? OnVerify { get; set; }
+
+    public Func<WorkerControlMessage, WorkerControlMessage> TransformReply { get; init; } = reply => reply;
+
+    /// <summary>Fails each termination and keeps running until disposed, as a stuck child does.</summary>
+    public bool RefuseTermination { get; init; }
 
     /// <summary>Completes when a probe or command is being held.</summary>
     public Task Held => _held.Task;
@@ -73,8 +79,8 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
                 break;
             case WorkerControlMessageKind.VerifyExecution:
                 OnVerify?.Invoke();
-                Write(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
-                    Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified")));
+                _connection = Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified");
+                Write(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId, _connection));
                 break;
             case WorkerControlMessageKind.Execute:
                 Commands.Enqueue(message.Command!);
@@ -82,8 +88,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
                 if (_execute(message.Command!) is { } execution)
                 {
                     Write(WorkerControlMessage.ExecutionResult(message.CorrelationId, new WorkerExecutionResponse(
-                        WorkerExecutionResponseStatus.Completed, execution,
-                        Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified"),
+                        WorkerExecutionResponseStatus.Completed, execution, _connection,
                         DiagnosticCode: null)));
                 }
                 else
@@ -93,12 +98,11 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
                 break;
             case WorkerControlMessageKind.Connect:
-                Write(WorkerControlMessage.ConnectionResult(message.CorrelationId,
-                    Connection(WorkerExecutionReadinessState.Unverified, "connect-ex-connected")));
+                _connection = Connection(WorkerExecutionReadinessState.Unverified, "connect-ex-connected");
+                Write(WorkerControlMessage.ConnectionResult(message.CorrelationId, _connection));
                 break;
             case WorkerControlMessageKind.Ping:
-                Write(WorkerControlMessage.Pong(message.CorrelationId,
-                    Connection(WorkerExecutionReadinessState.ExecutionReady, "execution-readiness-verified")));
+                Write(WorkerControlMessage.Pong(message.CorrelationId, _connection));
                 break;
             case WorkerControlMessageKind.Stop:
                 Write(WorkerControlMessage.Stopped(message.CorrelationId));
@@ -128,6 +132,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
 
     public ValueTask TerminateAsync(CancellationToken cancellationToken = default)
     {
+        if (RefuseTermination) throw new InvalidOperationException("The scripted worker refused termination.");
         MarkExited();
         return ValueTask.CompletedTask;
     }
@@ -143,7 +148,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         new(WorkerConnectionState.Connected, readiness, StatusCode: 0, Attempt: 1, MaximumAttempts: 1,
             diagnosticCode, DateTimeOffset.UnixEpoch, Identity);
 
-    private void Write(WorkerControlMessage message) => Assert.True(_responses.Writer.TryWrite(message));
+    private void Write(WorkerControlMessage message) => Assert.True(_responses.Writer.TryWrite(TransformReply(message)));
 
     private void MarkExited()
     {
