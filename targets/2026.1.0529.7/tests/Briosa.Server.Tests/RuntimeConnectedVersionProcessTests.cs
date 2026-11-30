@@ -68,8 +68,9 @@ public sealed class RuntimeConnectedVersionProcessTests
             Assert.Equal(WorkerExecutionStatus.Unavailable, outcome.Status);
             Assert.Equal("runtime-identity-not-ready", outcome.DiagnosticCode);
 
-            // The heartbeat runs against the held-back attachment and finds it healthy.
-            await clock.FireNextAsync(TimeSpan.FromHours(1)).WaitAsync(ProcessBound);
+            // The heartbeat runs against the held-back attachment and finds it healthy;
+            // a rescheduled heartbeat proves the iteration has finished.
+            await clock.TickAsync().WaitAsync(ProcessBound);
             Assert.Equal(WorkerLifecycleState.Ready, supervisor.Current.State);
             Assert.Equal(WorkerLifecycleFailure.IdentityRejected, supervisor.Current.LifecycleFailure);
 

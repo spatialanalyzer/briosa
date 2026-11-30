@@ -165,7 +165,8 @@ public sealed class RuntimeConnectedVersionTests
         AssertHeldBack(supervisor.Current, "worker-ready-identity-not-ready");
         Assert.True(supervisor.Current.AdmissionOpen);
 
-        await clock.FireNextAsync(HeartbeatInterval).WaitAsync(HangGuard);
+        // A rescheduled heartbeat proves the iteration, and its Ping, has finished.
+        await clock.TickAsync().WaitAsync(HangGuard);
         Assert.Contains(WorkerControlMessageKind.Ping, process.Received);
         AssertHeldBack(supervisor.Current, "worker-ready-identity-not-ready");
         Assert.False(process.HasExited);
