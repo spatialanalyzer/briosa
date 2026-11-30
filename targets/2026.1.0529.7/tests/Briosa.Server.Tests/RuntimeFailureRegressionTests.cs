@@ -1006,10 +1006,14 @@ public sealed class RuntimeFailureRegressionTests
         public TaskCompletionSource Terminated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool UnexpectedHeartbeatFailure { get; init; }
 
+        // As the production worker reports it: the activated SDK from the start, and the
+        // connected SA version only once the readiness probe has verified the attachment.
         private static WorkerConnectionSnapshot Connection(WorkerExecutionReadinessState readiness) => new(
             WorkerConnectionState.Connected, readiness, 0, 1, 1, "regression-ready", DateTimeOffset.UtcNow,
             new(new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-                new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)));
+                readiness == WorkerExecutionReadinessState.ExecutionReady
+                    ? new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                    : new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable)));
 
         public async ValueTask SendAsync(WorkerControlMessage message, CancellationToken cancellationToken = default)
         {

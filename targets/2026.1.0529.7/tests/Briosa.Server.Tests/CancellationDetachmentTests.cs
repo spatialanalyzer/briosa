@@ -1805,13 +1805,17 @@ public sealed class CancellationDetachmentTests
 
         private void MarkExited() => Interlocked.Exchange(ref _exited, 1);
 
+        // As the production worker reports it: the activated SDK from the start, and the
+        // connected SA version only once the readiness probe has verified the attachment.
         private static WorkerConnectionSnapshot Connection(
             WorkerConnectionState state,
             WorkerExecutionReadinessState readiness,
             WorkerConnectionFailure failure = WorkerConnectionFailure.None) => new(
             state, readiness, 0, 1, 1, "scripted", DateTimeOffset.UnixEpoch,
             new(new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-                new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)))
+                readiness == WorkerExecutionReadinessState.ExecutionReady
+                    ? new(SpatialAnalyzerApi.TargetVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                    : new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable)))
         {
             Failure = failure
         };
