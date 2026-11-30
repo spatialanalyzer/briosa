@@ -205,9 +205,10 @@ internal sealed partial class WorkerProcessSupervisor :
     // probe run under the startup and probe bounds only, never the caller's token.
     private async Task<bool> StartGenerationAsync()
     {
-        var started = await StartWorkerAsync().ConfigureAwait(false);
-        if (started) StartRuntimeLoops();
-        return started;
+        // A retained worker can be supervised even when its attachment fails identity policy.
+        var workerRetained = await StartWorkerAsync().ConfigureAwait(false);
+        if (workerRetained) StartRuntimeLoops();
+        return workerRetained;
     }
 
     private async Task<WorkerLifecycleResult> StartCoreAsync(LifecycleAcceptance acceptance)
@@ -283,11 +284,14 @@ internal sealed partial class WorkerProcessSupervisor :
                         WorkerControlMessage.Connect(correlationId),
                         timeout.Token).ConfigureAwait(false);
                     response = await worker.ReceiveAsync(timeout.Token).ConfigureAwait(false);
+                    // Each Connect reply preserves the generation's Ready claim, including after a failed attempt.
                     if (response.Kind != WorkerControlMessageKind.ConnectionResult ||
                         response.CorrelationId != correlationId ||
-                        response.Connection is null ||
-                        !ExactTargetIdentityPolicy.IsWellFormed(
-                            response.Connection.RuntimeIdentity))
+                        response.Connection is not { } connection ||
+                        !ExactTargetIdentityPolicy.IsWellFormed(connection.RuntimeIdentity) ||
+                        connection.RuntimeIdentity?.ActivatedSdk != connecting.RuntimeIdentity?.ActivatedSdk ||
+                        connection.State == WorkerConnectionState.Connected &&
+                        connection.ExecutionReadinessState != WorkerExecutionReadinessState.Unverified)
                     {
                         throw new InvalidDataException(
                             "The worker returned an invalid connection response.");
@@ -332,7 +336,7 @@ internal sealed partial class WorkerProcessSupervisor :
             if (RequiresSdkRecovery(connection))
             {
                 await RetireWorkerAsync(
-                    connection.DiagnosticCode,
+                    SdkFailureDiagnostic(connection.Failure, "sdk-connection-control-failed"),
                     connection, lifecycleFailure: WorkerLifecycleFailure.ConnectionFailed).ConfigureAwait(false);
             }
             else
@@ -832,7 +836,7 @@ internal sealed partial class WorkerProcessSupervisor :
         _heartbeatMonitor = new WorkerHeartbeatMonitor(_policy.HeartbeatInterval, _timeProvider, ProbeIdleWorkerAsync);
         var current = Current;
         Transition(current.State, current.ProcessId, current.LastTermination,
-            current.DiagnosticCode, current.Connection);
+            current.DiagnosticCode, current.Connection, lifecycleFailure: current.LifecycleFailure);
     }
 
     // Returns null when the caller abandoned the item before the consumer claimed it:
@@ -880,6 +884,7 @@ internal sealed partial class WorkerProcessSupervisor :
             // chosen at admission from the operation's reviewed duration class.
             using var watchdog = new CancellationTokenSource(
                 item.ExecutionBudget, _timeProvider);
+            (WorkerExecutionResponse Response, bool CanContinueExecuting) reply;
             try
             {
                 exchangeStarted = _timeProvider.GetTimestamp();
@@ -888,14 +893,9 @@ internal sealed partial class WorkerProcessSupervisor :
                     item.DurationClass, item.ExecutionBudget.TotalMilliseconds);
                 requestMayHaveStarted = true;
                 item.DispatchDisposition = WorkerExecutionDisposition.StartedOutcomeUnknown;
-                var executionResponse = await WorkerCommandExchange.RunAsync(
+                reply = await WorkerCommandExchange.RunAsync(
                     worker, command, correlationId, Current.Connection?.RuntimeIdentity,
                     watchdog.Token).ConfigureAwait(false);
-
-                _lastSuccessfulExchange = _timeProvider.GetTimestamp();
-                item.ResolvedOutcome = WorkerExecutionOutcome.FromWorkerResponse(
-                    executionResponse, generation, correlationId);
-                return item.ResolvedOutcome;
             }
             catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
             {
@@ -916,6 +916,7 @@ internal sealed partial class WorkerProcessSupervisor :
                     generation,
                     correlationId);
             }
+
             catch (WorkerMessageRejectedException)
             {
                 // The channel guarantees no header/payload bytes were written.
@@ -949,6 +950,25 @@ internal sealed partial class WorkerProcessSupervisor :
                     generation,
                     correlationId);
             }
+
+            // The MP result and the generation's eligibility to run more work are independent.
+            var outcome = WorkerExecutionOutcome.FromWorkerResponse(reply.Response, generation, correlationId);
+            item.ResolvedOutcome = outcome;
+            if (reply.CanContinueExecuting)
+            {
+                // Heartbeat scheduling only; a failing clock keeps the previous proof of life.
+                _lastSuccessfulExchange = BestEffortDiagnostics.Timestamp(_timeProvider) ?? _lastSuccessfulExchange;
+            }
+            else
+            {
+                // The reply's connection is the worker's latest account of the SDK.
+                var connection = reply.Response.Connection;
+                await RetireWorkerAsync(ReplyRetirementDiagnostic(connection, "worker-execution-control-failed"),
+                    connection, operationId: command.OperationId,
+                    executionDisposition: outcome.ExecutionDisposition).ConfigureAwait(false);
+            }
+
+            return outcome;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1014,9 +1034,10 @@ internal sealed partial class WorkerProcessSupervisor :
         if (!await _gate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) return true;
         try
         {
-            if (Current.State is WorkerLifecycleState.Degraded or WorkerLifecycleState.Stopped or WorkerLifecycleState.Stopping)
+            var current = Current;
+            if (current.State is WorkerLifecycleState.Degraded or WorkerLifecycleState.Stopped or WorkerLifecycleState.Stopping)
                 return false;
-            if (Current.State != WorkerLifecycleState.Ready ||
+            if (current.State != WorkerLifecycleState.Ready ||
                 Volatile.Read(ref _activeExecutionCount) != 0 ||
                 _executionQueue is { Reservations: > 0 } ||
                 _timeProvider.GetElapsedTime(_lastSuccessfulExchange) < _policy.HeartbeatInterval)
@@ -1026,7 +1047,7 @@ internal sealed partial class WorkerProcessSupervisor :
             (bool healthy, string diagnosticCode, WorkerConnectionSnapshot? connection) probe;
             try
             {
-                probe = await ProbeWorkerAsync().ConfigureAwait(false);
+                probe = await ProbeWorkerAsync(current.Connection).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException &&
                 (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
@@ -1291,7 +1312,7 @@ internal sealed partial class WorkerProcessSupervisor :
         // interval. Before readiness opens admission, apply the heartbeat's own checks
         // and retire a dead worker exactly as the heartbeat would (PR #315 review).
         var (alive, diagnosticCode, faultedConnection) =
-            await RecheckLivenessAfterHoldAsync().ConfigureAwait(false);
+            await RecheckLivenessAfterHoldAsync(verified).ConfigureAwait(false);
         if (!alive)
         {
             await RetireWorkerAsync(diagnosticCode, faultedConnection,
@@ -1319,24 +1340,19 @@ internal sealed partial class WorkerProcessSupervisor :
         IWorkerProcess worker, WorkerConnectionSnapshot verified, CancellationToken readinessBound)
     {
         if (SpatialAnalyzerInteractionModeCommand.Create(_interactionMode) is not { } command) return true;
+        WorkerExecutionResponse? response = null;
+        var canContinueExecuting = false;
         int? mpResultCode = null;
-        string diagnosticCode;
+        WorkerExecutionDisposition? disposition = null;
+        var quarantined = verified;
+        var diagnosticCode = "execution-readiness-control-failed";
         var failure = WorkerLifecycleFailure.ReadinessFailed;
         // The step runs within the readiness probe's bound; duration-class budgets never apply.
+        // Only the exchange is guarded, so its audit record can never decide readiness.
         try
         {
-            var response = await WorkerCommandExchange.RunAsync(
+            (response, canContinueExecuting) = await WorkerCommandExchange.RunAsync(
                 worker, command, Guid.NewGuid(), verified.RuntimeIdentity, readinessBound).ConfigureAwait(false);
-            _lastSuccessfulExchange = _timeProvider.GetTimestamp();
-            mpResultCode = response.Execution?.MpResultCode;
-            // Only code 2 shows the mode in place; a partial success does not.
-            if (response.Execution is { MpSucceeded: true, MpResultCode: 2 })
-            {
-                LogInteractionMode(LogLevel.Information, mpResultCode, "interaction-mode-applied");
-                return true;
-            }
-
-            diagnosticCode = "interaction-mode-not-applied";
         }
         catch (OperationCanceledException)
         {
@@ -1354,14 +1370,49 @@ internal sealed partial class WorkerProcessSupervisor :
                 ? "execution-readiness-worker-exited"
                 : "execution-readiness-control-failed";
         }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Any other exchange failure still quarantines, so the generation never stays verifying.
+        }
+
+        if (response is not null)
+        {
+            mpResultCode = response.Execution?.MpResultCode;
+            if (!canContinueExecuting)
+            {
+                // The reply's connection is the worker's latest account of the SDK.
+                disposition = WorkerExecutionOutcome.DispositionFor(response);
+                quarantined = response.Connection;
+                diagnosticCode = ReplyRetirementDiagnostic(quarantined, "execution-readiness-control-failed");
+            }
+            else
+            {
+                // The readiness probe already recorded a proof of life, which a failing clock keeps.
+                _lastSuccessfulExchange = BestEffortDiagnostics.Timestamp(_timeProvider) ?? _lastSuccessfulExchange;
+                // Only code 2 shows the mode in place; a partial success does not.
+                if (response.Execution is { MpSucceeded: true, MpResultCode: 2 })
+                {
+                    LogInteractionMode(LogLevel.Information, mpResultCode, "interaction-mode-applied");
+                    return true;
+                }
+
+                diagnosticCode = "interaction-mode-not-applied";
+            }
+        }
 
         LogInteractionMode(LogLevel.Warning, mpResultCode, diagnosticCode);
+        var termination = worker.HasExited ? WorkerTerminationKind.Crash : WorkerTerminationKind.Forced;
+        var incident = disposition.HasValue
+            ? new WorkerIncidentSnapshot(Current.Generation, termination, disposition,
+                command.OperationId, diagnosticCode, ClassifyIncident(termination, quarantined.Failure))
+            : null;
         await QuarantineExecutionTargetAsync(
-            verified,
-            worker.HasExited ? WorkerTerminationKind.Crash : WorkerTerminationKind.Forced,
+            quarantined,
+            termination,
             diagnosticCode,
             competingClientSuspected: false,
-            failure).ConfigureAwait(false);
+            failure,
+            incident).ConfigureAwait(false);
         return false;
     }
 
@@ -1383,11 +1434,15 @@ internal sealed partial class WorkerProcessSupervisor :
         }
     }
 
-    private void LogInteractionMode(LogLevel level, int? mpResultCode, string diagnosticCode) =>
-        LogInteractionModeApplied(level, _interactionMode,
+    // An audit record only; a failing logger never changes the readiness outcome.
+    private void LogInteractionMode(LogLevel level, int? mpResultCode, string diagnosticCode)
+    {
+        var generation = Current.Generation;
+        BestEffortDiagnostics.Record(() => LogInteractionModeApplied(level, _interactionMode,
             SpatialAnalyzerInteractionModeCommand.MpInteractionMode,
             SpatialAnalyzerInteractionModeCommand.MpDialogInteractionMode,
-            Current.Generation, mpResultCode, diagnosticCode);
+            generation, mpResultCode, diagnosticCode));
+    }
 
     // Called with _gate held, inside the accepted Connect, before readiness is
     // published. The startup bound limits it: the association is evidence about the
@@ -1412,14 +1467,14 @@ internal sealed partial class WorkerProcessSupervisor :
     // the heartbeat exchange runs now, under its own timeout, so a broken channel, an
     // unresponsive worker, or a lost SDK process is found before admission opens.
     private async Task<(bool Healthy, string DiagnosticCode, WorkerConnectionSnapshot? Connection)>
-        RecheckLivenessAfterHoldAsync()
+        RecheckLivenessAfterHoldAsync(WorkerConnectionSnapshot verified)
     {
         if (Worker is { HasExited: false } &&
             _timeProvider.GetElapsedTime(_lastSuccessfulExchange) < _policy.HeartbeatInterval)
             return (true, "worker-responsive", null);
         try
         {
-            return await ProbeWorkerAsync().ConfigureAwait(false);
+            return await ProbeWorkerAsync(verified).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1432,8 +1487,15 @@ internal sealed partial class WorkerProcessSupervisor :
         WorkerTerminationKind termination,
         string diagnosticCode,
         bool competingClientSuspected,
-        WorkerLifecycleFailure failure = WorkerLifecycleFailure.ReadinessFailed)
+        WorkerLifecycleFailure failure = WorkerLifecycleFailure.ReadinessFailed,
+        WorkerIncidentSnapshot? incident = null)
     {
+        // The quarantined worker is terminated, so no transitional SDK state outlives it.
+        if (connection.State is WorkerConnectionState.Connecting or WorkerConnectionState.Stopping)
+        {
+            connection = connection with { State = WorkerConnectionState.Faulted };
+        }
+
         if (competingClientSuspected)
         {
             Transition(
@@ -1450,7 +1512,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 }, lifecycleFailure: failure);
         }
 
-        if (!await CleanupWorkerAsync(force: true).ConfigureAwait(false)) return;
+        if (!await CleanupWorkerAsync(force: true, incident, connection).ConfigureAwait(false)) return;
         Transition(
             WorkerLifecycleState.Degraded,
             processId: null,
@@ -1462,10 +1524,13 @@ internal sealed partial class WorkerProcessSupervisor :
                     WorkerExecutionReadinessState.OperatorRecoveryRequired,
                 DiagnosticCode = diagnosticCode,
                 TransitionedAt = _timeProvider.GetUtcNow()
-            }, lifecycleFailure: failure);
+            }, incident, lifecycleFailure: failure);
     }
 
-    private async Task<(bool Healthy, string DiagnosticCode, WorkerConnectionSnapshot? Connection)> ProbeWorkerAsync()
+    // Both callers hold _gate. During the post-hold check the verified connection
+    // has yet to be published, so the caller supplies the expected state.
+    private async Task<(bool Healthy, string DiagnosticCode, WorkerConnectionSnapshot? Connection)> ProbeWorkerAsync(
+        WorkerConnectionSnapshot? expectedConnection)
     {
         var worker = Worker;
         if (worker is null)
@@ -1490,19 +1555,26 @@ internal sealed partial class WorkerProcessSupervisor :
             var response = await worker.ReceiveAsync(timeout.Token).ConfigureAwait(false);
             if (response.Kind != WorkerControlMessageKind.Pong ||
                 response.CorrelationId != correlationId ||
-                response.Connection is null)
+                response.Connection is not { } connection ||
+                expectedConnection is null ||
+                connection.RuntimeIdentity != expectedConnection.RuntimeIdentity)
             {
                 return (false, "worker-invalid-heartbeat", null);
             }
 
-            if (response.Connection.State == WorkerConnectionState.Faulted &&
-                RequiresSdkRecovery(response.Connection))
+            if (connection.State == WorkerConnectionState.Faulted && RequiresSdkRecovery(connection))
             {
-                return (false, response.Connection.DiagnosticCode, response.Connection);
+                return (false, SdkFailureDiagnostic(connection.Failure, "worker-invalid-heartbeat"), connection);
+            }
+
+            if (connection.State != expectedConnection.State ||
+                connection.ExecutionReadinessState != expectedConnection.ExecutionReadinessState)
+            {
+                return (false, "worker-invalid-heartbeat", null);
             }
 
             _lastSuccessfulExchange = _timeProvider.GetTimestamp();
-            return (true, "worker-responsive", response.Connection);
+            return (true, "worker-responsive", connection);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
@@ -1532,10 +1604,19 @@ internal sealed partial class WorkerProcessSupervisor :
             faultedConnection = faultedConnection with
             {
                 State = WorkerConnectionState.Faulted,
-                ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+                // A reported need for operator recovery outlives the worker.
+                ExecutionReadinessState = faultedConnection.ExecutionReadinessState ==
+                    WorkerExecutionReadinessState.OperatorRecoveryRequired
+                        ? WorkerExecutionReadinessState.OperatorRecoveryRequired
+                        : WorkerExecutionReadinessState.Unverified,
                 DiagnosticCode = diagnosticCode,
                 TransitionedAt = ReportingTime(faultedConnection.TransitionedAt)
             };
+        }
+        else if (faultedConnection is not null)
+        {
+            // A faulted connection keeps its typed evidence, under the retirement's diagnostic.
+            faultedConnection = faultedConnection with { DiagnosticCode = diagnosticCode };
         }
 
         Transition(
@@ -1626,7 +1707,10 @@ internal sealed partial class WorkerProcessSupervisor :
             diagnosticCode, lifecycleFailure: failure);
     }
 
-    private async Task<bool> CleanupWorkerAsync(bool force)
+    // A caller that has not yet published its connection evidence passes it, so an
+    // incomplete cleanup keeps that evidence.
+    private async Task<bool> CleanupWorkerAsync(
+        bool force, WorkerIncidentSnapshot? incident = null, WorkerConnectionSnapshot? evidence = null)
     {
         var lifetime = _processLifetime;
         if (lifetime is null) return true;
@@ -1639,13 +1723,13 @@ internal sealed partial class WorkerProcessSupervisor :
             Transition(WorkerLifecycleState.Degraded,
                 _reportedProcessId == 0 ? null : _reportedProcessId,
                 WorkerTerminationKind.Forced, diagnostic,
-                Current.Connection is { } connection ? connection with
+                (evidence ?? Current.Connection) is { } connection ? connection with
                 {
                     State = WorkerConnectionState.Faulted,
                     ExecutionReadinessState = WorkerExecutionReadinessState.OperatorRecoveryRequired,
                     DiagnosticCode = diagnostic,
                     TransitionedAt = _timeProvider.GetUtcNow()
-                } : null, cleanupStatus: status, lifecycleFailure: WorkerLifecycleFailure.CleanupIncomplete);
+                } : null, incident, cleanupStatus: status, lifecycleFailure: WorkerLifecycleFailure.CleanupIncomplete);
             return false;
         }
 
@@ -1836,6 +1920,24 @@ internal sealed partial class WorkerProcessSupervisor :
 
     private static bool RequiresSdkRecovery(WorkerConnectionSnapshot connection) =>
         connection.Failure != WorkerConnectionFailure.None;
+
+    // A typed SDK fault is named by its type, never by the reply's free-form text. Each
+    // code is the one the worker's connection manager reports for that failure.
+    private static string SdkFailureDiagnostic(WorkerConnectionFailure failure, string fallback) => failure switch
+    {
+        WorkerConnectionFailure.ActivationFailed => "sdk-client-activation-failed",
+        WorkerConnectionFailure.NotStarted => "sdk-not-started",
+        WorkerConnectionFailure.ConnectFailed => "connect-ex-failed",
+        WorkerConnectionFailure.ProcessExited => "sdk-process-exited",
+        WorkerConnectionFailure.LivenessUnavailable => "sdk-process-liveness-unavailable",
+        _ => fallback
+    };
+
+    // A reply reporting a typed SDK fault retires under that fault, as heartbeat and
+    // Connect replies do. Any other loss of readiness is a control failure.
+    private static string ReplyRetirementDiagnostic(
+        WorkerConnectionSnapshot connection, string controlFailureDiagnostic) =>
+        SdkFailureDiagnostic(connection.Failure, controlFailureDiagnostic);
 
     [LoggerMessage(EventId = 1300, Level = LogLevel.Information,
         Message = "Dispatch {CorrelationId} operation {OperationId} on generation {Generation} with duration class {DurationClass} and execution budget {ExecutionBudgetMilliseconds} ms.")]

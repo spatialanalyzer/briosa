@@ -103,6 +103,8 @@ internal sealed class ScriptedSdkPlan
 
     public int MaximumActiveAdapterCount => Volatile.Read(ref _maximumActiveAdapterCount);
 
+    public Func<SdkLivenessStatus> GetLiveness { get; init; } = () => SdkLivenessStatus.Alive;
+
     public ScriptedSdkPlan ConnectsSuccessfully(int statusCode = 0)
     {
         _connections.Enqueue(
@@ -181,7 +183,7 @@ internal sealed class ScriptedSdkPlan
     {
         private int _disposeState;
 
-        public SdkLivenessStatus GetLiveness() => SdkLivenessStatus.Alive;
+        public SdkLivenessStatus GetLiveness() => plan.GetLiveness();
 
         public SdkConnectionResult Connect(string host)
         {
