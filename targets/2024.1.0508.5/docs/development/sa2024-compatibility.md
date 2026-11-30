@@ -119,6 +119,19 @@ covers exact SDK identity, mismatch rejection, six read-only commands, clean
 restart, and shutdown against licensed SA 2024. It does not establish coverage
 for other operations, instruments, or failure recovery under load.
 
+A single licensed call on 2026-11-29 recorded what this release returns for
+`Make a System String` with `String Content` = `SA Version` and the format
+string omitted: `SA 2024.1.0508.5 ( x64 )` (24 characters, MP code `2`, output
+retrieved, 8 ms SDK time, no stall). The shape matches the SA `2026.1.0529.7`
+output: `SA`, four dot-separated digit groups with the vendor's zero padding,
+and the ` ( x64 )` suffix. See the
+[SA Version observation](../testing/evidence/sa-version-system-string-2026-11-29.md).
+The SDK and the application were the same release, so the observation does not
+show which of the two the string reports when they differ, and it comes from one
+installation. This product still requires the connected-SA operator attestation;
+the observation only settles the format question for
+[#483](https://github.com/spatialanalyzer/briosa/issues/483).
+
 Ordinary CI and release matrices explicitly include this target. The separate
 `licensed-sa-2024.yml` workflow accepts manual dispatch from trusted `main` only,
 uses the `licensed-sa-2024-1-0508-5` environment and exact-target runner label,
