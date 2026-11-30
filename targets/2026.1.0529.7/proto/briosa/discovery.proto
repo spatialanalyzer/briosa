@@ -25,12 +25,14 @@ message GetServerInfoResponse {
   SpatialAnalyzerConnectionState spatial_analyzer_connection_state = 3;
   bool ready_for_mp = 4;
 
-  // Present only when a reviewed runtime probe established the connected release.
-  // From the server release that reads the connected SpatialAnalyzer version with
-  // its readiness probe (Make a System String with SA Version), it is that
-  // version in canonical form: four dot-separated groups of ASCII digits, with
-  // the vendor's zero padding kept (for example 2026.1.0529.7). The probe's raw
-  // text is never published.
+  // The connected SpatialAnalyzer release, as connected_spatial_analyzer_identity
+  // reports it. With VERIFIED_MATCH or VERIFIED_MISMATCH the server read it at
+  // runtime with its readiness probe (Make a System String with SA Version), and
+  // it is in canonical form: four dot-separated groups of ASCII digits, with the
+  // vendor's zero padding kept (for example 2026.1.0529.7); the probe's raw text
+  // is never published. With OPERATOR_ATTESTED_MATCH or
+  // OPERATOR_ATTESTED_MISMATCH it is the attested version. Absent when neither
+  // source supplied a version.
   optional string connected_spatial_analyzer_version = 5;
   ConnectedSpatialAnalyzerVersionState connected_spatial_analyzer_version_state = 6;
   SpatialAnalyzerExecutionReadinessState spatial_analyzer_execution_readiness_state = 7;
