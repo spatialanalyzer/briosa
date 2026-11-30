@@ -16,9 +16,10 @@ The maintainer authorized this check for #477 on 2026-11-29 and prepared the
 workstation: SpatialAnalyzer `2024.1.0508.5` was opened as the only
 SpatialAnalyzer instance, and the released Briosa Server `0.10.2` package for
 this target (source revision `5ca27a84`) was started and connected from its
-installed location. The check then made one public RPC call to that running
-server. It started no other server, worker, or SDK client, and it did not
-start, stop, or otherwise control SpatialAnalyzer.
+installed location. The check invoked `MakeSystemString` once on the running
+server, and read `GetServerInfo` before and after it. It started no other
+server, worker, or SDK client, and it did not start, stop, or otherwise control
+SpatialAnalyzer.
 
 Observed before the call:
 
@@ -64,16 +65,16 @@ the descriptor shipped in the server package:
 | Worker exchange time (server log) | 54 ms |
 | Client wall time, including client start | 539 ms |
 | Other reply content | None: the reply carried only the string and the execution record |
-| Blocking | None observed: the call returned inside the quick execution budget, and `GetServerInfo` still reported `ready_for_mp: true` afterwards |
+| Blocking | No stall: the call returned inside the quick execution budget, and `GetServerInfo` still reported `ready_for_mp: true` afterwards |
+| Dialog visibility | Unknown: the SpatialAnalyzer window was not inspected |
 
 The public RPC reports typed outcomes, not the raw SDK Booleans. A retrieved MP
 result with code `2` and a retrieved output mean that, in the worker's reviewed
 sequence, `ExecuteStep`, `GetMPStepResult`, and the string getter each
 succeeded. Those three Booleans were not captured separately.
 
-The automation did not inspect the SpatialAnalyzer window. That no dialog
-appeared is inferred from the call completing in 84 ms without a stall and from
-the server remaining ready.
+The call completed in 84 ms without a stall. The SpatialAnalyzer window was not
+inspected, so dialog visibility is unknown.
 
 ## Determination for #483
 
