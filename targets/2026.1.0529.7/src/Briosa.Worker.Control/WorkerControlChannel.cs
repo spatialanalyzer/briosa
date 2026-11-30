@@ -226,6 +226,16 @@ public sealed class WorkerControlChannel(
                 "A worker heartbeat response requires a connection snapshot.");
         }
 
+        // Each payload belongs to one kind. A stray command or execution response on
+        // another kind would cross the pipe unvalidated, including a nested connection
+        // snapshot, so it is refused.
+        if ((message.Command is not null && message.Kind != WorkerControlMessageKind.Execute) ||
+            (message.ExecutionResponse is not null && message.Kind != WorkerControlMessageKind.ExecutionResult))
+        {
+            throw new InvalidDataException(
+                "The worker control message carries a payload its kind does not define.");
+        }
+
         if (message.Connection is not null)
         {
             ValidateConnection(message.Connection);

@@ -256,6 +256,110 @@ public sealed class WorkerControlExecutionVerificationTests
         }
     }
 
+    // P2 (#492 review): a payload belongs to one kind. A stray execution response on any
+    // other kind would carry a nested connection snapshot past validation.
+    public static TheoryData<WorkerControlMessageKind> KindsWithoutAnExecutionResponse => new()
+    {
+        WorkerControlMessageKind.Ready,
+        WorkerControlMessageKind.Ping,
+        WorkerControlMessageKind.Pong,
+        WorkerControlMessageKind.Stop,
+        WorkerControlMessageKind.Stopped,
+        WorkerControlMessageKind.Connect,
+        WorkerControlMessageKind.ConnectionResult,
+        WorkerControlMessageKind.VerifyExecution,
+        WorkerControlMessageKind.ExecutionVerificationResult,
+        WorkerControlMessageKind.Execute
+    };
+
+    [Theory]
+    [MemberData(nameof(KindsWithoutAnExecutionResponse))]
+    public void AStrayExecutionResponseIsRejectedOnSendAndReceipt(WorkerControlMessageKind kind)
+    {
+        var connection = Connection(WorkerExecutionReadinessState.Unverified, Unavailable);
+        var valid = Message(kind, connection);
+        var stray = valid with
+        {
+            ExecutionResponse = new WorkerExecutionResponse(WorkerExecutionResponseStatus.Unavailable, null,
+                Connection(WorkerExecutionReadinessState.Unverified,
+                    new("9999.9999.9999.9999", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)),
+                "sdk-connection-not-ready")
+        };
+        using var stream = new MemoryStream();
+        using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+
+        // The valid message is accepted; only the stray payload is refused.
+        channel.Send(valid);
+        stream.SetLength(0);
+        Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(stray));
+        Assert.Equal(0, stream.Length);
+
+        // A peer that writes it anyway: refused on receipt, whether the nested snapshot
+        // is otherwise valid (only the payload rule catches it) or carries the probe's text.
+        var json = Json(stray with { ExecutionResponse = null });
+        var response = Json(WorkerControlMessage.ExecutionResult(Guid.NewGuid(), stray.ExecutionResponse!));
+        var nested = response[response.IndexOf("\"executionResponse\"", StringComparison.Ordinal)..^1];
+        foreach (var version in new[] { "9999.9999.9999.9999", "SA 2026.1.0529.7 ( x64 )" })
+        {
+            var forged = json[..^1] + "," + nested.Replace("9999.9999.9999.9999", version, StringComparison.Ordinal) + "}";
+            using var incoming = new MemoryStream(Frame(forged));
+            using var receiver = new WorkerControlChannel(incoming);
+            Assert.Throws<InvalidDataException>(() => receiver.Receive());
+        }
+    }
+
+    [Fact]
+    public void AStrayCommandIsRejectedOnSend()
+    {
+        using var stream = new MemoryStream();
+        using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+        var command = new WorkerMpCommand("stray", "Stray", [], []);
+
+        Assert.Throws<WorkerMessageRejectedException>(() =>
+            channel.Send(WorkerControlMessage.Ping(Guid.NewGuid()) with { Command = command }));
+        Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(
+            WorkerControlMessage.VerifyExecution(Guid.NewGuid(), new("2026.1.0529.7", false)) with { Command = command }));
+        Assert.Equal(0, stream.Length);
+    }
+
+    // P3 (#492 review): a request without its attestation flag would consume the
+    // attachment's one verification on a guessed value, so both fields are required.
+    [Theory]
+    [InlineData("matchingConnectedSpatialAnalyzerAttestation")]
+    [InlineData("expectedSpatialAnalyzerVersion")]
+    public void AVerificationRequestMissingAFieldIsRejectedOnReceipt(string missing)
+    {
+        var json = Json(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), new("2026.1.0529.7", false)));
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var verification = document.RootElement.GetProperty("verification");
+        var kept = string.Join(",", verification.EnumerateObject()
+            .Where(property => property.Name != missing)
+            .Select(property => property.ToString()));
+        var forged = json.Replace(verification.GetRawText(), "{" + kept + "}", StringComparison.Ordinal);
+        Assert.DoesNotContain(missing, forged, StringComparison.Ordinal);
+
+        using var incoming = new MemoryStream(Frame(forged));
+        using var receiver = new WorkerControlChannel(incoming);
+        Assert.Throws<InvalidDataException>(() => receiver.Receive());
+    }
+
+    private static WorkerControlMessage Message(WorkerControlMessageKind kind, WorkerConnectionSnapshot connection) =>
+        kind switch
+        {
+            WorkerControlMessageKind.Ready => WorkerControlMessage.Ready(12, connection),
+            WorkerControlMessageKind.Ping => WorkerControlMessage.Ping(Guid.NewGuid()),
+            WorkerControlMessageKind.Pong => WorkerControlMessage.Pong(Guid.NewGuid(), connection),
+            WorkerControlMessageKind.Stop => WorkerControlMessage.Stop(Guid.NewGuid()),
+            WorkerControlMessageKind.Stopped => WorkerControlMessage.Stopped(Guid.NewGuid()),
+            WorkerControlMessageKind.Connect => WorkerControlMessage.Connect(Guid.NewGuid()),
+            WorkerControlMessageKind.ConnectionResult => WorkerControlMessage.ConnectionResult(Guid.NewGuid(), connection),
+            WorkerControlMessageKind.VerifyExecution =>
+                WorkerControlMessage.VerifyExecution(Guid.NewGuid(), new("2026.1.0529.7", false)),
+            WorkerControlMessageKind.ExecutionVerificationResult =>
+                WorkerControlMessage.ExecutionVerificationResult(Guid.NewGuid(), connection),
+            _ => WorkerControlMessage.Execute(Guid.NewGuid(), new WorkerMpCommand("normal", "Normal", [], []))
+        };
+
     [Fact]
     public void TheActivatedSdkVersionKeepsItsOwnBoundedShape()
     {

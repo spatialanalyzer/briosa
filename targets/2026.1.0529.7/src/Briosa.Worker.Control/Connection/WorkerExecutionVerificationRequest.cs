@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Briosa.Worker.Control;
 
 /// <summary>
@@ -10,6 +12,8 @@ namespace Briosa.Worker.Control;
 /// is <see langword="true"/>. A version the probe recognized always takes
 /// precedence over the attestation. The attestation's reference never leaves the
 /// host; the worker learns only whether a matching attestation is configured.
+/// Both properties are required on the wire: a request without the flag would
+/// consume the attachment's one verification on a guessed value.
 /// </summary>
 /// <param name="ExpectedSpatialAnalyzerVersion">
 /// The exact SpatialAnalyzer release the host is built for, in canonical form
@@ -20,5 +24,5 @@ namespace Briosa.Worker.Control;
 /// release that equals <paramref name="ExpectedSpatialAnalyzerVersion"/>.
 /// </param>
 public sealed record WorkerExecutionVerificationRequest(
-    string ExpectedSpatialAnalyzerVersion,
-    bool MatchingConnectedSpatialAnalyzerAttestation);
+    [property: JsonRequired] string ExpectedSpatialAnalyzerVersion,
+    [property: JsonRequired] bool MatchingConnectedSpatialAnalyzerAttestation);
