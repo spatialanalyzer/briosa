@@ -216,7 +216,9 @@ public sealed class OperatorCheckpointTests : IDisposable
 
         public bool HoldForNextPoll()
         {
-            _reader = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // Sharing delete lets the console's move reach the occupied destination. Without it
+            // the move would fail on this handle, and an overwriting move would go unnoticed.
+            _reader = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return true;
         }
 
