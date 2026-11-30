@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes.Tests;
@@ -155,10 +156,74 @@ public sealed class OperatorCheckpointTests : IDisposable
 
     // File console
 
+    private const string ReplacementAnswer = "dialog-seen registry-2";
+
     private static ProbeStep AnyStep() => ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest()).Steps.Single(static step => step.Id == "p24-r0");
 
-    private FileOperatorConsole NewConsole(StringWriter output, TimeSpan timeout) =>
-        new(_root, output, timeout, TimeProvider.System, TimeSpan.FromMilliseconds(10));
+    private FileOperatorConsole NewConsole(StringWriter output, TimeSpan timeout, TimeProvider? clock = null) =>
+        new(_root, output, timeout, clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(10));
+
+    // The file console requests a delay after each unsuccessful poll. Apply the next
+    // operator action here, after the file operations have returned and before the next poll.
+    private sealed class BetweenPolls(params Func<bool>[] actions) : TimeProvider
+    {
+        private const int SharingViolation = unchecked((int)0x80070020);
+        private int _next;
+
+        public void AssertAllActionsCompleted() => Assert.Equal(actions.Length, _next);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            try
+            {
+                if (_next < actions.Length && actions[_next]())
+                {
+                    _next++;
+                }
+            }
+            catch (IOException exception) when (exception.HResult == SharingViolation)
+            {
+                // Retry the operator's action on a Windows sharing violation.
+                // The console's checkpoint deadline bounds both this wait and its own retries.
+            }
+
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    private static bool AnswerAfterRefusal(string path, string setAside, string refused)
+    {
+        string text;
+        try
+        {
+            text = File.ReadAllText(setAside);
+        }
+        catch (FileNotFoundException)
+        {
+            // The console may need another poll to move the refused answer.
+            return false;
+        }
+
+        Assert.Equal(refused, text);
+        Assert.False(File.Exists(path));
+        File.WriteAllText(path, ReplacementAnswer);
+        return true;
+    }
+
+    private sealed class ReadableResponse(string path) : IDisposable
+    {
+        private SafeFileHandle? _reader;
+
+        public bool HoldForNextPoll()
+        {
+            // Sharing delete lets the console's move reach the occupied destination. Without it
+            // the move would fail on this handle, and an overwriting move would go unnoticed.
+            _reader = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return true;
+        }
+
+        public void Dispose() => _reader?.Dispose();
+    }
 
     private async Task AnswerAsync(string fileName, string text)
     {
@@ -283,19 +348,22 @@ public sealed class OperatorCheckpointTests : IDisposable
     public async Task ARefusedResponseIsSetAsideAndTheConsoleKeepsWaiting()
     {
         using var output = new StringWriter();
-        var console = NewConsole(output, TimeSpan.FromSeconds(60));
+        var path = Path.Combine(_root, "001-p24-r0-after.response.txt");
+        var setAside = Path.Combine(_root, "001-p24-r0-after.refused-1.txt");
+        const string refused = @"dialog: saved to C:\Users\someone\file";
+        var clock = new BetweenPolls(
+            () =>
+            {
+                File.WriteAllText(path, refused);
+                return true;
+            },
+            () => AnswerAfterRefusal(path, setAside, refused));
+        var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        var pending = console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
-        await AnswerAsync("001-p24-r0-after.response.txt", @"dialog: saved to C:\Users\someone\file");
-        for (var attempt = 0; attempt < 500 && !File.Exists(Path.Combine(_root, "001-p24-r0-after.refused-1.txt")); attempt++)
-        {
-            await Task.Delay(10);
-        }
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
 
-        Assert.False(pending.IsCompleted);
-        await File.WriteAllTextAsync(Path.Combine(_root, "001-p24-r0-after.response.txt"), "none");
-
-        Assert.Equal("none", await pending);
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(ReplacementAnswer, answer);
         Assert.Contains("response refused", output.ToString(), StringComparison.Ordinal);
     }
 
@@ -303,53 +371,59 @@ public sealed class OperatorCheckpointTests : IDisposable
     public async Task AResponseIsReadOnlyAfterItsWriterClosesIt()
     {
         using var output = new StringWriter();
-        var console = NewConsole(output, TimeSpan.FromSeconds(60));
-        var pending = console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
-        await WaitForRequestAsync("001-p24-r0-after.response.txt");
-
-        // A writer that has written only part of a valid answer and still holds the file.
-        // CreateNew creates the file and the writer's handle in one call, so the console
-        // can never see the file without this writer.
-        var writer = new StreamWriter(new FileStream(Path.Combine(_root, "001-p24-r0-after.response.txt"),
+        var path = Path.Combine(_root, "001-p24-r0-after.response.txt");
+        Directory.CreateDirectory(_root);
+        using var writer = new StreamWriter(new FileStream(path,
             FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
-        await writer.WriteAsync("dialog-dis");
+        // The prefix is itself a valid answer. Recording it on the first poll would end the checkpoint.
+        await writer.WriteAsync(OperatorObservationText.DialogDismissed);
         await writer.FlushAsync();
-        await Task.Delay(300);
+        var clock = new BetweenPolls(() =>
+        {
+            writer.Write(" registry-0");
+            writer.Close();
+            return true;
+        });
+        var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        Assert.False(pending.IsCompleted, "A partly written answer must not be recorded.");
-        await writer.WriteAsync("missed");
-        await writer.DisposeAsync();
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
 
-        Assert.Equal(OperatorObservationText.DialogDismissed, await pending);
+        clock.AssertAllActionsCompleted();
+        Assert.Equal("dialog-dismissed registry-0", answer);
     }
 
     [Fact]
     public async Task ARefusedResponseThatCannotBeSetAsideYetDoesNotFaultTheCheckpoint()
     {
         using var output = new StringWriter();
-        var console = NewConsole(output, TimeSpan.FromSeconds(60));
-        var pending = console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
-        await WaitForRequestAsync("001-p24-r0-after.response.txt");
-
-        // The move fails as it does when another process still holds the answer: here
-        // its set-aside name is taken, so File.Move throws an IOException.
         var path = Path.Combine(_root, "001-p24-r0-after.response.txt");
         var setAside = Path.Combine(_root, "001-p24-r0-after.refused-1.txt");
-        await File.WriteAllTextAsync(setAside, "taken");
-        await File.WriteAllTextAsync(path, "not an answer");
-        await Task.Delay(300);
+        using var readableSource = new ReadableResponse(path);
+        var clock = new BetweenPolls(
+            () =>
+            {
+                File.WriteAllText(setAside, "taken");
+                File.WriteAllText(path, "not an answer");
+                return true;
+            },
+            // The first poll may have missed a locked answer. Keep the source readable
+            // throughout the next poll while the destination is still occupied.
+            readableSource.HoldForNextPoll,
+            () =>
+            {
+                Assert.True(File.Exists(path));
+                Assert.Equal("taken", File.ReadAllText(setAside));
+                File.Delete(setAside);
+                readableSource.Dispose();
+                return true;
+            },
+            () => AnswerAfterRefusal(path, setAside, "not an answer"));
+        var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        Assert.False(pending.IsCompleted, "The checkpoint must keep waiting, not fault.");
-        Assert.True(File.Exists(path));
-        File.Delete(setAside);
-        for (var attempt = 0; attempt < 1000 && File.Exists(path); attempt++)
-        {
-            await Task.Delay(10);
-        }
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
 
-        Assert.Equal("not an answer", await File.ReadAllTextAsync(setAside));
-        await File.WriteAllTextAsync(path, "none");
-        Assert.Equal("none", await pending);
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(ReplacementAnswer, answer);
     }
 
     [Fact]
