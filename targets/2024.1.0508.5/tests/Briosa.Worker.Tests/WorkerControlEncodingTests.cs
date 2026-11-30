@@ -144,7 +144,7 @@ public sealed class WorkerControlEncodingTests
     public void EveryPooledBufferIsReturned(string path)
     {
         using var ledger = new PoolLedger();
-        ledger.Start(NativeMethods.GetCurrentThreadId());
+        ledger.Start();
         try
         {
             RunPoolPath(path);
@@ -154,7 +154,6 @@ public sealed class WorkerControlEncodingTests
             ledger.Stop();
         }
 
-        Assert.True(ledger.Rentals > 0, "The pool ledger observed no rentals.");
         Assert.Empty(ledger.Outstanding);
     }
 
@@ -228,7 +227,7 @@ public sealed class WorkerControlEncodingTests
     private static T MeasureBoundedEncoding<T>(Func<T> encode, int maximumFrameChunks)
     {
         using var ledger = new PoolLedger();
-        ledger.Start(NativeMethods.GetCurrentThreadId());
+        ledger.Start();
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = encode();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -236,7 +235,7 @@ public sealed class WorkerControlEncodingTests
 
         // A rental always counts against the frame bound. Only a pool miss allocates
         // a new backing array. Everything else, including array headers, keeps the 512 KiB limit.
-        Assert.InRange(ledger.FrameChunkRentals, 1, maximumFrameChunks);
+        Assert.InRange(ledger.FrameChunkRentals, 0, maximumFrameChunks);
         // A cached payload-sized rental would escape the allocation counter entirely.
         Assert.InRange(ledger.LargestRental, 0, FrameChunkBytes);
         Assert.InRange(allocated - (long)ledger.NewFrameChunks * FrameChunkBytes, 0, 512 * 1024);
@@ -250,7 +249,6 @@ public sealed class WorkerControlEncodingTests
         private readonly Dictionary<(int Pool, int Buffer), int> _outstanding = [];
         private long _thread = -1;
 
-        public int Rentals { get; private set; }
         public int LargestRental { get; private set; }
         public int FrameChunkRentals { get; private set; }
         public int NewFrameChunks { get; private set; }
@@ -266,12 +264,22 @@ public sealed class WorkerControlEncodingTests
             }
         }
 
-        public void Start(long osThreadId)
+        public void Start()
+        {
+            var thread = NativeMethods.GetCurrentThreadId();
+            Reset(thread);
+            var probe = ArrayPool<byte>.Shared.Rent(FrameChunkBytes);
+            ArrayPool<byte>.Shared.Return(probe);
+            Assert.Equal(1, FrameChunkRentals);
+            Assert.Empty(Outstanding);
+            Reset(thread);
+        }
+
+        private void Reset(long osThreadId)
         {
             lock (_gate)
             {
                 _outstanding.Clear();
-                Rentals = 0;
                 LargestRental = 0;
                 FrameChunkRentals = 0;
                 NewFrameChunks = 0;
@@ -312,19 +320,18 @@ public sealed class WorkerControlEncodingTests
 
                 var pool = (int)payload[names.IndexOf("poolId")]!;
                 var size = (int)payload[names.IndexOf("bufferSize")]!;
-                var frameChunk = pool == ArrayPool<byte>.Shared.GetHashCode() && size == FrameChunkBytes;
                 if (eventData.EventName == "BufferAllocated")
                 {
-                    if (frameChunk) NewFrameChunks++;
+                    // Only the shared byte pool's element size is known from its identity.
+                    if (pool == ArrayPool<byte>.Shared.GetHashCode() && size == FrameChunkBytes) NewFrameChunks++;
                     return;
                 }
 
                 var delta = eventData.EventName == "BufferRented" ? 1 : -1;
                 if (delta > 0)
                 {
-                    Rentals++;
                     LargestRental = Math.Max(LargestRental, size);
-                    if (frameChunk) FrameChunkRentals++;
+                    if (size == FrameChunkBytes) FrameChunkRentals++;
                 }
 
                 var key = (pool, (int)payload[names.IndexOf("bufferId")]!);

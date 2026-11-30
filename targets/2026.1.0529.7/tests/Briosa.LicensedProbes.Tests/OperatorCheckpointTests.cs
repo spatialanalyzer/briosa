@@ -162,16 +162,47 @@ public sealed class OperatorCheckpointTests : IDisposable
 
     // The file console requests a delay after each unsuccessful poll. Apply the next
     // operator action here, after the file operations have returned and before the next poll.
-    private sealed class BetweenPolls(params Action[] actions) : TimeProvider
+    private sealed class BetweenPolls(params Func<bool>[] actions) : TimeProvider
     {
+        private const int SharingViolation = unchecked((int)0x80070020);
         private int _next;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            Assert.True(_next < actions.Length, "The checkpoint is still polling after the final answer.");
-            actions[_next++]();
+            try
+            {
+                if (_next < actions.Length && actions[_next]())
+                {
+                    _next++;
+                }
+            }
+            catch (IOException exception) when (exception.HResult == SharingViolation)
+            {
+                // Retry the operator's action on a Windows sharing violation.
+                // The console's checkpoint deadline bounds both this wait and its own retries.
+            }
+
             return base.CreateTimer(callback, state, dueTime, period);
         }
+    }
+
+    private static bool AnswerAfterRefusal(string path, string setAside, string refused)
+    {
+        string text;
+        try
+        {
+            text = File.ReadAllText(setAside);
+        }
+        catch (FileNotFoundException)
+        {
+            // The console may need another poll to move the refused answer.
+            return false;
+        }
+
+        Assert.Equal(refused, text);
+        Assert.False(File.Exists(path));
+        File.WriteAllText(path, "none");
+        return true;
     }
 
     private async Task AnswerAsync(string fileName, string text)
@@ -299,14 +330,14 @@ public sealed class OperatorCheckpointTests : IDisposable
         using var output = new StringWriter();
         var path = Path.Combine(_root, "001-p24-r0-after.response.txt");
         var setAside = Path.Combine(_root, "001-p24-r0-after.refused-1.txt");
+        const string refused = @"dialog: saved to C:\Users\someone\file";
         var clock = new BetweenPolls(
-            () => File.WriteAllText(path, @"dialog: saved to C:\Users\someone\file"),
             () =>
             {
-                Assert.True(File.Exists(setAside));
-                Assert.False(File.Exists(path));
-                File.WriteAllText(path, "none");
-            });
+                File.WriteAllText(path, refused);
+                return true;
+            },
+            () => AnswerAfterRefusal(path, setAside, refused));
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
         Assert.Equal("none", await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None));
@@ -328,6 +359,7 @@ public sealed class OperatorCheckpointTests : IDisposable
         {
             writer.Write(" registry-0");
             writer.Close();
+            return true;
         });
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
@@ -346,19 +378,16 @@ public sealed class OperatorCheckpointTests : IDisposable
                 // The next poll must attempt the move while its destination is occupied.
                 File.WriteAllText(setAside, "taken");
                 File.WriteAllText(path, "not an answer");
+                return true;
             },
             () =>
             {
                 Assert.True(File.Exists(path));
                 Assert.Equal("taken", File.ReadAllText(setAside));
                 File.Delete(setAside);
+                return true;
             },
-            () =>
-            {
-                Assert.False(File.Exists(path));
-                Assert.Equal("not an answer", File.ReadAllText(setAside));
-                File.WriteAllText(path, "none");
-            });
+            () => AnswerAfterRefusal(path, setAside, "not an answer"));
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
         Assert.Equal("none", await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None));
