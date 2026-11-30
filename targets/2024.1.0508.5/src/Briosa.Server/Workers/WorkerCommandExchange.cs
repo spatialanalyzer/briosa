@@ -4,7 +4,7 @@ namespace Briosa.Server.Workers;
 
 internal static class WorkerCommandExchange
 {
-    public static async Task<WorkerExecutionResponse> RunAsync(
+    public static async Task<(WorkerExecutionResponse Response, bool CanContinueExecuting)> RunAsync(
         IWorkerProcess worker,
         WorkerMpCommand command,
         Guid correlationId,
@@ -31,7 +31,16 @@ internal static class WorkerCommandExchange
             throw new InvalidDataException("The worker execution response has an invalid result shape.");
         }
 
-        return response;
+        // A well-formed result can establish the call's disposition even if the
+        // connection can no longer accept work.
+        var canContinueExecuting = response.Status == WorkerExecutionResponseStatus.Completed &&
+            response.Connection is
+            {
+                State: WorkerConnectionState.Connected,
+                ExecutionReadinessState: WorkerExecutionReadinessState.ExecutionReady,
+                Failure: WorkerConnectionFailure.None
+            };
+        return (response, canContinueExecuting);
     }
 
     private static bool OutputsMatch(

@@ -1688,6 +1688,7 @@ public sealed class CancellationDetachmentTests
         private readonly ConcurrentQueue<string> _executed = new();
         private WorkerControlMessage? _request;
         private bool _readySent;
+        private WorkerConnectionSnapshot? _connection;
         private int _connectCount;
         private int _verifyCount;
         private int _pingCount;
@@ -1740,11 +1741,12 @@ public sealed class CancellationDetachmentTests
             {
                 if (ReadyHold is not null) await ReadyHold.WaitAsync(cancellationToken).ConfigureAwait(false);
                 _readySent = true;
-                return WorkerControlMessage.Ready(123, ReadyFaulted
+                _connection = ReadyFaulted
                     ? Connection(WorkerConnectionState.Faulted, WorkerExecutionReadinessState.Unverified,
                         WorkerConnectionFailure.ActivationFailed)
                     : Connection(ReadyConnected ? WorkerConnectionState.Connected : WorkerConnectionState.Disconnected,
-                        WorkerExecutionReadinessState.Unverified));
+                        WorkerExecutionReadinessState.Unverified);
+                return WorkerControlMessage.Ready(123, _connection);
             }
 
             var request = _request ?? throw new InvalidOperationException("No scripted request is pending.");
@@ -1753,20 +1755,19 @@ public sealed class CancellationDetachmentTests
                 case WorkerControlMessageKind.Connect:
                     Interlocked.Increment(ref _connectCount);
                     if (ConnectHold is not null) await ConnectHold.WaitAsync(cancellationToken).ConfigureAwait(false);
-                    return WorkerControlMessage.ConnectionResult(request.CorrelationId,
-                        Connection(WorkerConnectionState.Connected, WorkerExecutionReadinessState.Unverified));
+                    _connection = Connection(WorkerConnectionState.Connected, WorkerExecutionReadinessState.Unverified);
+                    return WorkerControlMessage.ConnectionResult(request.CorrelationId, _connection);
                 case WorkerControlMessageKind.VerifyExecution:
                     Interlocked.Increment(ref _verifyCount);
                     if (VerifyHold is not null) await VerifyHold.WaitAsync(cancellationToken).ConfigureAwait(false);
-                    return WorkerControlMessage.ExecutionVerificationResult(request.CorrelationId,
-                        Connection(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady));
+                    _connection = Connection(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady);
+                    return WorkerControlMessage.ExecutionVerificationResult(request.CorrelationId, _connection);
                 case WorkerControlMessageKind.Ping:
                     var ping = PingHold(Volatile.Read(ref _pingCount) + 1);
                     if (ping is not null) await ping.WaitAsync(cancellationToken).ConfigureAwait(false);
                     if (PingFaults) throw new IOException("Scripted control channel fault.");
                     Interlocked.Increment(ref _pingCount);
-                    return WorkerControlMessage.Pong(request.CorrelationId,
-                        Connection(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady));
+                    return WorkerControlMessage.Pong(request.CorrelationId, _connection!);
                 case WorkerControlMessageKind.Execute:
                     var operationId = request.Command!.OperationId;
                     _executed.Enqueue(operationId);
