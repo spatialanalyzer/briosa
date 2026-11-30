@@ -4,27 +4,25 @@ Briosa server releases and first-party client libraries (.NET, JavaScript/TypeSc
 
 ## Compatible server and client versions
 
-The `0.10.x` server line is paired with the `0.5.x` first-party client line. For both SpatialAnalyzer targets, the published releases are Server [0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0), [0.10.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.1), and [0.10.2](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.2), and clients `0.5.0` and `0.5.1` for .NET, JavaScript/TypeScript, and Python. JavaScript/TypeScript also published client [`0.5.2`](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.2), the recommended JavaScript client because of a [known issue](https://github.com/spatialanalyzer/briosa/issues/450), still open with Server `0.10.2`, in which a call can occasionally receive no reply. Each of these clients works with each of these servers for the same SpatialAnalyzer target.
+For either supported SpatialAnalyzer release, .NET, JavaScript/TypeScript and Python clients 0.5.0 and 0.5.1 work with Briosa Server 0.10.0, 0.10.1, 0.10.2 and 0.11.0. JavaScript/TypeScript client 0.5.2 works with those same servers and is the recommended JavaScript/TypeScript version. Use the client and server packages for the same exact SpatialAnalyzer release.
 
-Clients `0.4.x` and earlier do not work with Server `0.10.x`, and clients `0.5.x` do not work with Server `0.9.x` and earlier.
+[JavaScript/TypeScript client 0.5.2](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.2) raises the HTTP/2 receive window to mitigate an issue in which a call can occasionally receive no reply after a large response. The issue remains open with Server 0.11.0. [#450](https://github.com/spatialanalyzer/briosa/issues/450)
 
 | Server line | Published server releases | Compatible first-party clients | Published client releases | Status |
 | --- | --- | --- | --- | --- |
-| `0.10.x` | `0.10.0`, `0.10.1`, `0.10.2` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Current release line |
+| `0.11.x` | `0.11.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Current release line |
+| `0.10.x` | `0.10.0`, `0.10.1`, `0.10.2` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible releases |
 | `0.9.x` | `0.9.0`, `0.9.1`, `0.9.2` | `0.4.x` | `0.4.0` | Server `0.9.2` remains available side by side for `0.4.x` clients |
 | `0.7.0`, `0.8.0` | `0.7.0`, `0.8.0` | `0.2.0`, `0.3.0` | `0.2.0`, `0.3.0` | Earlier tested releases |
 | `0.6.1` | `0.6.1` | `0.1.1`, `0.2.0`, `0.3.0` | `0.1.1`, `0.2.0`, `0.3.0` | Client `0.1.1` requires exactly Server `0.6.1` |
 | `0.6.0` | `0.6.0` | `0.1.0` | `0.1.0` | Client `0.1.0` requires exactly Server `0.6.0` |
 
-You can install Server `0.9.2`, `0.10.0`, `0.10.1`, and `0.10.2` side by side for the same SpatialAnalyzer target. On a fresh start with automatic selection, client `0.4.0` selects `0.9.2` when it is eligible. Clients `0.5.0` and `0.5.1`, and JavaScript/TypeScript client `0.5.2`, select `0.10.2` when it is eligible alongside `0.10.1` or `0.10.0`. An explicit server selection takes precedence. Clients reject an incompatible installation before launch. A running session keeps its selected server through recovery.
-
-To move an application from Server `0.9.x` to Server `0.10.x`, upgrade to the matching `0.5.x` first-party client or regenerate direct gRPC bindings from the `0.10.x` exact-target protocol artifact (`briosa-protocol-<version>-sa-<target>.zip`).
+You can install these servers side by side. On a fresh start, a 0.5.x client with automatic selection chooses Server 0.11.0 when it is the newest eligible installation for its target. An explicit version or path takes precedence, and a running session keeps its selected server through recovery. If you pin a server version or executable path, update that pin to move to 0.11.0. Applications using client 0.4.0 should continue to use Server 0.9.x. To move those applications to Server 0.11.0, upgrade to a 0.5.x client for the same target.
 
 ## Version convention
 
-Server `0.10.2` is the current published release. Starting with Server `0.10.1`:
+This convention applies starting with Server `0.10.1`. Earlier releases worked only with the client versions listed in the table above.
 
-- A **server patch release** changes the third number. A client that works with the preceding server release on the same minor line continues to work without an upgrade. For example, client `0.5.0` needed no upgrade for Server `0.10.1` or `0.10.2`. This does not mean an older server provides features introduced by a newer one.
-- A **minor release** (changing the second number while Briosa is in `0.x`) may break compatibility and require an updated client release.
+A server patch release changes the third number and keeps working with clients that supported the preceding release on that server line. A server minor release changes the second number. It can add features while keeping the same clients, as Server 0.11.0 does, or it can require a client upgrade. Each release's notes state which client versions work with it. Features introduced in a newer server release require that release or a later compatible release.
 
-Direct gRPC callers that do not use a first-party client should generate their bindings from the exact-target protocol artifact published with the server release they target.
+If you use gRPC directly, use the protocol artifact for your exact SpatialAnalyzer target. Bindings generated for Server 0.10.2 continue to work with Server 0.11.0.
