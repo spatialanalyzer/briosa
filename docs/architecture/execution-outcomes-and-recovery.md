@@ -1,7 +1,7 @@
 # Execution outcomes and recovery
 
 - Status: Current
-- Last reviewed: 2026-10-25
+- Last reviewed: 2026-11-30
 
 ## Serialized MP execution
 
@@ -74,7 +74,15 @@ it as a success:
   `SdkCallFaulted` for a getter that threw) carries `PartialSuccess` and code
   `4`, so the code is never lost. Both stay `Completed` and `DoNotReplay`.
 - The audit MP outcome is `partial_success`.
-- The execution-readiness probe still requires code `2`.
+- The execution-readiness probe still requires code `2`; an SA release without
+  the `SA Version` choice fails the probe's MP step and surfaces as a probe
+  failure rather than a mismatch. On `targets/2026.1.0529.7`, an attachment held
+  back after code `2` because the recognized version differs (or the text is
+  unrecognized with no matching attestation) is not a fault and not a recovery
+  case in the execution-outcome sense: no interaction-mode or ordinary MP
+  command is sent, the worker stays alive and stoppable, and the operator stops
+  the SDK, runs the matching SpatialAnalyzer as the SDK owner, and starts and
+  connects again.
 
 The rule covers every operation, whether or not its target documentation lists
 code `4`, except a reviewed per-target list of operations whose documentation

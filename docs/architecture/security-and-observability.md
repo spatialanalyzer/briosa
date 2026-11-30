@@ -1,7 +1,7 @@
 # Security and observability
 
 - Status: Current for local single-tenant use; remote deployment remains unresolved
-- Last reviewed: 2026-08-01
+- Last reviewed: 2026-11-30
 
 ## Supported deployment boundary
 
@@ -67,7 +67,11 @@ while device work keeps running makes it an exclusive workflow. An unreadable
 request fails closed. A missing
 `Profile`, the retired `Allow`/`Deny` arrays, and unknown names or values fail
 startup. Policy is fixed for the process lifetime. Discovery reports only the
-admitted subset. Validation status never affects admission. See the
+admitted subset. Validation status never affects admission. On
+`targets/2026.1.0529.7`, the worker-internal readiness probe (`Make a System
+String` with `SA Version`) bypasses public operation policy, auditing, and
+duration classes, so denying `construction_operations.make_system_string` does
+not affect it. See the
 [migration note](../development/admission-profile-migration.md).
 
 Each operation descriptor explicitly records:
@@ -106,7 +110,10 @@ debug logs, traces, status messages, discovery, and error metadata exclude:
 - geometry, measurements, identifiers, and proprietary operation data;
 - paths, credentials, license material, and evidence references;
 - target hostnames, peer details, process identifiers, and executable paths; and
-- raw SDK exceptions or arbitrary vendor text.
+- raw SDK exceptions or arbitrary vendor text (including the raw text returned
+  by the `targets/2026.1.0529.7` readiness probe, which is discarded inside the
+  worker while only a canonical four-part version is published and an
+  unrecognized string logs value-free warning event `1204`).
 
 Operators own log sink access, collection, and retention. Retention should be no
 longer than operational or compliance requirements demand.
