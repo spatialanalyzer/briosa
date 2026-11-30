@@ -50,6 +50,9 @@ public sealed class RuntimeConnectedVersionTests
 
             Assert.Equal(connectedAtReady, result.Succeeded);
             Assert.Equal(WorkerLifecycleFailure.IdentityRejected, result.Snapshot.LifecycleFailure);
+            // Without a probe, each entry point keeps its existing rejection diagnostic.
+            Assert.Equal(connectedAtReady ? "worker-ready-identity-not-ready" : "runtime-identity-not-ready",
+                result.Snapshot.DiagnosticCode);
             Assert.Equal(WorkerLifecycleState.Ready, result.Snapshot.State);
             Assert.DoesNotContain(WorkerControlMessageKind.VerifyExecution, process.Received);
             Assert.Empty(process.VerificationRequests);
@@ -162,13 +165,13 @@ public sealed class RuntimeConnectedVersionTests
 
         // The worker is retained: a held-back attachment is not a start failure.
         Assert.True(started.Succeeded);
-        AssertHeldBack(supervisor.Current, "worker-ready-identity-not-ready");
+        AssertHeldBack(supervisor.Current, "runtime-identity-not-ready");
         Assert.True(supervisor.Current.AdmissionOpen);
 
         // A rescheduled heartbeat proves the iteration, and its Ping, has finished.
         await clock.TickAsync().WaitAsync(HangGuard);
         Assert.Contains(WorkerControlMessageKind.Ping, process.Received);
-        AssertHeldBack(supervisor.Current, "worker-ready-identity-not-ready");
+        AssertHeldBack(supervisor.Current, "runtime-identity-not-ready");
         Assert.False(process.HasExited);
         Assert.Empty(process.Commands);
         Assert.Single(process.VerificationRequests);
@@ -201,7 +204,7 @@ public sealed class RuntimeConnectedVersionTests
         }
         else
         {
-            AssertHeldBack(supervisor.Current, "worker-ready-identity-not-ready");
+            AssertHeldBack(supervisor.Current, "runtime-identity-not-ready");
             Assert.Equal(ServerIdentitySource.Unavailable, supervisor.Current.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
         }
 
@@ -393,6 +396,329 @@ public sealed class RuntimeConnectedVersionTests
         Assert.Equal(WorkerExecutionDisposition.NotStarted, denied.ExecutionDisposition);
         Assert.Empty(process.Commands);
         Assert.True(supervisor.Current.ReadyForExecution);
+    }
+
+    // P1 (#492 review): a typed SDK fault ends the attachment, and the worker clears its
+    // connected-SA version with it. The reply still proves its disposition.
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("not-started")]
+    public async Task ATypedSdkFaultReplyThatEndsTheEvidenceKeepsItsKnownDisposition(string outcome)
+    {
+        var process = new ScriptedWorkerProcess
+        {
+            ConnectedSpatialAnalyzerVersion = Target,
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply with
+                {
+                    ExecutionResponse = outcome == "completed"
+                        ? new(WorkerExecutionResponseStatus.Completed, ScriptedWorkerProcess.Completed(2),
+                            Ended(response.Connection), DiagnosticCode: null)
+                        : new(WorkerExecutionResponseStatus.Unavailable, Execution: null,
+                            Ended(response.Connection), "sdk-connection-not-ready")
+                })
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target));
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+        Assert.True(supervisor.Current.ReadyForExecution);
+
+        var result = await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard);
+
+        var expected = outcome == "completed"
+            ? WorkerExecutionDisposition.Completed
+            : WorkerExecutionDisposition.NotStarted;
+        Assert.Equal(expected, result.ExecutionDisposition);
+        Assert.Equal(outcome == "completed" ? 2 : null, result.Execution?.MpResultCode);
+        Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+        Assert.Equal("sdk-process-exited", supervisor.Current.DiagnosticCode);
+        Assert.Equal(WorkerIncidentKind.SdkProcessExited, supervisor.Current.LastIncident?.Kind);
+        Assert.Equal(expected, supervisor.Current.LastIncident?.ExecutionDisposition);
+        Assert.Equal(ServerIdentitySource.Unavailable,
+            supervisor.Current.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
+        Assert.True(process.HasExited);
+    }
+
+    // Only that one transition is admitted: any other change of identity in an
+    // execution reply is still invalid data with an unknown outcome.
+    [Theory]
+    [InlineData("other-connected-version")]
+    [InlineData("other-activated-sdk")]
+    [InlineData("fault-without-failure")]
+    [InlineData("connected-without-evidence")]
+    public async Task AnyOtherIdentityChangeInAnExecutionReplyStaysInvalid(string change)
+    {
+        var process = new ScriptedWorkerProcess
+        {
+            ConnectedSpatialAnalyzerVersion = Target,
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply with
+                {
+                    ExecutionResponse = new(WorkerExecutionResponseStatus.Completed, ScriptedWorkerProcess.Completed(2),
+                        change switch
+                        {
+                            "other-connected-version" => Ended(response.Connection) with
+                            {
+                                RuntimeIdentity = response.Connection.RuntimeIdentity! with
+                                {
+                                    ConnectedSpatialAnalyzer = new(OtherRelease, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                                }
+                            },
+                            "other-activated-sdk" => Ended(response.Connection) with
+                            {
+                                RuntimeIdentity = Ended(response.Connection).RuntimeIdentity! with
+                                {
+                                    ActivatedSdk = new(Target, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                                }
+                            },
+                            "fault-without-failure" => Ended(response.Connection) with { Failure = WorkerConnectionFailure.None },
+                            _ => response.Connection with
+                            {
+                                RuntimeIdentity = Ended(response.Connection).RuntimeIdentity
+                            }
+                        }, DiagnosticCode: null)
+                })
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target));
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+
+        var result = await supervisor.ExecuteAsync(Command).WaitAsync(HangGuard);
+
+        Assert.Equal(WorkerExecutionDisposition.StartedOutcomeUnknown, result.ExecutionDisposition);
+        Assert.Equal("worker-execution-control-failed", supervisor.Current.DiagnosticCode);
+        Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+    }
+
+    [Fact]
+    public async Task AnInteractionModeReplyThatEndsTheEvidenceRetiresUnderTheSdkFault()
+    {
+        var process = new ScriptedWorkerProcess
+        {
+            ConnectedSpatialAnalyzerVersion = Target,
+            TransformReply = reply => reply.ExecutionResponse is { } response
+                ? RoundTrip(reply with
+                {
+                    ExecutionResponse = new(WorkerExecutionResponseStatus.Completed, ScriptedWorkerProcess.Completed(2),
+                        Ended(response.Connection), DiagnosticCode: null)
+                })
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target),
+            interactionMode: SpatialAnalyzerInteractionMode.Silent);
+
+        var started = await supervisor.StartAsync().WaitAsync(HangGuard);
+
+        Assert.False(started.Succeeded);
+        Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+        Assert.Equal("sdk-process-exited", supervisor.Current.DiagnosticCode);
+        Assert.Equal(WorkerLifecycleFailure.ReadinessFailed, supervisor.Current.LifecycleFailure);
+        Assert.Equal(WorkerIncidentKind.SdkProcessExited, supervisor.Current.LastIncident?.Kind);
+        Assert.Equal(WorkerExecutionDisposition.Completed, supervisor.Current.LastIncident?.ExecutionDisposition);
+        Assert.Equal(WorkerConnectionFailure.ProcessExited, supervisor.Current.Connection!.Failure);
+        Assert.DoesNotContain(supervisor.History, snapshot => snapshot.ReadyForExecution);
+        Assert.Equal("utility_operations.set_interaction_mode", Assert.Single(process.Commands).OperationId);
+    }
+
+    // P2 (#492 review): only the readiness probe reads the connected SA version. A claim
+    // in Ready or in a Connect reply is refused and never published.
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("connect-succeeded")]
+    [InlineData("connect-failed")]
+    public async Task AConnectedSaClaimBeforeTheProbeIsRejectedAndNeverPublished(string boundary)
+    {
+        var premature = new WorkerRuntimeIdentitySnapshot(
+            new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable),
+            new(Target, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified));
+        var process = new ScriptedWorkerProcess(connectedAtReady: boundary == "ready",
+            readyIdentity: boundary == "ready" ? premature : null)
+        {
+            ConnectedSpatialAnalyzerVersion = Target,
+            TransformReply = reply => reply.Kind == WorkerControlMessageKind.ConnectionResult
+                ? RoundTrip(reply with
+                {
+                    Connection = boundary == "connect-failed"
+                        ? reply.Connection! with
+                        {
+                            State = WorkerConnectionState.Faulted,
+                            Failure = WorkerConnectionFailure.ConnectFailed,
+                            DiagnosticCode = "connect-ex-failed",
+                            RuntimeIdentity = premature
+                        }
+                        : reply.Connection! with { RuntimeIdentity = premature }
+                })
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        // No connected-SA attestation: any published version could only be the claim.
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target));
+
+        var started = await supervisor.StartAsync().WaitAsync(HangGuard);
+        if (boundary == "ready")
+        {
+            Assert.False(started.Succeeded);
+            Assert.Equal("worker-startup-failed", supervisor.Current.DiagnosticCode);
+        }
+        else
+        {
+            Assert.True(started.Succeeded);
+            var connected = await ConnectAsync(supervisor);
+            Assert.False(connected.Succeeded);
+            Assert.Equal("sdk-connection-control-failed", supervisor.Current.DiagnosticCode);
+        }
+
+        Assert.Empty(process.VerificationRequests);
+        Assert.DoesNotContain(supervisor.History, snapshot =>
+            snapshot.RuntimeIdentity?.ConnectedSpatialAnalyzer.Source == ServerIdentitySource.RuntimeVerification);
+        var info = Discovery(supervisor).CreateServerInfo();
+        Assert.Equal(Api.ConnectedSpatialAnalyzerVersionState.Unavailable, info.ConnectedSpatialAnalyzerVersionState);
+        Assert.False(info.HasConnectedSpatialAnalyzerVersion);
+    }
+
+    // P2 (#492 review): when the attachment ends with the worker, the published state
+    // drops the connected-SA version; earlier snapshots keep what was observed.
+    [Theory]
+    [InlineData("worker-exited")]
+    [InlineData("worker-exited-during-execution")]
+    [InlineData("worker-invalid-heartbeat")]
+    public async Task ARetiredGenerationNoLongerPublishesTheConnectedVersion(string ending)
+    {
+        var clock = new HeartbeatTestClock();
+        var invalidPong = false;
+        var process = new ScriptedWorkerProcess(execute: _ => ending == "worker-exited-during-execution" ? null : Completed(2))
+        {
+            ConnectedSpatialAnalyzerVersion = Target,
+            TransformReply = reply => invalidPong && reply.Kind == WorkerControlMessageKind.Pong
+                ? reply with { Connection = reply.Connection! with { ExecutionReadinessState = WorkerExecutionReadinessState.Unverified } }
+                : reply
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target), clock);
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+        Assert.Equal(Api.ConnectedSpatialAnalyzerVersionState.VerifiedMatch,
+            Discovery(supervisor).CreateServerInfo().ConnectedSpatialAnalyzerVersionState);
+
+        switch (ending)
+        {
+            case "worker-exited":
+                // The worker dies without a final snapshot; the heartbeat finds it gone.
+                await process.DisposeAsync().ConfigureAwait(true);
+                await clock.FireNextAsync(HeartbeatInterval).WaitAsync(HangGuard);
+                break;
+            case "worker-exited-during-execution":
+                var execution = supervisor.ExecuteAsync(Command);
+                await process.Held.WaitAsync(HangGuard);
+                await process.DisposeAsync().ConfigureAwait(true);
+                Assert.Equal(WorkerExecutionDisposition.StartedOutcomeUnknown,
+                    (await execution.WaitAsync(HangGuard)).ExecutionDisposition);
+                break;
+            default:
+                invalidPong = true;
+                await clock.FireNextAsync(HeartbeatInterval).WaitAsync(HangGuard);
+                break;
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => supervisor.Current.State == WorkerLifecycleState.Degraded, HangGuard));
+        Assert.Equal(ending, supervisor.Current.DiagnosticCode);
+        Assert.Equal(ServerIdentitySource.Unavailable, supervisor.Current.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
+        Assert.Null(supervisor.Current.Connection!.RuntimeIdentity!.ConnectedSpatialAnalyzer.Version);
+        var info = Discovery(supervisor).CreateServerInfo();
+        Assert.Equal(Api.ConnectedSpatialAnalyzerVersionState.Unavailable, info.ConnectedSpatialAnalyzerVersionState);
+        Assert.False(info.HasConnectedSpatialAnalyzerVersion);
+        // The history still records what the live attachment reported.
+        Assert.Contains(supervisor.History, snapshot =>
+            snapshot.RuntimeIdentity?.ConnectedSpatialAnalyzer.Source == ServerIdentitySource.RuntimeVerification);
+    }
+
+    // P3 (#492 review): what the CLI's status shows is GetServerInfo, which it passes
+    // through unchanged. Over a real gRPC channel from the production discovery service,
+    // the probe's text never appears: unrecognized text publishes no version, and a
+    // worker that leaks the raw text is refused at the pipe or by the policy.
+    [Theory]
+    [InlineData("unrecognized", false)]
+    [InlineData("unrecognized", true)]
+    [InlineData("leaked-through-pipe", true)]
+    [InlineData("leaked-past-pipe", true)]
+    public async Task GetServerInfoNeverCarriesTheProbeText(string worker, bool attested)
+    {
+        const string RawText = "SA 2026.1.0529.7 ( x64 )";
+        var process = new ScriptedWorkerProcess
+        {
+            ConnectedSpatialAnalyzerVersion = worker == "unrecognized" ? null : Target,
+            TransformReply = reply =>
+            {
+                if (worker == "unrecognized" || reply.Kind != WorkerControlMessageKind.ExecutionVerificationResult)
+                    return reply;
+                var leaked = reply with
+                {
+                    Connection = reply.Connection! with
+                    {
+                        RuntimeIdentity = reply.Connection.RuntimeIdentity! with
+                        {
+                            ConnectedSpatialAnalyzer = new(RawText, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                        }
+                    }
+                };
+                // Through the production encoder, which refuses to write it.
+                return worker == "leaked-through-pipe" ? RoundTrip(leaked) : leaked;
+            }
+        };
+        await using var processScope = process.ConfigureAwait(true);
+        await using var supervisor = CreateSupervisor(process,
+            ExactTargetIdentityPolicy.CreateForTesting(Target, Target, attested ? Target : null));
+        await supervisor.StartAsync().WaitAsync(HangGuard);
+        var host = await GrpcTestHost.StartDiscoveryAsync(Discovery(supervisor));
+        await using var hostScope = host.ConfigureAwait(true);
+
+        var info = await new Api.DiscoveryService.DiscoveryServiceClient(host.Channel)
+            .GetServerInfoAsync(new Api.GetServerInfoRequest());
+
+        var json = Google.Protobuf.JsonFormatter.Default.Format(info);
+        Assert.DoesNotContain("( x64 )", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("SA 2026", json, StringComparison.Ordinal);
+        foreach (var version in new[] { info.ConnectedSpatialAnalyzerIdentity.Version, info.ConnectedSpatialAnalyzerVersion })
+        {
+            Assert.True(version.Length == 0 || WorkerSpatialAnalyzerVersion.IsCanonical(version), version);
+        }
+
+        Assert.NotEqual(Api.RuntimeIdentityEvidenceSource.RuntimeVerification, info.ConnectedSpatialAnalyzerIdentity.Source);
+        Assert.Equal(attested && worker == "unrecognized", info.ReadyForMp);
+        if (worker != "unrecognized")
+        {
+            Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
+            Assert.Empty(process.Commands);
+        }
+    }
+
+    // The worker reports the end of the attachment: SDK process gone, connected-SA
+    // version cleared with it, activated SDK unchanged.
+    private static WorkerConnectionSnapshot Ended(WorkerConnectionSnapshot connection) =>
+        connection with
+        {
+            State = WorkerConnectionState.Faulted,
+            ExecutionReadinessState = WorkerExecutionReadinessState.Unverified,
+            Failure = WorkerConnectionFailure.ProcessExited,
+            DiagnosticCode = "sdk-process-exited",
+            RuntimeIdentity = connection.RuntimeIdentity! with
+            {
+                ConnectedSpatialAnalyzer = new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable)
+            }
+        };
+
+    private static WorkerMpExecutionResult Completed(int code) => ScriptedWorkerProcess.Completed(code);
+
+    // Each scripted reply passes the production encoder and decoder.
+    private static WorkerControlMessage RoundTrip(WorkerControlMessage reply)
+    {
+        using var stream = new MemoryStream();
+        using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+        channel.Send(reply);
+        stream.Position = 0;
+        return channel.Receive();
     }
 
     private static void AssertHeldBack(WorkerLifecycleSnapshot snapshot, string lifecycleDiagnostic)

@@ -448,14 +448,14 @@ internal static class TestWorkerProcess
             DateTimeOffset.UtcNow,
             scenario switch
             {
+                // Only the readiness probe supplies a connected SA version, and a worker
+                // whose activated SDK mismatches is never probed.
                 TestWorkerScenario.RuntimeIdentityMismatch =>
                     new WorkerRuntimeIdentitySnapshot(
                         new WorkerRuntimeIdentityEvidence(
                             "2025.0",
                             WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-                        new WorkerRuntimeIdentityEvidence(
-                            "2026.1.0529.7",
-                            WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)),
+                        s_connectedSpatialAnalyzer),
                 TestWorkerScenario.MalformedRuntimeIdentity =>
                     new WorkerRuntimeIdentitySnapshot(
                         new WorkerRuntimeIdentityEvidence(

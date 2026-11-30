@@ -284,12 +284,15 @@ internal sealed partial class WorkerProcessSupervisor :
                         WorkerControlMessage.Connect(correlationId),
                         timeout.Token).ConfigureAwait(false);
                     response = await worker.ReceiveAsync(timeout.Token).ConfigureAwait(false);
-                    // Each Connect reply preserves the generation's Ready claim, including after a failed attempt.
+                    // Each Connect reply preserves the generation's Ready claim, including after a
+                    // failed attempt. A fresh attachment has not been probed, so it cannot carry a
+                    // connected-SA version yet.
                     if (response.Kind != WorkerControlMessageKind.ConnectionResult ||
                         response.CorrelationId != correlationId ||
                         response.Connection is not { } connection ||
                         !ExactTargetIdentityPolicy.IsWellFormed(connection.RuntimeIdentity) ||
                         connection.RuntimeIdentity?.ActivatedSdk != connecting.RuntimeIdentity?.ActivatedSdk ||
+                        !IsUnprobed(connection) ||
                         connection.State == WorkerConnectionState.Connected &&
                         connection.ExecutionReadinessState != WorkerExecutionReadinessState.Unverified)
                     {
@@ -372,8 +375,8 @@ internal sealed partial class WorkerProcessSupervisor :
                 DiagnosticCode = "execution-readiness-probe-started",
                 TransitionedAt = _timeProvider.GetUtcNow()
             });
-        var verification = await VerifyWorkerExecutionAsync(
-            connection, "runtime-identity-not-ready", applicationGeneration).ConfigureAwait(false);
+        var verification = await VerifyWorkerExecutionAsync(connection, applicationGeneration)
+            .ConfigureAwait(false);
         return CaptureLifecycleResult(verification == ReadinessVerification.Ready);
     }
 
@@ -1112,6 +1115,7 @@ internal sealed partial class WorkerProcessSupervisor :
                     ready.Connection is null ||
                     !ExactTargetIdentityPolicy.IsWellFormed(
                         ready.Connection.RuntimeIdentity) ||
+                    !IsUnprobed(ready.Connection) ||
                     ready.Connection.State == WorkerConnectionState.Connected &&
                     ready.Connection.ExecutionReadinessState !=
                         WorkerExecutionReadinessState.Unverified)
@@ -1211,7 +1215,7 @@ internal sealed partial class WorkerProcessSupervisor :
             verifying);
         // A worker whose attachment the identity rule holds back is still retained and
         // supervised; only a failed verification ends the generation.
-        return await VerifyWorkerExecutionAsync(connection, "worker-ready-identity-not-ready")
+        return await VerifyWorkerExecutionAsync(connection)
             .ConfigureAwait(false) != ReadinessVerification.Failed;
     }
 
@@ -1227,7 +1231,6 @@ internal sealed partial class WorkerProcessSupervisor :
 
     private async Task<ReadinessVerification> VerifyWorkerExecutionAsync(
         WorkerConnectionSnapshot attachedConnection,
-        string identityRejectedDiagnostic,
         Func<CancellationToken, Task<int?>>? applicationGeneration = null)
     {
         var worker = Worker ?? throw new InvalidOperationException("The worker is missing.");
@@ -1327,8 +1330,9 @@ internal sealed partial class WorkerProcessSupervisor :
 
             if (heldBack)
             {
-                // No interaction-mode command and no MP work reach this attachment.
-                PublishIdentityRejected(verified, identityRejectedDiagnostic);
+                // No interaction-mode command and no MP work reach this attachment. Both
+                // entry points publish the same diagnostic for a held-back attachment.
+                PublishIdentityRejected(verified, "runtime-identity-not-ready");
                 return ReadinessVerification.IdentityRejected;
             }
 
@@ -1378,14 +1382,44 @@ internal sealed partial class WorkerProcessSupervisor :
     }
 
     // The worker keeps one activated-SDK observation for its generation, so a
-    // verification reply must repeat it. Connected-SA evidence belongs to the
-    // attachment: the probe may add it where there was none, and otherwise it must
-    // not change.
+    // verification reply must repeat it. Ready and Connect replies are unprobed, so
+    // the verification reply is the first to carry a connected-SA version.
     private static bool ContinuesAttachment(
         WorkerRuntimeIdentitySnapshot? reply, WorkerRuntimeIdentitySnapshot? attached) =>
         reply?.ActivatedSdk == attached?.ActivatedSdk &&
         (reply?.ConnectedSpatialAnalyzer == attached?.ConnectedSpatialAnalyzer ||
             attached?.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable);
+
+    // The connected SA version describes one live attachment. A retired or stopped
+    // generation, or a connection that is no longer Connected, has none, so the
+    // published state drops it; earlier snapshots in the history and the incident keep
+    // what was observed. The activated SDK observation belongs to the generation and stays.
+    private static WorkerConnectionSnapshot? WithoutEndedAttachmentVersion(
+        WorkerLifecycleState state, WorkerConnectionSnapshot? connection) =>
+        connection is
+        {
+            RuntimeIdentity:
+            {
+                ConnectedSpatialAnalyzer.Source: WorkerRuntimeIdentityEvidenceSource.RuntimeVerified
+            } identity
+        } &&
+        (state is WorkerLifecycleState.Degraded or WorkerLifecycleState.Stopped ||
+            connection.State != WorkerConnectionState.Connected)
+            ? connection with
+            {
+                RuntimeIdentity = identity with
+                {
+                    ConnectedSpatialAnalyzer = new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable)
+                }
+            }
+            : connection;
+
+    // Only the readiness probe reads the connected SA version, so a Ready or Connect
+    // reply, which describes an attachment that has not been probed, reports it
+    // unavailable. A claim there would be published before any probe ran.
+    private static bool IsUnprobed(WorkerConnectionSnapshot connection) =>
+        connection.RuntimeIdentity?.ConnectedSpatialAnalyzer.Source is null or
+            WorkerRuntimeIdentityEvidenceSource.Unavailable;
 
     // Called with _gate held after a verified readiness probe, before readiness is
     // published (#313). The worker accepts MP work only after the probe, and no admitted
@@ -1612,8 +1646,7 @@ internal sealed partial class WorkerProcessSupervisor :
             if (response.Kind != WorkerControlMessageKind.Pong ||
                 response.CorrelationId != correlationId ||
                 response.Connection is not { } connection ||
-                expectedConnection is null ||
-                connection.RuntimeIdentity?.ActivatedSdk != expectedConnection.RuntimeIdentity?.ActivatedSdk)
+                expectedConnection is null)
             {
                 return (false, "worker-invalid-heartbeat", null);
             }
@@ -1621,10 +1654,7 @@ internal sealed partial class WorkerProcessSupervisor :
             // A lost attachment ends its connected-SA evidence in the worker, so a
             // typed SDK fault may report it unavailable; it retires under that fault.
             if (connection.State == WorkerConnectionState.Faulted && RequiresSdkRecovery(connection) &&
-                (connection.RuntimeIdentity?.ConnectedSpatialAnalyzer ==
-                        expectedConnection.RuntimeIdentity?.ConnectedSpatialAnalyzer ||
-                    connection.RuntimeIdentity?.ConnectedSpatialAnalyzer.Source ==
-                        WorkerRuntimeIdentityEvidenceSource.Unavailable))
+                WorkerCommandExchange.ContinuesIdentity(connection, expectedConnection.RuntimeIdentity))
             {
                 return (false, SdkFailureDiagnostic(connection.Failure, "worker-invalid-heartbeat"), connection);
             }
@@ -1813,6 +1843,7 @@ internal sealed partial class WorkerProcessSupervisor :
         bool associateApplication = false,
         int? applicationGeneration = null)
     {
+        connection = WithoutEndedAttachmentVersion(state, connection);
         var queue = _executionQueue;
         var snapshot = new WorkerLifecycleSnapshot(
             state,

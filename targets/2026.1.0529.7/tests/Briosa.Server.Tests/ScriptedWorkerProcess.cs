@@ -33,8 +33,12 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
     public ScriptedWorkerProcess(
         Func<WorkerMpCommand, WorkerMpExecutionResult?>? execute = null,
         bool holdVerification = false,
-        bool connectedAtReady = true)
+        bool connectedAtReady = true,
+        WorkerRuntimeIdentitySnapshot? readyIdentity = null)
     {
+        // readyIdentity lets a test send identity evidence in Ready that no production
+        // worker sends.
+        _identity = readyIdentity ?? _identity;
         _execute = execute ?? (_ => Completed(2));
         _holdVerification = holdVerification;
         _connection = connectedAtReady
