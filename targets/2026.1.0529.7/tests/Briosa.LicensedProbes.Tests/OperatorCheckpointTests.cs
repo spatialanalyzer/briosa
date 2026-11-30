@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes.Tests;
@@ -155,6 +156,8 @@ public sealed class OperatorCheckpointTests : IDisposable
 
     // File console
 
+    private const string ReplacementAnswer = "dialog-seen registry-2";
+
     private static ProbeStep AnyStep() => ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest()).Steps.Single(static step => step.Id == "p24-r0");
 
     private FileOperatorConsole NewConsole(StringWriter output, TimeSpan timeout, TimeProvider? clock = null) =>
@@ -166,6 +169,8 @@ public sealed class OperatorCheckpointTests : IDisposable
     {
         private const int SharingViolation = unchecked((int)0x80070020);
         private int _next;
+
+        public void AssertAllActionsCompleted() => Assert.Equal(actions.Length, _next);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -201,8 +206,21 @@ public sealed class OperatorCheckpointTests : IDisposable
 
         Assert.Equal(refused, text);
         Assert.False(File.Exists(path));
-        File.WriteAllText(path, "none");
+        File.WriteAllText(path, ReplacementAnswer);
         return true;
+    }
+
+    private sealed class ReadableResponse(string path) : IDisposable
+    {
+        private SafeFileHandle? _reader;
+
+        public bool HoldForNextPoll()
+        {
+            _reader = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return true;
+        }
+
+        public void Dispose() => _reader?.Dispose();
     }
 
     private async Task AnswerAsync(string fileName, string text)
@@ -340,7 +358,10 @@ public sealed class OperatorCheckpointTests : IDisposable
             () => AnswerAfterRefusal(path, setAside, refused));
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        Assert.Equal("none", await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None));
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
+
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(ReplacementAnswer, answer);
         Assert.Contains("response refused", output.ToString(), StringComparison.Ordinal);
     }
 
@@ -363,7 +384,10 @@ public sealed class OperatorCheckpointTests : IDisposable
         });
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        Assert.Equal("dialog-dismissed registry-0", await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None));
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
+
+        clock.AssertAllActionsCompleted();
+        Assert.Equal("dialog-dismissed registry-0", answer);
     }
 
     [Fact]
@@ -372,25 +396,32 @@ public sealed class OperatorCheckpointTests : IDisposable
         using var output = new StringWriter();
         var path = Path.Combine(_root, "001-p24-r0-after.response.txt");
         var setAside = Path.Combine(_root, "001-p24-r0-after.refused-1.txt");
+        using var readableSource = new ReadableResponse(path);
         var clock = new BetweenPolls(
             () =>
             {
-                // The next poll must attempt the move while its destination is occupied.
                 File.WriteAllText(setAside, "taken");
                 File.WriteAllText(path, "not an answer");
                 return true;
             },
+            // The first poll may have missed a locked answer. Keep the source readable
+            // throughout the next poll while the destination is still occupied.
+            readableSource.HoldForNextPoll,
             () =>
             {
                 Assert.True(File.Exists(path));
                 Assert.Equal("taken", File.ReadAllText(setAside));
                 File.Delete(setAside);
+                readableSource.Dispose();
                 return true;
             },
             () => AnswerAfterRefusal(path, setAside, "not an answer"));
         var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
 
-        Assert.Equal("none", await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None));
+        var answer = await console.CheckpointAsync(AnyStep(), OperatorCheckpoint.After, CancellationToken.None);
+
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(ReplacementAnswer, answer);
     }
 
     [Fact]
