@@ -33,7 +33,7 @@ Generative-AI tools may draft a vertical slice from maintainer-provided MP and S
 - One worker-owned STA serializes the full `SetStep` → setters → `ExecuteStep` → MP result → getters sequence.
 - A timeout or caller cancellation does not imply that an in-flight COM operation stopped.
 - SDK recovery is explicit, creates a disconnected replacement, and never automatically replays an ambiguous command.
-- Readiness requires exact-match SDK and connected-SA identity evidence plus a bounded execution-channel probe.
+- Readiness requires exact-match activated-SDK evidence, a bounded execution-channel probe (`Make a System String` with `SA Version`) that reads the connected-SA version at runtime, and an exact-match connected-SA identity (falling back to a matching connected-SA attestation only when the probe returns unrecognized text).
 - The initial target is single-tenant; queue serialization is not cross-client workflow isolation.
 - The endpoint binds to loopback by default.
 - Audit events contain operation identity and structural outcomes, not command arguments or returned values.
@@ -74,9 +74,9 @@ The smoke scenarios start the packaged server inert, drive public lifecycle RPCs
 
 ## Local licensed SpatialAnalyzer workflow
 
-The conventional source workflow is documented in [Local gRPC server development](docs/development/local-grpc-server.md). It requires a separately installed and licensed exact-target SpatialAnalyzer and independently established activated-SDK and connected-SA identity evidence.
+The conventional source workflow is documented in [Local gRPC server development](docs/development/local-grpc-server.md). It requires a separately installed and licensed exact-target SpatialAnalyzer. The worker verifies the activated SDK from its process executable and reads the connected SpatialAnalyzer version with the readiness probe; operator attestation is needed only when runtime evidence is unavailable (for example, unrecognized probe text).
 
-After configuring the documented identity evidence and starting exactly one eligible SpatialAnalyzer instance:
+After starting exactly one eligible SpatialAnalyzer instance (and configuring any fallback attestation only if runtime evidence is unavailable):
 
 ```powershell
 dotnet run --project src/Briosa.Server --launch-profile SpatialAnalyzer

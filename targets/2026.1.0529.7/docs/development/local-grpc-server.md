@@ -18,9 +18,12 @@ Before Briosa connects, confirm all of the following:
 - Install and license SpatialAnalyzer 2026.1.0529.7 and its matching SDK
   separately. Briosa does not install, license, or redistribute them. The
   lifecycle API can start the configured exact-target application and SDK.
-- Independently establish the activated SDK engine/type-library version and the
-  connected SpatialAnalyzer application version. Both must be exactly
-  `2026.1.0529.7` for this target.
+- Ensure the activated SDK engine/type-library version and the connected
+  SpatialAnalyzer application version are both `2026.1.0529.7`. The worker
+  verifies the activated SDK from its process executable and, once it matches,
+  reads the connected SpatialAnalyzer version with the readiness probe
+  (`Make a System String` with `SA Version`). Independent operator attestation
+  is needed only as a fallback when runtime evidence is unavailable.
 - Install the standard [`grpcurl`](https://github.com/fullstorydev/grpcurl)
   client and make its executable available on `PATH`. Optionally install
   [`grpcui`](https://github.com/fullstorydev/grpcui) for the browser-based
@@ -42,15 +45,21 @@ one-time checkout check and does not contact SpatialAnalyzer:
 dotnet restore Briosa.slnx --locked-mode
 ```
 
-## Configure independent identity evidence once
+## Optional: configure fallback identity attestation
 
-The current production adapter has no reviewed runtime query for either
-identity. Store the two independently established claims in the server
-project's .NET user-secrets store:
+On a normal matching SA `2026.1.0529.7` workstation, no user-secrets
+configuration is required: the worker observes the activated SDK process file
+version and reads the connected SpatialAnalyzer version during the readiness
+probe. Configure user-secrets only as a fallback if runtime evidence is
+unavailable (for example, if the SDK process version cannot be read or the
+readiness probe returns unrecognized version text):
 
 ```powershell
+# Only if the activated SDK file version cannot be observed at runtime:
 dotnet user-secrets set "Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version" "2026.1.0529.7" --project src/Briosa.Server
 dotnet user-secrets set "Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference" "<non-sensitive-activated-SDK-evidence-reference>" --project src/Briosa.Server
+
+# Only if the readiness probe returns unrecognized SA version text:
 dotnet user-secrets set "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version" "2026.1.0529.7" --project src/Briosa.Server
 dotnet user-secrets set "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference" "<non-sensitive-connected-SA-evidence-reference>" --project src/Briosa.Server
 ```
@@ -61,12 +70,14 @@ evidence itself, a filesystem path, hostname, credential, license value, or
 returned SpatialAnalyzer data in a reference. Do not copy the configured target
 version into either claim merely to make readiness succeed.
 
-Each claim requires both its `Version` and `Reference`; a partial pair fails
-server startup. User-secrets keeps these local values out of tracked settings
-and the launch profile, but it is not an evidence vault. Runtime evidence, when
-available, takes precedence over the corresponding attestation and a runtime
-mismatch still fails closed. Update the secrets whenever the installed or
-connected software changes.
+Each configured claim requires both its `Version` and `Reference`; a partial
+pair fails server startup. User-secrets keeps these local values out of tracked
+settings and the launch profile, but it is not an evidence vault. Runtime
+evidence takes precedence over the corresponding attestation in both directions:
+a runtime mismatch is still refused even with a matching attestation, and an
+attestation naming another release neither blocks the probe nor overrides a
+runtime match. Update or clear the secrets whenever the installed or connected
+software changes.
 
 ## Start the daily workflow
 
@@ -138,8 +149,9 @@ grpcurl -plaintext -d '{"expectedSdkGeneration":1}' 127.0.0.1:50051 `
 ```
 
 Starting the SDK creates a disconnected generation. Only the second call uses
-`ConnectEx("localhost", ...)`, performs exact-target checks, and runs the MP
-readiness proof.
+`ConnectEx("localhost", ...)`, checks that the activated SDK matches, and runs
+the readiness probe (`Make a System String` with `SA Version`) to prove the
+execution channel and verify the connected SpatialAnalyzer version.
 
 A ready source run reports:
 
@@ -151,8 +163,10 @@ A ready source run reports:
   `SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY`;
 - `readyForMp` equal to `true`;
 - both identity `matchState` values equal to
-  `RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH`, with each source truthfully
-  identifying runtime verification or operator attestation; and
+  `RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH`, with source
+  `RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION` on a normal matching
+  station (and `OPERATOR_ATTESTATION` only when a fallback attestation stood in
+  for unavailable runtime evidence); and
 - the reviewed operations admitted by the committed runtime policy, matching
   the operation IDs reported by `ListCapabilities`.
 
@@ -257,9 +271,9 @@ complete logs in a public report.
 | --- | --- | --- |
 | Liveness is `SERVING`; readiness is not `SERVING`; SDK is `STOPPED` or connection is `DISCONNECTED` | The control plane is available but the explicit SDK startup/connect sequence has not completed. | Start one exact-target SpatialAnalyzer instance if needed, call `StartSpatialAnalyzerSdk`, then connect the returned generation. |
 | SDK is `FAULTED`; recovery is available; `readyForMp` is `false` | The SDK engine, worker, control channel, or bounded execution exchange was lost. | Reconcile any ambiguous operation outcome, call `RecoverSpatialAnalyzerSdk` with the faulted generation and `REPLACE_WITHOUT_REPLAY`, then explicitly connect the replacement. |
-| Either identity source or match state is `UNAVAILABLE`; execution readiness stays `UNVERIFIED`; `readyForMp` is `false` | Briosa lacks one independently established identity claim and does not issue the execution-channel probe. | Establish the missing claim and configure its complete user-secret pair, then restart Briosa. |
-| Either identity match state is `MISMATCH`; readiness is not `SERVING`; `readyForMp` is `false` | The activated SDK or connected application does not exactly match the configured target. | Correct the installation, COM registration, connection target, or independently established attestation. Never alter a claim or target to conceal the mismatch. |
-| Execution readiness is `COMPETING_CLIENT_SUSPECTED` or `OPERATOR_RECOVERY_REQUIRED`; readiness is not `SERVING` | An execution-channel probe timed out, failed ambiguously, or indicated unsafe SDK ownership. Replacement cannot make replay or port ownership safe. | Perform the required operator cleanup first. Then use the explicit recover-and-connect sequence; restart the control plane only if its own lifecycle is unhealthy. Reboot if ownership remains uncertain. |
+| Either identity source or match state is `UNAVAILABLE`; execution readiness stays `UNVERIFIED`; `readyForMp` is `false` | If the activated-SDK claim is unavailable, Briosa does not issue the readiness probe. If the connected-SA claim is unavailable after Connect, the probe returned unrecognized version text (server warning event `1204`) and no matching connected-SA attestation is configured. | Establish the missing claim and configure its complete fallback user-secret pair, then restart Briosa. |
+| Either identity match state is `MISMATCH`; readiness is not `SERVING`; `readyForMp` is `false` | The activated SDK or runtime-verified connected application does not exactly match `2026.1.0529.7`. A connected-SA mismatch holds the attachment back (Connect fails with `IDENTITY_MISMATCH`, Reconnect returns `STOP_SDK_FIRST`) even if a matching attestation is configured. | Stop the SDK (`StopSpatialAnalyzerSdk`), correct the installation, COM registration, or running SpatialAnalyzer instance so `2026.1.0529.7` owns the SDK ports, then start and connect again. Never alter a claim or target to conceal the mismatch. |
+| Execution readiness is `COMPETING_CLIENT_SUSPECTED` or `OPERATOR_RECOVERY_REQUIRED`; readiness is not `SERVING` | An execution-channel probe timed out, failed (including on an SA release without the `SA Version` choice), or indicated unsafe SDK ownership. Replacement cannot make replay or port ownership safe. | Perform the required operator cleanup first. Then use the explicit recover-and-connect sequence; restart the control plane only if its own lifecycle is unhealthy. Reboot if ownership remains uncertain. |
 | Reflection or grpcui reports the reflection service as unimplemented | The host is not both a Debug build and in the `Development` environment. | Start the source host with the documented `SpatialAnalyzer` profile. Do not try to enable reflection in a Release package. |
 | An operation is reflected but returns `PERMISSION_DENIED` or is absent from `ListCapabilities` | Reflection described a compiled schema that runtime policy does not admit. | Leave it denied unless its exact operation has received a deliberate real-SA review. Do not broaden policy automatically. |
 

@@ -76,9 +76,10 @@ ServerInstanceId, SpatialAnalyzerTarget, and applicable event metadata.
 | --- | --- | --- |
 | 1000 | ControlPlaneReady | Information |
 | 1001 | EndpointListening (ElapsedMilliseconds since process start) | Information |
-| 1201 | WorkerTransition | Information; Warning for blocked attached identity; Error for degraded worker |
+| 1201 | WorkerTransition | Information; Warning for blocked attached identity (missing or mismatched activated-SDK claim, runtime-verified connected-SA mismatch, or unrecognized probe text without a matching attestation); Error for degraded worker |
 | 1202 | InteractionModeApplied (SaInteractionMode, MpInteractionMode, MpDialogInteractionMode, MpResultCode) | Information; Warning when the mode was not applied |
 | 1203 | WorkerStartPhase (Generation, Phase, ElapsedMilliseconds) | Information; Warning when the startup bound expired or the start failed |
+| 1204 | LogConnectedVersionUnrecognized (Generation, MatchingAttestationConfigured) | Warning (emitted when the readiness probe completes with unrecognized SA version text; value-free, never logs the raw probe text) |
 | 1300 | ExecutionDispatched (includes DurationClass and ExecutionBudgetMilliseconds) | Information |
 | 1301 | ExecutionResolved | Information; Warning for unsuccessful outcomes; Error for watchdog/worker failure |
 | 1302 | LifecycleRejected (Rpc, GrpcStatus, DiagnosticCode, ElapsedMilliseconds) | Warning |
@@ -214,7 +215,7 @@ The `Briosa.Server` Meter publishes:
 - `briosa.queue.depth`, `briosa.admission.waiters`, and `briosa.execution.active`;
 - `briosa.worker.watchdogs`, `briosa.worker.failures`, and
   `briosa.worker.recovery_attempts` (explicit recovery attempts since startup; a gauge because startup resets it);
-- `briosa.ready` and `briosa.identity.match` (separate SDK/SA claims);
+- `briosa.ready` and `briosa.identity.match` (separate SDK/SA claims; on this target the connected-SA claim comes from the readiness probe at runtime, with operator attestation used only when probe text is unrecognized);
 - `briosa.log.queue.depth`, `briosa.log.dropped`, and `briosa.log.failures`.
 
 Admission waits for capacity. Queue duration runs from admission until the

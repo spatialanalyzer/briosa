@@ -44,9 +44,10 @@ maintained lifecycle client.
 The worker path is a minimal host, like the server supervisor. The worker owns
 the only SDK client on its single STA. It reports the runtime-verified activated
 SDK version, which must equal the target. It attaches with one `ConnectEx`
-attempt and proves execution readiness with the bounded `Get Working Directory`
-probe before any step. The connected SA release cannot be verified at runtime,
-so the operator attests it with a non-sensitive reference. The worker reports
+attempt and proves execution readiness with the bounded `Make a System String`
+(`SA Version`) probe before any step, reading the connected SA version at
+runtime (the harness still accepts the operator's non-sensitive attestation
+reference until its options and evidence schema are updated). The worker reports
 diagnostic codes only, never raw exception text.
 
 Every worker command starts from the target's own shipped command builder for
@@ -1272,7 +1273,7 @@ and postflight:
    license exception of [Session 4 postflight](#session-4-postflight). R1's probes
    are recorded as not run (license prompt). Plainly, what can still happen without
    anyone acting: Start or Connect may still run after the prompt appears, and a
-   successful `ConnectEx` can be followed by one `Get Working Directory` readiness
+   successful `ConnectEx` can be followed by one `Make a System String` (`SA Version`) readiness
    read. A fault, or a stage that reaches its own timeout (for example a hanging
    `ConnectEx` at the default 10 s worker startup timeout, or the readiness read at its
    default 30 s), can make the server terminate its worker and that worker's process
@@ -1453,7 +1454,7 @@ Post afterwards, per target, each observation stated as this target's own:
 | D9 | The tutorials | Not run in session 4. Each language example starts its own Briosa server, and this session has no residual check between programs, no empty-job preflight, and no timeout or license-prompt rule for a running example. |
 | D10 | The probe build | `0.10.1-probe-s4` from this pull request's merge commit. |
 | D11 | Who operates | As in session 3: Claude through computer use while the maintainer watches, never asking a question or making a judgement while a step's clock runs; every timed action is one of the agreed rules. This is not itself permission to operate a desktop: each run still needs its own go-ahead, as AGENTS.md requires. |
-| D12 | A license prompt during R1's setup | Accepted by authorizing R1. If a license prompt appears during Phase 1's step 4, the lifecycle client is left to end at its own bound. Start or Connect may still run, and a successful `ConnectEx` can be followed by one `Get Working Directory` readiness read. A fault or a stage timeout can make the server terminate its worker and that worker's process tree immediately, not only after 60 s: 60 s is the default total allowance from Connect to its outcome, not a grace period. The server, left running, keeps supervising its worker and may retire it later (see [License prompt first](#license-prompt-first)). If the maintainer does not accept this, R1 is not run and only R2 is: that leaves probe 34's worker phase (element counts and private frame bytes), and records probe 34's public phase (protobuf message bytes) and probes 35 to 37 as not run. |
+| D12 | A license prompt during R1's setup | Accepted by authorizing R1. If a license prompt appears during Phase 1's step 4, the lifecycle client is left to end at its own bound. Start or Connect may still run, and a successful `ConnectEx` can be followed by one `Make a System String` (`SA Version`) readiness read. A fault or a stage timeout can make the server terminate its worker and that worker's process tree immediately, not only after 60 s: 60 s is the default total allowance from Connect to its outcome, not a grace period. The server, left running, keeps supervising its worker and may retire it later (see [License prompt first](#license-prompt-first)). If the maintainer does not accept this, R1 is not run and only R2 is: that leaves probe 34's worker phase (element counts and private frame bytes), and records probe 34's public phase (protobuf message bytes) and probes 35 to 37 as not run. |
 
 ## Recording
 

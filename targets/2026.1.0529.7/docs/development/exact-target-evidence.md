@@ -84,9 +84,26 @@ or the 42-choice item domain; choose per exact argument.
 
 SA 2026.1.0529.7 was observed listening on TCP 901, 902, and 903, with SDK
 traffic observed on 902. These are observations, not a vendor-guaranteed
-protocol contract. After the first eligible SA instance closes, an already
+protocol behavior. After the first eligible SA instance closes, an already
 open second instance did not inherit its SDK ports; a newly opened instance
 was required. See the [runtime boundary](../../../../docs/architecture/runtime-boundary-and-lifecycle.md).
+
+Live licensed observations of `Make a System String` with
+`String Content` = `SA Version` and `Format String (Optional)` omitted returned
+`SA 2026.1.0529.7 ( x64 )` on SA `2026.1.0529.7` (2026-11-29, MP result code
+`2`, 24 ASCII characters) and `SA 2024.1.0508.5 ( x64 )` on SA `2024.1.0508.5`
+(recorded on 2026-11-29 in
+[the 2024 observation record](../../../2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md)),
+both keeping vendor zero padding (`0529` and `0508`). These are observations
+from one installation per release with matching SDK/SA pairs and no vendor
+statement: variation across license editions, locales, or build variants is
+unknown, and whether the string reports the connected application's version
+rather than the activated SDK's when the two differ has not yet been verified
+(a licensed mixed-version check, Gate G2 in `#482`, will test it). The
+readiness probe therefore remains **Provisional** and strictly accepts only
+ordinal ASCII `SA <4-part-version> ( x64 )` up to 128 characters, discarding
+the raw text inside the worker; an SA release without the `SA Version` choice
+fails the probe's MP step as a probe failure rather than a mismatch.
 
 The inventory, binding, and value importers and their freshness gates were
 retired in [#132](https://github.com/spatialanalyzer/briosa/issues/132).
