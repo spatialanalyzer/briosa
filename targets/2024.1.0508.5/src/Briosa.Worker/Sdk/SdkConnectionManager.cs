@@ -307,10 +307,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var observed = Current;
-        if (observed.State != SdkConnectionState.Connected ||
-            observed.ExecutionReadinessState is
-                SdkExecutionReadinessState.ExecutionReady or
-                SdkExecutionReadinessState.OperatorRecoveryRequired)
+        if (!CanVerifyExecution(observed))
         {
             return observed;
         }
@@ -320,7 +317,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         {
             observed = Current;
             var executor = _executor;
-            if (executor is null)
+            if (executor is null || !CanVerifyExecution(observed))
             {
                 return observed;
             }
@@ -373,8 +370,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
         var observed = Current;
-        if (observed.State != SdkConnectionState.Connected ||
-            observed.ExecutionReadinessState != SdkExecutionReadinessState.ExecutionReady)
+        if (!CanExecute(observed))
         {
             return Unavailable(observed);
         }
@@ -384,7 +380,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         {
             observed = Current;
             var executor = _executor;
-            if (executor is null)
+            if (executor is null || !CanExecute(observed))
             {
                 return Unavailable(observed);
             }
@@ -425,6 +421,15 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
             _gate.Release();
         }
     }
+
+    private static bool CanVerifyExecution(SdkConnectionSnapshot connection) =>
+        connection.State == SdkConnectionState.Connected &&
+        connection.ExecutionReadinessState is not
+            (SdkExecutionReadinessState.ExecutionReady or SdkExecutionReadinessState.OperatorRecoveryRequired);
+
+    private static bool CanExecute(SdkConnectionSnapshot connection) =>
+        connection.State == SdkConnectionState.Connected &&
+        connection.ExecutionReadinessState == SdkExecutionReadinessState.ExecutionReady;
 
     private static SdkRequestResult Unavailable(SdkConnectionSnapshot connection) =>
         new(

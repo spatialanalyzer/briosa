@@ -6,6 +6,8 @@ namespace Briosa.Worker.Tests;
 
 public sealed class SdkConnectionManagerTests
 {
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+
     [Fact]
     public async Task ConnectRemainsUnverifiedUntilRedactedProbeSucceeds()
     {
@@ -95,6 +97,92 @@ public sealed class SdkConnectionManagerTests
         Assert.Equal(
             SdkExecutionReadinessState.ExecutionReady,
             (await verification).ExecutionReadinessState);
+    }
+
+    [Fact]
+    public async Task ConcurrentVerificationUsesTheFirstProbeResult()
+    {
+        using var release = new ManualResetEventSlim();
+        var plan = new ScriptedSdkPlan().Then(ScriptedExecution.Hang(release));
+        await using var manager = CreateManager("localhost", plan, maximumAttempts: 1);
+        await manager.StartAsync();
+        await manager.ConnectAsync();
+
+        var first = manager.VerifyExecutionAsync();
+        Task<SdkConnectionSnapshot> second;
+        try
+        {
+            Assert.Equal(SdkExecutionReadinessState.Verifying, manager.Current.ExecutionReadinessState);
+            second = manager.VerifyExecutionAsync();
+            Assert.False(second.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        var results = await Task.WhenAll(first, second).WaitAsync(HangGuard);
+        Assert.Equal(SdkExecutionReadinessState.ExecutionReady, results[0].ExecutionReadinessState);
+        Assert.Same(results[0], results[1]);
+        var call = Assert.Single(plan.Events, item => item.Phase == ScriptedCallPhase.Started);
+        Assert.Equal(SdkConnectionManager.VerificationOperationId, call.OperationId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkWaitingForTheGateObservesTheLivenessFault(bool verified)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var plan = new ScriptedSdkPlan
+        {
+            GetLiveness = () =>
+            {
+                entered.SetResult();
+                release.Wait();
+                return SdkLivenessStatus.ProcessExited;
+            }
+        };
+        await using var manager = CreateManager("localhost", plan, maximumAttempts: 1);
+        await manager.StartAsync();
+        await manager.ConnectAsync();
+        if (verified)
+        {
+            await manager.VerifyExecutionAsync();
+        }
+
+        var liveness = manager.ProbeLivenessAsync();
+        try
+        {
+            await entered.Task.WaitAsync(HangGuard);
+            if (verified)
+            {
+                var execute = manager.ExecuteAsync(new WorkerMpCommand("after-liveness", "After liveness", [], []));
+                Assert.False(execute.IsCompleted);
+                release.Set();
+                var rejected = await execute.WaitAsync(HangGuard);
+                AssertUnavailable(rejected, SdkConnectionState.Faulted);
+                Assert.Equal(WorkerConnectionFailure.ProcessExited, rejected.Connection.Failure);
+            }
+            else
+            {
+                var verify = manager.VerifyExecutionAsync();
+                Assert.False(verify.IsCompleted);
+                release.Set();
+                Assert.Same(await liveness.WaitAsync(HangGuard), await verify.WaitAsync(HangGuard));
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        var faulted = await liveness.WaitAsync(HangGuard);
+        Assert.Same(faulted, manager.Current);
+        Assert.Equal(SdkConnectionState.Faulted, faulted.State);
+        Assert.Equal(WorkerConnectionFailure.ProcessExited, faulted.Failure);
+        Assert.Equal(verified ? 1 : 0, plan.Events.Count(item => item.Phase == ScriptedCallPhase.Started));
     }
 
     [Theory]
