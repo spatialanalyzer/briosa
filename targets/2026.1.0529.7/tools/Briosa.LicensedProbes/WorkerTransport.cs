@@ -72,17 +72,32 @@ internal sealed class WorkerTransport : IProbeTransport
         new(ProbeTarget.SpatialAnalyzerTarget, _matchingConnectedSaAttestation);
 
     /// <summary>
-    /// Whether an armed verification reply carries evidence the exact-target rule
-    /// accepts: a runtime-verified connected SA version equal to the target, or an
-    /// unavailable one together with a matching attestation. A recognized version
-    /// always takes precedence over the attestation.
+    /// Whether a ConnectionResult is a fresh attachment of the same worker generation:
+    /// connected, not yet verified, with the activated SDK observed at Ready and no
+    /// connected SA version, which only the readiness probe can supply.
     /// </summary>
-    internal static bool AcceptsArmedReply(WorkerConnectionSnapshot? connection, bool matchingConnectedSaAttestation) =>
+    internal static bool AcceptsAttachment(WorkerConnectionSnapshot? connection, WorkerRuntimeIdentityEvidence activatedSdk) =>
+        connection is { State: WorkerConnectionState.Connected, ExecutionReadinessState: WorkerExecutionReadinessState.Unverified } &&
+        connection.RuntimeIdentity is { } identity &&
+        identity.ActivatedSdk == activatedSdk &&
+        identity.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable;
+
+    /// <summary>
+    /// Whether an armed verification reply carries evidence the exact-target rule
+    /// accepts: the activated SDK observed at Ready, unchanged, and either a
+    /// runtime-verified connected SA version equal to the target or an unavailable one
+    /// together with a matching attestation. A recognized version always takes
+    /// precedence over the attestation.
+    /// </summary>
+    internal static bool AcceptsArmedReply(WorkerConnectionSnapshot? connection,
+        WorkerRuntimeIdentityEvidence activatedSdk, bool matchingConnectedSaAttestation) =>
         connection is { State: WorkerConnectionState.Connected, ExecutionReadinessState: WorkerExecutionReadinessState.ExecutionReady } &&
-        connection.RuntimeIdentity?.ConnectedSpatialAnalyzer is { } connected &&
-        (connected.Source == WorkerRuntimeIdentityEvidenceSource.RuntimeVerified
-            ? string.Equals(connected.Version, ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal)
-            : connected.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable && matchingConnectedSaAttestation);
+        connection.RuntimeIdentity is { } identity &&
+        identity.ActivatedSdk == activatedSdk &&
+        (identity.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.RuntimeVerified
+            ? string.Equals(identity.ConnectedSpatialAnalyzer.Version, ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal)
+            : identity.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable &&
+                matchingConnectedSaAttestation);
 
     /// <summary>A step timeout checks for an open SpatialAnalyzer dialog.</summary>
     internal bool DetectsModalDialogs => _modalDialogOpen is not null;
@@ -165,12 +180,20 @@ internal sealed class WorkerTransport : IProbeTransport
                 WorkerControlMessageKind.ConnectionResult, AttachTimeout, cancellationToken).ConfigureAwait(false);
             if (attached.Connection?.State != WorkerConnectionState.Connected)
                 throw new ProbeRefusedException("connect-ex-unavailable");
+            // Like the supervisor: the generation's SDK observation is unchanged, and the
+            // fresh attachment carries no connected SA version before the probe.
+            if (attached.Connection.RuntimeIdentity?.ActivatedSdk != activated)
+                throw new ProbeRefusedException("activated-sdk-identity-mismatch");
+            if (!AcceptsAttachment(attached.Connection, activated))
+                throw new InvalidDataException("The worker returned an invalid attachment.");
 
             // A held-back reply (Unverified: a different or unrecognized connected SA
             // version) leaves the worker healthy; disposal stops it gracefully.
             var verified = await RequestAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequest),
                 WorkerControlMessageKind.ExecutionVerificationResult, AttachTimeout, cancellationToken).ConfigureAwait(false);
-            if (!AcceptsArmedReply(verified.Connection, _matchingConnectedSaAttestation))
+            if (verified.Connection?.RuntimeIdentity?.ActivatedSdk is { } reported && reported != activated)
+                throw new ProbeRefusedException("activated-sdk-identity-mismatch");
+            if (!AcceptsArmedReply(verified.Connection, activated, _matchingConnectedSaAttestation))
                 throw new ProbeRefusedException("execution-readiness-not-verified");
 
             return new SessionIdentity

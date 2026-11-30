@@ -55,7 +55,7 @@ public sealed class WorkerTransportVerificationTests
                     ? new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable)
                     : new(connectedVersion, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)));
 
-        Assert.Equal(accepted, WorkerTransport.AcceptsArmedReply(connection, attested));
+        Assert.Equal(accepted, WorkerTransport.AcceptsArmedReply(connection, ReadySdk, attested));
     }
 
     [Fact]
@@ -65,9 +65,57 @@ public sealed class WorkerTransportVerificationTests
             WorkerExecutionReadinessState.ExecutionReady, 0, 1, 1, "execution-readiness-verified",
             DateTimeOffset.UnixEpoch);
 
-        Assert.False(WorkerTransport.AcceptsArmedReply(connection, matchingConnectedSaAttestation: true));
-        Assert.False(WorkerTransport.AcceptsArmedReply(null, matchingConnectedSaAttestation: true));
+        Assert.False(WorkerTransport.AcceptsArmedReply(connection, ReadySdk, matchingConnectedSaAttestation: true));
+        Assert.False(WorkerTransport.AcceptsArmedReply(null, ReadySdk, matchingConnectedSaAttestation: true));
     }
+
+    // P2 (#492 review): the activated SDK observed at Ready must not change later in the
+    // generation. A runtime-verified 2024 SDK with the 2026 application never stands.
+    [Theory]
+    [InlineData("2024.1.0508.5", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)]
+    [InlineData(null, WorkerRuntimeIdentityEvidenceSource.Unavailable)]
+    public void AnArmedReplyWithAnotherActivatedSdkNeverStands(string? sdkVersion, WorkerRuntimeIdentityEvidenceSource source)
+    {
+        var connection = Snapshot(WorkerExecutionReadinessState.ExecutionReady,
+            new WorkerRuntimeIdentityEvidence(sdkVersion, source),
+            new WorkerRuntimeIdentityEvidence(Target, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified));
+
+        Assert.False(WorkerTransport.AcceptsArmedReply(connection, ReadySdk, matchingConnectedSaAttestation: true));
+        Assert.True(WorkerTransport.AcceptsArmedReply(connection with
+        {
+            RuntimeIdentity = connection.RuntimeIdentity! with { ActivatedSdk = ReadySdk }
+        }, ReadySdk, matchingConnectedSaAttestation: true));
+    }
+
+    // The fresh attachment is checked before VerifyExecution is sent: same SDK, not yet
+    // verified, and no connected SA version, which only the probe supplies.
+    [Theory]
+    [InlineData("fresh", true)]
+    [InlineData("other-sdk", false)]
+    [InlineData("connected-version-before-probe", false)]
+    [InlineData("already-armed", false)]
+    public void OnlyAFreshAttachmentOfTheSameGenerationIsProbed(string attachment, bool accepted)
+    {
+        var connected = attachment == "connected-version-before-probe"
+            ? new WorkerRuntimeIdentityEvidence(Target, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+            : new WorkerRuntimeIdentityEvidence(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable);
+        var connection = Snapshot(
+            attachment == "already-armed" ? WorkerExecutionReadinessState.ExecutionReady : WorkerExecutionReadinessState.Unverified,
+            attachment == "other-sdk"
+                ? new WorkerRuntimeIdentityEvidence("2024.1.0508.5", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                : ReadySdk,
+            connected);
+
+        Assert.Equal(accepted, WorkerTransport.AcceptsAttachment(connection, ReadySdk));
+    }
+
+    private static readonly WorkerRuntimeIdentityEvidence ReadySdk =
+        new(Target, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified);
+
+    private static WorkerConnectionSnapshot Snapshot(WorkerExecutionReadinessState readiness,
+        WorkerRuntimeIdentityEvidence activatedSdk, WorkerRuntimeIdentityEvidence connected) =>
+        new(WorkerConnectionState.Connected, readiness, 0, 1, 1, "connect-ex-connected", DateTimeOffset.UnixEpoch,
+            new WorkerRuntimeIdentitySnapshot(activatedSdk, connected));
 
     private sealed class NoProcesses : IProcessCensus
     {
