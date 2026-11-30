@@ -81,15 +81,13 @@ public sealed class WorkerControlEncodingTests
             new WorkerMpResultAvailable(2, 5, [output], null)));
         using var stream = new MemoryStream();
         using var channel = new WorkerControlChannel(stream, leaveOpen: true);
-        // The first rejection fills the shared pool; the second is measured.
+        // Warm the serializer before measuring the rejection.
         Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(message));
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(message));
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        MeasureBoundedEncoding(() => Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(message)),
+            MaximumChunksPerFrame);
 
         Assert.Equal(0, stream.Length);
-        Assert.InRange(allocated, 0, BoundedFrameBudgetBytes);
     }
 
     // The SDK-fault fallback measures each output on its own. An oversized output
@@ -112,11 +110,10 @@ public sealed class WorkerControlEncodingTests
         var response = Response(fault);
         _ = WorkerExecutionDelivery.Undeliverable(CorrelationId, response);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var replacement = WorkerExecutionDelivery.Undeliverable(CorrelationId, response);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // The small output and the replacement frame each need one further chunk.
+        var replacement = MeasureBoundedEncoding(() => WorkerExecutionDelivery.Undeliverable(CorrelationId, response),
+            MaximumChunksPerFrame + 2);
 
-        Assert.InRange(allocated, 0, BoundedFrameBudgetBytes);
         var delivered = Assert.IsType<WorkerSdkCallFaulted>(replacement.ExecutionResponse!.Execution);
         Assert.Equal(2, delivered.ResultCode);
         Assert.Collection(delivered.Outputs,
@@ -224,7 +221,29 @@ public sealed class WorkerControlEncodingTests
         }
     }
 
-    // Records ArrayPool rentals and returns on one OS thread, by buffer and pool.
+    // BoundedFrameBuffer documents at most 24 data chunks and one discard chunk for a 1 MiB frame.
+    private const int MaximumChunksPerFrame = 25;
+    private const int FrameChunkBytes = 64 * 1024;
+
+    private static T MeasureBoundedEncoding<T>(Func<T> encode, int maximumFrameChunks)
+    {
+        using var ledger = new PoolLedger();
+        ledger.Start(NativeMethods.GetCurrentThreadId());
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = encode();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        ledger.Stop();
+
+        // A rental always counts against the frame bound. Only a pool miss allocates
+        // a new backing array. Everything else, including array headers, keeps the 512 KiB limit.
+        Assert.InRange(ledger.FrameChunkRentals, 1, maximumFrameChunks);
+        // A cached payload-sized rental would escape the allocation counter entirely.
+        Assert.InRange(ledger.LargestRental, 0, FrameChunkBytes);
+        Assert.InRange(allocated - (long)ledger.NewFrameChunks * FrameChunkBytes, 0, 512 * 1024);
+        return result;
+    }
+
+    // Records ArrayPool activity on one OS thread, by buffer and pool.
     private sealed class PoolLedger : EventListener
     {
         private readonly object _gate = new();
@@ -232,6 +251,9 @@ public sealed class WorkerControlEncodingTests
         private long _thread = -1;
 
         public int Rentals { get; private set; }
+        public int LargestRental { get; private set; }
+        public int FrameChunkRentals { get; private set; }
+        public int NewFrameChunks { get; private set; }
 
         public IReadOnlyCollection<(int Pool, int Buffer)> Outstanding
         {
@@ -250,6 +272,9 @@ public sealed class WorkerControlEncodingTests
             {
                 _outstanding.Clear();
                 Rentals = 0;
+                LargestRental = 0;
+                FrameChunkRentals = 0;
+                NewFrameChunks = 0;
                 _thread = osThreadId;
             }
         }
@@ -272,24 +297,12 @@ public sealed class WorkerControlEncodingTests
 
         protected override void OnEventWritten(EventWrittenEventArgs eventData)
         {
-            if (eventData.PayloadNames is not { } names || eventData.Payload is not { } payload)
+            if (eventData.EventName is not ("BufferAllocated" or "BufferRented" or "BufferReturned") ||
+                eventData.PayloadNames is not { } names || eventData.Payload is not { } payload)
             {
                 return;
             }
 
-            var delta = eventData.EventName switch
-            {
-                "BufferRented" => 1,
-                "BufferReturned" => -1,
-                _ => 0
-            };
-            if (delta == 0)
-            {
-                return;
-            }
-
-            var key = (Convert.ToInt32(payload[names.IndexOf("poolId")], System.Globalization.CultureInfo.InvariantCulture),
-                Convert.ToInt32(payload[names.IndexOf("bufferId")], System.Globalization.CultureInfo.InvariantCulture));
             lock (_gate)
             {
                 if (eventData.OSThreadId != _thread)
@@ -297,11 +310,24 @@ public sealed class WorkerControlEncodingTests
                     return;
                 }
 
+                var pool = (int)payload[names.IndexOf("poolId")]!;
+                var size = (int)payload[names.IndexOf("bufferSize")]!;
+                var frameChunk = pool == ArrayPool<byte>.Shared.GetHashCode() && size == FrameChunkBytes;
+                if (eventData.EventName == "BufferAllocated")
+                {
+                    if (frameChunk) NewFrameChunks++;
+                    return;
+                }
+
+                var delta = eventData.EventName == "BufferRented" ? 1 : -1;
                 if (delta > 0)
                 {
                     Rentals++;
+                    LargestRental = Math.Max(LargestRental, size);
+                    if (frameChunk) FrameChunkRentals++;
                 }
 
+                var key = (pool, (int)payload[names.IndexOf("bufferId")]!);
                 _outstanding[key] = _outstanding.GetValueOrDefault(key) + delta;
             }
         }
@@ -322,11 +348,6 @@ public sealed class WorkerControlEncodingTests
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         internal static extern uint GetCurrentThreadId();
     }
-
-    // The new allocation a measured rejection may make, with a warm buffer pool:
-    // well under one budget. A full encoding of these results would allocate more
-    // than ten times the budget.
-    private const long BoundedFrameBudgetBytes = 512 * 1024;
 
     private static WorkerRetrievedOutput OversizedOutput(string shape) => shape switch
     {
