@@ -207,12 +207,34 @@ The twelve published `0.2.0`/`0.3.0` packages remain retired from the live gate.
 Every report's server artifact hash matches the published conformance ZIP, and
 the server manifest inside both ZIPs records compatibility 3.2. The reports are
 stored with the repository's LF line endings; their content is otherwise
-unchanged from the CI artifacts. The matrix now records 3.2 in `contract` and
-declares the published `0.5.0` and `0.5.1` clients and the JavaScript `0.5.2`
-client. That brings the recorded total to 182 evidence-backed pairs: 140
+unchanged from the CI artifacts. The matrix then recorded 3.2 in `contract` and
+declared the published `0.5.0` and `0.5.1` clients and the JavaScript `0.5.2`
+client. That brought the recorded total to 182 evidence-backed pairs: 140
 released-package pairs (36 with Server 0.6.1 to 0.8.0, 54 with Server 0.9.x, and
 50 with Server 0.10.x; 1,154 accepted scenario runs) and 42
 development-candidate pairs. No licensed-SA coverage is implied.
+
+Server `0.11.0` was published on 2026-11-30 from
+`e0f64975ed676c9ed9bc5942fd04fc65103b8a73`. The retained-client gate in
+[release run 46336324995](https://github.com/spatialanalyzer/briosa/actions/runs/46336324995)
+passed all twenty jobs on the first attempt. On each target, the published
+`0.5.0` and `0.5.1` packages for .NET, JavaScript/TypeScript, and Python and the
+JavaScript/TypeScript `0.5.2` package passed all 15 required fake-SDK scenarios
+and `large-result`, for 224 scenario runs across both targets. The six
+published `0.4.0` packages rejected Server 0.11.0 before launch.
+
+The [2026-11-30 reports](evidence/2026-11-30/) match the CI artifacts after
+conversion to LF line endings. Their server hashes match the published
+conformance ZIPs. The matrix records 202 evidence-backed pairs, including 160
+released-package pairs with 1,378 accepted scenario runs and 42
+development-candidate pairs. The twenty new reports cover fake-SDK conformance
+and pre-launch rejection.
+
+The signed-draft installer acceptance also checked side-by-side selection
+on both targets. All 20 probes passed with Server 0.11.0 installed, and all
+20 passed after removing it. The compatible 0.5.x clients selected 0.11.0,
+then fell back to 0.10.2 after removal. The 0.4.0 clients selected 0.9.2 at
+both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7267922409)
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
