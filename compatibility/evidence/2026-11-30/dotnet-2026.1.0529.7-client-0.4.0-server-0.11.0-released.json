@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-30T02:05:18.3440768+00:00",
+  "validationKind": "client-server-compatibility-rejection",
+  "expectedCompatibility": "rejected",
+  "passed": true,
+  "licensedSpatialAnalyzer": false,
+  "client": {
+    "fixtureProtocolArtifact": {
+      "name": "briosa-protocol-0.9.0-dev.1-sa-2026.1.0529.7",
+      "file_name": "briosa-protocol-0.9.0-dev.1-sa-2026.1.0529.7.zip",
+      "sha256": "177ed8b761d9a438809a344463ef8363adff4ae306f3d7e685e6b0d6f362f958",
+      "briosa_version": "0.9.0-dev.1",
+      "source_revision": "89b59aa0ddd05ea868d94c4e4a4f89ee0fbcbccb",
+      "source_repository": "https://github.com/spatialanalyzer/briosa",
+      "source_channel": "source_commit_bootstrap"
+    },
+    "protocolArtifact": null,
+    "requiredContract": {
+      "major": 2,
+      "minimumRevision": 0
+    },
+    "version": "0.4.0",
+    "fixtureSourceRevision": "e6df2cabc02d3f175f8242646a43972b5648cb1f",
+    "fixtureUncommittedChanges": false,
+    "sourceRevision": "8f80e5052b60ff9eb26fee41b6a8274312988ff6",
+    "repository": "https://github.com/spatialanalyzer/briosa-dotnet",
+    "package": {
+      "publishedUrl": "https://api.nuget.org/v3-flatcontainer/briosa.2026.1.0529.7/0.4.0/briosa.2026.1.0529.7.0.4.0.nupkg",
+      "sourceRevision": "8f80e5052b60ff9eb26fee41b6a8274312988ff6",
+      "name": "Briosa.2026.1.0529.7",
+      "sha256": "6a436147cc171f092d3de8ba8b298b4d48345797fd2ab88f779632757e58f3c1",
+      "version": "0.4.0"
+    },
+    "uncommittedChanges": null
+  },
+  "server": {
+    "source_repository": "https://github.com/spatialanalyzer/briosa",
+    "source_channel": "release_candidate",
+    "name": "briosa-client-conformance-0.11.0-sa-2026.1.0529.7-win-x64",
+    "briosa_version": "0.11.0",
+    "file_name": "briosa-client-conformance-0.11.0-sa-2026.1.0529.7-win-x64.zip",
+    "sha256": "9cebe6a0899a6fd32842c95caec399b309ded4b5197653cf92bdcb254f9393f5",
+    "source_revision": "e0f64975ed676c9ed9bc5942fd04fc65103b8a73"
+  },
+  "target": {
+    "runtime_identifier": "win-x64",
+    "spatial_analyzer": "2026.1.0529.7"
+  },
+  "scenarioContract": {
+    "schema_version": 1,
+    "id": "briosa.first-party-client.v1"
+  },
+  "scenarios": "installation-contract-rejected"
+}

@@ -6,8 +6,10 @@ revision 1 for
 [Server 0.10.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.1);
 see [revision 1](#revision-1). For
 [Server 0.10.2](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.2),
-published on 2026-11-28, they declare major 3, revision 2; see
-[revision 2](#revision-2).
+published on 2026-11-28, and
+[Server 0.11.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.11.0),
+published on 2026-11-30, they declare major 3, revision 2. See
+[revision 2](#revision-2) and the [Server 0.11.0 record](#server-0110).
 [Server 0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0)
 was published on 2026-11-21 at 03:03 UTC (tag `v0.10.0` at
 `ee16784d9fdaf67ce7d7bb0b68609a98fe403e1c`), with the first-party clients at
@@ -144,6 +146,36 @@ The evidence is the 20 reports of the
 [release run](https://github.com/spatialanalyzer/briosa/actions/runs/46093557613)
 under `compatibility/evidence/2026-11-28/`, described in the
 [compatibility record](../../compatibility/README.md).
+
+### Server 0.11.0
+
+[Server 0.11.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.11.0)
+was published on 2026-11-30 at 19:19:38 UTC (tag `v0.11.0` at
+`e0f64975ed676c9ed9bc5942fd04fc65103b8a73`). Both exact targets retain contract
+major 3, revision 2. The release adds the read-only, attach-only JSON CLI and
+local stdio MCP server to the SpatialAnalyzer 2026.1.0529.7 Windows package.
+The server, worker, and public protocol for both targets match Server 0.10.2.
+
+The [release run](https://github.com/spatialanalyzer/briosa/actions/runs/46336324995)
+passed all 30 jobs on its first attempt. Its retained-client gate produced
+[20 reports](../../compatibility/evidence/2026-11-30/) for the
+[compatibility matrix](../../compatibility/matrix.json). The 14 accepted
+client packages passed 224 fake-SDK scenario runs, and six published 0.4.0
+client packages rejected Server 0.11.0 before launch. Before publication, the
+signed-draft acceptance recorded 20 of 20 successful client-selection probes
+with 0.11.0 installed and 20 of 20 after removing it.
+[Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7267922409)
+
+The release gate used a fake SDK. A separate licensed smoke check on
+SpatialAnalyzer 2026.1.0529.7 passed 26 steps for the signed CLI and MCP
+package, with one nonfatal warning about the interaction mode. The check
+used the operator's confirmation of the connected SpatialAnalyzer version.
+[Licensed smoke record](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)
+
+| SpatialAnalyzer target | Windows server ZIP SHA-256 | Protocol ZIP SHA-256 | Client conformance ZIP SHA-256 |
+| --- | --- | --- | --- |
+| 2026.1.0529.7 | `624d195785487d81798ad2016ceaf635351026222eb61fed5713e5af6dbe37fb` | `05e9709fc901d645ccd1cb52984a0ba424f1f20a47f63efaec472583fc9c8634` | `9cebe6a0899a6fd32842c95caec399b309ded4b5197653cf92bdcb254f9393f5` |
+| 2024.1.0508.5 | `139b3bdbe2cc64b40d51892fadee1667197af539573e0d5d3dea36cba2db89d6` | `9d5b467c6b4b2d92fdfeca495bf862d3ef4541b178719eadedf5ff492202b880` | `c6b78a24db7b97e7b9d7fe234a47ee7432bf85fdd221496f68ce6ccb2ffbb839` |
 
 ## Protocol checkpoint
 
