@@ -540,6 +540,7 @@ internal static class LifecycleClientProgram
         Api.SpatialAnalyzerSdkLifecycleState? stopped = null;
         Api.SpatialAnalyzerLifecycleState? closed = null;
         RpcException? cleanupError = null;
+        var canClose = true;
         if (sdkGeneration is { } sdkId)
         {
             try
@@ -552,18 +553,23 @@ internal static class LifecycleClientProgram
             catch (RpcException exception)
             {
                 cleanupError = exception;
+                if (applicationGeneration.HasValue)
+                {
+                    canClose = await WaitForFailedStop(sdk, sdkId, options.CleanupBounds).ConfigureAwait(false);
+                }
             }
         }
-        if (applicationGeneration is { } applicationId)
+        if (canClose && applicationGeneration is { } applicationId)
         {
+            var freshDeadline = preservePrimaryFailure || cleanupError is not null;
             try
             {
                 var response = await application.CloseOwnedSpatialAnalyzerAsync(
                     new Api.CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = applicationId },
-                    deadline: preservePrimaryFailure
+                    deadline: freshDeadline
                         ? CleanupDeadline(options.CleanupBounds?.CloseOwnedSpatialAnalyzerMilliseconds, fallbackSeconds: 45)
                         : options.Deadline,
-                    cancellationToken: cleanupToken).ResponseAsync.ConfigureAwait(false);
+                    cancellationToken: freshDeadline ? CancellationToken.None : cleanupToken).ResponseAsync.ConfigureAwait(false);
                 closed = response.State;
             }
             catch (RpcException exception)
@@ -577,6 +583,40 @@ internal static class LifecycleClientProgram
             ExceptionDispatchInfo.Throw(cleanupError);
         }
         return (stopped, closed);
+    }
+
+    private static async Task<bool> WaitForFailedStop(
+        Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        int expectedGeneration,
+        Api.LifecycleBounds? bounds)
+    {
+        // A timed-out caller may have left an accepted Stop running on the server.
+        // A different active generation ends the check without taking ownership.
+        var deadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+        using var timeout = new CancellationTokenSource(deadline - DateTime.UtcNow);
+        try
+        {
+            while (true)
+            {
+                var response = await sdk.GetSpatialAnalyzerSdkStateAsync(new Api.GetSpatialAnalyzerSdkStateRequest(),
+                    deadline: deadline, cancellationToken: timeout.Token).ResponseAsync.ConfigureAwait(false);
+                var state = response.State;
+                if (state.SdkState == Api.SpatialAnalyzerSdkState.Stopped && !state.HasSdkGeneration)
+                {
+                    return true;
+                }
+                if (state.SdkState != Api.SpatialAnalyzerSdkState.Stopping ||
+                    !state.HasSdkGeneration || state.SdkGeneration != expectedGeneration)
+                {
+                    return false;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is RpcException or OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private static async Task<Api.LifecycleBounds?> ReadCleanupBounds(
