@@ -74,6 +74,11 @@ Do not run it merely to satisfy an ordinary build. Confirm redistribution approv
 
 ## Licensed SpatialAnalyzer
 
+Run `./eng/Test-HarnessServerConfiguration.ps1` to verify settings isolation
+and identity-source validation with synthetic inputs. The fixture runs in
+ordinary Windows CI for SA `2026.1.0529.7` and requires no SpatialAnalyzer
+installation or license.
+
 `Test-LicensedSpatialAnalyzer.ps1` is the explicit local/package runner for the reviewed read-only generated-client workflow. It requires:
 
 - Windows x64;
