@@ -329,6 +329,8 @@ try {
                         (Test-HarnessReportText $stopReport["scenario"] "stop-sdk") -and
                         (Test-HarnessReportText $stopReport["diagnostic_code"] "sdk-generation-not-active") -and
                         [object]::Equals($stopReport["sdk_stop_confirmed_after_failure"], $true)) {
+                        # Report successful wrapper cleanup to the calling shell.
+                        $global:LASTEXITCODE = 0
                         Write-Host "The SDK was already stopped at the start of cleanup."
                     } else {
                         $stopFailure = Format-HarnessClientFailure $stopReport $stopFailure -Client Lifecycle
