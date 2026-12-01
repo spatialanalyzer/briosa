@@ -47,10 +47,14 @@ server. Empty pairs preserve existing server/environment configuration. Recheck
 saved evidence after changing SDK registration or the SA application. References
 are not sent to the worker, logged, or exported.
 
-If **Version mismatch** identifies an older SDK, stop the SDK and use the matching
-SA installation's `SpatialAnalyzerSDK-register-server.bat` with administrator
-rights. This changes COM registration for other SDK clients too. Briosa does not
-change it automatically. Start a new SDK generation afterward.
+If **Version mismatch** identifies an activated SDK mismatch verified at runtime,
+stop the SDK and use the matching SA installation's
+`SpatialAnalyzerSDK-register-server.bat` with administrator rights. This changes
+COM registration for other SDK clients too. Briosa does not change it
+automatically. Start a new SDK generation afterward. For an operator-attested
+SDK mismatch, stop the server and clear or correct the activated SDK fallback
+at its source. Use verified matching evidence if Briosa still cannot read the
+SDK version.
 
 If **Version mismatch** identifies a different connected SA release verified at
 runtime, stop the SDK and make sure SpatialAnalyzer 2026.1.0529.7 is the first

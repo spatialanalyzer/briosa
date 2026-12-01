@@ -24,17 +24,27 @@ public sealed class DesktopTests
         Assert.Equal(DesktopProtocol.Target, start.Environment[key]);
     }
 
-    [Fact]
-    public void MismatchedSdkCannotConnect()
+    [Theory]
+    [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, "register the matching SDK", "registration steps")]
+    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "clear or correct the activated SDK fallback", "fallback steps")]
+    public void MismatchedSdkCannotConnectAndShowsRecoveryForItsEvidence(
+        RuntimeIdentityEvidenceSource source, string guidance, string feedback)
     {
         var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Disconnected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
         var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Version = "2024.1.0508.5",
-            Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.Mismatch } };
+            Source = source, MatchState = RuntimeIdentityMatchState.Mismatch } };
         var state = DesktopState.FromReply(Reply(info, sdk));
         Assert.Equal("Version mismatch", state.Heading);
         Assert.False(state.CanConnect);
         Assert.True(state.CanStopSdk);
+        Assert.Contains(guidance, state.Guidance, StringComparison.Ordinal);
+        Assert.Contains(feedback, DesktopActionFeedback.Rejected("activated-sdk-version-mismatch", source), StringComparison.Ordinal);
+        if (source == RuntimeIdentityEvidenceSource.OperatorAttestation)
+        {
+            Assert.StartsWith("Stop the server.", state.Guidance, StringComparison.Ordinal);
+            Assert.DoesNotContain("register", state.Guidance, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]

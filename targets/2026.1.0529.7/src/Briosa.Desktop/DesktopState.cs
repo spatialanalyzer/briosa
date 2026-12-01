@@ -96,8 +96,17 @@ public sealed record DesktopState
         if (ready) return ("Ready for commands", "The SDK connection, both version identities, and execution channel meet readiness requirements for this generation.", false);
         if (sdk.SdkState == SpatialAnalyzerSdkState.Stopped)
             return ("Server running · SDK stopped", "Start the SDK, then connect to the separately running SpatialAnalyzer application.", false);
-        if (info.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch)
-            return ("Version mismatch", "The activated SDK and connected SpatialAnalyzer must both be " + DesktopProtocol.Target + ". Stop the SDK and register the matching SDK using the vendor's installation tools. Review Connection setup before starting again.", true);
+        if (info.ActivatedSdkIdentity is { MatchState: RuntimeIdentityMatchState.Mismatch } activatedSdk)
+        {
+            var guidance = activatedSdk.Source switch
+            {
+                RuntimeIdentityEvidenceSource.RuntimeVerification => "Stop the SDK and register the matching SDK for SpatialAnalyzer " +
+                    DesktopProtocol.Target + " using the vendor's installation tools. Start the SDK, then connect again.",
+                RuntimeIdentityEvidenceSource.OperatorAttestation => "Stop the server. Verify the activated SDK version, then clear or correct the activated SDK fallback in Connection setup or at its source.",
+                _ => "Review the activated SDK evidence. Its version must match SpatialAnalyzer " + DesktopProtocol.Target + "."
+            };
+            return ("Version mismatch", guidance, true);
+        }
         if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.RuntimeVerification,
             MatchState: RuntimeIdentityMatchState.Mismatch })
             return ("Version mismatch", "Stop the SDK. Make sure SpatialAnalyzer " + DesktopProtocol.Target +
