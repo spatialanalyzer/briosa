@@ -126,7 +126,7 @@ https://github.com/spatialanalyzer/briosa/pull/428.
 **Retired probes.** Probes 7 to 10 and 14 to 16 answered their questions in the
 2026-10-07 session (see [Recorded sessions](#recorded-sessions)): on both exact targets the
 substituted getters returned nothing and the substituted setters were rejected
-with MP code `-1`. Their operations were removed for contract major 3
+with MP code `-1`. Briosa retired these operations
 ([#308](https://github.com/spatialanalyzer/briosa/issues/308),
 [#310](https://github.com/spatialanalyzer/briosa/issues/310),
 [#307](https://github.com/spatialanalyzer/briosa/issues/307)), so the plan no
@@ -139,7 +139,7 @@ Probes 11 and 22 answered their questions in licensed session 2 (2026-10-25).
 Run first and in isolation, the Mesh Orientation substitution raised that same
 dialog and the MP never completed until the server's watchdog ended the worker.
 The runtime-select gesture completed probe 22's selection, but the vector group
-getter returned nothing. Their operations were removed for contract major 3
+getter returned nothing. Briosa retired these operations
 ([#309](https://github.com/spatialanalyzer/briosa/issues/309),
 [#350](https://github.com/spatialanalyzer/briosa/issues/350)), and the plan
 retires both numbers the same way. It also drops the `GRID` and `CPOLY`

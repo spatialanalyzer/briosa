@@ -58,7 +58,7 @@ these results do not establish SpatialAnalyzer throughput.
 - `New-ProtocolArtifact.ps1` packages the handwritten `.proto` sources and Buf descriptor set for normal ecosystem client generation.
 - `ProtocolDescriptor.psm1` is the one descriptor build that both scripts use: it copies `buf.yaml` and the `proto` tree with LF line endings and runs Buf on that copy.
 - `Test-ProtocolArtifact.ps1` verifies reproducibility, manifests, checksums, and descriptor equivalence.
-- `New-ClientConformancePackage.ps1` composes the real self-contained server (built by `New-WindowsPackage.ps1`, so it also needs Buf), a deterministic fake worker, the handwritten scenario contract, and the language-neutral runner into a target-qualified first-party client test artifact.
+- `New-ClientConformancePackage.ps1` composes the real self-contained server (built by `New-WindowsPackage.ps1`, so it also needs Buf), a deterministic fake worker, the handwritten scenario definitions, and the language-neutral runner into a target-qualified first-party client test artifact.
 - `Test-ClientConformancePackage.ps1` builds that artifact twice, verifies its manifest, schema, checksums, and byte reproducibility, and exercises the runner with a minimal fixture. The artifact requires no SpatialAnalyzer installation, SDK binary, or license.
 - `Test-ClientScenarios.ps1` starts the packaged server inert, uses the public lifecycle RPCs with a fake application and worker, and then runs standard generated gRPC scenarios. It covers success, unavailability, policy rejection, MP failure, getter failure, deadlines, cancellation, explicit watchdog recovery, and unsupported services.
 
