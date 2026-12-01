@@ -13,21 +13,31 @@ namespace Briosa.Server.Tests;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2007:Consider calling ConfigureAwait on the awaited task", Justification = "Tests retain xUnit synchronization behavior.")]
 public sealed class DesktopHostTests
 {
-    [Fact]
-    public async Task PrivateChannelGuardsOwnershipAndGenerationAndConnectsWithoutAttestation()
+    [Theory]
+    [InlineData(null, RuntimeIdentityMatchState.Unavailable)]
+    [InlineData(DesktopProtocol.Target, RuntimeIdentityMatchState.ExactMatch)]
+    [InlineData("2024.1.0508.5", RuntimeIdentityMatchState.Mismatch)]
+    public async Task PrivateChannelGuardsOwnershipAndGenerationAndUsesRuntimeIdentity(
+        string? fallbackVersion, RuntimeIdentityMatchState preProbeMatch)
     {
-        // This test collection runs alone. Clear inherited evidence before building
-        // the configuration, and give the child fake the matching runtime scenario.
-        using var environment = new RuntimeOnlyEnvironment();
+        // This test collection runs alone. Clear inherited evidence so only the
+        // selected fallback is configured, and give the fake a runtime match.
+        using var environment = new RuntimeMatchTestEnvironment();
         var instance = DesktopProtocol.NewInstance();
         var credential = DesktopProtocol.NewCredential();
+        var settings = new Dictionary<string, string?> { [OperationPolicy.ProfileKey] = "standard" };
+        if (fallbackVersion is not null)
+        {
+            settings[ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerVersionKey] = fallbackVersion;
+            settings[ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerReferenceKey] = "test-verification-record";
+        }
         var configuration = new ConfigurationBuilder()
             .AddEnvironmentVariables()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [OperationPolicy.ProfileKey] = "standard" })
+            .AddInMemoryCollection(settings)
             .Build();
         var identity = SpatialAnalyzerIdentityOptions.BindAndValidate(configuration);
         Assert.Null(identity.ActivatedSdk);
-        Assert.Null(identity.ConnectedSpatialAnalyzer);
+        Assert.Equal(fallbackVersion, identity.ConnectedSpatialAnalyzer?.Version);
         var frameworkOutput = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
         var smokeWorker = Path.Combine(frameworkOutput.Parent!.Parent!.Parent!.Parent!.FullName,
             "Briosa.SmokeWorker", "bin", frameworkOutput.Parent.Name, frameworkOutput.Name, "Briosa.SmokeWorker.exe");
@@ -59,7 +69,11 @@ public sealed class DesktopHostTests
         Assert.Equal(SpatialAnalyzerSdkState.Running, startedState.Sdk!.SdkState);
         Assert.True(startedState.CanConnect);
         Assert.False(startedState.Ready);
-        Assert.Equal(RuntimeIdentityEvidenceSource.Unavailable, startedState.Info!.ConnectedSpatialAnalyzerIdentity.Source);
+        var beforeProbe = startedState.Info!.ConnectedSpatialAnalyzerIdentity;
+        Assert.Equal(fallbackVersion is null ? RuntimeIdentityEvidenceSource.Unavailable : RuntimeIdentityEvidenceSource.OperatorAttestation,
+            beforeProbe.Source);
+        Assert.Equal(preProbeMatch, beforeProbe.MatchState);
+        Assert.Equal(fallbackVersion ?? "", beforeProbe.Version);
         var stale = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Connect, credential, 999), timeout.Token);
         Assert.False(stale.Accepted);
         var connected = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Connect, credential, startedState.Sdk.SdkGeneration), timeout.Token);
@@ -167,11 +181,11 @@ public sealed class DesktopHostTests
         new WorkerExecutionPolicy(TimeSpan.FromSeconds(2), 4),
         identityPolicy: identity);
 
-    private sealed class RuntimeOnlyEnvironment : IDisposable
+    private sealed class RuntimeMatchTestEnvironment : IDisposable
     {
         private readonly Dictionary<string, string?> _previous = new(StringComparer.OrdinalIgnoreCase);
 
-        public RuntimeOnlyEnvironment()
+        public RuntimeMatchTestEnvironment()
         {
             foreach (var key in new[] { ExactTargetIdentityPolicy.ActivatedSdkVersionKey, ExactTargetIdentityPolicy.ActivatedSdkReferenceKey,
                 ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerVersionKey, ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerReferenceKey })

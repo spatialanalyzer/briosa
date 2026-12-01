@@ -70,10 +70,12 @@ stale. Monitoring never sends an MP probe or creates another SDK client.
 Connect delegates to the server's readiness path. Once the activated SDK matches,
 the server runs one bounded probe to verify the execution channel and read the
 connected SA version. Both identities can be verified with **Connection setup**
-empty. The connected SA version is unavailable before the probe. A retryable
-attachment fault leaves **Reconnect** available even without connected SA
-evidence. An attached generation rejected by identity checks needs to be
-stopped before another attempt.
+empty. The runtime observation of the connected SA version is unavailable until
+the probe. Before then, discovery can already show a configured attestation.
+A version recognized by the probe supersedes that attestation. A retryable
+attachment fault leaves **Reconnect** available when the activated SDK matches
+and the application can accept a connection. An attached generation rejected
+by identity checks needs to be stopped before another attempt.
 
 Recovery creates a disconnected SDK generation and never replays an MP.
 Unknown command completion remains visible independently of restored

@@ -24,8 +24,8 @@ public sealed record DesktopState
     public bool CanConnect => CanManage && Available && !IdentityMismatch && CanAttachToApplication(Application) &&
         Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Disconnected, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
-    // A retryable fault can precede attachment and connected-SA evidence. An attached
-    // generation needs to be stopped before it can run another readiness probe.
+    // A retryable fault can precede attachment and the runtime connected-SA observation.
+    // An attached generation needs to be stopped before it can run another readiness probe.
     public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch && CanAttachToApplication(Application) &&
         Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.ExactMatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Faulted, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
