@@ -62,8 +62,8 @@ try {
     foreach ($target in $targets) {
         $directory = Join-Path $temporary "targets/$target"
         [IO.Directory]::CreateDirectory($directory) | Out-Null
-        # Mirrors the current servers: Server 0.10.2 declares 3.2, and clients requiring 3.0 still run.
-        '{"schemaVersion":1,"major":3,"revision":2}' | Set-Content (Join-Path $directory 'compatibility.json')
+        # Mirrors the current servers: Server 0.12.0 declares 3.3, and clients requiring 3.0 still run.
+        '{"schemaVersion":1,"major":3,"revision":3}' | Set-Content (Join-Path $directory 'compatibility.json')
         [IO.Directory]::CreateDirectory((Join-Path $directory 'conformance/client/v1')) | Out-Null
         $offeredScenarios | Set-Content (Join-Path $directory 'conformance/client/v1/scenarios.json')
     }
@@ -138,7 +138,7 @@ try {
         @{ message = $invalidIdentity; change = { param($p) $p.clients[0].requiredContract.major = 0 } }
         @{ message = 'Fixture sources must pin one immutable revision per language.'; change = { param($p) $p.fixtureSources[0].sourceRevision = 'main' } }
         @{ message = $invalidCandidate; change = { param($p) $p.candidates[0].sourceRevision = 'd' * 40 } }
-        @{ message = $invalidCandidate; change = { param($p) $p.candidates[0].requiredContract.minimumRevision = 3 } }
+        @{ message = $invalidCandidate; change = { param($p) $p.candidates[0].requiredContract.minimumRevision = 4 } }
         @{ message = $invalidCandidate; change = { param($p) $p.candidates[0].requiredContract.major = 2 } }
         # Retired records keep the published identity rules.
         @{ message = $invalidRegistry; change = { param($p) $p.retiredClients[0].sha256 = 'invalid' } }
@@ -280,7 +280,7 @@ try {
     # changing a committed entry fails here. Update the expected table with every change to
     # compatibility/retained-clients.json. The JavaScript client alone published 0.5.2.
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
-    $committed = Get-RetainedClientMatrix -Path (Join-Path $repositoryRoot 'compatibility/retained-clients.json') -ServerVersion '0.10.1' -RepositoryRoot $repositoryRoot
+    $committed = Get-RetainedClientMatrix -Path (Join-Path $repositoryRoot 'compatibility/retained-clients.json') -ServerVersion '0.12.0' -RepositoryRoot $repositoryRoot
     $expectedJobs = @(foreach ($version in @('0.4.0', '0.5.0', '0.5.1', '0.5.2')) {
             foreach ($language in @(if ($version -ceq '0.5.2') { 'js' } else { $languages })) {
                 foreach ($target in $targets) {
