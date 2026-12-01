@@ -352,6 +352,7 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
         [Parameter(Mandatory)][string]$WorkerProofPath,
+        [Parameter(Mandatory)][string]$SettingsRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [switch]$AllowInteractiveUi
     )
@@ -381,7 +382,7 @@ function Start-ScenarioServer {
         RedirectStandardError = $StandardError
         PassThru = $true
     }
-    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable $SettingsRoot
 }
 
 # --- Run-owned profiles -------------------------------------------------------------
@@ -1910,6 +1911,7 @@ try {
                 StandardError = Join-Path $scenarioRoot "server.stderr.log"
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
                 WorkerProofPath = $workerProofPath
+                SettingsRoot = "$scenarioRoot-settings"
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
             }

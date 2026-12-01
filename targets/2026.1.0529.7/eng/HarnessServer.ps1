@@ -29,12 +29,19 @@ function Start-HarnessServer {
         [Parameter(Mandatory)][hashtable]$ProcessArguments,
         [Parameter(Mandatory)][System.Collections.IDictionary]$EnvironmentValues,
         [Parameter(Mandatory)][string]$WorkerExecutable,
-        [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable
+        [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
+        [Parameter(Mandatory)][string]$SettingsRoot
     )
 
     # Stage only the base settings. The explicit environment and content root
     # exclude developer secrets and settings files selected by the caller.
-    $settingsRoot = Join-Path (Split-Path -Parent $ProcessArguments.RedirectStandardOutput) "server-settings"
+    $SettingsRoot = [IO.Path]::GetFullPath($SettingsRoot)
+    $logRoot = [IO.Path]::GetFullPath((Split-Path -Parent $ProcessArguments.RedirectStandardOutput))
+    $related = [IO.Path]::GetRelativePath($logRoot, $SettingsRoot)
+    if (-not [IO.Path]::IsPathRooted($related) -and
+        $related -ne ".." -and -not $related.StartsWith(".." + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal)) {
+        throw "The staged harness settings must be outside the server log directory."
+    }
     try {
         $json = Get-Content -LiteralPath (Join-Path $ProcessArguments.WorkingDirectory "appsettings.json") -Raw -ErrorAction Stop
         $jsonOptions = [System.Text.Json.JsonDocumentOptions]::new()
@@ -86,6 +93,20 @@ function Start-HarnessServer {
             } else {
                 [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
             }
+        }
+    }
+}
+
+function Remove-HarnessServerSettings {
+    param([string]$SettingsRoot)
+
+    if ([IO.Directory]::Exists($SettingsRoot)) {
+        try {
+            [IO.File]::Delete((Join-Path $SettingsRoot "appsettings.json"))
+            [IO.Directory]::Delete($SettingsRoot)
+        }
+        catch {
+            Write-Warning "The private harness settings could not be removed."
         }
     }
 }

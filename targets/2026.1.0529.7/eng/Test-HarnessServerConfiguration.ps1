@@ -114,18 +114,21 @@ function Start-Process {
     param($FilePath, $WorkingDirectory, $ArgumentList, $RedirectStandardOutput)
 
     ++$script:launchCount
-    $settingsRoot = Join-Path (Split-Path -Parent $RedirectStandardOutput) "server-settings"
     if ($ArgumentList -cnotcontains "--environment=Production" -or
-        $ArgumentList -cnotcontains "--contentRoot=`"$settingsRoot`"" -or
+        $ArgumentList -cnotcontains "--contentRoot=`"$privateSettings`"" -or
         $ArgumentList -cnotcontains "--Briosa:Worker:ExecutablePath=`"$($executables.WorkerExecutable)`"" -or
         $ArgumentList -cnotcontains "--Briosa:SpatialAnalyzer:ExecutablePath=`"$($executables.SpatialAnalyzerExecutable)`"") {
         throw "The child must receive the isolated settings and both explicit executable paths."
     }
-    $staged = Get-Content -LiteralPath (Join-Path $settingsRoot "appsettings.json") -Raw
-    if (@(Get-ChildItem -LiteralPath $settingsRoot -Force).Count -ne 1 -or
+    $staged = Get-Content -LiteralPath (Join-Path $privateSettings "appsettings.json") -Raw
+    if (@(Get-ChildItem -LiteralPath $privateSettings -Force).Count -ne 1 -or
         [System.Text.Json.Nodes.JsonNode]::Parse($staged).ToJsonString() -cne
         [System.Text.Json.Nodes.JsonNode]::Parse($expectedSettings).ToJsonString()) {
         throw "The settings must preserve the profile and unrelated values while removing both base identity pairs."
+    }
+    $logDirectory = Split-Path -Parent $RedirectStandardOutput
+    if (@(Get-ChildItem -LiteralPath $logDirectory -Recurse -Filter "appsettings.json").Count -gt 0) {
+        throw "Staged settings entered the diagnostic tree."
     }
     foreach ($aliasName in $aliases) {
         if ([Environment]::GetEnvironmentVariable($aliasName) -cne $expectedChild[$aliasName]) {
@@ -138,6 +141,8 @@ function Start-Process {
 $previous = @{}
 try {
     New-Item -ItemType Directory -Path $serverRoot -Force | Out-Null
+    $omittedRoot = Join-Path $root "omitted"
+    New-Item -ItemType Directory -Path $omittedRoot | Out-Null
     Set-Content -LiteralPath (Join-Path $serverRoot "appsettings.json") -Value $baseline -NoNewline
     foreach ($environmentName in @("Development", "Production")) {
         Set-Content -LiteralPath (Join-Path $serverRoot "appsettings.$environmentName.json") -Value "{}"
@@ -150,9 +155,10 @@ try {
         FilePath = Join-Path $serverRoot "unused"
         WorkingDirectory = $serverRoot
         ArgumentList = @("--test")
-        RedirectStandardOutput = Join-Path $root "server.stdout.log"
+        RedirectStandardOutput = Join-Path $omittedRoot "server.stdout.log"
     }
-    if ((Start-HarnessServer $launch @{} @executables) -cne "isolated-launch") {
+    $privateSettings = "$omittedRoot-settings"
+    if ((Start-HarnessServer $launch @{} @executables -SettingsRoot $privateSettings) -cne "isolated-launch") {
         throw "The isolated launch was not called."
     }
     $suppliedRoot = Join-Path $root "supplied"
@@ -163,7 +169,8 @@ try {
         Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = "2026.1.0529.7"
         Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = "fixture record"
     }
-    if ((Start-HarnessServer $launch $expectedChild @executables) -cne "isolated-launch") {
+    $privateSettings = "$suppliedRoot-settings"
+    if ((Start-HarnessServer $launch $expectedChild @executables -SettingsRoot $privateSettings) -cne "isolated-launch") {
         throw "The launch with an activated SDK attestation was not called."
     }
     $bothRoot = Join-Path $root "both"
@@ -172,8 +179,16 @@ try {
     $launch.RedirectStandardOutput = Join-Path $bothRoot "server.stdout.log"
     $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version"] = "2026.1.0529.7"
     $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference"] = "connected fixture"
-    if ((Start-HarnessServer $launch $expectedChild @executables) -cne "isolated-launch") {
+    $privateSettings = "$bothRoot-settings"
+    if ((Start-HarnessServer $launch $expectedChild @executables -SettingsRoot $privateSettings) -cne "isolated-launch") {
         throw "The launch with both explicit pairs was not called."
+    }
+    try {
+        Start-HarnessServer $launch $expectedChild @executables -SettingsRoot (Join-Path $bothRoot "server-settings")
+        throw "The launch accepted a staged content root inside its diagnostics."
+    }
+    catch {
+        if ($_.Exception.Message -cne "The staged harness settings must be outside the server log directory.") { throw }
     }
     $invalidRoot = Join-Path $root "invalid"
     New-Item -ItemType Directory -Path $invalidRoot | Out-Null
@@ -181,7 +196,7 @@ try {
     $launch.RedirectStandardOutput = Join-Path $invalidRoot "server.stdout.log"
     Set-Content -LiteralPath (Join-Path $serverRoot "appsettings.json") -Value "{ invalid }"
     try {
-        Start-HarnessServer $launch @{} @executables
+        Start-HarnessServer $launch @{} @executables -SettingsRoot "$invalidRoot-settings"
         throw "The launch accepted malformed settings."
     }
     catch {
@@ -199,6 +214,7 @@ try {
     Write-Host "Passed the isolated launch with a multi-word activated SDK reference."
     Write-Host "Passed the isolated launch with both explicitly supplied pairs."
     Write-Host "Passed rejection of malformed settings before startup."
+    Write-Host "Passed isolation of staged settings from retained diagnostics."
 }
 finally {
     foreach ($entry in $previous.GetEnumerator()) {

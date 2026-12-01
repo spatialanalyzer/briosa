@@ -250,6 +250,7 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
         [Parameter(Mandatory)][string]$WorkerProofPath,
+        [Parameter(Mandatory)][string]$SettingsRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [string]$WatchdogTimeout,
         [switch]$DenyOperation
@@ -293,7 +294,7 @@ function Start-ScenarioServer {
         RedirectStandardError = $StandardError
         PassThru = $true
     }
-    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable $SettingsRoot
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
@@ -618,6 +619,7 @@ try {
                 StandardError = $standardError
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
                 WorkerProofPath = $workerProofPath
+                SettingsRoot = "$scenarioRoot-settings"
                 LogDirectory = $serverLogDirectory
                 WatchdogTimeout = $scenario.Watchdog
                 DenyOperation = $scenario.DenyOperation

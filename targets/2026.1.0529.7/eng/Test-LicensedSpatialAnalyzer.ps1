@@ -95,6 +95,7 @@ else {
 $usesPrebuiltLifecycleClient = -not [string]::IsNullOrWhiteSpace($LifecycleClientPath)
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $temporaryRoot = Join-Path $temporaryBase "briosa-licensed-smoke-$([Guid]::NewGuid().ToString('N'))"
+$settingsRoot = "$temporaryRoot-settings"
 $extractRoot = Join-Path $temporaryRoot "package"
 $standardOutput = Join-Path $temporaryRoot "server.stdout.log"
 $standardError = Join-Path $temporaryRoot "server.stderr.log"
@@ -253,7 +254,7 @@ try {
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
     }
-    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath
+    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath $settingsRoot
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The packaged Briosa server did not open its loopback endpoint."
     }
@@ -350,6 +351,8 @@ finally {
         Stop-Process -Id $serverProcess.Id -Force
         $serverProcess.WaitForExit()
     }
+
+    Remove-HarnessServerSettings $settingsRoot
 
     Start-Sleep -Seconds 2
     $newWorkers = @(
