@@ -21,10 +21,11 @@ kind, the fake worker also supports
 `BRIOSA_TEST_WORKER_SCENARIO=runtime-verified-match` and
 `runtime-verified-mismatch`, which report both identities as runtime-verified
 (the activated SDK from `Ready` on, and the connected SA after the readiness
-probe). `Briosa.SmokeWorker` decides once per attachment (a new Connect starts
-a new attachment), reports that decision to any later verification request, and
-refuses `Execute` unless the attachment is armed, for example in
-`runtime-verified-mismatch`.
+probe). `Briosa.SmokeWorker` refuses `VerifyExecution` before its first Connect (exiting
+with code 3 and no reply, as the production worker does while unattached),
+decides once per attachment (a new Connect starts a new attachment), reports
+that decision to any later verification request, and refuses `Execute` unless
+the attachment is armed, for example in `runtime-verified-mismatch`.
 
 The v1/scenarios.json file is handwritten test source. It is not a generated
 operation manifest and is deliberately excluded from the public protocol
