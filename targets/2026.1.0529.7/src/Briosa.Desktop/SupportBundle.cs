@@ -53,7 +53,7 @@ public static class SupportBundle
 
     private static object Identity(RuntimeIdentityEvidence? identity) => new
     {
-        version = SafeText.Version(identity?.Version), source = identity?.Source.ToString(), match = identity?.MatchState.ToString()
+        version = SafeText.IdentityVersion(identity), source = identity?.Source.ToString(), match = identity?.MatchState.ToString()
     };
 
     private static string? ManifestHash(string directory)
