@@ -322,12 +322,24 @@ function Format-HarnessClientFailure {
     if ($null -eq $Report) { return $DefaultCode }
 
     $code = $Report["diagnostic_code"]
-    if (-not (Test-HarnessReportTextIn $code @(Get-HarnessClientDiagnosticCodes $Client))) {
+    $allowedCodes = @(Get-HarnessClientDiagnosticCodes $Client)
+    if (-not (Test-HarnessReportTextIn $code $allowedCodes)) {
         $code = $DefaultCode
     }
-    $confirmed = $Report["sdk_stop_confirmed_after_failure"]
-    if ($Client -eq "Lifecycle" -and $confirmed -is [bool]) {
-        return "$code, sdk_stop_confirmed_after_failure=$($confirmed.ToString().ToLowerInvariant())"
+    if ($Client -eq "Lifecycle") {
+        $confirmed = $Report["sdk_stop_confirmed_after_failure"]
+        if ($confirmed -is [bool]) {
+            $code += ", sdk_stop_confirmed_after_failure=$($confirmed.ToString().ToLowerInvariant())"
+        }
+        $secondary = $Report["secondary_cleanup_diagnostic_codes"]
+        if ($secondary -is [array]) {
+            $recognized = @(foreach ($value in $secondary) {
+                if (Test-HarnessReportTextIn $value $allowedCodes) { $value }
+            })
+            if ($recognized.Count -gt 0) {
+                $code += ", secondary_cleanup_diagnostic_codes=$($recognized -join ',')"
+            }
+        }
     }
     return $code
 }

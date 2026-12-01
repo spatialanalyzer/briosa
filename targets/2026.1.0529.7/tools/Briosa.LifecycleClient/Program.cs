@@ -107,9 +107,7 @@ internal static class LifecycleClientProgram
         }
         catch (RpcException exception)
         {
-            WriteFailure(
-                options,
-                $"unexpected-rpc-{Canonical(exception.StatusCode.ToString())}");
+            WriteFailure(options, RpcDiagnosticCode(exception));
             return 1;
         }
         catch (Exception)
@@ -288,6 +286,7 @@ internal static class LifecycleClientProgram
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
+        options.SdkStopConfirmedAfterFailure = false;
         var current = await GetSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
         Require(current.HasSdkGeneration && current.SdkGeneration > 0 &&
@@ -304,6 +303,7 @@ internal static class LifecycleClientProgram
             _ = await RecoverFailedStop(sdk, current.SdkGeneration, options).ConfigureAwait(false);
             throw;
         }
+        options.SdkStopConfirmedAfterFailure = IsSdkStopped(stopped);
         var applicationState = await GetApplication(
             application,
             options,
@@ -333,26 +333,42 @@ internal static class LifecycleClientProgram
         Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
         LifecycleOptions options)
     {
-        var stopped = await ConfirmSdkStopped(sdk, options.ExpectedSdkGeneration, options.CleanupBounds)
+        var confirmation = await ConfirmSdkStopped(sdk, options.ExpectedSdkGeneration, options.CleanupBounds)
             .ConfigureAwait(false);
+        var stopped = confirmation.State;
+        var stopFailure = confirmation.StopError ?? confirmation.ReadError;
         options.SdkStopConfirmedAfterFailure = stopped is not null;
+        if (confirmation.StopError is not null)
+        {
+            AddSecondaryCleanupError(options, confirmation.ReadError);
+        }
         if (stopped is null)
         {
+            if (stopFailure is not null) ExceptionDispatchInfo.Throw(stopFailure);
             throw new LifecycleFailureException("owned-cleanup-sdk-stop-unconfirmed");
         }
 
         var deadline = CleanupDeadline(options.CleanupBounds?.CloseOwnedSpatialAnalyzerMilliseconds, fallbackSeconds: 45);
-        var current = (await application.GetSpatialAnalyzerStateAsync(new Api.GetSpatialAnalyzerStateRequest(),
-            deadline: deadline).ResponseAsync.ConfigureAwait(false)).State;
-        if (current is not { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
-            Ownership: Api.SpatialAnalyzerOwnership.None, HasApplicationGeneration: false })
+        Api.SpatialAnalyzerLifecycleState? current = null;
+        try
         {
-            current = await CloseOwnedApplication(application, options.ExpectedApplicationGeneration!.Value,
-                deadline, CancellationToken.None).ConfigureAwait(false);
+            current = (await application.GetSpatialAnalyzerStateAsync(new Api.GetSpatialAnalyzerStateRequest(),
+                deadline: deadline).ResponseAsync.ConfigureAwait(false)).State;
+            if (current is not { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
+                Ownership: Api.SpatialAnalyzerOwnership.None, HasApplicationGeneration: false })
+            {
+                current = await CloseOwnedApplication(application, options.ExpectedApplicationGeneration!.Value,
+                    deadline, CancellationToken.None).ConfigureAwait(false);
+            }
+            Require(current is { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
+                Ownership: Api.SpatialAnalyzerOwnership.None }, "owned-spatial-analyzer-did-not-close");
         }
-        Require(current is { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
-            Ownership: Api.SpatialAnalyzerOwnership.None }, "owned-spatial-analyzer-did-not-close");
-        return Report(options, stopped, current, "owned-cleanup-complete");
+        catch (Exception exception) when (stopFailure is not null && exception is RpcException or LifecycleFailureException)
+        {
+            AddSecondaryCleanupError(options, exception);
+        }
+        if (stopFailure is not null) ExceptionDispatchInfo.Throw(stopFailure);
+        return Report(options, stopped, current!, "owned-cleanup-complete");
     }
 
     private static async Task<object?> SdkLossPrepare(
@@ -601,6 +617,18 @@ internal static class LifecycleClientProgram
         Api.SpatialAnalyzerLifecycleState? closed = null;
         RpcException? cleanupError = null;
         var canClose = true;
+        void RecordCleanupError(RpcException? exception)
+        {
+            if (preservePrimaryFailure || cleanupError is not null)
+            {
+                AddSecondaryCleanupError(options, exception);
+            }
+            else
+            {
+                cleanupError = exception;
+            }
+        }
+
         if (sdkGeneration is { } sdkId)
         {
             if (!sdkStopFailed)
@@ -611,13 +639,16 @@ internal static class LifecycleClientProgram
                         ? CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30)
                         : options.Deadline;
                     stopped = await StopSdk(sdk, sdkId, deadline, cleanupToken).ConfigureAwait(false);
+                    canClose = IsSdkStopped(stopped);
+                    options.SdkStopConfirmedAfterFailure = canClose;
                 }
                 catch (RpcException exception)
                 {
-                    cleanupError = exception;
+                    RecordCleanupError(exception);
+                    sdkStopFailed = true;
                 }
             }
-            if (sdkStopFailed || cleanupError is not null)
+            if (sdkStopFailed)
             {
                 canClose = await RecoverFailedStop(sdk, sdkId, options).ConfigureAwait(false);
             }
@@ -627,8 +658,9 @@ internal static class LifecycleClientProgram
             // A failed restart or recovery may have created a generation whose
             // ID the caller never received. Close only if none is active.
             var current = await ConfirmSdkStopped(sdk, null, options.CleanupBounds).ConfigureAwait(false);
-            canClose = current is not null;
+            canClose = current.State is not null;
             options.SdkStopConfirmedAfterFailure = canClose;
+            RecordCleanupError(current.ReadError);
         }
         if (canClose && applicationGeneration is { } applicationId)
         {
@@ -643,7 +675,7 @@ internal static class LifecycleClientProgram
             }
             catch (RpcException exception)
             {
-                cleanupError ??= exception;
+                RecordCleanupError(exception);
             }
         }
 
@@ -659,12 +691,14 @@ internal static class LifecycleClientProgram
         int expectedGeneration,
         LifecycleOptions options)
     {
-        var stopped = await ConfirmSdkStopped(sdk, expectedGeneration, options.CleanupBounds).ConfigureAwait(false);
-        options.SdkStopConfirmedAfterFailure = stopped is not null;
-        return stopped is not null;
+        var confirmation = await ConfirmSdkStopped(sdk, expectedGeneration, options.CleanupBounds).ConfigureAwait(false);
+        options.SdkStopConfirmedAfterFailure = confirmation.State is not null;
+        AddSecondaryCleanupError(options, confirmation.StopError);
+        AddSecondaryCleanupError(options, confirmation.ReadError);
+        return confirmation.State is not null;
     }
 
-    private static async Task<Api.SpatialAnalyzerSdkLifecycleState?> ConfirmSdkStopped(
+    private static async Task<SdkStopConfirmation> ConfirmSdkStopped(
         Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
         int? expectedGeneration,
         Api.LifecycleBounds? bounds)
@@ -681,18 +715,19 @@ internal static class LifecycleClientProgram
         // operator recovery required) are observational. Stop admission uses SDK state.
         var deadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
         using var timeout = new CancellationTokenSource(deadline - DateTime.UtcNow);
+        RpcException? stopError = null;
         try
         {
             while (true)
             {
                 var state = await GetSdk(sdk, deadline, timeout.Token).ConfigureAwait(false);
-                if (state.SdkState == Api.SpatialAnalyzerSdkState.Stopped && !state.HasSdkGeneration)
+                if (IsSdkStopped(state))
                 {
-                    return state;
+                    return new(state);
                 }
                 if (!state.HasSdkGeneration || state.SdkGeneration != expectedGeneration)
                 {
-                    return null;
+                    return default;
                 }
                 switch (state.SdkState)
                 {
@@ -713,23 +748,35 @@ internal static class LifecycleClientProgram
                             stopped = await StopSdk(sdk, state.SdkGeneration, retryDeadline, CancellationToken.None)
                                 .ConfigureAwait(false);
                         }
-                        catch (RpcException)
+                        catch (RpcException exception)
                         {
+                            stopError = exception;
                             var confirmationDeadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
                             stopped = await GetSdk(sdk, confirmationDeadline, CancellationToken.None).ConfigureAwait(false);
                         }
-                        return stopped is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false }
-                            ? stopped : null;
+                        return new(IsSdkStopped(stopped) ? stopped : null, stopError);
                     default:
-                        return null;
+                        return default;
                 }
             }
         }
-        catch (Exception exception) when (exception is RpcException or OperationCanceledException)
+        catch (RpcException exception)
         {
-            return null;
+            return new(null, stopError, exception);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(null, stopError);
         }
     }
+
+    private static bool IsSdkStopped(Api.SpatialAnalyzerSdkLifecycleState? state) =>
+        state is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false };
+
+    private readonly record struct SdkStopConfirmation(
+        Api.SpatialAnalyzerSdkLifecycleState? State,
+        RpcException? StopError = null,
+        RpcException? ReadError = null);
 
     private static async Task<Api.LifecycleBounds?> ReadCleanupBounds(
         Api.DiscoveryService.DiscoveryServiceClient discovery,
@@ -887,6 +934,21 @@ internal static class LifecycleClientProgram
     private static void WriteReport(object report) =>
         Console.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
 
+    private static string RpcDiagnosticCode(RpcException exception) =>
+        $"unexpected-rpc-{Canonical(exception.StatusCode.ToString())}";
+
+    private static void AddSecondaryCleanupError(LifecycleOptions options, Exception? exception)
+    {
+        if (exception is RpcException rpc)
+        {
+            options.SecondaryCleanupDiagnosticCodes.Add(RpcDiagnosticCode(rpc));
+        }
+        else if (exception is LifecycleFailureException lifecycle)
+        {
+            options.SecondaryCleanupDiagnosticCodes.Add(lifecycle.DiagnosticCode);
+        }
+    }
+
     private static void WriteFailure(
         LifecycleOptions? options,
         string diagnosticCode)
@@ -901,6 +963,10 @@ internal static class LifecycleClientProgram
         if (options?.SdkStopConfirmedAfterFailure is { } confirmed)
         {
             report["sdk_stop_confirmed_after_failure"] = confirmed;
+        }
+        if (options is { SecondaryCleanupDiagnosticCodes.Count: > 0 })
+        {
+            report["secondary_cleanup_diagnostic_codes"] = options.SecondaryCleanupDiagnosticCodes;
         }
         Console.Error.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
     }
@@ -933,6 +999,7 @@ internal static class LifecycleClientProgram
         public DateTime Deadline { get; } = DateTime.UtcNow + Timeout;
         public Api.LifecycleBounds? CleanupBounds { get; init; }
         public bool? SdkStopConfirmedAfterFailure { get; set; }
+        public List<string> SecondaryCleanupDiagnosticCodes { get; } = [];
 
         public static LifecycleOptions Parse(string[] arguments)
         {
