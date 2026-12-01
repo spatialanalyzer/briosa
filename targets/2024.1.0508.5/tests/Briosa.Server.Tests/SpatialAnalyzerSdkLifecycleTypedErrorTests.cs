@@ -201,6 +201,42 @@ public sealed class SpatialAnalyzerSdkLifecycleTypedErrorTests
         Assert.Equal(global::Briosa.SpatialAnalyzerSdkState.Stopped, stopped.SdkState);
     }
 
+    // A runtime-verified mismatch keeps the existing public answers: Connect fails with
+    // IDENTITY_MISMATCH and runtime-identity-not-ready, Reconnect on the attached
+    // generation adds STOP_SDK_FIRST, and the generation stays stoppable.
+    [Fact]
+    public async Task RuntimeMismatchConnectThenReconnectKeepTheExistingTypedErrors()
+    {
+        var process = new ScriptedWorkerProcess(connectedAtReady: false) { ConnectedSpatialAnalyzerVersion = "2026.1.0529.7" };
+        await using var processScope = process.ConfigureAwait(true);
+        var supervisor = new WorkerProcessSupervisor(new ScriptedWorkerProcessFactory(_ => process),
+            new WorkerLifecyclePolicy(TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3),
+                TimeSpan.FromSeconds(2), readinessProbeTimeout: TimeSpan.FromSeconds(3)),
+            new WorkerExecutionPolicy(watchdogTimeout: TimeSpan.FromSeconds(2), queueCapacity: 4),
+            identityPolicy: ExactTargetIdentityPolicy.CreateForTesting(
+                DesktopProtocol.Target, DesktopProtocol.Target, DesktopProtocol.Target));
+        await using var supervisorScope = supervisor.ConfigureAwait(true);
+        await using var coordinator = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor,
+            new SpatialAnalyzerSdkLifecycleStateProjection(supervisor), new RunningApplication());
+        var started = await coordinator.StartAsync(CancellationToken.None);
+
+        var connect = await Assert.ThrowsAsync<SdkLifecycleException>(() =>
+            coordinator.ConnectAsync(started.SdkGeneration, reconnect: false, CancellationToken.None));
+        var reconnect = await Assert.ThrowsAsync<SdkLifecycleException>(() =>
+            coordinator.ConnectAsync(started.SdkGeneration, reconnect: true, CancellationToken.None));
+
+        Assert.Equal(StatusCode.FailedPrecondition, connect.StatusCode);
+        Assert.Equal(global::Briosa.SpatialAnalyzerSdkLifecycleFailureKind.IdentityMismatch, connect.Detail.Kind);
+        Assert.Equal("runtime-identity-not-ready", connect.Detail.DiagnosticCode);
+        Assert.False(connect.Detail.State.ReadyForMp);
+        AssertIdentityNotReadyReconnect(reconnect.StatusCode, reconnect.Detail);
+        Assert.Single(process.VerificationRequests);
+        Assert.Empty(process.Commands);
+
+        var stopped = await coordinator.StopAsync(started.SdkGeneration, CancellationToken.None);
+        Assert.Equal(global::Briosa.SpatialAnalyzerSdkState.Stopped, stopped.SdkState);
+    }
+
     [Fact]
     public async Task GrpcReconnectWithoutExecutionReadinessReturnsTypedTrailer()
     {

@@ -226,6 +226,53 @@ public sealed class ObservabilityTests
         });
     }
 
+    // #479: the supervisor's warning that the readiness probe could not recognize the
+    // connected SA version crosses the metadata boundary under its own name, with its two
+    // value-free fields, from the real supervisor through the production provider.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnrecognizedConnectedVersionWarningKeepsItsNameAndFields(bool attested)
+    {
+        var sink = new CaptureSink();
+        var provider = new BriosaLogProvider(Options(), new BriosaLogHealth(), sink);
+        try
+        {
+            using var logs = LoggerFactory.Create(builder => builder.AddProvider(provider));
+            // The default scripted worker cannot recognize the probe's text.
+            var process = new ScriptedWorkerProcess();
+            await using var processScope = process.ConfigureAwait(true);
+            var supervisor = new WorkerProcessSupervisor(new ScriptedWorkerProcessFactory(_ => process),
+                new WorkerLifecyclePolicy(TimeSpan.FromHours(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(3), readinessProbeTimeout: TimeSpan.FromSeconds(3)),
+                TestDurationClasses.SyntheticQuickPolicy(), logger: logs.CreateLogger<WorkerProcessSupervisor>(),
+                identityPolicy: ExactTargetIdentityPolicy.CreateForTesting("2024.1.0508.5", "2024.1.0508.5",
+                    attested ? "2024.1.0508.5" : null));
+            await using (supervisor.ConfigureAwait(true))
+            {
+                await supervisor.StartAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            // Disposing the provider drains the queue into the sink.
+            provider.Dispose();
+        }
+
+        var entry = Assert.Single(sink.Events, item => EventName(item) == "ConnectedSaVersionUnrecognized");
+        Assert.Equal(LogEventLevel.Warning, entry.Level);
+        Assert.Equal(1, Scalar(entry, "Generation"));
+        Assert.Equal(attested, Scalar(entry, "MatchingAttestationConfigured"));
+        // Exactly the shared envelope, as a sibling supervisor event carries it, plus the
+        // generation and the flag: nothing from the probe crosses.
+        var startPhase = sink.Events.First(item => EventName(item) == "WorkerStartPhase");
+        Assert.Equal(
+            startPhase.Properties.Keys.Except(["Phase", "ElapsedMilliseconds"])
+                .Append("MatchingAttestationConfigured").Order(StringComparer.Ordinal),
+            entry.Properties.Keys.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(sink.Events, item => EventName(item) == "FrameworkEvent");
+    }
+
     [Fact]
     public void SaturatedSinkDropsAndShutdownRemainsBounded()
     {

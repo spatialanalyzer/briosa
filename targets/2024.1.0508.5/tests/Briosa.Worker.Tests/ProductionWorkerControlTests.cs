@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using Briosa.Worker.Control;
 using Briosa.Worker.Sdk;
+using Briosa.Worker.Testing;
 
 namespace Briosa.Worker.Tests;
 
@@ -83,7 +84,7 @@ public sealed class ProductionWorkerControlTests
             Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(timeout.Token)).Kind);
             var connected = await Exchange(channel, WorkerControlMessage.Connect(Guid.NewGuid()), timeout.Token);
             Assert.Equal(WorkerConnectionState.Connected, connected.Connection!.State);
-            var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid()), timeout.Token);
+            var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Unattested), timeout.Token);
             Assert.Equal(WorkerExecutionReadinessState.ExecutionReady, verified.Connection!.ExecutionReadinessState);
 
             var response = await Exchange(channel, WorkerControlMessage.Execute(Guid.NewGuid(),
@@ -450,12 +451,164 @@ public sealed class ProductionWorkerControlTests
         }
     }
 
+    // The production host, adapter and named pipe, with the readiness probe answering
+    // as each kind of SpatialAnalyzer would. The worker decides; the pipe carries only
+    // the canonical version, never the probe's text.
+    [Theory]
+    [InlineData("match", false)]
+    [InlineData("match", true)]
+    [InlineData("mismatch", false)]
+    [InlineData("mismatch", true)]
+    [InlineData("unrecognized", false)]
+    [InlineData("unrecognized", true)]
+    [InlineData("getter-false", true)]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The production connection manager owns and disposes the adapter, the adapter owns the fake SDK calls, and the diagnostics writer holds no resources.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Ensure tasks using IDisposable instances complete before the instances are disposed", Justification = "The diagnostics writer is never disposed and the host task is awaited before the test ends.")]
+    public async Task TheProductionWorkerArmsOnlyWhenTheIdentityRuleAllows(string answer, bool attested)
+    {
+        var name = $"briosa-control-test-{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const string Sentinel = "SA 2024.1.0508.5 ( x86 ) SENTINEL-7d2e";
+        var calls = new SpatialAnalyzerSdkAdapterTests.RecordingSdkCalls
+        {
+            SaVersionText = answer switch
+            {
+                "match" => ScriptedSdkPlan.ObservedSaVersionText,
+                "mismatch" => "SA 2026.1.0529.7 ( x64 )",
+                "unrecognized" => Sentinel,
+                _ => null
+            }
+        };
+        var diagnostics = new StringWriter();
+        var host = WorkerControlHost.RunAsync(name, "localhost",
+            () => new SpatialAnalyzerSdkAdapter(calls), diagnostics);
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+            Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(timeout.Token)).Kind);
+            var connected = await Exchange(channel, WorkerControlMessage.Connect(Guid.NewGuid()), timeout.Token);
+            Assert.Equal(WorkerRuntimeIdentityEvidenceSource.Unavailable,
+                connected.Connection!.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
+
+            var request = attested ? VerificationRequests.Attested : VerificationRequests.Unattested;
+            var verified = (await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), request),
+                timeout.Token)).Connection!;
+            var probeCalls = calls.Events.Count;
+            var again = (await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), request),
+                timeout.Token)).Connection!;
+            var callsAfterSecondVerification = calls.Events.Count;
+            var executed = (await Exchange(channel, WorkerControlMessage.Execute(Guid.NewGuid(),
+                new("normal", "Normal", [], [new("Value", WorkerMpValueKind.Text)])), timeout.Token)).ExecutionResponse!;
+            var heartbeat = (await Exchange(channel, WorkerControlMessage.Ping(Guid.NewGuid()), timeout.Token)).Connection!;
+
+            var expectedReadiness = answer switch
+            {
+                "match" => WorkerExecutionReadinessState.ExecutionReady,
+                "unrecognized" when attested => WorkerExecutionReadinessState.ExecutionReady,
+                "getter-false" => WorkerExecutionReadinessState.OperatorRecoveryRequired,
+                _ => WorkerExecutionReadinessState.Unverified
+            };
+            var expectedVersion = answer switch
+            {
+                "match" => "2024.1.0508.5",
+                "mismatch" => "2026.1.0529.7",
+                _ => null
+            };
+            Assert.Equal(WorkerConnectionState.Connected, verified.State);
+            Assert.Equal(expectedReadiness, verified.ExecutionReadinessState);
+            Assert.Equal(expectedVersion, verified.RuntimeIdentity!.ConnectedSpatialAnalyzer.Version);
+            Assert.Equal(expectedVersion is null
+                    ? WorkerRuntimeIdentityEvidenceSource.Unavailable
+                    : WorkerRuntimeIdentityEvidenceSource.RuntimeVerified,
+                verified.RuntimeIdentity.ConnectedSpatialAnalyzer.Source);
+            if (expectedReadiness == WorkerExecutionReadinessState.Unverified)
+            {
+                Assert.Equal("runtime-identity-not-ready", verified.DiagnosticCode);
+            }
+
+            // One probe per attachment: the second request sends no MP and changes nothing.
+            Assert.Equal(verified, again);
+            Assert.Equal(probeCalls, callsAfterSecondVerification);
+            Assert.Single(calls.Events, item => item == "SetStep:Make a System String");
+
+            // Ordinary MP work runs only on an armed attachment.
+            Assert.Equal(expectedReadiness == WorkerExecutionReadinessState.ExecutionReady
+                    ? WorkerExecutionResponseStatus.Completed
+                    : WorkerExecutionResponseStatus.Unavailable,
+                executed.Status);
+            Assert.Equal(expectedReadiness == WorkerExecutionReadinessState.ExecutionReady,
+                calls.Events.Contains("SetStep:Normal"));
+            Assert.Equal(verified.ExecutionReadinessState, heartbeat.ExecutionReadinessState);
+            Assert.Equal(verified.RuntimeIdentity, heartbeat.RuntimeIdentity);
+
+            // A held-back or failed worker stays stoppable.
+            Assert.Equal(WorkerControlMessageKind.Stopped,
+                (await Exchange(channel, WorkerControlMessage.Stop(Guid.NewGuid()), timeout.Token)).Kind);
+            Assert.Equal(0, await host.WaitAsync(timeout.Token));
+
+            var written = diagnostics.ToString();
+            Assert.DoesNotContain("SENTINEL", written, StringComparison.Ordinal);
+            if (answer == "unrecognized")
+            {
+                Assert.Contains(SdkConnectionManager.UnrecognizedVersionDiagnostic, written, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Empty(written);
+            }
+        }
+        finally
+        {
+            await pipe.DisposeAsync();
+            await host.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    // The production worker has no attachment before Connect, so a verification request
+    // there runs no probe: its unattached reply cannot be encoded as a verification
+    // result, and the worker stops with exit code 3 without answering. The fake workers
+    // in the server tests mirror this.
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The production connection manager owns and disposes this injected SDK on its STA; the test must not dispose it on a different thread.")]
+    public async Task TheProductionWorkerStopsWhenAskedToVerifyBeforeItIsAttached()
+    {
+        var name = $"briosa-control-test-{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var sdk = new ControlledSdk();
+        var host = WorkerControlHost.RunAsync(name, "localhost", () => { sdk.Observe(); return sdk; });
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+            var ready = await channel.ReceiveAsync(timeout.Token);
+            Assert.Equal(WorkerConnectionState.Disconnected, ready.Connection!.State);
+
+            await channel.SendAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Attested),
+                timeout.Token);
+
+            Assert.Equal(3, await host.WaitAsync(timeout.Token));
+            await Assert.ThrowsAsync<EndOfStreamException>(() => channel.ReceiveAsync(timeout.Token).AsTask());
+            Assert.Equal(0, sdk.ProbeCalls);
+            Assert.Equal(0, sdk.OperationCalls);
+        }
+        finally
+        {
+            await pipe.DisposeAsync();
+            await host.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
     private static async Task ConnectAndVerify(WorkerControlChannel channel, CancellationToken token)
     {
         Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(token).ConfigureAwait(false)).Kind);
         var connected = await Exchange(channel, WorkerControlMessage.Connect(Guid.NewGuid()), token).ConfigureAwait(false);
         Assert.Equal(WorkerConnectionState.Connected, connected.Connection!.State);
-        var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid()), token).ConfigureAwait(false);
+        var verified = await Exchange(channel, WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Unattested), token).ConfigureAwait(false);
         Assert.Equal(WorkerExecutionReadinessState.ExecutionReady, verified.Connection!.ExecutionReadinessState);
     }
 
@@ -474,6 +627,7 @@ public sealed class ProductionWorkerControlTests
         public bool AllCallsOnSta { get; private set; } = true;
         public bool Disposed { get; private set; }
         public int OperationCalls { get; private set; }
+        public int ProbeCalls { get; private set; }
         public WorkerMpCommand? LastCommand { get; private set; }
         public void Observe()
         {
@@ -488,8 +642,13 @@ public sealed class ProductionWorkerControlTests
         {
             Observe();
             if (command.OperationId == SdkConnectionManager.VerificationOperationId)
+            {
+                ProbeCalls++;
                 return new WorkerMpResultAvailable(2, 1,
-                    [new WorkerRetrievedOutput(SdkConnectionManager.VerificationOutputName, WorkerMpValueKind.Text, new WorkerTextValue("fake"))], null);
+                    [new WorkerRetrievedOutput(SdkConnectionManager.VerificationOutputName, WorkerMpValueKind.Text,
+                        new WorkerTextValue(ScriptedSdkPlan.ObservedSaVersionText))], null);
+            }
+
             OperationCalls++;
             LastCommand = command;
             WorkerMpOutputValue value = command.OperationId switch

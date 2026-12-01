@@ -32,7 +32,7 @@ internal sealed class SafeLogState : IReadOnlyList<KeyValuePair<string, object?>
     public static SafeLogState Create<TState>(string category, EventId eventId, TState state, string instanceId)
     {
         var trusted = category.StartsWith("Briosa.Server.", StringComparison.Ordinal) &&
-            eventId.Id is 1000 or 1001 or 1201 or 1202 or 1203 or 1300 or 1301 or 1302 or 1303 or 1304 or 1305 or 1400 or 1401 or 1402 or 1500 or
+            eventId.Id is 1000 or 1001 or 1201 or 1202 or 1203 or 1204 or 1300 or 1301 or 1302 or 1303 or 1304 or 1305 or 1400 or 1401 or 1402 or 1500 or
                 1600 or 1601 or 1602 or 1603 or 1604 or 2000 or 2001 or 2002 or 2003 or 2004 or 2005;
         var name = trusted ? eventId.Id switch
         {
@@ -41,6 +41,7 @@ internal sealed class SafeLogState : IReadOnlyList<KeyValuePair<string, object?>
             1201 => "WorkerTransition",
             1202 => "InteractionModeApplied",
             1203 => "WorkerStartPhase",
+            1204 => "ConnectedSaVersionUnrecognized",
             1300 => "ExecutionDispatched",
             1301 => "ExecutionResolved",
             1302 => "LifecycleRejected",
@@ -106,6 +107,6 @@ internal sealed class SafeLogState : IReadOnlyList<KeyValuePair<string, object?>
         "ConnectedSaIdentitySource" or "ConnectedSaIdentityMatchState" or "AdmissionMilliseconds" or
         "QueueMilliseconds" or "ExchangeMilliseconds" or "DurationClass" or "ExecutionBudgetMilliseconds" or "Rpc" or "ApplicationState" or "Ownership" or
         "DroppedRecords" or "SinkFailures" or "SaInteractionMode" or "MpInteractionMode" or
-        "MpDialogInteractionMode" or "Phase" or "ElapsedMilliseconds" or
+        "MpDialogInteractionMode" or "Phase" or "ElapsedMilliseconds" or "MatchingAttestationConfigured" or
         "CallerProfile" or "CallerDeniedFlags" or "CallerRestrictionDecision";
 }

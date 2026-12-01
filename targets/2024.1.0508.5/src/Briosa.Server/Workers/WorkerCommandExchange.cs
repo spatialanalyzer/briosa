@@ -24,7 +24,7 @@ internal static class WorkerCommandExchange
             throw new InvalidDataException("The worker returned an invalid execution response.");
         }
 
-        if (response.Connection.RuntimeIdentity != expectedRuntimeIdentity ||
+        if (!ContinuesIdentity(response.Connection, expectedRuntimeIdentity) ||
             response.Execution is WorkerMpResultAvailable { MpSucceeded: true } execution &&
             !OutputsMatch(command.OutputArguments, execution.OutputValues))
         {
@@ -42,6 +42,24 @@ internal static class WorkerCommandExchange
             };
         return (response, canContinueExecuting);
     }
+
+    /// <summary>
+    /// Whether a reply's runtime identity continues the identity the host expects. It
+    /// must repeat it exactly, with one exception: a typed SDK fault (Faulted with a
+    /// failure) ends the attachment, and the worker clears the attachment's
+    /// connected-SA version with it. Such a reply may report that version unavailable,
+    /// but the activated SDK must be unchanged and no other connected version may
+    /// appear. The host then retires the worker under the fault and the disposition the
+    /// reply proves.
+    /// </summary>
+    internal static bool ContinuesIdentity(
+        WorkerConnectionSnapshot reply, WorkerRuntimeIdentitySnapshot? expected) =>
+        reply.RuntimeIdentity == expected ||
+        reply is { State: WorkerConnectionState.Faulted, RuntimeIdentity: { } identity } &&
+        reply.Failure != WorkerConnectionFailure.None &&
+        expected is not null &&
+        identity.ActivatedSdk == expected.ActivatedSdk &&
+        identity.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable;
 
     private static bool OutputsMatch(
         IReadOnlyList<WorkerMpOutputArgument> requested,

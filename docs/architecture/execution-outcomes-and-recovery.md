@@ -74,11 +74,9 @@ it as a success:
   `SdkCallFaulted` for a getter that threw) carries `PartialSuccess` and code
   `4`, so the code is never lost. Both stay `Completed` and `DoNotReplay`.
 - The audit MP outcome is `partial_success`.
-- Both products' execution-readiness probes still require MP code `2`. On
-  `targets/2026.1.0529.7`, a release without the `SA Version` choice fails the
-  probe's MP step and surfaces as a probe failure rather than a mismatch
-  (`targets/2024.1.0508.5` still runs `Get Working Directory` and never
-  requests that choice). On `targets/2026.1.0529.7`, an attachment held
+- Both products' execution-readiness probes still require MP code `2`. A release
+  without the `SA Version` choice fails the probe's MP step and surfaces as a
+  probe failure. An attachment held
   back after code `2` because the recognized version differs (or the text is
   unrecognized with no matching attestation) is not a fault and not a recovery
   case in the execution-outcome sense: no interaction-mode or ordinary MP

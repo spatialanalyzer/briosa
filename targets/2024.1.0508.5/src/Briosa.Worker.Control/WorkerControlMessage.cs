@@ -8,7 +8,8 @@ public sealed record WorkerControlMessage(
     string? DiagnosticCode = null,
     WorkerConnectionSnapshot? Connection = null,
     WorkerMpCommand? Command = null,
-    WorkerExecutionResponse? ExecutionResponse = null)
+    WorkerExecutionResponse? ExecutionResponse = null,
+    WorkerExecutionVerificationRequest? Verification = null)
 {
     public static WorkerControlMessage Ready(
         int processId,
@@ -38,11 +39,14 @@ public sealed record WorkerControlMessage(
     public static WorkerControlMessage Stopped(Guid correlationId) =>
         new(WorkerControlProtocol.CurrentVersion, WorkerControlMessageKind.Stopped, correlationId);
 
-    public static WorkerControlMessage VerifyExecution(Guid correlationId) =>
+    public static WorkerControlMessage VerifyExecution(
+        Guid correlationId,
+        WorkerExecutionVerificationRequest verification) =>
         new(
             WorkerControlProtocol.CurrentVersion,
             WorkerControlMessageKind.VerifyExecution,
-            correlationId);
+            correlationId,
+            Verification: verification ?? throw new ArgumentNullException(nameof(verification)));
 
     public static WorkerControlMessage Connect(Guid correlationId) =>
         new(

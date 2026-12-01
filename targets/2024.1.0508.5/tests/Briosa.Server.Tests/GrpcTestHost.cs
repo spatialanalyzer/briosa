@@ -46,6 +46,11 @@ internal sealed class GrpcTestHost : IAsyncDisposable
         => await StartAsync(services => services.AddSingleton(coordinator),
             app => app.MapGrpcService<SpatialAnalyzerSdkLifecycleService>()).ConfigureAwait(true);
 
+    /// <summary>Hosts the public discovery service exactly as it projects the supplied state.</summary>
+    public static async Task<GrpcTestHost> StartDiscoveryAsync(ServerDiscoveryService discovery)
+        => await StartAsync(services => services.AddSingleton(discovery),
+            app => app.MapGrpcService<ServerDiscoveryService>()).ConfigureAwait(true);
+
     private static async Task<GrpcTestHost> StartAsync(
         Action<IServiceCollection> configureServices,
         Action<WebApplication> mapServices)

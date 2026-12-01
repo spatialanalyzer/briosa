@@ -87,12 +87,11 @@ non-sensitive, change-controlled evidence reference. An attestation cannot mask 
 runtime mismatch.
 
 Both effective runtime claims must exactly match the built target before Briosa
-admits MP execution. On `targets/2026.1.0529.7`, the activated-SDK claim must
+admits MP execution. The activated-SDK claim must
 match before Briosa sends the readiness probe, and the probe reads the
 connected-SA version at runtime; the probe runs even when a connected-SA
 attestation is absent or names another release, because runtime evidence takes
-precedence in both directions. On `targets/2024.1.0508.5`, both effective
-runtime claims must still exactly match the built target before Briosa probes.
+precedence in both directions.
 Missing, partial, malformed, unstable, or mismatched identity evidence fails
 closed. Evidence references are configuration inputs only; they are not sent to
 the worker, returned by discovery, or written to default logs.
@@ -110,7 +109,7 @@ execution, and an unavailable activated-SDK claim blocks the probe on Connect
 (`worker-ready-identity-not-ready`). The local 2026 desktop validation
 observed Windows activating a registered 2024 SDK, motivating this check.
 
-On `targets/2026.1.0529.7`, reading the connected application's version with the
+For both targets, reading the connected application's version with the
 readiness probe (`Make a System String` with `String Content` = `SA Version` and
 no format string) is **Provisional**. The observed output format
 (`SA 2026.1.0529.7 ( x64 )`, and `SA 2024.1.0508.5 ( x64 )` recorded on
@@ -122,22 +121,21 @@ mixed-release check on 2026-11-30 (Gate G2, `#482`) recognized
 of both releases were running, so the string did not report the SDK's release
 ([mixed-release record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
 That is a single observation of one mixed pair, and which application the SDK
-was attached to is inferred, not observed. One read-only MP step now reaches an
+was attached to is inferred from the start order and returned release. The 2024
+readiness probe still awaits licensed validation. One read-only MP step reaches an
 application whose release is not yet known, and an SA release that lacks the
 `SA Version` choice fails the probe's MP step as a probe failure rather than a
-mismatch. Connected-SA operator attestation remains an explicit fallback on
-`targets/2026.1.0529.7` to arm execution only when the probe succeeds with MP
-code `2` and retrieved text in an unrecognized format, and remains required on
-`targets/2024.1.0508.5` where no connected-application runtime probe is active.
+mismatch. Connected-SA operator attestation can arm execution only when the
+probe succeeds with MP code `2` and retrieves text in an unrecognized format.
 Control Center can store explicit evidence outside the package and pass it to
 future managed host launches; the host removes identity configuration from
 worker environments (passing only a Boolean indicating whether a matching
-connected-SA attestation is configured inside `VerifyExecution` on
-`targets/2026.1.0529.7`, never the attestation reference).
+connected-SA attestation is configured inside `VerifyExecution`). Evidence
+references stay with the server.
 
 ## Execution-channel verification
 
-On `targets/2026.1.0529.7`, once the activated-SDK claim is an exact match, the
+Once the activated-SDK claim is an exact match, the
 worker performs one bounded, read-only, worker-internal MP probe (`Make a System
 String` with `String Content` = `SA Version` and no format string) once per SDK
 attachment using the same SDK adapter and STA that will execute ordinary work,
@@ -206,16 +204,11 @@ sending Stop to the worker, so discovery no longer shows `VERIFIED_MATCH` or
 the generation is retired, quarantined, left with incomplete cleanup, or
 stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
 any), while earlier history snapshots keep the version they observed. A second
-verification on the same attachment sends no second probe. On
-`targets/2026.1.0529.7` the private worker protocol is version `27` (version
-`26` on `targets/2024.1.0508.5`): both verification-request fields are required,
+verification on the same attachment sends no second probe. Both targets use
+private worker protocol version `27`. Both verification-request fields are required,
 the channel rejects a verification payload, command, or execution response on an
 unrelated message kind, and a host and worker on different versions fail at
 `Ready`.
-
-On `targets/2024.1.0508.5`, both exact-match claims are still required before
-the worker runs its bounded read-only probe and discards its returned value at
-the worker boundary.
 
 Execution verification belongs to one worker generation. Only a successful probe
 creates `ExecutionReady`; worker replacement loses that evidence. A probe timeout,

@@ -12,7 +12,7 @@ The harness warms up 64 requests and records 512 measured requests. It checks:
 
 The JSON evidence is written under `artifacts/ci-metrics/runtime-performance`. It is diagnostic evidence, not a catalog/full-surface gate or a product latency guarantee.
 
-The broader worker tests separately cover bounded queue saturation, cancellation before and after admission, shutdown wakeups, watchdog and crash recovery, lifecycle history bounds, uncertain completion, correlation, and value-free audit logging.
+The broader worker tests separately cover bounded queue saturation, cancellation before and after admission, shutdown wakeups, watchdog and crash recovery, lifecycle history bounds, uncertain completion, correlation, and value-free audit logging. In production, the worker-internal `Make a System String` (`SA Version`) readiness probe runs once per eligible attachment under the existing `ReadinessProbeTimeout` bound (leaving published `LifecycleBounds` unchanged); the synthetic performance worker simulates its verification reply before the measured steady-state operation loop rather than executing the production MP step.
 
 Real-SA soak testing remains an explicitly authorized licensed-environment task. It must avoid competing SDK clients and must not turn returned values, geometry, paths, or proprietary data into performance logs.
 

@@ -10,16 +10,34 @@ namespace Briosa.Worker.Sdk;
 internal sealed class SdkConnectionManager : IAsyncDisposable
 {
     internal const string NotReadyDiagnosticCode = "sdk-connection-not-ready";
-    internal const string VerificationOperationId =
-        "file_operations.get_working_directory";
-    internal const string VerificationStepName = "Get Working Directory";
-    internal const string VerificationOutputName = "Directory";
+
+    // The readiness probe is worker-internal. It never passes through the public
+    // Make a System String operation, so that operation's policy (including a deny
+    // override), auditing and duration classes cannot affect it. The identifier only
+    // labels the probe inside the worker.
+    internal const string VerificationOperationId = "worker.execution_readiness_probe";
+    internal const string VerificationStepName = "Make a System String";
+    internal const string VerificationInputName = "String Content";
+    internal const string VerificationInputBinding = "SetSystemStringArg";
+    internal const string VerificationOutputName = "Resultant String";
     internal const string VerificationOutputBinding = "GetStringArg";
+
+    // A healthy attachment the identity rule holds back reports the same code the
+    // host publishes for it, so no new code exists on any path.
+    internal const string IdentityNotReadyDiagnosticCode = "runtime-identity-not-ready";
+
+    // Value-free by construction: the probe's text is never written anywhere.
+    internal const string UnrecognizedVersionDiagnostic =
+        "Briosa.Worker: the readiness probe returned SA version text in an unrecognized format; the connected SA version is unavailable.";
 
     private static readonly WorkerMpCommand VerificationCommand = new(
         VerificationOperationId,
         VerificationStepName,
-        inputArguments: [],
+        [new WorkerMpInputArgument(
+            VerificationInputName,
+            WorkerMpValueKind.SystemString,
+            new WorkerChoiceValue<WorkerSystemStringValue>(WorkerSystemStringValue.SaVersion),
+            VerificationInputBinding)],
         [new WorkerMpOutputArgument(
             VerificationOutputName,
             WorkerMpValueKind.Text,
@@ -36,16 +54,25 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
     private readonly Func<ISpatialAnalyzerSdk> _sdkFactory;
     private readonly string _targetHost;
     private readonly TimeProvider _timeProvider;
+    private readonly TextWriter _diagnostics;
     private SerializedSdkExecutor? _executor;
     private SdkConnectionSnapshot _current;
     private string? _activatedSdkVersion;
+
+    // Per-attachment evidence, changed only under _gate. The readiness probe runs at
+    // most once per attachment, and its version lives only while that attachment is
+    // Connected: Transition clears both whenever the state leaves Connected
+    // (attachment loss, fault, a new ConnectEx attempt, stop).
+    private string? _connectedSpatialAnalyzerVersion;
+    private bool _attachmentVerified;
     private int _disposeState;
 
     public SdkConnectionManager(
         string targetHost,
         SdkConnectionPolicy policy,
         Func<ISpatialAnalyzerSdk> sdkFactory,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        TextWriter? diagnostics = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetHost);
         ArgumentNullException.ThrowIfNull(policy);
@@ -55,6 +82,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         _policy = policy;
         _sdkFactory = sdkFactory;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _diagnostics = diagnostics ?? TextWriter.Null;
         _current = new SdkConnectionSnapshot(
             SdkConnectionState.Disconnected,
             _targetHost,
@@ -299,13 +327,37 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Runs the readiness probe once for the current attachment and decides, in the
+    /// same step under the gate, whether this worker accepts MP work. The probe is
+    /// <c>Make a System String</c> with <c>SA Version</c>: it proves the execution
+    /// channel and reads the connected SpatialAnalyzer version. A second call on the
+    /// same attachment returns the current snapshot without another MP call.
+    /// </summary>
+    /// <remarks>
+    /// A failed probe (SDK fault, ExecuteStep false, MP code other than 2, output
+    /// not retrieved or of the wrong shape) is terminal: OperatorRecoveryRequired.
+    /// After MP code 2, a recognized version that equals the expected one arms
+    /// ExecutionReady and one that differs keeps the attachment Connected and
+    /// Unverified. Text that is retrieved but not recognized leaves the version
+    /// unavailable; execution is then armed only when the host reports a matching
+    /// connected-SA attestation. A recognized version always takes precedence over
+    /// the attestation.
+    /// </remarks>
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "A completed adapter failure is converted into a fail-closed verification outcome; process loss is supervised outside the worker.")]
     public async Task<SdkConnectionSnapshot> VerifyExecutionAsync(
+        WorkerExecutionVerificationRequest request,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!WorkerSpatialAnalyzerVersion.IsCanonical(request.ExpectedSpatialAnalyzerVersion))
+        {
+            throw new ArgumentException("The expected SpatialAnalyzer version is not canonical.", nameof(request));
+        }
+
         var observed = Current;
         if (!CanVerifyExecution(observed))
         {
@@ -317,11 +369,13 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         {
             observed = Current;
             var executor = _executor;
-            if (executor is null || !CanVerifyExecution(observed))
+            if (executor is null || _attachmentVerified || !CanVerifyExecution(observed))
             {
                 return observed;
             }
 
+            // One-shot: whatever the probe proves, this attachment is never probed again.
+            _attachmentVerified = true;
             Transition(
                 SdkConnectionState.Connected,
                 observed.StatusCode,
@@ -347,15 +401,35 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
                 return Current;
             }
 
-            var verification = ClassifyVerification(execution);
+            var probe = ClassifyVerification(execution);
+            if (probe.FailureCode is { } failureCode)
+            {
+                Transition(
+                    SdkConnectionState.Connected,
+                    observed.StatusCode,
+                    observed.Attempt,
+                    failureCode,
+                    SdkExecutionReadinessState.OperatorRecoveryRequired);
+                return Current;
+            }
+
+            if (probe.ConnectedVersion is null)
+            {
+                BestEffortDiagnostic(UnrecognizedVersionDiagnostic);
+            }
+
+            _connectedSpatialAnalyzerVersion = probe.ConnectedVersion;
+            var armed = probe.ConnectedVersion is { } version
+                ? string.Equals(version, request.ExpectedSpatialAnalyzerVersion, StringComparison.Ordinal)
+                : request.MatchingConnectedSpatialAnalyzerAttestation;
             Transition(
                 SdkConnectionState.Connected,
                 observed.StatusCode,
                 observed.Attempt,
-                verification.DiagnosticCode,
-                verification.Verified
+                armed ? "execution-readiness-verified" : IdentityNotReadyDiagnosticCode,
+                armed
                     ? SdkExecutionReadinessState.ExecutionReady
-                    : SdkExecutionReadinessState.OperatorRecoveryRequired);
+                    : SdkExecutionReadinessState.Unverified);
             return Current;
         }
         finally
@@ -456,6 +530,14 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         SdkExecutionReadinessState? executionReadinessState = null,
         WorkerConnectionFailure failure = WorkerConnectionFailure.None)
     {
+        // Connected-SA evidence belongs to one attachment. Every state but
+        // Connected ends it, so the next attachment starts unverified and unprobed.
+        if (state != SdkConnectionState.Connected)
+        {
+            _connectedSpatialAnalyzerVersion = null;
+            _attachmentVerified = false;
+        }
+
         var snapshot = new SdkConnectionSnapshot(
             state,
             _targetHost,
@@ -465,7 +547,7 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
             diagnosticCode,
             _timeProvider.GetUtcNow(),
             executionReadinessState ?? Current.ExecutionReadinessState,
-            _activatedSdkVersion, failure);
+            _activatedSdkVersion, failure, _connectedSpatialAnalyzerVersion);
         lock (_historyLock)
         {
             _current = snapshot;
@@ -473,39 +555,67 @@ internal sealed class SdkConnectionManager : IAsyncDisposable
         }
     }
 
-    private static (bool Verified, string DiagnosticCode) ClassifyVerification(WorkerMpExecutionResult execution)
+    // A diagnostics writer that fails never changes the verification outcome.
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "Reporting is best effort; the readiness decision must not depend on the diagnostics writer.")]
+    private void BestEffortDiagnostic(string line)
+    {
+        try
+        {
+            _diagnostics.WriteLine(line);
+            _diagnostics.Flush();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+        }
+    }
+
+    // FailureCode: null when the probe ran with MP code 2 and returned its one text
+    // output, which proves the execution channel; otherwise the terminal code.
+    // ConnectedVersion: the canonical version when that text was recognized,
+    // otherwise null. The text itself goes no further than this method.
+    private static (string? FailureCode, string? ConnectedVersion) ClassifyVerification(
+        WorkerMpExecutionResult execution)
     {
         // A per-call SDK fault during the probe keeps the code an escaping
         // adapter exception produces.
         if (execution is WorkerSdkCallFaulted)
         {
-            return (false, "execution-readiness-probe-failed");
+            return ("execution-readiness-probe-failed", null);
         }
 
+        // An argument the SDK refused (WorkerArgumentsRejected) also never reached
+        // ExecuteStep, so it counts as a rejected probe.
         if (!execution.ExecuteStepReturned)
         {
-            return (false, "execution-readiness-probe-rejected");
+            return ("execution-readiness-probe-rejected", null);
         }
 
         // Only full success proves readiness; a partial success (code 4) does not.
+        // A release without the SA Version choice fails here, as a probe failure.
         if (!execution.MpResultRetrieved ||
             !execution.MpSucceeded ||
             execution.MpResultCode != WorkerMpResultCodes.Success)
         {
-            return (false, "execution-readiness-probe-mp-failed");
+            return ("execution-readiness-probe-mp-failed", null);
         }
 
         var output = execution.OutputValues.Count == 1
             ? execution.OutputValues[0]
             : null;
-        return output is WorkerRetrievedOutput
+        if (output is not WorkerRetrievedOutput
+            {
+                Name: VerificationOutputName,
+                Kind: WorkerMpValueKind.Text,
+                Retrieved: true,
+                Value: WorkerTextValue { Value: { } text }
+            })
         {
-            Name: VerificationOutputName,
-            Kind: WorkerMpValueKind.Text,
-            Retrieved: true,
-            Value: WorkerTextValue { Value: not null }
+            return ("execution-readiness-probe-output-invalid", null);
         }
-                ? (true, "execution-readiness-verified")
-                : (false, "execution-readiness-probe-output-invalid");
+
+        return (null, SpatialAnalyzerVersionText.TryParse(text, out var version) ? version : null);
     }
 }
