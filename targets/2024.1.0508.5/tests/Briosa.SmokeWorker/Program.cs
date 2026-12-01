@@ -1,5 +1,7 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Briosa.Worker.Control;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -212,6 +214,11 @@ internal static class SmokeWorkerProgram
                 PipeOptions.None);
             pipe.Connect(15_000);
             using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+            if (Environment.GetEnvironmentVariable("BRIOSA_TEST_WORKER_PROOF_PATH") is { Length: > 0 } proof)
+            {
+                var image = Path.GetFullPath(Environment.ProcessPath!).ToUpperInvariant();
+                File.WriteAllText(proof, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(image))));
+            }
             var connection = DisconnectedSnapshot(options.Scenario);
             channel.Send(WorkerControlMessage.Ready(
                 Environment.ProcessId,

@@ -48,10 +48,12 @@ Connect and on the armed verification reply, refusing with
 `activated-sdk-identity-mismatch`, or `worker-startup-failed` for an invalid
 attachment. It attaches with one `ConnectEx` attempt and proves execution
 readiness with the bounded `Make a System String` (`SA Version`) probe before
-any step, reading the connected SA version at runtime (until the harness passes the
-fallback flag to the harness, the operator's connected-SA attestation is still
-required and recorded by the harness, but it does not admit unrecognized version
-text). The worker reports diagnostic codes only, never raw exception text.
+any step, reading the connected SA version at runtime. A verified match admits
+the session. A verified mismatch blocks it even when the operator supplied a
+matching connected-SA attestation. If the probe succeeds with MP code 2 and
+returns unrecognized version text, a matching attestation can supply the missing
+identity. The SA 2024 readiness probe is **Provisional** and awaits licensed
+validation. The worker reports diagnostic codes only, never raw exception text.
 
 Every worker command starts from the target's own shipped command builder for
 the same request that the public phase uses. At most one explicit variation is
@@ -126,7 +128,7 @@ https://github.com/spatialanalyzer/briosa/pull/428.
 **Retired probes.** Probes 7 to 10 and 14 to 16 answered their questions in the
 2026-10-07 session (see [Recorded sessions](#recorded-sessions)): on both exact targets the
 substituted getters returned nothing and the substituted setters were rejected
-with MP code `-1`. Their operations were removed for contract major 3
+with MP code `-1`. Briosa retired these operations
 ([#308](https://github.com/spatialanalyzer/briosa/issues/308),
 [#310](https://github.com/spatialanalyzer/briosa/issues/310),
 [#307](https://github.com/spatialanalyzer/briosa/issues/307)), so the plan no
@@ -139,7 +141,7 @@ Probes 11 and 22 answered their questions in licensed session 2 (2026-10-25).
 Run first and in isolation, the Mesh Orientation substitution raised that same
 dialog and the MP never completed until the server's watchdog ended the worker.
 The runtime-select gesture completed probe 22's selection, but the vector group
-getter returned nothing. Their operations were removed for contract major 3
+getter returned nothing. Briosa retired these operations
 ([#309](https://github.com/spatialanalyzer/briosa/issues/309),
 [#350](https://github.com/spatialanalyzer/briosa/issues/350)), and the plan
 retires both numbers the same way. It also drops the `GRID` and `CPOLY`
@@ -655,9 +657,10 @@ arguments.
 2. Run `./eng/Test-LicensedRunnerState.ps1 -Phase Preflight`. For session 4, run it
    through the [state check](#running-the-state-check) wrapper instead.
 3. Extract the package. Start `Briosa.Server.exe` with
-   `--Briosa:Desktop:Mode=Disabled`, the loopback port, and the four
-   `--Briosa:SpatialAnalyzer:Identity:...:OperatorAttestation:...` values,
-   exactly as `eng/Test-LicensedSpatialAnalyzer.ps1` does. Add every
+   `--Briosa:Desktop:Mode=Disabled`, the loopback port, and the activated-SDK
+   attestation version and reference. Leave the connected-SA attestation
+   unconfigured to require runtime verification, or configure both its version
+   and reference to allow the fallback. Add every
    `--Briosa:` argument that the public-phase dry run prints for the same plan
    (the same `--probe` or `--exclude-probe` options): the `Server admission`
    arguments and the `InteractionMode` setting. The
@@ -670,8 +673,17 @@ arguments.
    that block a quick MP until the operator dismisses them, and the default
    30 s quick budget would end the run as an unknown outcome first. Record the
    setting in the evidence.
-4. Run `Briosa.LifecycleClient --address http://127.0.0.1:50051 --scenario external-connect --timeout-seconds 90`.
-   It must report `ready_for_mp`. For session 4, a license prompt during this step
+4. With the connected-SA attestation omitted, run the guarded command below.
+
+   ```powershell
+   Briosa.LifecycleClient --address http://127.0.0.1:50051 --scenario external-connect --timeout-seconds 90 --require-no-connected-sa-attestation
+   ```
+
+   The command must report `ready_for_mp` and
+   `connected_spatial_analyzer_identity.source` must be `RUNTIME_VERIFICATION`.
+   For a supplied attestation pair, omit `--require-no-connected-sa-attestation`
+   and check for `RUNTIME_VERIFICATION` or `OPERATOR_ATTESTATION`.
+   For session 4, a license prompt during this step
    has its own branch in [License prompt first](#license-prompt-first).
 5. Run the public phase. Its client step timeout must exceed the 2-minute quick
    budget:
@@ -707,10 +719,14 @@ arguments.
      --fixtures C:\briosa-277\fixtures.json `
      --output-directory artifacts\probe-277\worker `
      --worker-path <extracted package>\Briosa.Worker.exe `
-     --connected-sa-attested-version 2024.1.0508.5 `
-     --connected-sa-attestation-reference <evidence alias> `
      --harness-revision <sha> --restore-sa-interaction-mode <manual|automatic>
    ```
+
+   To allow fallback, add both `--connected-sa-attested-version <observed release>`
+   and `--connected-sa-attestation-reference <evidence alias>`. Use the actual
+   connected application release established by retained evidence and the alias
+   for the kind of evidence reviewed. The worker phase requires that release to
+   match the target. A half pair is rejected before the worker starts.
 
    Answer each [operator checkpoint](#operator-checkpoints) as it is printed. The
    worker's step timeout (`--step-timeout-seconds`, default 120 s) is its only
@@ -719,6 +735,11 @@ arguments.
 4. For session 4, follow [Session 4 postflight](#session-4-postflight) now and skip
    the rest of this step. Otherwise, run `Test-LicensedRunnerState.ps1 -Phase Postflight`
    and close SA without saving.
+
+Both phases record the observed connected-SA evidence source in
+`identity.connected_sa_evidence`. When runtime verification supplies a
+recognized release, `identity.connected_sa_runtime_version` records the
+four-part release number. The record omits raw probe text.
 
 Exit code `0` means every step that was not excluded was observed as planned. `1` means the session
 stopped or was refused, and the record says where and why. `2` means a usage or
@@ -1221,8 +1242,9 @@ R2 is authorized.
 | A2 R2 | `--phase worker --probe 34` | no server | 5 to 10 min | 30 min |
 
 "Standard arguments" are those of [Phase 1](#phase-1-public-api), step 3:
-`--Briosa:Desktop:Mode=Disabled`, the loopback port, and the four identity
-attestation values, whose references are predefined evidence aliases (see
+`--Briosa:Desktop:Mode=Disabled`, the loopback port, and the activated-SDK
+attestation pair. Use the connected-SA pair only when allowing fallback.
+References are predefined evidence aliases (see
 [Licensed session](#licensed-session-only-after-the-session-time-go-ahead)). R1 and
 R2 follow Phase 1 and Phase 2 with the session 4 selection, with two differences:
 each starts from the clean state above instead of Phase 1's step 1, and each ends
@@ -1252,8 +1274,6 @@ R2's harness command (Phase 2's step 3):
   --fixtures <manifest> `
   --output-directory <new folder for R2> `
   --worker-path <extracted package>\Briosa.Worker.exe `
-  --connected-sa-attested-version 2024.1.0508.5 `
-  --connected-sa-attestation-reference <evidence alias> `
   --harness-revision <sha>
 ```
 
@@ -1417,7 +1437,7 @@ stopped by the maintainer's decision, is listed in the evidence.
 ### Recording and posting
 
 Each command writes a JSON record and a markdown draft into its own output folder:
-`probe-277-<phase>-2024.1.0508.5.*` (schema 5) and `process-observation-2024.1.0508.5.*`
+`probe-277-<phase>-2024.1.0508.5.*` (schema 6) and `process-observation-2024.1.0508.5.*`
 (schema 3). None holds a returned value, a path, a process id, license data, or free
 text: checkpoint answers are a closed vocabulary, and any diagnostic code, version,
 revision, field name or enum value from the server, the worker or a log that is not
@@ -1462,7 +1482,7 @@ Post afterwards, per target, each observation stated as this target's own:
 
 ## Recording
 
-Each phase writes `probe-277-<phase>-2024.1.0508.5.json` (structured, schema 5;
+Each phase writes `probe-277-<phase>-2024.1.0508.5.json` (structured, schema 6;
 schema 2 added the `exclusions` object and the `excluded` step classification;
 schema 3 added `interaction_mode` and, per step, the planned checkpoints, the
 operator's checkpoint answers, the client deadline, and the elapsed time;
@@ -1471,7 +1491,9 @@ schema 4 adds `selection`, `server_interaction_mode_setting`, and
 the `empty-list-argument` variant kind, and per outcome `recovery_guidance` and
 `execution_state`; schema 5 adds `fixtures_missing` and `response_limits`, per step
 `required_fixture`, `measures_response_size` and the `fixture-missing`
-classification, and per outcome `response_size`)
+classification, and per outcome `response_size`. Schema 6 adds
+`identity.connected_sa_evidence` for the evidence source and
+`identity.connected_sa_runtime_version` for the recognized four-part release)
 and a markdown draft in the style of
 [`string-setters-2026-09-28.md`](evidence/string-setters-2026-09-28.md). Review
 the draft, add follow-up tasks, and commit it under `docs/testing/evidence/`

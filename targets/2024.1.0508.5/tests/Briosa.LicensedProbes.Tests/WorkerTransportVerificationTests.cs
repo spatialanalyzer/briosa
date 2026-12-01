@@ -32,6 +32,26 @@ public sealed class WorkerTransportVerificationTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheProductionFactoryPassesTheConfiguredAttestationFlag(bool attested)
+    {
+        var arguments = new List<string>
+        {
+            "--phase", "worker", ProbeTarget.ConfirmFlag, "--fixtures", "manifest.json", "--output-directory", "out",
+            "--worker-path", "Briosa.Worker.exe"
+        };
+        if (attested)
+        {
+            arguments.AddRange(["--connected-sa-attested-version", Target, "--connected-sa-attestation-reference", "sa-title-bar"]);
+        }
+
+        await using var transport = Assert.IsType<WorkerTransport>(
+            LicensedProbeProgram.CreateTransport(ProbeOptions.Parse(arguments)));
+        Assert.Equal(attested, transport.VerificationRequest.MatchingConnectedSpatialAnalyzerAttestation);
+    }
+
+    [Theory]
     // A runtime-verified exact match arms whatever the attestation says.
     [InlineData(WorkerExecutionReadinessState.ExecutionReady, Target, false, true)]
     [InlineData(WorkerExecutionReadinessState.ExecutionReady, Target, true, true)]

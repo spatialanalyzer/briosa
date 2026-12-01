@@ -51,15 +51,15 @@ The runner requires outbound access to GitHub Actions and artifact endpoints. Br
 2. Close every SpatialAnalyzer instance, Briosa server or worker, and `SpatialAnalyzerSDK` process.
 3. Start exactly one SpatialAnalyzer 2024.1.0508.5 x64 instance and wait until it is ready. This clean sequence lets the first eligible instance acquire the observed SDK ports.
 4. Start the Actions runner interactively in the same dedicated session.
-5. Retain reviewed evidence identifying the activated SDK registration/type-library release and the connected application release. Use short, non-sensitive change-record or validation-record identifiers; do not enter paths, license data, or credentials.
-6. In GitHub Actions, select **Licensed SpatialAnalyzer 2024 validation**, choose `main`, enter the version established by each evidence record plus the two independent references, and dispatch the workflow. Do not copy the package target unless the retained evidence independently establishes that value.
+5. Retain reviewed evidence identifying the activated SDK registration and type-library release. Use short, non-sensitive change-record or validation-record identifiers.
+6. In GitHub Actions, select **Licensed SpatialAnalyzer 2024 validation** and choose `main`. Enter the activated SDK version established by the evidence and its reference. Leave both connected SpatialAnalyzer inputs blank to require runtime verification. To allow an attestation fallback, enter both the independently established connected release and its evidence reference. Dispatch the workflow.
 7. Review the resolved source commit and hosted `prepare` job before approving the `licensed-sa-2024-1-0508-5` environment.
 8. Confirm that preflight, the generated-client smoke test, postflight, and temporary-payload cleanup all pass.
 9. Stop the Actions runner when validation is complete.
 
-The hosted job builds the exact-target package and a self-contained generated client, packages only the required test scripts and binaries, and records the trusted source identity. The protected job verifies the payload SHA-256 before executing it and never checks out repository source. The dispatch values enable operator attestation only for that run; Briosa does not put them in application logs or discovery. GitHub may retain workflow-dispatch inputs in run metadata, so the references must be non-sensitive identifiers rather than evidence contents. A runtime-verified mismatch would still override an attestation and fail readiness.
+The hosted job rejects a single connected SpatialAnalyzer input before building the exact-target package and self-contained clients. The protected job verifies the payload SHA-256 before executing it and runs the lifecycle and smoke client executables directly. With the connected inputs omitted, the smoke script requires both clients to report `RUNTIME_VERIFICATION` for the connected SpatialAnalyzer identity. A runtime-verified mismatch overrides any attestation and blocks readiness. GitHub may retain dispatch inputs in run metadata. Enter only non-sensitive references.
 
-The current runner procedure is a fail-honest deployment gate, not proof of a vendor-supported runtime query. Issue [#70](https://github.com/spatialanalyzer/briosa/issues/70) remains open for Hexagon guidance and protected matching plus deliberately detectable mismatch evidence.
+The SA 2024 readiness probe is **Provisional** and awaits licensed validation. Issue [#70](https://github.com/spatialanalyzer/briosa/issues/70) remains open for Hexagon guidance and protected matching plus deliberately detectable mismatch evidence.
 
 ## State checks and diagnostics
 

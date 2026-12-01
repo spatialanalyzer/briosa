@@ -19,6 +19,9 @@ failure scenarios reuse the established file-operation path. Its handwritten
 scenario table covers:
 
 - successful execution and output retrieval;
+- a runtime version match with both attestations omitted;
+- a runtime version mismatch that blocks readiness and MP work despite a
+  matching connected-SA attestation;
 - disconnected SpatialAnalyzer;
 - exact operation-policy denial and capability filtering;
 - MP failure;
@@ -31,7 +34,17 @@ scenario table covers:
 
 Every scenario validates structural status, typed error shape where applicable, readiness, recovery, and capability advertisement. Capability checks require the packaged `standard` admission profile, a value-free policy fingerprint, and a reviewed risk-flag list, duration class, and validation status on every advertised operation. A second request with `include_denied` must list every advertised operation unchanged plus the denied ones, including each exclusive workflow as `DENIED_EXCLUSIVE`; the policy-denial scenario must report Get Working Directory as `DENIED_OVERRIDE`. It never prints command arguments or returned SpatialAnalyzer values.
 
-These scenarios require Windows x64 and .NET but do not start SpatialAnalyzer or require a license. By default, the fake worker (`Briosa.SmokeWorker`) reports the connected-SA version as unavailable so existing scenarios exercise the attestation fallback; `BRIOSA_TEST_WORKER_SCENARIO=runtime-verified-match` and `runtime-verified-mismatch` report both identities as runtime-verified (the activated SDK from `Ready` on, and the connected SA after the readiness probe), need no attestation of either kind, and run through the real supervisor. `Briosa.SmokeWorker` refuses `VerifyExecution` before its first Connect (exiting with code 3 and no reply, as the production worker does while unattached), decides once per attachment (a new Connect starts a new attachment), reports that decision to any later verification request, and refuses `Execute` unless the attachment is armed, for example in `runtime-verified-mismatch`. The server process test `TheConformanceFakeWorkerScenariosWorkEndToEnd` exercises those two modes; the packaged `Test-ClientScenarios.ps1` suite still runs the existing attested scenarios.
+These scenarios require Windows x64 and .NET and use only fake SpatialAnalyzer
+and worker processes. By default, `Briosa.SmokeWorker` reports the connected-SA
+version as unavailable so existing scenarios exercise the attestation fallback.
+Its `runtime-verified-match` and `runtime-verified-mismatch` modes report
+runtime-verified activated SDK evidence from `Ready` and connected-SA evidence
+after the readiness probe. `TheConformanceFakeWorkerScenariosWorkEndToEnd` and
+the packaged `Test-ClientScenarios.ps1` suite exercise both modes. The fake exits
+with code 3 and sends no reply if asked to verify before its first Connect. It
+keeps its verification decision for the attachment and refuses `Execute`
+unless armed. The production SA 2024 probe remains **Provisional** pending
+licensed validation.
 
 Each scenario stops only the processes it started: the server with its child
 worker, and the fake application. It never selects processes by name, so runs in

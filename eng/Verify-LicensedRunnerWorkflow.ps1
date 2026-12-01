@@ -38,12 +38,11 @@ function Assert-WorkflowPattern {
 
 Assert-WorkflowPattern '(?m)^  workflow_dispatch:\s*$' `
     "The licensed workflow must be manually dispatched."
-$connectedSaRequired = if ($SpatialAnalyzerVersion -eq "2024.1.0508.5") { 'true' } else { 'false' }
 foreach ($inputDefinition in @{
         activated_sdk_attested_version = 'true'
         activated_sdk_attestation_reference = 'true'
-        connected_sa_attested_version = $connectedSaRequired
-        connected_sa_attestation_reference = $connectedSaRequired
+        connected_sa_attested_version = 'false'
+        connected_sa_attestation_reference = 'false'
     }.GetEnumerator()) {
     $name = $inputDefinition.Key
     $required = $inputDefinition.Value
@@ -131,16 +130,12 @@ foreach ($requiredPattern in @(
 }
 
 foreach ($parameter in @('ConnectedSpatialAnalyzerAttestedVersion', 'ConnectedSpatialAnalyzerAttestationReference')) {
-    $argumentPattern = if ($connectedSaRequired -eq 'true') {
-        "-$parameter\b"
-    } else {
-        '\$connectedSaArguments\.' + $parameter + '\s*='
-    }
+    $argumentPattern = '\$connectedSaArguments\.' + $parameter + '\s*='
     if ($protectedJob -notmatch $argumentPattern) {
         throw "The protected licensed-sa job must forward '$parameter'."
     }
 }
-if ($connectedSaRequired -eq 'false' -and $protectedJob -notmatch '-NoBuild @connectedSaArguments\b') {
+if ($protectedJob -notmatch '-NoBuild @connectedSaArguments\b') {
     throw "The protected licensed-sa job must pass the optional connected SpatialAnalyzer inputs to the smoke test."
 }
 

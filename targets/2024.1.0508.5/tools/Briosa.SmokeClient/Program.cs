@@ -1169,13 +1169,10 @@ internal static class SmokeClientProgram
         {
             try
             {
-                var diagnosticCode = OperationError.Parser
-                    .ParseFrom(detail.ValueBytes)
-                    .DiagnosticCode;
-                if (Regex.IsMatch(diagnosticCode, "^[a-z0-9-]{1,128}$"))
+                var kind = OperationError.Parser.ParseFrom(detail.ValueBytes).Kind;
+                if (kind != OperationFailureKind.Unspecified && Enum.IsDefined(kind))
                 {
-                    return new SmokeFailureException(
-                        $"{operation}-{diagnosticCode}");
+                    return new SmokeFailureException($"{operation}-failure-{kind}");
                 }
             }
             catch (Google.Protobuf.InvalidProtocolBufferException)
@@ -1242,6 +1239,10 @@ internal static class SmokeClientProgram
                 spatial_analyzer_connection_state =
                     serverInfo.SpatialAnalyzerConnectionState.ToString(),
                 ready_for_mp = serverInfo.ReadyForMp,
+                connected_spatial_analyzer_identity =
+                    serverInfo.ConnectedSpatialAnalyzerIdentity is { } identity
+                        ? new { source = ToCanonicalName(identity.Source.ToString()) }
+                        : null,
                 grpc_status = ToCanonicalStatusName(outcome.GrpcStatus),
                 operation_succeeded = outcome.OperationSucceeded,
                 typed_error_observed = outcome.TypedErrorObserved,
@@ -1252,7 +1253,10 @@ internal static class SmokeClientProgram
             JsonOptions));
 
     private static string ToCanonicalStatusName(StatusCode status) =>
-        Regex.Replace(status.ToString(), "([a-z0-9])([A-Z])", "$1_$2")
+        ToCanonicalName(status.ToString());
+
+    private static string ToCanonicalName(string value) =>
+        Regex.Replace(value, "([a-z0-9])([A-Z])", "$1_$2")
             .ToUpperInvariant();
 
     private static void WriteFailure(SmokeOptions? options, string diagnosticCode) =>
@@ -1305,8 +1309,8 @@ internal static class SmokeClientProgram
             var scenarioName = GetArgument(arguments, "--scenario") ?? "ready";
             var scenario = scenarioName switch
             {
-                "ready" => SmokeScenario.Ready,
-                "unavailable" => SmokeScenario.Unavailable,
+                "ready" or "runtime-verified-match" => SmokeScenario.Ready,
+                "unavailable" or "runtime-verified-mismatch" => SmokeScenario.Unavailable,
                 "mp-failure" => SmokeScenario.MpFailure,
                 "output-failure" => SmokeScenario.OutputFailure,
                 "sdk-call-faulted" => SmokeScenario.SdkCallFaulted,

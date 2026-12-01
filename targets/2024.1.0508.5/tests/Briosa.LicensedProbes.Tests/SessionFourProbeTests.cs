@@ -825,7 +825,9 @@ public sealed class SessionFourProbeTests
         Assert.Equal((ProbePhase.PublicApi, false, "34 35 36 37"), (r1.Phase, r1.DryRun, string.Join(' ', r1.SelectedProbes)));
         Assert.Equal((ProbePhase.Worker, false, "34"), (r2.Phase, r2.DryRun, string.Join(' ', r2.SelectedProbes)));
         Assert.Equal(TimeSpan.FromSeconds(150), r1.StepTimeout);
-        Assert.Equal(ProbeTarget.SpatialAnalyzerTarget, r2.ConnectedSaAttestedVersion);
+        Assert.Null(r2.ConnectedSaAttestedVersion);
+        Assert.Null(r2.ConnectedSaAttestationReference);
+        Assert.False(r2.MatchingConnectedSaAttestation);
         (ProbePhase, bool, string)[] expectedDryRuns = [(ProbePhase.PublicApi, true, "34 35 36 37"), (ProbePhase.Worker, true, "34")];
         Assert.Equal(expectedDryRuns, dryRuns.Select(static options => (options.Phase, options.DryRun, string.Join(' ', options.SelectedProbes))));
         Assert.All(new[] { r1, r2 }, options => ProbePlan.Create(options.Phase, FullManifest(), [], options.InteractionMode, options.SelectedProbes));
@@ -852,7 +854,6 @@ public sealed class SessionFourProbeTests
         ("<new folder for R1>", @"C:\briosa-402\r1"),
         ("<new folder for R2>", @"C:\briosa-402\r2"),
         (@"<extracted package>\Briosa.Worker.exe", @"C:\briosa-402\package\Briosa.Worker.exe"),
-        ("<evidence alias>", "sa-title-bar"),
         ("<sha>", new string('a', 40))
     ];
 

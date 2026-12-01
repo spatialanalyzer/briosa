@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Briosa.Worker.Control;
 using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes;
@@ -22,7 +23,8 @@ internal static class ProbeRecorder
     // "measures_response_size" and the "fixture-missing" classification, and per outcome
     // "response_size"; a size step also has "list_result" (whether a list came back, and where
     // its element count comes from, if anywhere).
-    public const int SchemaVersion = 5;
+    // 6 adds the connected SpatialAnalyzer runtime version and identity evidence source.
+    public const int SchemaVersion = 6;
 
     public static string FileStem(ProbeSessionRecord record)
     {
@@ -95,6 +97,8 @@ internal static class ProbeRecorder
             WriteNullable(json, "activated_sdk_version", record.Identity.ActivatedSdkVersion);
             WriteNullable(json, "activated_sdk_evidence", record.Identity.ActivatedSdkEvidence);
             WriteNullable(json, "activated_sdk_attestation_reference", record.Identity.ActivatedSdkAttestationReference);
+            WriteNullable(json, "connected_sa_runtime_version", ConnectedRuntimeVersion(record.Identity));
+            WriteNullable(json, "connected_sa_evidence", ConnectedEvidence(record.Identity));
             WriteNullable(json, "connected_sa_attested_version", record.Identity.ConnectedSpatialAnalyzerAttestedVersion);
             WriteNullable(json, "connected_sa_attestation_reference", record.Identity.ConnectedSpatialAnalyzerAttestationReference);
             WriteNullable(json, "harness_revision", record.Identity.HarnessRevision);
@@ -568,21 +572,34 @@ internal static class ProbeRecorder
     {
         var identity = record.Identity;
         var client = record.Phase == ProbePhase.PublicApi
-            ? "through the generated gRPC client against one packaged Briosa server and its single SDK worker"
-            : "through one directly hosted, unchanged Briosa worker process (one SDK client on one STA, no Briosa server)";
+            ? "the generated gRPC client against one packaged Briosa server and its single SDK worker"
+            : "one directly hosted Briosa worker process with one SDK client on one STA";
         var sdk = identity.ActivatedSdkVersion is null
             ? "The activated SDK version was not runtime-observed by the harness"
             : $"The activated SDK version was `{identity.ActivatedSdkVersion}` ({identity.ActivatedSdkEvidence ?? "unclassified"} evidence)";
-        var connected = identity.ConnectedSpatialAnalyzerAttestedVersion is null
-            ? "the connected SpatialAnalyzer release relied on the server's own identity policy"
-            : $"the connected SpatialAnalyzer release was attested as `{identity.ConnectedSpatialAnalyzerAttestedVersion}` (reference `{identity.ConnectedSpatialAnalyzerAttestationReference}`)";
+        var connected = ConnectedRuntimeVersion(identity) is { } version
+            ? $" Connected SpatialAnalyzer runtime version: `{version}`."
+            : string.Empty;
+        if (ConnectedEvidence(identity) is { } evidence)
+            connected += $" Connected SpatialAnalyzer evidence source: `{evidence}`.";
+        if (identity.ConnectedSpatialAnalyzerAttestedVersion is { } attested)
+            connected += $" The operator supplied a connected SpatialAnalyzer attestation of `{attested}` (reference `{identity.ConnectedSpatialAnalyzerAttestationReference}`).";
         var server = identity.ServerVersion is null ? string.Empty : $" Server `{identity.ServerVersion}` from `{identity.ServerSourceRevision ?? "unknown"}`.";
-        return $"A maintainer-authorized, bounded probe session ran {client} against one licensed SpatialAnalyzer " +
-            $"`{ProbeTarget.SpatialAnalyzerTarget}` instance. {sdk}, and {connected}.{server} The harness created its fixtures " +
-            $"in the new collection `{FixtureNames.Collection}` and destroyed points only in its own disposable clouds. " +
+        return $"A maintainer-authorized, bounded probe session used {client}. " +
+            $"The configured SpatialAnalyzer target was `{ProbeTarget.SpatialAnalyzerTarget}`. {sdk}.{connected}{server} " +
+            $"The plan uses fixtures in the new collection `{FixtureNames.Collection}` and destroys points only in its own disposable clouds. " +
             "Only structural results were retained: setter, `ExecuteStep`, and `GetMPStepResult` dispositions, MP result codes, " +
             "output retrieval, and counts of harness-created objects. No application values, paths, or license data were retained.";
     }
+
+    private static string? ConnectedRuntimeVersion(SessionIdentity identity) =>
+        identity.ConnectedSpatialAnalyzerEvidence == Api.RuntimeIdentityEvidenceSource.RuntimeVerification &&
+        WorkerSpatialAnalyzerVersion.IsCanonical(identity.ConnectedSpatialAnalyzerRuntimeVersion)
+            ? identity.ConnectedSpatialAnalyzerRuntimeVersion
+            : null;
+
+    private static string? ConnectedEvidence(SessionIdentity identity) =>
+        identity.ConnectedSpatialAnalyzerEvidence is { } evidence ? ExternalValues.EnumName(evidence) : null;
 
     internal static string VariantText(ProbeStep step)
     {
