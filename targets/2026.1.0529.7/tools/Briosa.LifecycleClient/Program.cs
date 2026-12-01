@@ -31,7 +31,9 @@ internal static class LifecycleClientProgram
             var application = new global::Briosa.SpatialAnalyzerLifecycle
                 .SpatialAnalyzerLifecycleClient(channel);
             var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
-            if (options.CleanupFailedHandoff || options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
+            if (options.CleanupFailedHandoff ||
+                (options.Scenario == LifecycleScenario.StopSdk && options.ExpectedSdkGeneration.HasValue) ||
+                options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
                 LifecycleScenario.SdkLossPrepare or LifecycleScenario.SdkLossRecover)
             {
                 options = options with
@@ -159,6 +161,7 @@ internal static class LifecycleClientProgram
             .ConfigureAwait(false);
         int? sdkGeneration = started.SdkGeneration;
         int? applicationGeneration = null;
+        var sdkStopFailed = false;
         var observed = false;
         Api.SpatialAnalyzerSdkLifecycleState reconnected;
         Api.RuntimeIdentityEvidence? identity;
@@ -169,7 +172,15 @@ internal static class LifecycleClientProgram
             applicationGeneration = launched.ApplicationGeneration;
             var connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
             RequireReady(connected, started.SdkGeneration, launched.ApplicationGeneration);
-            _ = await StopSdk(sdk, started.SdkGeneration, Deadline(options), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _ = await StopSdk(sdk, started.SdkGeneration, Deadline(options), cancellationToken).ConfigureAwait(false);
+            }
+            catch (RpcException)
+            {
+                sdkStopFailed = true;
+                throw;
+            }
             sdkGeneration = null;
 
             var restarted = await StartSdk(sdk, options, cancellationToken).ConfigureAwait(false);
@@ -183,7 +194,7 @@ internal static class LifecycleClientProgram
         finally
         {
             (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options,
-                preservePrimaryFailure: !observed, cancellationToken).ConfigureAwait(false);
+                preservePrimaryFailure: !observed, cancellationToken, sdkStopFailed).ConfigureAwait(false);
         }
 
         Require(
@@ -281,11 +292,17 @@ internal static class LifecycleClientProgram
         Require(current.HasSdkGeneration && current.SdkGeneration > 0 &&
             (options.ExpectedSdkGeneration is null || current.SdkGeneration == options.ExpectedSdkGeneration),
             "sdk-generation-not-active");
-        var stopped = await StopSdk(
-            sdk,
-            current.SdkGeneration,
-            Deadline(options),
-            cancellationToken).ConfigureAwait(false);
+        Api.SpatialAnalyzerSdkLifecycleState stopped;
+        try
+        {
+            stopped = await StopSdk(sdk, current.SdkGeneration, Deadline(options), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (RpcException) when (options.ExpectedSdkGeneration.HasValue)
+        {
+            _ = await RecoverFailedStop(sdk, current.SdkGeneration, options).ConfigureAwait(false);
+            throw;
+        }
         var applicationState = await GetApplication(
             application,
             options,
@@ -537,7 +554,8 @@ internal static class LifecycleClientProgram
         int? applicationGeneration,
         LifecycleOptions options,
         bool preservePrimaryFailure,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool sdkStopFailed = false)
     {
         // Only failure cleanup needs fresh deadlines and an independent token.
         var cleanupToken = preservePrimaryFailure ? CancellationToken.None : cancellationToken;
@@ -547,20 +565,23 @@ internal static class LifecycleClientProgram
         var canClose = true;
         if (sdkGeneration is { } sdkId)
         {
-            try
+            if (!sdkStopFailed)
             {
-                var deadline = preservePrimaryFailure
-                    ? CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30)
-                    : options.Deadline;
-                stopped = await StopSdk(sdk, sdkId, deadline, cleanupToken).ConfigureAwait(false);
-            }
-            catch (RpcException exception)
-            {
-                cleanupError = exception;
-                if (applicationGeneration.HasValue)
+                try
                 {
-                    canClose = await WaitForFailedStop(sdk, sdkId, options.CleanupBounds).ConfigureAwait(false);
+                    var deadline = preservePrimaryFailure
+                        ? CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30)
+                        : options.Deadline;
+                    stopped = await StopSdk(sdk, sdkId, deadline, cleanupToken).ConfigureAwait(false);
                 }
+                catch (RpcException exception)
+                {
+                    cleanupError = exception;
+                }
+            }
+            if (sdkStopFailed || cleanupError is not null)
+            {
+                canClose = await RecoverFailedStop(sdk, sdkId, options).ConfigureAwait(false);
             }
         }
         if (canClose && applicationGeneration is { } applicationId)
@@ -589,15 +610,16 @@ internal static class LifecycleClientProgram
         return (stopped, closed);
     }
 
-    private static async Task<bool> WaitForFailedStop(
+    private static async Task<bool> RecoverFailedStop(
         Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
         int expectedGeneration,
-        Api.LifecycleBounds? bounds)
+        LifecycleOptions options)
     {
-        // A timed-out caller may have left an accepted Stop running on the server.
-        // A different active generation ends the check without taking ownership.
-        var deadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+        // An accepted Stop can still be in progress. A withdrawn Stop can leave
+        // the same generation running and eligible for one fresh attempt.
+        var deadline = CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30);
         using var timeout = new CancellationTokenSource(deadline - DateTime.UtcNow);
+        options.SdkStopConfirmedAfterFailure = false;
         try
         {
             while (true)
@@ -607,10 +629,23 @@ internal static class LifecycleClientProgram
                 var state = response.State;
                 if (state.SdkState == Api.SpatialAnalyzerSdkState.Stopped && !state.HasSdkGeneration)
                 {
+                    options.SdkStopConfirmedAfterFailure = true;
                     return true;
                 }
-                if (state.SdkState != Api.SpatialAnalyzerSdkState.Stopping ||
-                    !state.HasSdkGeneration || state.SdkGeneration != expectedGeneration)
+                if (!state.HasSdkGeneration || state.SdkGeneration != expectedGeneration)
+                {
+                    return false;
+                }
+                if (state.SdkState is Api.SpatialAnalyzerSdkState.Ready or Api.SpatialAnalyzerSdkState.Running)
+                {
+                    var retryDeadline = CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+                    var stopped = await StopSdk(sdk, expectedGeneration, retryDeadline, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    var confirmed = stopped is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false };
+                    options.SdkStopConfirmedAfterFailure = confirmed;
+                    return confirmed;
+                }
+                if (state.SdkState != Api.SpatialAnalyzerSdkState.Stopping)
                 {
                     return false;
                 }
@@ -775,14 +810,21 @@ internal static class LifecycleClientProgram
 
     private static void WriteFailure(
         LifecycleOptions? options,
-        string diagnosticCode) =>
-        Console.Error.WriteLine(JsonSerializer.Serialize(new
+        string diagnosticCode)
+    {
+        var report = new Dictionary<string, object?>
         {
-            schema_version = 1,
-            success = false,
-            scenario = options?.ScenarioName,
-            diagnostic_code = diagnosticCode
-        }, JsonOptions));
+            ["schema_version"] = 1,
+            ["success"] = false,
+            ["scenario"] = options?.ScenarioName,
+            ["diagnostic_code"] = diagnosticCode
+        };
+        if (options?.SdkStopConfirmedAfterFailure is { } confirmed)
+        {
+            report["sdk_stop_confirmed_after_failure"] = confirmed;
+        }
+        Console.Error.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
+    }
 
     private enum LifecycleScenario
     {
@@ -810,6 +852,7 @@ internal static class LifecycleClientProgram
     {
         public DateTime Deadline { get; } = DateTime.UtcNow + Timeout;
         public Api.LifecycleBounds? CleanupBounds { get; init; }
+        public bool? SdkStopConfirmedAfterFailure { get; set; }
 
         public static LifecycleOptions Parse(string[] arguments)
         {

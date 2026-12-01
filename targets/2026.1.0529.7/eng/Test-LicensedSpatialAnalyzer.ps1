@@ -328,7 +328,7 @@ try {
                 "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
             $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
             if ($LASTEXITCODE -ne 0) {
-                throw "The public lifecycle RPCs did not stop the SDK after the smoke test."
+                throw "The public lifecycle Stop request failed after the smoke test."
             }
         }
         catch {
