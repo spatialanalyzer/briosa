@@ -37,7 +37,7 @@ worker, and one SDK client at a time.
 | --- | --- |
 | Server build | Debug build of the source revision above. The operator reports starting it directly in the `Production` environment on the default loopback endpoint |
 | Identity attestation | None. `Production` does not load developer user-secrets, and no identity setting was passed. Before the SDK started, `GetServerInfo` reported both identity claims with source `UNAVAILABLE`, match state `UNAVAILABLE`, and no version (the run 2 reply was saved; the run 1 reply was read and not saved) |
-| Other settings | The operator reports setting `Briosa__Desktop__Mode=Disabled` and nothing else. Both server logs show the `standard` admission profile. The complete effective configuration was not captured |
+| Other settings | The operator reports setting `Briosa__Desktop__Mode=Disabled`. Both server logs show the `standard` admission profile. The complete effective configuration was not captured |
 | Registered SDK | The operator read the Windows registration before both runs: the SDK application class pointed at the `2026.1.0529.7` installation |
 | Calls per run | `GetServerInfo`, `StartSpatialAnalyzerSdk`, `ConnectToSpatialAnalyzer` once, `GetServerInfo`, `StopSpatialAnalyzerSdk` |
 | MP operations requested | None. The readiness probe in run 2 was the only MP step sent to SpatialAnalyzer |
