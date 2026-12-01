@@ -171,7 +171,7 @@ function Invoke-LifecycleClient {
             $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
             if ($failure -is [System.Collections.IDictionary] -and
                 $failure["diagnostic_code"] -is [string] -and
-                $failure["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}$') {
+                $failure["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
                 $diagnosticCode = $failure["diagnostic_code"]
             }
         }
@@ -182,7 +182,7 @@ function Invoke-LifecycleClient {
     }
 
     $report = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
-    if (-not $report.success) {
+    if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
         throw "The lifecycle client returned an unsuccessful report."
     }
     if ($ClientScenario -in @("owned", "external", "sdk-loss-prepare", "sdk-loss-recover")) {
@@ -297,14 +297,14 @@ try {
     switch ($Scenario) {
         "OwnedApplication" {
             $report = Invoke-LifecycleClient -ClientScenario "owned"
-            if ($report.outcome -ne "owned-complete") {
+            if (-not [object]::Equals($report["outcome"], "owned-complete")) {
                 throw "The owned lifecycle scenario did not complete."
             }
         }
         "ExternalApplication" {
             $externalProcessId = $beforeApplicationIds[0]
             $report = Invoke-LifecycleClient -ClientScenario "external"
-            if ($report.outcome -ne "external-preserved" -or
+            if (-not [object]::Equals($report["outcome"], "external-preserved") -or
                 $null -eq (Get-Process -Id $externalProcessId -ErrorAction SilentlyContinue)) {
                 throw "The external SpatialAnalyzer process was not preserved."
             }
@@ -322,8 +322,8 @@ try {
             Stop-Process -Id $newSdk[0].Id -Force
             $newSdk[0].WaitForExit()
             $recovered = Invoke-LifecycleClient -ClientScenario "sdk-loss-recover"
-            if ($recovered.outcome -ne "sdk-loss-recovered" -or
-                $recovered.incident_kind -ne "SDK_PROCESS_EXITED") {
+            if (-not [object]::Equals($recovered["outcome"], "sdk-loss-recovered") -or
+                -not [object]::Equals($recovered["incident_kind"], "SDK_PROCESS_EXITED")) {
                 throw "The SDK-loss recovery scenario did not preserve the expected incident."
             }
         }

@@ -228,9 +228,10 @@ try {
     }
 
     $diagnostics = ($diagnosticsOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json
-    if (-not $diagnostics.ready_to_launch -or
-        $diagnostics.spatial_analyzer_target -ne "2026.1.0529.7") {
+        ConvertFrom-Json -AsHashtable
+    if ($diagnostics -isnot [System.Collections.IDictionary] -or
+        -not [object]::Equals($diagnostics["ready_to_launch"], $true) -or
+        -not [object]::Equals($diagnostics["spatial_analyzer_target"], "2026.1.0529.7")) {
         throw "The package diagnostics do not match the licensed test target."
     }
 
@@ -270,9 +271,10 @@ try {
     }
     $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) |
         ConvertFrom-Json -AsHashtable
-    if (-not $lifecycleReport.success -or
-        -not $lifecycleReport.ready_for_mp -or
-        $lifecycleReport.outcome -ne "external-connected") {
+    if ($lifecycleReport -isnot [System.Collections.IDictionary] -or
+        -not [object]::Equals($lifecycleReport["success"], $true) -or
+        -not [object]::Equals($lifecycleReport["ready_for_mp"], $true) -or
+        -not [object]::Equals($lifecycleReport["outcome"], "external-connected")) {
         throw "The public lifecycle client did not report a ready SDK generation."
     }
     Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
@@ -289,7 +291,7 @@ try {
                 ConvertFrom-Json -AsHashtable
             if ($failureReport -is [System.Collections.IDictionary] -and
                 $failureReport["diagnostic_code"] -is [string] -and
-                $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}$') {
+                $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
                 $diagnosticCode = $failureReport["diagnostic_code"]
             }
         }
@@ -300,9 +302,10 @@ try {
     }
 
     $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
-    if (-not $report.success -or
-        -not $report.ready_for_mp -or
-        -not $report.operation_succeeded) {
+    if ($report -isnot [System.Collections.IDictionary] -or
+        -not [object]::Equals($report["success"], $true) -or
+        -not [object]::Equals($report["ready_for_mp"], $true) -or
+        -not [object]::Equals($report["operation_succeeded"], $true)) {
         throw "The gRPC client reported an unsuccessful licensed smoke test."
     }
     Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client" -AllowAttestation:$hasConnectedSaAttestation

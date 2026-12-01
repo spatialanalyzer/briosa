@@ -57,9 +57,13 @@ function Assert-HarnessConnectedIdentity {
     )
 
     $identity = $Report["connected_spatial_analyzer_identity"]
-    $source = if ($identity -is [System.Collections.IDictionary]) { $identity["source"] }
-    if ($source -cne "RUNTIME_VERIFICATION" -and
-        (-not $AllowAttestation -or $source -cne "OPERATOR_ATTESTATION")) {
-        throw "The $ClientName did not report an accepted connected SpatialAnalyzer identity source."
+    if ($identity -is [System.Collections.IDictionary]) {
+        $source = $identity["source"]
+        if ($source -is [string] -and
+            ([string]::Equals($source, "RUNTIME_VERIFICATION", [StringComparison]::Ordinal) -or
+                ($AllowAttestation -and [string]::Equals($source, "OPERATOR_ATTESTATION", [StringComparison]::Ordinal)))) {
+            return
+        }
     }
+    throw "The $ClientName did not report an accepted connected SpatialAnalyzer identity source."
 }

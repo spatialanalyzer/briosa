@@ -5,6 +5,37 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
+$sourceCases = @(
+    @{ Json = '{"source":"RUNTIME_VERIFICATION"}'; Accepted = $true }
+    @{ Json = '{"source":"OPERATOR_ATTESTATION"}'; Accepted = $false; WithPair = $true }
+    @{ Json = '{"source":true}'; Accepted = $false }
+    @{ Json = '{"source":["RUNTIME_VERIFICATION"]}'; Accepted = $false }
+    @{ Json = '{"source":["OPERATOR_ATTESTATION"]}'; Accepted = $false }
+    @{ Json = '{"source":1}'; Accepted = $false }
+    @{ Json = '{"source":null}'; Accepted = $false }
+    @{ Json = '{}'; Accepted = $false }
+)
+foreach ($allow in @($false, $true)) {
+    foreach ($case in $sourceCases) {
+        $report = ('{"connected_spatial_analyzer_identity":' + $case.Json + '}') | ConvertFrom-Json -AsHashtable
+        $expected = $case.Accepted -or ($allow -and $case["WithPair"])
+        $accepted = $true
+        try {
+            Assert-HarnessConnectedIdentity $report "fixture" -AllowAttestation:$allow
+        }
+        catch {
+            if ($_.Exception.Message -cne "The fixture did not report an accepted connected SpatialAnalyzer identity source.") {
+                throw
+            }
+            $accepted = $false
+        }
+        if ($accepted -ne $expected) {
+            throw "The fixture report acceptance did not match its expected result."
+        }
+    }
+}
+Write-Host "Passed $($sourceCases.Count * 2) identity-source cases with omission and with a supplied pair."
+
 $root = Join-Path ([IO.Path]::GetTempPath()) "briosa harness settings $([Guid]::NewGuid().ToString('N'))"
 $serverRoot = Join-Path $root "fixture"
 $baseline = '{"Briosa":{"Security":{"Operations":{"Profile":"standard"}}}}'
