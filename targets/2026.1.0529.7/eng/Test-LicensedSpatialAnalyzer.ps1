@@ -18,11 +18,9 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$ActivatedSdkAttestationReference,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestedVersion,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestationReference,
 
@@ -41,9 +39,18 @@ if (-not $ConfirmLicensedSpatialAnalyzerTest) {
     throw "Pass -ConfirmLicensedSpatialAnalyzerTest to acknowledge the licensed-machine prerequisites."
 }
 
-foreach ($version in @(
-        $ActivatedSdkAttestedVersion,
-        $ConnectedSpatialAnalyzerAttestedVersion)) {
+$hasConnectedSaAttestation = $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestedVersion")
+if ($hasConnectedSaAttestation -ne $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestationReference")) {
+    throw "Supply both -ConnectedSpatialAnalyzerAttestedVersion and -ConnectedSpatialAnalyzerAttestationReference, or omit both."
+}
+
+$versions = @($ActivatedSdkAttestedVersion)
+$references = @($ActivatedSdkAttestationReference)
+if ($hasConnectedSaAttestation) {
+    $versions += $ConnectedSpatialAnalyzerAttestedVersion
+    $references += $ConnectedSpatialAnalyzerAttestationReference
+}
+foreach ($version in $versions) {
     if ([string]::IsNullOrWhiteSpace($version) -or
         $version.Length -gt 128 -or
         $version.Contains("`r") -or
@@ -52,9 +59,7 @@ foreach ($version in @(
     }
 }
 
-foreach ($reference in @(
-        $ActivatedSdkAttestationReference,
-        $ConnectedSpatialAnalyzerAttestationReference)) {
+foreach ($reference in $references) {
     if ([string]::IsNullOrWhiteSpace($reference) -or
         $reference.Length -gt 256 -or
         $reference.Contains("`r") -or
@@ -131,6 +136,19 @@ function Wait-ForListener {
     }
 
     return $false
+}
+
+function Invoke-HarnessClient {
+    param(
+        [Parameter(Mandatory)][string]$ClientPath,
+        [Parameter(Mandatory)][string[]]$ClientArguments
+    )
+
+    if ([IO.Path]::GetExtension($ClientPath) -eq ".dll") {
+        & dotnet $ClientPath @ClientArguments 2>&1 | ForEach-Object { [string]$_ }
+    } else {
+        & $ClientPath @ClientArguments 2>&1 | ForEach-Object { [string]$_ }
+    }
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
@@ -222,8 +240,6 @@ try {
             "--Briosa:Desktop:Mode=Disabled"
             "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version=$ActivatedSdkAttestedVersion"
             "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference"
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version=$ConnectedSpatialAnalyzerAttestedVersion"
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference=$ConnectedSpatialAnalyzerAttestationReference"
         )
         WorkingDirectory = $packageRoot
         WindowStyle = "Hidden"
@@ -231,7 +247,35 @@ try {
         RedirectStandardError = $standardError
         PassThru = $true
     }
-    $serverProcess = Start-Process @processArguments
+    # Only this server inherits the selected fallback pair. Clear both spellings
+    # of each configuration key when the caller omits the pair.
+    $connectedSaEnvironment = [ordered]@{
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
+        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version" = $null
+        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference" = $null
+    }
+    $previousEnvironment = @{}
+    try {
+        foreach ($entry in $connectedSaEnvironment.GetEnumerator()) {
+            $previousEnvironment[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
+            if ($null -eq $entry.Value) {
+                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+        }
+        $serverProcess = Start-Process @processArguments
+    }
+    finally {
+        foreach ($entry in $previousEnvironment.GetEnumerator()) {
+            if ($null -eq $entry.Value) {
+                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+        }
+    }
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The packaged Briosa server did not open its loopback endpoint."
     }
@@ -240,9 +284,7 @@ try {
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "external-connect",
         "--timeout-seconds", "90")
-    $lifecycleOutput = @(
-        & dotnet $resolvedLifecycleClient @lifecycleArguments 2>&1 |
-            ForEach-Object { [string]$_ })
+    $lifecycleOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $lifecycleArguments)
     if ($LASTEXITCODE -ne 0) {
         throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
     }
@@ -253,22 +295,17 @@ try {
         $lifecycleReport.outcome -ne "external-connected") {
         throw "The public lifecycle client did not report a ready SDK generation."
     }
+    if (-not $hasConnectedSaAttestation -and
+        ($null -eq $lifecycleReport.connected_spatial_analyzer_identity -or
+            $lifecycleReport.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
+        throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
+    }
 
     $clientArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "ready",
         "--timeout-seconds", "30")
-    $clientOutput = if (
-        [IO.Path]::GetExtension($resolvedSmokeClient) -eq ".dll") {
-        @(
-            & dotnet $resolvedSmokeClient @clientArguments 2>&1 |
-                ForEach-Object { [string]$_ })
-    }
-    else {
-        @(
-            & $resolvedSmokeClient @clientArguments 2>&1 |
-                ForEach-Object { [string]$_ })
-    }
+    $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
     if ($LASTEXITCODE -ne 0) {
         $failureReport = $null
         try {
@@ -292,14 +329,17 @@ try {
         -not $report.operation_succeeded) {
         throw "The gRPC client reported an unsuccessful licensed smoke test."
     }
+    if (-not $hasConnectedSaAttestation -and
+        ($null -eq $report.connected_spatial_analyzer_identity -or
+            $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
+        throw "The smoke client did not report runtime verification of connected SpatialAnalyzer."
+    }
 
     $stopArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "stop-sdk",
         "--timeout-seconds", "90")
-    $stopOutput = @(
-        & dotnet $resolvedLifecycleClient @stopArguments 2>&1 |
-            ForEach-Object { [string]$_ })
+    $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
     if ($LASTEXITCODE -ne 0) {
         throw "The public lifecycle RPCs did not stop the SDK after the smoke test."
     }

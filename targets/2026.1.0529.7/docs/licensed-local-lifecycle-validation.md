@@ -1,6 +1,6 @@
 # Licensed local lifecycle validation
 
-`eng/Test-LocalLicensedLifecycle.ps1` validates the public lifecycle contract
+`eng/Test-LocalLicensedLifecycle.ps1` validates the public lifecycle RPCs
 against a properly installed and licensed SpatialAnalyzer 2026.1.0529.7 on a
 maintainer-controlled 64-bit Windows machine. It is opt-in and is not part of
 ordinary CI. Run one scenario at a time and do not run these scenarios in
@@ -31,10 +31,16 @@ Example:
   -ConfirmLicensedSpatialAnalyzerTest `
   -SpatialAnalyzerExecutablePath "C:\Program Files (x86)\New River Kinematics\SpatialAnalyzer 2026.1.0529.7\x64\Spatial Analyzer64.exe" `
   -ActivatedSdkAttestedVersion "2026.1.0529.7" `
-  -ActivatedSdkAttestationReference "maintainer-local-validation" `
-  -ConnectedSpatialAnalyzerAttestedVersion "2026.1.0529.7" `
-  -ConnectedSpatialAnalyzerAttestationReference "maintainer-local-validation"
+  -ActivatedSdkAttestationReference "maintainer-local-validation"
 ```
+
+With the connected SpatialAnalyzer attestation omitted, the script requires
+`RUNTIME_VERIFICATION` on the lifecycle client's report from each scenario that
+connects. To allow an attestation fallback, supply both
+`-ConnectedSpatialAnalyzerAttestedVersion` and
+`-ConnectedSpatialAnalyzerAttestationReference`. Supply both values or omit both.
+A runtime-verified mismatch blocks readiness even when the attested version
+matches the target.
 
 For `ExternalApplication`, first start exactly one copy of the configured
 SpatialAnalyzer executable and wait for it to finish opening. Do not leave any

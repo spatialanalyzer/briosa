@@ -38,14 +38,18 @@ function Assert-WorkflowPattern {
 
 Assert-WorkflowPattern '(?m)^  workflow_dispatch:\s*$' `
     "The licensed workflow must be manually dispatched."
-Assert-WorkflowPattern 'activated_sdk_attestation_reference:' `
-    "The licensed workflow must require an activated-SDK evidence reference."
-Assert-WorkflowPattern 'connected_sa_attestation_reference:' `
-    "The licensed workflow must require a connected-SA evidence reference."
-Assert-WorkflowPattern 'activated_sdk_attested_version:' `
-    "The licensed workflow must require an activated-SDK attested version."
-Assert-WorkflowPattern 'connected_sa_attested_version:' `
-    "The licensed workflow must require a connected-SA attested version."
+$connectedSaRequired = if ($SpatialAnalyzerVersion -eq "2024.1.0508.5") { 'true' } else { 'false' }
+foreach ($inputDefinition in @{
+        activated_sdk_attested_version = 'true'
+        activated_sdk_attestation_reference = 'true'
+        connected_sa_attested_version = $connectedSaRequired
+        connected_sa_attestation_reference = $connectedSaRequired
+    }.GetEnumerator()) {
+    $name = $inputDefinition.Key
+    $required = $inputDefinition.Value
+    Assert-WorkflowPattern "(?m)^ {6}${name}:\r?\n(?: {8}[^\r\n]*\r?\n)*? {8}required: $required[ \t]*\r?$" `
+        "The licensed workflow must set required to $required for '$name'."
+}
 if ($workflow -match
     '(?m)^  (pull_request|pull_request_target|push|workflow_run|repository_dispatch):') {
     throw "The licensed workflow must not accept automatic or untrusted triggers."
@@ -120,12 +124,24 @@ foreach ($requiredPattern in @(
         'lifecycle-client\\Briosa\.LifecycleClient\.exe',
         '-ActivatedSdkAttestedVersion',
         '-ActivatedSdkAttestationReference',
-        '-ConnectedSpatialAnalyzerAttestedVersion',
-        '-ConnectedSpatialAnalyzerAttestationReference',
         '(?m)^        if: always\(\)\s*$')) {
     if ($protectedJob -notmatch $requiredPattern) {
         throw "The protected licensed-sa job is missing required policy '$requiredPattern'."
     }
+}
+
+foreach ($parameter in @('ConnectedSpatialAnalyzerAttestedVersion', 'ConnectedSpatialAnalyzerAttestationReference')) {
+    $argumentPattern = if ($connectedSaRequired -eq 'true') {
+        "-$parameter\b"
+    } else {
+        '\$connectedSaArguments\.' + $parameter + '\s*='
+    }
+    if ($protectedJob -notmatch $argumentPattern) {
+        throw "The protected licensed-sa job must forward '$parameter'."
+    }
+}
+if ($connectedSaRequired -eq 'false' -and $protectedJob -notmatch '-NoBuild @connectedSaArguments\b') {
+    throw "The protected licensed-sa job must pass the optional connected SpatialAnalyzer inputs to the smoke test."
 }
 
 if ($protectedJob -match 'actions/checkout@') {

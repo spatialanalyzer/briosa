@@ -19,11 +19,9 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$ActivatedSdkAttestationReference,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestedVersion,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestationReference,
 
@@ -44,6 +42,11 @@ $ErrorActionPreference = "Stop"
 
 if (-not $ConfirmLicensedSpatialAnalyzerTest) {
     throw "Pass -ConfirmLicensedSpatialAnalyzerTest to acknowledge that this test controls a licensed local SpatialAnalyzer installation."
+}
+
+$hasConnectedSaAttestation = $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestedVersion")
+if ($hasConnectedSaAttestation -ne $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestationReference")) {
+    throw "Supply both -ConnectedSpatialAnalyzerAttestedVersion and -ConnectedSpatialAnalyzerAttestationReference, or omit both."
 }
 
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
@@ -153,9 +156,11 @@ function Invoke-LifecycleClient {
         "--address", "http://127.0.0.1:$Port",
         "--scenario", $ClientScenario,
         "--timeout-seconds", "180")
-    $output = @(
-        & dotnet $resolvedClient @arguments 2>&1 |
-            ForEach-Object { [string]$_ })
+    $output = @(if ([IO.Path]::GetExtension($resolvedClient) -eq ".dll") {
+        & dotnet $resolvedClient @arguments 2>&1 | ForEach-Object { [string]$_ }
+    } else {
+        & $resolvedClient @arguments 2>&1 | ForEach-Object { [string]$_ }
+    })
     if ($LASTEXITCODE -ne 0) {
         $failure = $null
         try {
@@ -176,19 +181,21 @@ function Invoke-LifecycleClient {
     if (-not $report.success) {
         throw "The lifecycle client returned an unsuccessful report."
     }
+    if (-not $hasConnectedSaAttestation -and
+        $ClientScenario -in @("owned", "external", "sdk-loss-prepare", "sdk-loss-recover") -and
+        ($null -eq $report.connected_spatial_analyzer_identity -or
+            $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
+        throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
+    }
 
     return $report
 }
 
-foreach ($value in @(
-        $ActivatedSdkAttestedVersion,
-        $ConnectedSpatialAnalyzerAttestedVersion)) {
-    Assert-SafeText -Value $value -Name "Identity attestation version" -MaximumLength 128
-}
-foreach ($value in @(
-        $ActivatedSdkAttestationReference,
-        $ConnectedSpatialAnalyzerAttestationReference)) {
-    Assert-SafeText -Value $value -Name "Identity attestation reference" -MaximumLength 256
+Assert-SafeText -Value $ActivatedSdkAttestedVersion -Name "Identity attestation version" -MaximumLength 128
+Assert-SafeText -Value $ActivatedSdkAttestationReference -Name "Identity attestation reference" -MaximumLength 256
+if ($hasConnectedSaAttestation) {
+    Assert-SafeText -Value $ConnectedSpatialAnalyzerAttestedVersion -Name "Identity attestation version" -MaximumLength 128
+    Assert-SafeText -Value $ConnectedSpatialAnalyzerAttestationReference -Name "Identity attestation reference" -MaximumLength 256
 }
 
 if (-not (Test-Path -LiteralPath $resolvedSaExecutable -PathType Leaf) -or
@@ -257,21 +264,49 @@ try {
         throw "The server, worker, and lifecycle client must exist before the test runs."
     }
 
-    $serverProcess = Start-Process `
-        -FilePath $resolvedServer `
-        -ArgumentList @(
+    $processArguments = @{
+        FilePath = $resolvedServer
+        ArgumentList = @(
             "--Briosa:Endpoint:Port=$Port",
             "--Briosa:Worker:ExecutablePath=`"$workerExecutable`"",
             "--Briosa:SpatialAnalyzer:ExecutablePath=`"$resolvedSaExecutable`"",
             "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version=$ActivatedSdkAttestedVersion",
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference",
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version=$ConnectedSpatialAnalyzerAttestedVersion",
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference=$ConnectedSpatialAnalyzerAttestationReference") `
-        -WorkingDirectory ([IO.Path]::GetDirectoryName($resolvedServer)) `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $serverOutput `
-        -RedirectStandardError $serverError `
-        -PassThru
+            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference")
+        WorkingDirectory = [IO.Path]::GetDirectoryName($resolvedServer)
+        WindowStyle = "Hidden"
+        RedirectStandardOutput = $serverOutput
+        RedirectStandardError = $serverError
+        PassThru = $true
+    }
+    # Only this server inherits the selected fallback pair. Clear both spellings
+    # of each configuration key when the caller omits the pair.
+    $connectedSaEnvironment = [ordered]@{
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
+        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version" = $null
+        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference" = $null
+    }
+    $previousEnvironment = @{}
+    try {
+        foreach ($entry in $connectedSaEnvironment.GetEnumerator()) {
+            $previousEnvironment[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
+            if ($null -eq $entry.Value) {
+                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+        }
+        $serverProcess = Start-Process @processArguments
+    }
+    finally {
+        foreach ($entry in $previousEnvironment.GetEnumerator()) {
+            if ($null -eq $entry.Value) {
+                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+        }
+    }
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The Briosa server did not open its loopback endpoint."
     }

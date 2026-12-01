@@ -62,6 +62,10 @@ these results do not establish SpatialAnalyzer throughput.
 - `Test-ClientConformancePackage.ps1` builds that artifact twice, verifies its manifest, schema, checksums, and byte reproducibility, and exercises the runner with a minimal fixture. The artifact requires no SpatialAnalyzer installation, SDK binary, or license.
 - `Test-ClientScenarios.ps1` starts the packaged server inert, uses the public lifecycle RPCs with a fake application and worker, and then runs standard generated gRPC scenarios. It covers success, unavailability, policy rejection, MP failure, getter failure, deadlines, cancellation, explicit watchdog recovery, and unsupported services.
 
+Both packaged scenario scripts verify readiness with no attestation configured.
+They also verify that a different runtime release blocks readiness when a matching
+connected SpatialAnalyzer attestation is configured.
+
 ## Interop provenance
 
 `Generate-SpatialAnalyzerInterop.ps1` is an explicit maintainer tool for a properly installed and licensed SDK/type library. It uses `TlbImp.exe` and `Briosa.InteropInspector`; it is unrelated to operation generation.
@@ -75,10 +79,10 @@ Do not run it merely to satisfy an ordinary build. Confirm redistribution approv
 - Windows x64;
 - a separately installed and licensed SpatialAnalyzer `2026.1.0529.7`;
 - no competing SpatialAnalyzer SDK clients;
-- independent activated-SDK and connected-SA identity evidence; and
+- an activated-SDK attestation version and evidence reference; and
 - `-ConfirmLicensedSpatialAnalyzerTest`.
 
-It starts or uses only the explicitly authorized exact-target environment, exercises the public gRPC API, emits structural status only, and never prints returned SpatialAnalyzer values.
+It starts or uses only the explicitly authorized exact-target environment, exercises the public gRPC API, and emits structural status. Leave both connected SpatialAnalyzer attestation parameters omitted to require `RUNTIME_VERIFICATION` from discovery in both client reports. Supply both parameters to allow fallback. A runtime-verified mismatch blocks readiness in either case. The script invokes a client executable directly and runs a client DLL through `dotnet`.
 
 `Test-LocalLicensedLifecycle.ps1` is the serial opt-in lifecycle suite described
 in [`../docs/licensed-local-lifecycle-validation.md`](../docs/licensed-local-lifecycle-validation.md).
