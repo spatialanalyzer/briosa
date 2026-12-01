@@ -224,25 +224,41 @@ public sealed class DesktopTests
         finally { File.Delete(path); Directory.Delete(directory); }
     }
 
-    [Fact]
-    public void SupportBundleContainsOnlyProjectedFieldsAndCanReplaceAnExport()
+    [Theory]
+    [InlineData("SA 2026.1.0529.7 ( x86 ) SENTINEL-c4f1", RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable, "Unavailable")]
+    [InlineData("SENTINEL-c4f1", RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable, "Unavailable")]
+    [InlineData("SENTINEL-c4f1", RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch, "Unavailable")]
+    [InlineData("2026.1.0529", RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch, "Unavailable")]
+    [InlineData(DesktopProtocol.Target, RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.ExactMatch, DesktopProtocol.Target)]
+    [InlineData("2024.1.0508.5", RuntimeIdentityEvidenceSource.OperatorAttestation, RuntimeIdentityMatchState.Mismatch, "2024.1.0508.5")]
+    public void IdentityTextShowsOnlyAvailableEvidenceWithASafeVersion(string version, RuntimeIdentityEvidenceSource source,
+        RuntimeIdentityMatchState match, string expectedVersion)
+    {
+        var identity = new RuntimeIdentityEvidence { Version = version, Source = source, MatchState = match };
+        Assert.StartsWith(expectedVersion + " · ", DesktopState.IdentityText(identity), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SA 2026.1.0529.7 ( x86 ) SENTINEL-c4f1", RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable)]
+    [InlineData("SENTINEL-c4f1", RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable)]
+    [InlineData("SENTINEL-c4f1", RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch)]
+    [InlineData("C:\\SECRET", RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch)]
+    public void SupportBundleContainsOnlyProjectedFieldsAndCanReplaceAnExport(string version,
+        RuntimeIdentityEvidenceSource source, RuntimeIdentityMatchState match)
     {
         var directory = Path.Combine(Path.GetTempPath(), "briosa-desktop-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "support.zip");
         try
         {
-            // Simulate a status projection that incorrectly carries raw probe text.
-            // The worker tests send the same sentinel through the actual probe.
-            const string malformedVersion = "SA 2026.1.0529.7 ( x86 ) SENTINEL-c4f1";
+            // Include the worker probe's malformed text and a token that passes the generic version filter.
+            var evidence = new RuntimeIdentityEvidence { Version = version, Source = source, MatchState = match };
             var state = DesktopState.FromReply(Reply(new()
             {
                 Version = new() { BriosaVersion = "1.0.0", SourceRevision = "SECRET", InteropFingerprint = "SECRET" },
-                ActivatedSdkIdentity = new() { Version = "C:\\SECRET" },
-                ConnectedSpatialAnalyzerIdentity = new() { Version = malformedVersion,
-                    Source = RuntimeIdentityEvidenceSource.Unavailable, MatchState = RuntimeIdentityMatchState.Unavailable }
+                ActivatedSdkIdentity = evidence,
+                ConnectedSpatialAnalyzerIdentity = evidence
             }, new() { DiagnosticCode = "C:\\SECRET" }) with { LogDirectory = "C:\\SECRET", Endpoint = "http://127.0.0.1:1234" });
-            Assert.Equal("Unavailable · Unavailable · Unavailable", DesktopState.IdentityText(state.Info!.ConnectedSpatialAnalyzerIdentity));
             var entry = ActivityReader.Parse(LogRecord("0123456789abcdef0123456789abcdef"), "0123456789abcdef0123456789abcdef")!;
             SupportBundle.Export(path, state, [entry], true, directory);
             SupportBundle.Export(path, state, [entry], true, directory);
@@ -259,6 +275,7 @@ public sealed class DesktopTests
                 if (item.Name == "status.json")
                 {
                     using var status = JsonDocument.Parse(text);
+                    Assert.Equal("Unavailable", status.RootElement.GetProperty("sdkIdentity").GetProperty("version").GetString());
                     Assert.Equal("Unavailable", status.RootElement.GetProperty("saIdentity").GetProperty("version").GetString());
                 }
             }

@@ -127,5 +127,5 @@ public sealed record DesktopState
     }
 
     public static string IdentityText(RuntimeIdentityEvidence? identity) => identity is null ? "Unavailable" :
-        $"{SafeText.Version(identity.Version)} · {SafeText.Label(identity.Source)} · {SafeText.Label(identity.MatchState)}";
+        $"{SafeText.IdentityVersion(identity)} · {SafeText.Label(identity.Source)} · {SafeText.Label(identity.MatchState)}";
 }

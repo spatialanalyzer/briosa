@@ -20,4 +20,20 @@ public static class SafeText
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? value : "unavailable";
     public static string Version(string? value) => value is { Length: > 0 and <= 96 } &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+') ? value : "Unavailable";
+
+    internal static string IdentityVersion(RuntimeIdentityEvidence? identity)
+    {
+        if (identity is not { Source: RuntimeIdentityEvidenceSource.RuntimeVerification or RuntimeIdentityEvidenceSource.OperatorAttestation,
+            MatchState: RuntimeIdentityMatchState.ExactMatch or RuntimeIdentityMatchState.Mismatch })
+            return "Unavailable";
+
+        if (identity.Source == RuntimeIdentityEvidenceSource.RuntimeVerification)
+        {
+            var parts = identity.Version.Split('.');
+            if (parts.Length != 4 || parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiDigit)))
+                return "Unavailable";
+        }
+
+        return Version(identity.Version);
+    }
 }
