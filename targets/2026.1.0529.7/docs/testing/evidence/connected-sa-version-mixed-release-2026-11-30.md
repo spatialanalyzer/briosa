@@ -12,9 +12,11 @@ application's release or the SDK's?
 (SpatialAnalyzer `2024.1.0508.5` opened first), the readiness probe of
 [#479](https://github.com/spatialanalyzer/briosa/issues/479) recognized
 `2024.1.0508.5`, reported a runtime-verified mismatch, and admitted no MP work.
-The only `2024.1.0508.5` component in the session was that application, so the
-string reported an application's release. Which application the SDK was
-attached to was not observed independently; see [Limits](#limits).
+The recognized release matched the application that started first. That the
+SDK was attached to that application, and that the string therefore reported
+the connected application's release, is an inference from the start order and
+the returned release. The attachment was not observed independently; see
+[Limits](#limits).
 
 The record is value-free except for the two release numbers. No job data, path,
 host name, process id, license detail, or identity reference is retained.
@@ -33,10 +35,10 @@ worker, and one SDK client at a time.
 
 | Item | Value |
 | --- | --- |
-| Server build | Debug build of the source revision above, started directly in the `Production` environment on the default loopback endpoint |
+| Server build | Debug build of the source revision above. The operator reports starting it directly in the `Production` environment on the default loopback endpoint |
 | Identity attestation | None. `Production` does not load developer user-secrets, and no identity setting was passed. Before the SDK started, `GetServerInfo` reported both identity claims with source `UNAVAILABLE`, match state `UNAVAILABLE`, and no version (the run 2 reply was saved; the run 1 reply was read and not saved) |
-| Other settings | `Briosa__Desktop__Mode=Disabled`; everything else at its default, including the `standard` admission profile |
-| Registered SDK | Windows pointed the SDK application class at the `2026.1.0529.7` installation before both runs |
+| Other settings | The operator reports setting `Briosa__Desktop__Mode=Disabled` and nothing else. Both server logs show the `standard` admission profile. The complete effective configuration was not captured |
+| Registered SDK | The operator read the Windows registration before both runs: the SDK application class pointed at the `2026.1.0529.7` installation |
 | Calls per run | `GetServerInfo`, `StartSpatialAnalyzerSdk`, `ConnectToSpatialAnalyzer` once, `GetServerInfo`, `StopSpatialAnalyzerSdk` |
 | MP operations requested | None. The readiness probe in run 2 was the only MP step sent to SpatialAnalyzer |
 | Process observations | Process listings taken by the operator before each run, after each Connect, and about two seconds after each Stop. They were not saved with the logs |
@@ -91,9 +93,9 @@ those two applications and no Briosa server, worker, or SDK process.
 - The activated SDK was `2026.1.0529.7` in both runs, verified from the SDK
   process. The probe in run 2 returned text that the strict parser recognized
   as `2024.1.0508.5`. The string therefore did not report the SDK's release.
-  The only component of that release in the session was the application that
-  started first, so the string reported that application's release. **Go** for
-  #479 on the attribution question.
+  The recognized release matched the application that started first, and the
+  SDK is inferred to have been attached to it. **Go** for #479 on the
+  attribution question, on the basis of that inference.
 - The mismatch was detected at runtime with no attestation configured, the
   Connect call failed with the existing `runtime-identity-not-ready`
   diagnostic, and the generation was not admitted for MP work. This is the
