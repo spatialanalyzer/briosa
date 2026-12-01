@@ -271,7 +271,7 @@ try {
     $lifecycleOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $lifecycleArguments)
     $lifecycleExitCode = $LASTEXITCODE
     $lifecycleReport = ConvertFrom-HarnessReport $lifecycleOutput
-    $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation" -Optional
+    $sdkGeneration = $null
     $smokeCompleted = $false
     try {
         if ($lifecycleExitCode -ne 0) {
@@ -280,12 +280,14 @@ try {
         }
         if ($null -eq $lifecycleReport -or
             -not [object]::Equals($lifecycleReport["success"], $true) -or
+            -not (Test-HarnessReportText $lifecycleReport["scenario"] "external-connect") -or
             -not (Test-HarnessReportText $lifecycleReport["outcome"] "external-connected") -or
-            -not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
+            -not (Test-HarnessReportText $lifecycleReport["application_ownership"] "EXTERNAL")) {
             throw "The public lifecycle client did not report a ready SDK generation."
         }
-        if ($null -eq $sdkGeneration) {
-            throw "The lifecycle report did not contain a valid sdk_generation."
+        $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation"
+        if (-not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
+            throw "The public lifecycle client did not report a ready SDK generation."
         }
         Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
 

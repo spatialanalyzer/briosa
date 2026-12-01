@@ -232,16 +232,13 @@ function Format-HarnessClientFailure {
 
 function Get-HarnessGeneration {
     param(
-        [System.Collections.IDictionary]$Report,
-        [Parameter(Mandatory)][string]$Key,
-        [switch]$Optional
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Report,
+        [Parameter(Mandatory)][string]$Key
     )
 
-    $generation = $null
-    if ($null -ne $Report) { $generation = $Report[$Key] }
+    $generation = $Report[$Key]
     if (($generation -isnot [int] -and $generation -isnot [long]) -or
         $generation -le 0 -or $generation -gt [int]::MaxValue) {
-        if ($Optional) { return }
         throw "The lifecycle report did not contain a valid $Key."
     }
     return [int]$generation

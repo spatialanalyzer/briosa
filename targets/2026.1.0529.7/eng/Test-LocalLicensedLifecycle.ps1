@@ -179,10 +179,6 @@ function Invoke-LifecycleClient {
     })
     $clientExitCode = $LASTEXITCODE
     $report = ConvertFrom-HarnessReport $output
-    if ($null -ne $PreparationHandoff) {
-        $PreparationHandoff.Sdk = Get-HarnessGeneration $report "sdk_generation" -Optional
-        $PreparationHandoff.Application = Get-HarnessGeneration $report "application_generation" -Optional
-    }
     if ($clientExitCode -ne 0) {
         $summary = Format-HarnessClientFailure $report "licensed-lifecycle-client-failure-unclassified"
         $failure = [InvalidOperationException]::new("The lifecycle client failed during '$ClientScenario' ($summary).")
@@ -192,6 +188,17 @@ function Invoke-LifecycleClient {
 
     if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
         throw "The lifecycle client returned an unsuccessful report."
+    }
+    if ($null -ne $PreparationHandoff) {
+        if (-not (Test-HarnessReportText $report["scenario"] "sdk-loss-prepare") -or
+            -not (Test-HarnessReportText $report["outcome"] "awaiting-sdk-loss") -or
+            -not (Test-HarnessReportText $report["application_ownership"] "SERVER_LAUNCHED")) {
+            throw "The lifecycle client did not report the expected owned preparation handoff."
+        }
+        $sdkGeneration = Get-HarnessGeneration $report "sdk_generation"
+        $applicationGeneration = Get-HarnessGeneration $report "application_generation"
+        $PreparationHandoff.Sdk = $sdkGeneration
+        $PreparationHandoff.Application = $applicationGeneration
     }
     if ($ClientScenario -in @("owned", "external", "sdk-loss-prepare", "sdk-loss-recover")) {
         Assert-HarnessConnectedIdentity -Report $report -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
@@ -322,10 +329,7 @@ try {
             $recoveryCompleted = $false
             try {
                 $prepare = Invoke-LifecycleClient -ClientScenario "sdk-loss-prepare" -PreparationHandoff $handoff
-                if (-not (Test-HarnessReportText $prepare["outcome"] "awaiting-sdk-loss") -or
-                    -not [object]::Equals($prepare["ready_for_mp"], $true) -or
-                    -not (Test-HarnessReportText $prepare["application_ownership"] "SERVER_LAUNCHED") -or
-                    $null -eq $handoff.Sdk -or $null -eq $handoff.Application) {
+                if (-not [object]::Equals($prepare["ready_for_mp"], $true)) {
                     throw "The lifecycle client did not report an owned application and a ready SDK for the loss scenario."
                 }
                 $newSdk = @(
@@ -346,16 +350,10 @@ try {
                 $recoveryCompleted = $true
             }
             finally {
-                if (-not $recoveryCompleted -and ($null -ne $handoff.Sdk -or $null -ne $handoff.Application)) {
+                if (-not $recoveryCompleted -and $null -ne $handoff.Sdk) {
                     try {
-                        $cleanup = @{}
-                        if ($null -ne $handoff.Sdk) { $cleanup.ExpectedSdkGeneration = $handoff.Sdk }
-                        if ($null -ne $handoff.Application) {
-                            $cleanup.ExpectedApplicationGeneration = $handoff.Application
-                            $null = Invoke-LifecycleClient -ClientScenario "cleanup-owned" @cleanup
-                        } else {
-                            $null = Invoke-LifecycleClient -ClientScenario "stop-sdk" @cleanup
-                        }
+                        $null = Invoke-LifecycleClient -ClientScenario "cleanup-owned" `
+                            -ExpectedSdkGeneration $handoff.Sdk -ExpectedApplicationGeneration $handoff.Application
                     }
                     catch {
                         $summary = $_.Exception.Data["LifecycleFailureSummary"]
