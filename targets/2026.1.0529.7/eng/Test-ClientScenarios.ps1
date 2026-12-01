@@ -660,10 +660,8 @@ try {
                 Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
             }
             if ($scenario.Worker -eq "runtime-verified-match") {
-                $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) | ConvertFrom-Json
-                if ($lifecycleReport.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION") {
-                    throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
-                }
+                $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
+                Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client"
             }
 
             $clientArguments = @(
@@ -686,36 +684,36 @@ try {
             }
 
             $report = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json
-            if (-not $report.success) {
+                ConvertFrom-Json -AsHashtable -NoEnumerate
+            if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
                 throw "The client did not report success."
             }
-            if ($scenario.Worker -in @("runtime-verified-match", "runtime-verified-mismatch") -and
-                $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION") {
-                throw "The smoke client did not report runtime verification of connected SpatialAnalyzer."
+            if ($scenario.Worker -in @("runtime-verified-match", "runtime-verified-mismatch")) {
+                Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client"
             }
 
             # A timing-sensitive scenario reports its own steps, so each run shows
             # its remaining headroom.
-            if ($null -ne $report.timing_milliseconds) {
-                foreach ($step in $report.timing_milliseconds.PSObject.Properties) {
-                    $timing["client_$($step.Name)"] = $step.Value
+            if ($report["timing_milliseconds"] -is [System.Collections.IDictionary]) {
+                foreach ($step in $report["timing_milliseconds"].GetEnumerator()) {
+                    $timing["client_$($step.Key)"] = $step.Value
                 }
             }
 
-            if ($report.ready_for_mp -ne $scenario.Expected.ReadyForMp -or
-                $report.grpc_status -ne $scenario.Expected.GrpcStatus -or
-                $report.operation_succeeded -ne $scenario.Expected.OperationSucceeded -or
-                $report.typed_error_observed -ne $scenario.Expected.TypedErrorObserved -or
-                $report.recovery_succeeded -ne $scenario.Expected.RecoverySucceeded) {
+            if (-not [object]::Equals($report["ready_for_mp"], $scenario.Expected.ReadyForMp) -or
+                -not [object]::Equals($report["grpc_status"], $scenario.Expected.GrpcStatus) -or
+                -not [object]::Equals($report["operation_succeeded"], $scenario.Expected.OperationSucceeded) -or
+                -not [object]::Equals($report["typed_error_observed"], $scenario.Expected.TypedErrorObserved) -or
+                -not [object]::Equals($report["recovery_succeeded"], $scenario.Expected.RecoverySucceeded)) {
                 throw "The client report does not match scenario '$($scenario.Client)'."
             }
 
             $expectedFailureKinds = @($scenario.Expected.FailureKinds)
             if (($expectedFailureKinds.Count -eq 0 -and
-                    $null -ne $report.failure_kind) -or
+                    $null -ne $report["failure_kind"]) -or
                 ($expectedFailureKinds.Count -gt 0 -and
-                    $report.failure_kind -notin $expectedFailureKinds)) {
+                    ($report["failure_kind"] -isnot [string] -or
+                        $expectedFailureKinds -cnotcontains $report["failure_kind"]))) {
                 throw "The client failure kind does not match scenario '$($scenario.Client)'."
             }
 

@@ -1381,12 +1381,14 @@ function Invoke-RuntimeIdentityStatus {
     $run = Invoke-Cli $session.Name @("status", "--endpoint", $endpoint)
     $status = Read-Envelope $run "status" "succeeded" 0 $discoveryMethod "OK"
     $serverInfo = $status.data.server_info
-    $identity = $serverInfo.connected_spatial_analyzer_identity
+    $identity = if ($serverInfo -is [pscustomobject]) { $serverInfo.connected_spatial_analyzer_identity }
     Assert-Condition -Condition (
-        $serverInfo.ready_for_mp -eq $ExpectedReady -and
-        $identity.source -ceq "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION" -and
-        $identity.version -ceq $ExpectedVersion -and
-        $identity.match_state -ceq $ExpectedMatch
+        $serverInfo -is [pscustomobject] -and
+        $identity -is [pscustomobject] -and
+        [object]::Equals($serverInfo.ready_for_mp, $ExpectedReady) -and
+        [object]::Equals($identity.source, "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION") -and
+        [object]::Equals($identity.version, $ExpectedVersion) -and
+        [object]::Equals($identity.match_state, $ExpectedMatch)
     ) -Message "status did not report the expected runtime-verified SpatialAnalyzer identity and readiness."
     Write-Host "Passed CLI scenario: $($session.Name) ($($run.Milliseconds) ms)"
 }
