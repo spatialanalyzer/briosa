@@ -164,15 +164,15 @@ internal static class LifecycleClientProgram
             var launched = await Launch(application, options, cancellationToken).ConfigureAwait(false);
             applicationGeneration = launched.ApplicationGeneration;
             var connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
-            RequireReady(connected, launched.ApplicationGeneration);
+            RequireReady(connected, started.SdkGeneration, launched.ApplicationGeneration);
             _ = await StopSdk(sdk, started.SdkGeneration, Deadline(options), cancellationToken).ConfigureAwait(false);
             sdkGeneration = null;
 
             var restarted = await StartSdk(sdk, options, cancellationToken).ConfigureAwait(false);
+            Require(restarted.SdkGeneration > started.SdkGeneration, "sdk-generation-did-not-advance");
             sdkGeneration = restarted.SdkGeneration;
-            Require(restarted.SdkGeneration != started.SdkGeneration, "sdk-generation-did-not-advance");
             reconnected = await Connect(sdk, discovery, restarted.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
-            RequireReady(reconnected, launched.ApplicationGeneration);
+            RequireReady(reconnected, restarted.SdkGeneration, launched.ApplicationGeneration);
             identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
             observed = true;
         }
@@ -229,7 +229,7 @@ internal static class LifecycleClientProgram
         try
         {
             connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
-            RequireReady(connected, applicationState.ApplicationGeneration);
+            RequireReady(connected, started.SdkGeneration, applicationState.ApplicationGeneration);
             identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
             observed = true;
         }
@@ -270,7 +270,9 @@ internal static class LifecycleClientProgram
     {
         var current = await GetSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
-        Require(current.HasSdkGeneration, "sdk-generation-not-active");
+        Require(current.HasSdkGeneration && current.SdkGeneration > 0 &&
+            (options.ExpectedSdkGeneration is null || current.SdkGeneration == options.ExpectedSdkGeneration),
+            "sdk-generation-not-active");
         var stopped = await StopSdk(
             sdk,
             current.SdkGeneration,
@@ -309,6 +311,9 @@ internal static class LifecycleClientProgram
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
+        var initialApplication = await GetApplication(application, options, cancellationToken).ConfigureAwait(false);
+        Require(initialApplication.ApplicationState == Api.SpatialAnalyzerApplicationState.NotRunning,
+            "sdk-loss-scenario-requires-no-spatial-analyzer");
         var started = await StartSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
         var launched = await Launch(application, options, cancellationToken)
@@ -319,7 +324,7 @@ internal static class LifecycleClientProgram
             started.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
-        RequireReady(connected, launched.ApplicationGeneration);
+        RequireReady(connected, started.SdkGeneration, launched.ApplicationGeneration);
         var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
         return Report(options, connected, launched, "awaiting-sdk-loss", identity);
     }
@@ -333,28 +338,37 @@ internal static class LifecycleClientProgram
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
+        var preparedSdkGeneration = options.ExpectedSdkGeneration!.Value;
+        var preparedApplicationGeneration = options.ExpectedApplicationGeneration!.Value;
         var faulted = await WaitForSdk(
             sdk,
-            state => state.SdkState == global::Briosa.SpatialAnalyzerSdkState.Faulted,
+            state => state.SdkState == Api.SpatialAnalyzerSdkState.Faulted ||
+                !state.HasSdkGeneration || state.SdkGeneration != preparedSdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
         Require(
-            faulted.LastIncident is not null &&
-            faulted.LastIncident.TerminationKind ==
-                global::Briosa.SpatialAnalyzerSdkTerminationKind.SdkProcessExited &&
+            faulted.SdkState == Api.SpatialAnalyzerSdkState.Faulted &&
+            faulted.HasSdkGeneration && faulted.SdkGeneration == preparedSdkGeneration &&
+            faulted.LastIncident is { TerminationKind: Api.SpatialAnalyzerSdkTerminationKind.SdkProcessExited } incident &&
+            incident.SdkGeneration == preparedSdkGeneration &&
             !faulted.ReadyForMp,
             "sdk-loss-incident-not-observed");
+        var applicationState = await GetApplication(application, options, cancellationToken).ConfigureAwait(false);
+        Require(applicationState.ApplicationState == Api.SpatialAnalyzerApplicationState.Running &&
+            applicationState.Ownership == Api.SpatialAnalyzerOwnership.ServerLaunched &&
+            applicationState.HasApplicationGeneration &&
+            applicationState.ApplicationGeneration == preparedApplicationGeneration,
+            "sdk-loss-application-not-owned");
         var recovered = await sdk.RecoverSpatialAnalyzerSdkAsync(
             new global::Briosa.RecoverSpatialAnalyzerSdkRequest
             {
-                ExpectedSdkGeneration = faulted.SdkGeneration,
+                ExpectedSdkGeneration = preparedSdkGeneration,
                 Mode = global::Briosa.SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay
             },
             deadline: Deadline(options),
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-        int? sdkGeneration = recovered.State.HasSdkGeneration && recovered.State.SdkGeneration != faulted.SdkGeneration
+        int? sdkGeneration = recovered.State.HasSdkGeneration && recovered.State.SdkGeneration > preparedSdkGeneration
             ? recovered.State.SdkGeneration : null;
-        int? applicationGeneration = null;
         var observed = false;
         Api.RuntimeIdentityEvidence? identity;
         Api.SpatialAnalyzerLifecycleState? closed;
@@ -367,18 +381,14 @@ internal static class LifecycleClientProgram
                 recovered.State.LastIncident is not null &&
                 !recovered.State.ReadyForMp,
                 "sdk-recovery-did-not-create-disconnected-generation");
-            var applicationState = await GetApplication(application, options, cancellationToken).ConfigureAwait(false);
-            Require(applicationState.Ownership == Api.SpatialAnalyzerOwnership.ServerLaunched &&
-                applicationState.HasApplicationGeneration, "sdk-loss-application-not-owned");
-            applicationGeneration = applicationState.ApplicationGeneration;
             var connected = await Connect(sdk, discovery, recovered.State.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
-            RequireReady(connected, applicationState.ApplicationGeneration);
+            RequireReady(connected, recovered.State.SdkGeneration, preparedApplicationGeneration);
             identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
             observed = true;
         }
         finally
         {
-            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options, cancellationToken,
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, preparedApplicationGeneration, options, cancellationToken,
                 preservePrimaryFailure: !observed).ConfigureAwait(false);
         }
 
@@ -400,6 +410,7 @@ internal static class LifecycleClientProgram
             response.State.ConnectionState ==
                 global::Briosa.SpatialAnalyzerConnectionState.Disconnected &&
             response.State.HasSdkGeneration &&
+            response.State.SdkGeneration > 0 &&
             !response.State.ReadyForMp,
             "sdk-did-not-start-disconnected");
         return response.State;
@@ -423,7 +434,8 @@ internal static class LifecycleClientProgram
                 global::Briosa.SpatialAnalyzerApplicationState.Running &&
             response.State.Ownership ==
                 global::Briosa.SpatialAnalyzerOwnership.ServerLaunched &&
-            response.State.HasApplicationGeneration,
+            response.State.HasApplicationGeneration &&
+            response.State.ApplicationGeneration > 0,
             "spatial-analyzer-was-not-launched-owned");
         return response.State;
     }
@@ -623,6 +635,7 @@ internal static class LifecycleClientProgram
 
     private static void RequireReady(
         global::Briosa.SpatialAnalyzerSdkLifecycleState state,
+        int sdkGeneration,
         int applicationGeneration) =>
         Require(
             state.SdkState == global::Briosa.SpatialAnalyzerSdkState.Ready &&
@@ -631,6 +644,8 @@ internal static class LifecycleClientProgram
             state.ExecutionReadinessState ==
                 global::Briosa.SpatialAnalyzerExecutionReadinessState.ExecutionReady &&
             state.ReadyForMp &&
+            state.HasSdkGeneration &&
+            state.SdkGeneration == sdkGeneration &&
             state.HasApplicationGeneration &&
             state.ApplicationGeneration == applicationGeneration,
             "sdk-did-not-become-execution-ready");
@@ -727,7 +742,9 @@ internal static class LifecycleClientProgram
         string ScenarioName,
         TimeSpan Timeout,
         bool StartMinimized,
-        bool RequireNoConnectedSaAttestation)
+        bool RequireNoConnectedSaAttestation,
+        int? ExpectedSdkGeneration,
+        int? ExpectedApplicationGeneration)
     {
         public DateTime Deadline { get; } = DateTime.UtcNow + Timeout;
         public Api.LifecycleBounds? CleanupBounds { get; init; }
@@ -767,13 +784,40 @@ internal static class LifecycleClientProgram
                     "lifecycle-timeout-out-of-range");
             }
 
+            var expectedSdk = ReadGeneration(arguments, "--expected-sdk-generation");
+            var expectedApplication = ReadGeneration(arguments, "--expected-application-generation");
+            if (scenario == LifecycleScenario.SdkLossRecover)
+            {
+                Require(expectedSdk.HasValue && expectedApplication.HasValue, "sdk-loss-prepared-generations-required");
+            }
+            else
+            {
+                Require(expectedApplication is null && (expectedSdk is null || scenario == LifecycleScenario.StopSdk),
+                    "unexpected-generation-options");
+            }
+
             return new LifecycleOptions(
                 address,
                 scenario,
                 scenarioName,
                 TimeSpan.FromSeconds(timeoutSeconds),
                 arguments.Contains("--start-minimized", StringComparer.Ordinal),
-                arguments.Contains("--require-no-connected-sa-attestation", StringComparer.Ordinal));
+                arguments.Contains("--require-no-connected-sa-attestation", StringComparer.Ordinal),
+                expectedSdk,
+                expectedApplication);
+        }
+
+        private static int? ReadGeneration(string[] arguments, string name)
+        {
+            if (!arguments.Contains(name, StringComparer.Ordinal))
+            {
+                return null;
+            }
+            var value = GetArgument(arguments, name);
+            Require(int.TryParse(value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var generation) && generation > 0,
+                "invalid-expected-generation");
+            return generation;
         }
 
         private static string? GetArgument(string[] arguments, string name)

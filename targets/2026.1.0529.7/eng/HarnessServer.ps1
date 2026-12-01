@@ -97,3 +97,17 @@ function Assert-HarnessConnectedIdentity {
     }
     throw "The $ClientName did not report an accepted connected SpatialAnalyzer identity source."
 }
+
+function Get-HarnessGeneration {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Report,
+        [Parameter(Mandatory)][string]$Key
+    )
+
+    $generation = $Report[$Key]
+    if (($generation -isnot [int] -and $generation -isnot [long]) -or
+        $generation -le 0 -or $generation -gt [int]::MaxValue) {
+        throw "The lifecycle report did not contain a valid $Key."
+    }
+    return [int]$generation
+}

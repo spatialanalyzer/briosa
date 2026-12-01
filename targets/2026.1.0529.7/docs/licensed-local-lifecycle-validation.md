@@ -16,7 +16,9 @@ The runner has three modes:
   while proving the external application remains running.
 - `SdkLossRecovery` launches an owned application, identifies the one SDK
   engine created by the test, deliberately terminates only that process, then
-  validates incident detection and explicit replacement without replay.
+  validates incident detection and explicit replacement without replay. Recovery
+  uses the SDK and application generations recorded by preparation. Cleanup
+  targets the replacement SDK generation and the prepared application.
 
 All modes first prove that starting the gRPC server alone creates neither a
 worker nor an SDK process. The runner refuses ambiguous starting states, an

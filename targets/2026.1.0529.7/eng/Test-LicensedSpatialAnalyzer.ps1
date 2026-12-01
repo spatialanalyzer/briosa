@@ -278,6 +278,7 @@ try {
         throw "The public lifecycle client did not report a ready SDK generation."
     }
     Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
+    $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation"
 
     $clientArguments = @(
         "--address", "http://127.0.0.1:$Port",
@@ -313,7 +314,8 @@ try {
     $stopArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "stop-sdk",
-        "--timeout-seconds", "90")
+        "--timeout-seconds", "90",
+        "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
     $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
     if ($LASTEXITCODE -ne 0) {
         throw "The public lifecycle RPCs did not stop the SDK after the smoke test."

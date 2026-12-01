@@ -151,7 +151,11 @@ function Wait-ForListener {
 }
 
 function Invoke-LifecycleClient {
-    param([Parameter(Mandatory)][string]$ClientScenario)
+    param(
+        [Parameter(Mandatory)][string]$ClientScenario,
+        [int]$ExpectedSdkGeneration,
+        [int]$ExpectedApplicationGeneration
+    )
 
     $arguments = @(
         "--address", "http://127.0.0.1:$Port",
@@ -159,6 +163,12 @@ function Invoke-LifecycleClient {
         "--timeout-seconds", "180")
     if (-not $hasConnectedSaAttestation) {
         $arguments += "--require-no-connected-sa-attestation"
+    }
+    if ($PSBoundParameters.ContainsKey("ExpectedSdkGeneration")) {
+        $arguments += @("--expected-sdk-generation", $ExpectedSdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    if ($PSBoundParameters.ContainsKey("ExpectedApplicationGeneration")) {
+        $arguments += @("--expected-application-generation", $ExpectedApplicationGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
     }
     $output = @(if ([IO.Path]::GetExtension($resolvedClient) -eq ".dll") {
         & dotnet $resolvedClient @arguments 2>&1 | ForEach-Object { [string]$_ }
@@ -312,6 +322,13 @@ try {
         "SdkLossRecovery" {
             $sdkBeforePrepare = @(Get-ProcessIds -Name "SpatialAnalyzerSDK")
             $prepare = Invoke-LifecycleClient -ClientScenario "sdk-loss-prepare"
+            if (-not [object]::Equals($prepare["outcome"], "awaiting-sdk-loss") -or
+                -not [object]::Equals($prepare["ready_for_mp"], $true) -or
+                -not [object]::Equals($prepare["application_ownership"], "SERVER_LAUNCHED")) {
+                throw "The lifecycle client did not report an owned application and a ready SDK for the loss scenario."
+            }
+            $preparedSdkGeneration = Get-HarnessGeneration $prepare "sdk_generation"
+            $preparedApplicationGeneration = Get-HarnessGeneration $prepare "application_generation"
             $newSdk = @(
                 Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
                     Where-Object { $_.Id -notin $sdkBeforePrepare })
@@ -321,7 +338,8 @@ try {
 
             Stop-Process -Id $newSdk[0].Id -Force
             $newSdk[0].WaitForExit()
-            $recovered = Invoke-LifecycleClient -ClientScenario "sdk-loss-recover"
+            $recovered = Invoke-LifecycleClient -ClientScenario "sdk-loss-recover" `
+                -ExpectedSdkGeneration $preparedSdkGeneration -ExpectedApplicationGeneration $preparedApplicationGeneration
             if (-not [object]::Equals($recovered["outcome"], "sdk-loss-recovered") -or
                 -not [object]::Equals($recovered["incident_kind"], "SDK_PROCESS_EXITED")) {
                 throw "The SDK-loss recovery scenario did not preserve the expected incident."

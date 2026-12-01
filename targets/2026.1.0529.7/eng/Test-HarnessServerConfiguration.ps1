@@ -36,6 +36,22 @@ foreach ($allow in @($false, $true)) {
 }
 Write-Host "Passed $($sourceCases.Count * 2) identity-source cases with omission and with a supplied pair."
 
+$invalidGenerations = @('true', '"1"', '[1]', '1.5', 'null', '0', '-1', '2147483648')
+foreach ($value in $invalidGenerations) {
+    $report = ('{"sdk_generation":' + $value + '}') | ConvertFrom-Json -AsHashtable
+    try {
+        Get-HarnessGeneration $report "sdk_generation"
+        throw "The fixture accepted an invalid SDK generation."
+    }
+    catch {
+        if ($_.Exception.Message -cne "The lifecycle report did not contain a valid sdk_generation.") { throw }
+    }
+}
+if ((Get-HarnessGeneration (@{ sdk_generation = 1L }) "sdk_generation") -ne 1) {
+    throw "The fixture rejected a valid SDK generation."
+}
+Write-Host "Passed $($invalidGenerations.Count + 1) generation value cases."
+
 $root = Join-Path ([IO.Path]::GetTempPath()) "briosa harness settings $([Guid]::NewGuid().ToString('N'))"
 $serverRoot = Join-Path $root "fixture"
 $baseline = @'
