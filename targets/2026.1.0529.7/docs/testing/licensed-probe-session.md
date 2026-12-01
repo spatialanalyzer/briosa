@@ -671,9 +671,16 @@ arguments.
    that block a quick MP until the operator dismisses them, and the default
    30 s quick budget would end the run as an unknown outcome first. Record the
    setting in the evidence.
-4. Run `Briosa.LifecycleClient --address http://127.0.0.1:50051 --scenario external-connect --timeout-seconds 90`.
-   It must report `ready_for_mp`. If the connected-SA attestation was omitted,
-   check that `connected_spatial_analyzer_identity.source` is `RUNTIME_VERIFICATION`.
+4. With the connected-SA attestation omitted, run the guarded command below.
+
+   ```powershell
+   Briosa.LifecycleClient --address http://127.0.0.1:50051 --scenario external-connect --timeout-seconds 90 --require-no-connected-sa-attestation
+   ```
+
+   The command must report `ready_for_mp` and
+   `connected_spatial_analyzer_identity.source` must be `RUNTIME_VERIFICATION`.
+   For a supplied attestation pair, omit `--require-no-connected-sa-attestation`
+   and check for `RUNTIME_VERIFICATION` or `OPERATOR_ATTESTATION`.
    For session 4, a license prompt during this step
    has its own branch in [License prompt first](#license-prompt-first).
 5. Run the public phase. Its client step timeout must exceed the 2-minute quick
