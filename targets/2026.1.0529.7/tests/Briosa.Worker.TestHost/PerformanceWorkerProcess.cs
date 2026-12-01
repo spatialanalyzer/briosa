@@ -24,9 +24,11 @@ internal static class PerformanceWorkerProcess
             DateTimeOffset.UtcNow, identity);
         await channel.SendAsync(WorkerControlMessage.Ready(Environment.ProcessId,
             Snapshot(WorkerExecutionReadinessState.Unverified))).ConfigureAwait(false);
-        // The verification decision, as the production worker keeps it: Ping and Execute
-        // report it, and only an armed attachment runs work.
+        // The verification decision, as the production worker keeps it: made once for the
+        // attachment (this peer starts attached and never reattaches), reported by later
+        // verification requests, Ping and Execute, and only an armed attachment runs work.
         var readiness = WorkerExecutionReadinessState.Unverified;
+        var verified = false;
         var values = new WorkerDoubleArrayValue([]);
         var executed = 0;
         var pings = 0;
@@ -38,13 +40,18 @@ internal static class PerformanceWorkerProcess
             switch (message.Kind)
             {
                 case WorkerControlMessageKind.VerifyExecution:
-                    identity = identity with
+                    if (!verified)
                     {
-                        ConnectedSpatialAnalyzer = new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
-                    };
-                    readiness = message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
-                        ? WorkerExecutionReadinessState.ExecutionReady
-                        : WorkerExecutionReadinessState.Unverified;
+                        verified = true;
+                        identity = identity with
+                        {
+                            ConnectedSpatialAnalyzer = new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                        };
+                        readiness = message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
+                            ? WorkerExecutionReadinessState.ExecutionReady
+                            : WorkerExecutionReadinessState.Unverified;
+                    }
+
                     await channel.SendAsync(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
                         Snapshot(readiness))).ConfigureAwait(false);
                     break;

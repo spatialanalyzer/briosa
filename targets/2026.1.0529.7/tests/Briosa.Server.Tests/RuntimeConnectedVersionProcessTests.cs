@@ -14,6 +14,10 @@ public sealed class RuntimeConnectedVersionProcessTests
     private const string Target = "2026.1.0529.7";
     private static readonly TimeSpan ProcessBound = TimeSpan.FromSeconds(30);
 
+    // Real time: a graceful stop waits this long for the fake to exit after its Stop
+    // acknowledgement, generous so a slow runner does not turn it into a forced one.
+    private static readonly TimeSpan ShutdownBound = TimeSpan.FromSeconds(20);
+
     [Fact]
     public async Task ARuntimeMatchNeedsNoAttestationOfEitherKind()
     {
@@ -126,12 +130,7 @@ public sealed class RuntimeConnectedVersionProcessTests
         string scenario, string attestation, bool ready, string connectedSource)
     {
         ArgumentNullException.ThrowIfNull(scenario);
-        // The fake worker built in this test run's configuration, beside this project:
-        // tests/Briosa.SmokeWorker/bin/<configuration>/<framework>.
-        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
-        var smokeWorker = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.FullName,
-            "Briosa.SmokeWorker", "bin", output.Parent.Name, output.Name, "Briosa.SmokeWorker.exe");
-        Assert.True(File.Exists(smokeWorker), $"The conformance fake worker was not built at '{smokeWorker}'.");
+        var smokeWorker = SmokeWorkerPath();
         var previous = Environment.GetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO");
         // This collection runs alone, so no other test's worker inherits the scenario.
         Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", scenario);
@@ -144,7 +143,7 @@ public sealed class RuntimeConnectedVersionProcessTests
                     heartbeatInterval: TimeSpan.FromHours(1),
                     heartbeatTimeout: TimeSpan.FromSeconds(5),
                     startupTimeout: TimeSpan.FromSeconds(20),
-                    shutdownTimeout: TimeSpan.FromSeconds(5),
+                    shutdownTimeout: ShutdownBound,
                     readinessProbeTimeout: TimeSpan.FromSeconds(10)),
                 TestDurationClasses.SyntheticQuickPolicy(),
                 identityPolicy: attestation switch
@@ -192,8 +191,9 @@ public sealed class RuntimeConnectedVersionProcessTests
         }
     }
 
-    // P3 (#492 review): the performance fake keeps its verification decision. Held back,
-    // it reports Unverified on Ping and refuses work, as the production worker does.
+    // P3 (#492 review, rounds 1 and 2): the performance fake keeps its verification
+    // decision for the attachment. Held back, a second request with other values does
+    // not rearm it, Ping reports it, and work is refused, as the production worker does.
     [Fact]
     public async Task ThePerformanceFakeKeepsAHeldBackDecision()
     {
@@ -201,37 +201,120 @@ public sealed class RuntimeConnectedVersionProcessTests
         var report = Path.GetTempFileName();
         try
         {
-            var worker = await new NamedPipeWorkerProcessFactory(_ => new WorkerProcessLaunch(executable,
-                    ["--performance", "--report", report], Path.GetDirectoryName(executable)))
-                .StartAsync(1).ConfigureAwait(true);
-            await using var workerScope = worker.ConfigureAwait(true);
-            using var bound = new CancellationTokenSource(ProcessBound);
+            await ExchangeWithFakeWorkerAsync(new WorkerProcessLaunch(executable,
+                ["--performance", "--report", report], Path.GetDirectoryName(executable)), async exchange =>
+            {
+                var held = await exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
+                    new WorkerExecutionVerificationRequest("2024.1.0508.5", false))).ConfigureAwait(true);
+                // The request that would have armed it, sent to the same attachment.
+                var again = await exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
+                    new WorkerExecutionVerificationRequest(Target, true))).ConfigureAwait(true);
+                var pong = await exchange(WorkerControlMessage.Ping(Guid.NewGuid())).ConfigureAwait(true);
+                var executed = await exchange(WorkerControlMessage.Execute(Guid.NewGuid(), Command())).ConfigureAwait(true);
+
+                Assert.Equal(WorkerExecutionReadinessState.Unverified, held.Connection!.ExecutionReadinessState);
+                Assert.Equal(WorkerExecutionReadinessState.Unverified, again.Connection!.ExecutionReadinessState);
+                Assert.Equal(held.Connection.RuntimeIdentity, again.Connection.RuntimeIdentity);
+                Assert.Equal(WorkerExecutionReadinessState.Unverified, pong.Connection!.ExecutionReadinessState);
+                Assert.Equal(held.Connection.RuntimeIdentity, pong.Connection.RuntimeIdentity);
+                Assert.Equal(WorkerExecutionResponseStatus.Unavailable, executed.ExecutionResponse!.Status);
+                Assert.Null(executed.ExecutionResponse.Execution);
+            }).ConfigureAwait(true);
+        }
+        finally
+        {
+            File.Delete(report);
+        }
+    }
+
+    // P3 (#492 review, round 2): the conformance fake also keeps its decision for the
+    // attachment and refuses work while held back, whether the version it read differs
+    // or its text was not recognized and the first request had no matching attestation.
+    [Theory]
+    [InlineData("runtime-verified-mismatch")]
+    [InlineData("ready")]
+    public async Task TheConformanceFakeRefusesWorkWhileHeldBack(string scenario)
+    {
+        var previous = Environment.GetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO");
+        // This collection runs alone, so no other test's worker inherits the scenario.
+        Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", scenario);
+        try
+        {
+            var smokeWorker = SmokeWorkerPath();
+            await ExchangeWithFakeWorkerAsync(new WorkerProcessLaunch(smokeWorker, [], Path.GetDirectoryName(smokeWorker)),
+                async exchange =>
+                {
+                    var connected = await exchange(WorkerControlMessage.Connect(Guid.NewGuid())).ConfigureAwait(true);
+                    var held = await exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
+                        new WorkerExecutionVerificationRequest(Target, false))).ConfigureAwait(true);
+                    // With a matching attestation the unrecognized text would have armed it.
+                    var again = await exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
+                        new WorkerExecutionVerificationRequest(Target, true))).ConfigureAwait(true);
+                    var executed = await exchange(WorkerControlMessage.Execute(Guid.NewGuid(), Command())).ConfigureAwait(true);
+                    var pong = await exchange(WorkerControlMessage.Ping(Guid.NewGuid())).ConfigureAwait(true);
+
+                    Assert.Equal(WorkerConnectionState.Connected, connected.Connection!.State);
+                    Assert.Equal(WorkerExecutionReadinessState.Unverified, held.Connection!.ExecutionReadinessState);
+                    Assert.Equal(held.Connection, again.Connection);
+                    Assert.Equal(WorkerExecutionResponseStatus.Unavailable, executed.ExecutionResponse!.Status);
+                    Assert.Null(executed.ExecutionResponse.Execution);
+                    Assert.Equal(WorkerExecutionReadinessState.Unverified, pong.Connection!.ExecutionReadinessState);
+                }).ConfigureAwait(true);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", previous);
+        }
+    }
+
+    // Drives one fake worker process directly over the real pipe. Stopped is sent before
+    // the process returns, so the helper waits, bounded, for the exit; a fake that is
+    // still running when the test ends (a failed assertion, a slow exit) is terminated
+    // before its handles are released, so neither error is masked.
+    private static async Task ExchangeWithFakeWorkerAsync(
+        WorkerProcessLaunch launch, Func<Func<WorkerControlMessage, Task<WorkerControlMessage>>, Task> exchanges)
+    {
+        var worker = await new NamedPipeWorkerProcessFactory(_ => launch).StartAsync(1).ConfigureAwait(true);
+        using var bound = new CancellationTokenSource(ProcessBound);
+        try
+        {
             await worker.WaitForControlConnectionAsync(bound.Token).ConfigureAwait(true);
             Assert.Equal(WorkerControlMessageKind.Ready, (await worker.ReceiveAsync(bound.Token).ConfigureAwait(true)).Kind);
 
             async Task<WorkerControlMessage> Exchange(WorkerControlMessage request)
             {
                 await worker.SendAsync(request, bound.Token).ConfigureAwait(true);
-                return await worker.ReceiveAsync(bound.Token).ConfigureAwait(true);
+                var response = await worker.ReceiveAsync(bound.Token).ConfigureAwait(true);
+                Assert.Equal(request.CorrelationId, response.CorrelationId);
+                return response;
             }
 
-            var verified = await Exchange(WorkerControlMessage.VerifyExecution(Guid.NewGuid(),
-                new WorkerExecutionVerificationRequest("2024.1.0508.5", false))).ConfigureAwait(true);
-            var pong = await Exchange(WorkerControlMessage.Ping(Guid.NewGuid())).ConfigureAwait(true);
-            var executed = await Exchange(WorkerControlMessage.Execute(Guid.NewGuid(), Command())).ConfigureAwait(true);
-            var stopped = await Exchange(WorkerControlMessage.Stop(Guid.NewGuid())).ConfigureAwait(true);
-
-            Assert.Equal(WorkerExecutionReadinessState.Unverified, verified.Connection!.ExecutionReadinessState);
-            Assert.Equal(WorkerExecutionReadinessState.Unverified, pong.Connection!.ExecutionReadinessState);
-            Assert.Equal(verified.Connection.RuntimeIdentity, pong.Connection.RuntimeIdentity);
-            Assert.Equal(WorkerExecutionResponseStatus.Unavailable, executed.ExecutionResponse!.Status);
-            Assert.Null(executed.ExecutionResponse.Execution);
-            Assert.Equal(WorkerControlMessageKind.Stopped, stopped.Kind);
+            await exchanges(Exchange).ConfigureAwait(true);
+            Assert.Equal(WorkerControlMessageKind.Stopped,
+                (await Exchange(WorkerControlMessage.Stop(Guid.NewGuid())).ConfigureAwait(true)).Kind);
+            await worker.WaitForExitAsync(bound.Token).ConfigureAwait(true);
         }
         finally
         {
-            File.Delete(report);
+            if (!worker.HasExited)
+            {
+                using var termination = new CancellationTokenSource(ProcessBound);
+                await worker.TerminateAsync(termination.Token).ConfigureAwait(true);
+            }
+
+            await worker.DisposeAsync().ConfigureAwait(true);
         }
+    }
+
+    // The fake worker built in this test run's configuration, beside this project:
+    // tests/Briosa.SmokeWorker/bin/<configuration>/<framework>.
+    private static string SmokeWorkerPath()
+    {
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var smokeWorker = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.FullName,
+            "Briosa.SmokeWorker", "bin", output.Parent.Name, output.Name, "Briosa.SmokeWorker.exe");
+        Assert.True(File.Exists(smokeWorker), $"The conformance fake worker was not built at '{smokeWorker}'.");
+        return smokeWorker;
     }
 
     private static WorkerMpCommand Command() =>
@@ -253,7 +336,7 @@ public sealed class RuntimeConnectedVersionProcessTests
                 heartbeatInterval: TimeSpan.FromHours(1),
                 heartbeatTimeout: TimeSpan.FromSeconds(5),
                 startupTimeout: TimeSpan.FromSeconds(20),
-                shutdownTimeout: TimeSpan.FromSeconds(5),
+                shutdownTimeout: ShutdownBound,
                 readinessProbeTimeout: TimeSpan.FromSeconds(10)),
             TestDurationClasses.SyntheticQuickPolicy(),
             clock,

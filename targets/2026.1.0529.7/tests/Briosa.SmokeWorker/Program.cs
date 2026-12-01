@@ -219,13 +219,22 @@ internal static class SmokeWorkerProgram
             var executionCount = 0;
             var connectCount = 0;
             var connectedSpatialAnalyzer = UnavailableEvidence;
+            // As the production worker does, the decision is made once per attachment and
+            // a later verification request reports it unchanged.
+            var verified = false;
 
             while (true)
             {
                 var message = channel.Receive();
                 switch (message.Kind)
                 {
+                    case WorkerControlMessageKind.VerifyExecution when verified:
+                        channel.Send(WorkerControlMessage.ExecutionVerificationResult(
+                            message.CorrelationId,
+                            connection));
+                        break;
                     case WorkerControlMessageKind.VerifyExecution:
+                        verified = true;
                         // The production worker's rule. By default the probe's text is not
                         // recognized, so the connected SA version stays unavailable and the
                         // worker arms only when the host reports a matching connected-SA
@@ -263,8 +272,9 @@ internal static class SmokeWorkerProgram
                             Thread.Sleep(FirstConnectHold);
                         }
 
-                        // A new attachment starts without connected-SA evidence.
+                        // A new attachment starts without connected-SA evidence or a decision.
                         connectedSpatialAnalyzer = UnavailableEvidence;
+                        verified = false;
                         connection = ConnectionSnapshot(
                             options.Scenario,
                             WorkerExecutionReadinessState.Unverified,
@@ -272,6 +282,21 @@ internal static class SmokeWorkerProgram
                         channel.Send(WorkerControlMessage.ConnectionResult(
                             message.CorrelationId,
                             connection));
+                        break;
+                    case WorkerControlMessageKind.Execute when connection is not
+                    {
+                        State: WorkerConnectionState.Connected,
+                        ExecutionReadinessState: WorkerExecutionReadinessState.ExecutionReady
+                    }:
+                        // As the production worker does, only an armed attachment runs
+                        // work: a disconnected, faulted or held-back one refuses it unrun.
+                        channel.Send(WorkerControlMessage.ExecutionResult(
+                            message.CorrelationId,
+                            new WorkerExecutionResponse(
+                                WorkerExecutionResponseStatus.Unavailable,
+                                Execution: null,
+                                connection,
+                                "sdk-connection-not-ready")));
                         break;
                     case WorkerControlMessageKind.Execute:
                         executionCount++;
@@ -326,18 +351,6 @@ internal static class SmokeWorkerProgram
         int executionCount,
         WorkerConnectionSnapshot connection)
     {
-        if (options.Scenario == SmokeWorkerScenario.Disconnected)
-        {
-            channel.Send(WorkerControlMessage.ExecutionResult(
-                message.CorrelationId,
-                new WorkerExecutionResponse(
-                    WorkerExecutionResponseStatus.Unavailable,
-                    Execution: null,
-                    connection,
-                    "sdk-connection-not-ready")));
-            return;
-        }
-
         if (options.Scenario == SmokeWorkerScenario.HangFirstExecute &&
             ClaimFirstExecution(options.StatePath))
         {
