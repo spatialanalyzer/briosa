@@ -49,7 +49,7 @@ internal static class LifecycleClientProgram
                     options,
                     stopSdk: true,
                     timeout.Token).ConfigureAwait(false),
-                LifecycleScenario.ExternalConnect => await External(
+                LifecycleScenario.ExternalConnect or LifecycleScenario.ExternalIdentityMismatch => await External(
                     sdk,
                     application,
                     discovery,
@@ -213,6 +213,13 @@ internal static class LifecycleClientProgram
             "external-scenario-requires-one-external-spatial-analyzer");
         var started = await StartSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
+        if (options.Scenario == LifecycleScenario.ExternalIdentityMismatch)
+        {
+            var blocked = await RequireIdentityMismatch(sdk, started.SdkGeneration, options, cancellationToken)
+                .ConfigureAwait(false);
+            return Report(options, blocked, applicationState, "external-identity-mismatch");
+        }
+
         var connected = await Connect(
             sdk,
             started.SdkGeneration,
@@ -425,6 +432,34 @@ internal static class LifecycleClientProgram
             deadline: Deadline(options),
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
 
+    private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> RequireIdentityMismatch(
+        global::Briosa.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        int generation,
+        LifecycleOptions options,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await Connect(sdk, generation, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException exception) when (exception.StatusCode == StatusCode.FailedPrecondition)
+        {
+            var detail = exception.Trailers.GetValueBytes("briosa-spatial-analyzer-sdk-lifecycle-error-bin");
+            if (detail is not null)
+            {
+                var failure = global::Briosa.SpatialAnalyzerSdkLifecycleError.Parser.ParseFrom(detail);
+                if (failure.Kind == global::Briosa.SpatialAnalyzerSdkLifecycleFailureKind.IdentityMismatch &&
+                    failure.DiagnosticCode == "runtime-identity-not-ready" &&
+                    failure.State is { ReadyForMp: false })
+                {
+                    return failure.State;
+                }
+            }
+        }
+
+        throw new LifecycleFailureException("expected-runtime-identity-mismatch");
+    }
+
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> StopSdk(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient client,
@@ -568,6 +603,7 @@ internal static class LifecycleClientProgram
         Owned,
         External,
         ExternalConnect,
+        ExternalIdentityMismatch,
         StopSdk,
         StartSdk,
         SdkLossPrepare,
@@ -599,6 +635,7 @@ internal static class LifecycleClientProgram
                 "owned" => LifecycleScenario.Owned,
                 "external" => LifecycleScenario.External,
                 "external-connect" => LifecycleScenario.ExternalConnect,
+                "external-identity-mismatch" => LifecycleScenario.ExternalIdentityMismatch,
                 "stop-sdk" => LifecycleScenario.StopSdk,
                 "start-sdk" => LifecycleScenario.StartSdk,
                 "sdk-loss-prepare" => LifecycleScenario.SdkLossPrepare,

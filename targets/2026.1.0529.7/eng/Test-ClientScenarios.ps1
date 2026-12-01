@@ -262,6 +262,7 @@ function Start-ScenarioServer {
     } else {
         $WatchdogTimeout
     }
+    $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
         "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
         "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
@@ -269,10 +270,10 @@ function Start-ScenarioServer {
         "BRIOSA_TEST_WORKER_STATE_PATH" = $StatePath
         "Briosa__Worker__ExecutionWatchdogTimeout" = $effectiveWatchdogTimeout
         "Briosa__Security__Operations__Overrides__file_operations__get_working_directory" = $(if ($DenyOperation) { "deny" } else { $null })
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = "2026.1.0529.7"
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = "portable-fake-worker"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = "2026.1.0529.7"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = "portable-fake-worker"
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $(if ($useAttestation) { "2026.1.0529.7" })
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useAttestation) { "2026.1.0529.7" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
         # Keep each scenario's server log with its diagnostics instead of the
         # user's shared Briosa log directory.
         "Briosa__Logging__File__Directory" = $LogDirectory
@@ -318,6 +319,34 @@ if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
     throw "The package archive does not exist."
 }
 $scenarios = @(
+    [pscustomobject]@{
+        Worker = "runtime-verified-match"
+        Client = "runtime-verified-match"
+        Watchdog = $null
+        DenyOperation = $false
+        Expected = [pscustomobject]@{
+            ReadyForMp = $true
+            GrpcStatus = "OK"
+            OperationSucceeded = $true
+            TypedErrorObserved = $false
+            RecoverySucceeded = $false
+            FailureKinds = @()
+        }
+    },
+    [pscustomobject]@{
+        Worker = "runtime-verified-mismatch"
+        Client = "runtime-verified-mismatch"
+        Watchdog = $null
+        DenyOperation = $false
+        Expected = [pscustomobject]@{
+            ReadyForMp = $false
+            GrpcStatus = "UNAVAILABLE"
+            OperationSucceeded = $false
+            TypedErrorObserved = $true
+            RecoverySucceeded = $false
+            FailureKinds = @("SpatialAnalyzerUnavailable", "WorkerUnavailable")
+        }
+    },
     [pscustomobject]@{
         Worker = "ready"
         Client = "ready"
@@ -619,6 +648,7 @@ try {
 
             $lifecycleScenario = switch ($scenario.Worker) {
                 "disconnected" { "start-sdk" }
+                "runtime-verified-mismatch" { "external-identity-mismatch" }
                 # The client drives Start and Connect itself; setup only confirms
                 # that the SDK has not started.
                 "delay-first-connect" { "inert" }
@@ -638,6 +668,12 @@ try {
             Set-Content -LiteralPath $lifecycleLog -Value $lifecycleOutput -Encoding utf8
             if ($lifecycleExitCode -ne 0) {
                 throw "Lifecycle setup failed scenario '$($scenario.Client)': $($lifecycleOutput -join ' ')"
+            }
+            if ($scenario.Worker -eq "runtime-verified-match") {
+                $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($lifecycleReport.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION") {
+                    throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
+                }
             }
 
             $clientArguments = @(
@@ -663,6 +699,10 @@ try {
                 ConvertFrom-Json
             if (-not $report.success) {
                 throw "The client did not report success."
+            }
+            if ($scenario.Worker -in @("runtime-verified-match", "runtime-verified-mismatch") -and
+                $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION") {
+                throw "The smoke client did not report runtime verification of connected SpatialAnalyzer."
             }
 
             # A timing-sensitive scenario reports its own steps, so each run shows

@@ -1309,8 +1309,8 @@ internal static class SmokeClientProgram
             var scenarioName = GetArgument(arguments, "--scenario") ?? "ready";
             var scenario = scenarioName switch
             {
-                "ready" => SmokeScenario.Ready,
-                "unavailable" => SmokeScenario.Unavailable,
+                "ready" or "runtime-verified-match" => SmokeScenario.Ready,
+                "unavailable" or "runtime-verified-mismatch" => SmokeScenario.Unavailable,
                 "mp-failure" => SmokeScenario.MpFailure,
                 "output-failure" => SmokeScenario.OutputFailure,
                 "sdk-call-faulted" => SmokeScenario.SdkCallFaulted,

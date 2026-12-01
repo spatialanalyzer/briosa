@@ -354,6 +354,7 @@ function Start-ScenarioServer {
         [switch]$AllowInteractiveUi
     )
 
+    $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
         "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
         "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
@@ -362,10 +363,10 @@ function Start-ScenarioServer {
         # A server whose own configuration admits operator UI: the CLI's read-only
         # restriction must still deny a request that opens it (caller-restriction scenario).
         "Briosa__Security__Operations__Flags__interactive_ui" = $(if ($AllowInteractiveUi) { "allow" } else { $null })
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $targetVersion
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = "portable-fake-worker"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $targetVersion
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = "portable-fake-worker"
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
     $previousValues = [ordered]@{}
@@ -1388,6 +1389,26 @@ function Invoke-UnreachableScenarios {
     Write-Host "Passed CLI and MCP scenarios without a Briosa server: status unreachable; MCP initialize, tools/list"
 }
 
+function Invoke-RuntimeIdentityStatus {
+    param(
+        [Parameter(Mandatory)][string]$ExpectedVersion,
+        [Parameter(Mandatory)][bool]$ExpectedReady,
+        [Parameter(Mandatory)][string]$ExpectedMatch
+    )
+
+    $run = Invoke-Cli $session.Name @("status", "--endpoint", $endpoint)
+    $status = Read-Envelope $run "status" "succeeded" 0 $discoveryMethod "OK"
+    $serverInfo = $status.data.server_info
+    $identity = $serverInfo.connected_spatial_analyzer_identity
+    Assert-Condition -Condition (
+        $serverInfo.ready_for_mp -eq $ExpectedReady -and
+        $identity.source -ceq "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION" -and
+        $identity.version -ceq $ExpectedVersion -and
+        $identity.match_state -ceq $ExpectedMatch
+    ) -Message "status did not report the expected runtime-verified SpatialAnalyzer identity and readiness."
+    Write-Host "Passed CLI scenario: $($session.Name) ($($run.Milliseconds) ms)"
+}
+
 function Invoke-DisconnectedCli {
     # The packaged server before SpatialAnalyzer is connected: status and discovery work,
     # and status says the server is not ready for MP work.
@@ -1858,6 +1879,8 @@ try {
     Invoke-UnreachableScenarios
 
     foreach ($session in @(
+            [pscustomobject]@{ Name = "runtime-verified-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus $targetVersion $true "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH" } },
+            [pscustomobject]@{ Name = "runtime-verified-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus "2024.1.0508.5" $false "RUNTIME_IDENTITY_MATCH_STATE_MISMATCH" } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -1908,7 +1931,12 @@ try {
             }
 
             # The CLI attaches only; a lifecycle client starts and connects the fake SDK first.
-            $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario external-connect `
+            $lifecycleScenario = if ($session.Worker -eq "runtime-verified-mismatch") {
+                "external-identity-mismatch"
+            } else {
+                "external-connect"
+            }
+            $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario $lifecycleScenario `
                     --timeout-seconds $lifecycleTimeoutSeconds 2>&1 | ForEach-Object { [string]$_ })
             $lifecycleExitCode = $LASTEXITCODE
             Set-Content -LiteralPath (Join-Path $logRoot "lifecycle-client.log") -Value $lifecycleOutput -Encoding utf8
