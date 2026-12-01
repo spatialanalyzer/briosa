@@ -31,6 +31,13 @@ internal static class LifecycleClientProgram
             var application = new global::Briosa.SpatialAnalyzerLifecycle
                 .SpatialAnalyzerLifecycleClient(channel);
             var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
+            if (options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or LifecycleScenario.SdkLossRecover)
+            {
+                options = options with
+                {
+                    CleanupBounds = await ReadCleanupBounds(discovery, options, timeout.Token).ConfigureAwait(false)
+                };
+            }
             var outcome = options.Scenario switch
             {
                 LifecycleScenario.Inert => await Inert(
@@ -171,7 +178,7 @@ internal static class LifecycleClientProgram
         }
         finally
         {
-            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration,
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options, cancellationToken,
                 preservePrimaryFailure: !observed).ConfigureAwait(false);
         }
 
@@ -230,7 +237,7 @@ internal static class LifecycleClientProgram
         {
             if (stopSdk)
             {
-                (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null,
+                (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null, options, cancellationToken,
                     preservePrimaryFailure: !observed).ConfigureAwait(false);
             }
         }
@@ -371,7 +378,7 @@ internal static class LifecycleClientProgram
         }
         finally
         {
-            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration,
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options, cancellationToken,
                 preservePrimaryFailure: !observed).ConfigureAwait(false);
         }
 
@@ -498,9 +505,12 @@ internal static class LifecycleClientProgram
         Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
         int? sdkGeneration,
         int? applicationGeneration,
+        LifecycleOptions options,
+        CancellationToken cancellationToken,
         bool preservePrimaryFailure)
     {
-        // The scenario's cancellation token may have expired during discovery.
+        // Only failure cleanup needs fresh deadlines and an independent token.
+        var cleanupToken = preservePrimaryFailure ? CancellationToken.None : cancellationToken;
         Api.SpatialAnalyzerSdkLifecycleState? stopped = null;
         Api.SpatialAnalyzerLifecycleState? closed = null;
         RpcException? cleanupError = null;
@@ -508,7 +518,10 @@ internal static class LifecycleClientProgram
         {
             try
             {
-                stopped = await StopSdk(sdk, sdkId, DateTime.UtcNow.AddSeconds(30), CancellationToken.None).ConfigureAwait(false);
+                var deadline = preservePrimaryFailure
+                    ? CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30)
+                    : options.Deadline;
+                stopped = await StopSdk(sdk, sdkId, deadline, cleanupToken).ConfigureAwait(false);
             }
             catch (RpcException exception)
             {
@@ -521,7 +534,10 @@ internal static class LifecycleClientProgram
             {
                 var response = await application.CloseOwnedSpatialAnalyzerAsync(
                     new Api.CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = applicationId },
-                    deadline: DateTime.UtcNow.AddSeconds(45)).ResponseAsync.ConfigureAwait(false);
+                    deadline: preservePrimaryFailure
+                        ? CleanupDeadline(options.CleanupBounds?.CloseOwnedSpatialAnalyzerMilliseconds, fallbackSeconds: 45)
+                        : options.Deadline,
+                    cancellationToken: cleanupToken).ResponseAsync.ConfigureAwait(false);
                 closed = response.State;
             }
             catch (RpcException exception)
@@ -536,6 +552,32 @@ internal static class LifecycleClientProgram
         }
         return (stopped, closed);
     }
+
+    private static async Task<Api.LifecycleBounds?> ReadCleanupBounds(
+        Api.DiscoveryService.DiscoveryServiceClient discovery,
+        LifecycleOptions options,
+        CancellationToken cancellationToken)
+    {
+        // Snapshot discovery before any state changes, with a short independent wait.
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        try
+        {
+            var info = await discovery.GetServerInfoAsync(new Api.GetServerInfoRequest(),
+                deadline: deadline < options.Deadline ? deadline : options.Deadline,
+                cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return info.LifecycleBounds;
+        }
+        catch (RpcException)
+        {
+            return null;
+        }
+    }
+
+    private static DateTime CleanupDeadline(uint? publishedMilliseconds, int fallbackSeconds) =>
+        DateTime.UtcNow + (publishedMilliseconds is > 0
+            // Give the server up to its ten-minute application bound, plus RPC overhead.
+            ? TimeSpan.FromMilliseconds(Math.Min(publishedMilliseconds.Value, 600_000U)) + TimeSpan.FromSeconds(5)
+            : TimeSpan.FromSeconds(fallbackSeconds));
 
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> GetSdk(
         global::Briosa.SpatialAnalyzerSdkLifecycle
@@ -647,7 +689,7 @@ internal static class LifecycleClientProgram
     }
 
     private static DateTime Deadline(LifecycleOptions options) =>
-        DateTime.UtcNow.Add(options.Timeout);
+        options.Deadline;
 
     private static string Canonical(string value) =>
         string.Concat(value.Select((character, index) =>
@@ -687,6 +729,9 @@ internal static class LifecycleClientProgram
         bool StartMinimized,
         bool RequireNoConnectedSaAttestation)
     {
+        public DateTime Deadline { get; } = DateTime.UtcNow + Timeout;
+        public Api.LifecycleBounds? CleanupBounds { get; init; }
+
         public static LifecycleOptions Parse(string[] arguments)
         {
             var address = new Uri(
