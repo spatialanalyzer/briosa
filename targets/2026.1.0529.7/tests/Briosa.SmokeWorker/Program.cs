@@ -212,24 +212,55 @@ internal static class SmokeWorkerProgram
                 PipeOptions.None);
             pipe.Connect(15_000);
             using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
-            var connection = DisconnectedSnapshot();
+            var connection = DisconnectedSnapshot(options.Scenario);
             channel.Send(WorkerControlMessage.Ready(
                 Environment.ProcessId,
                 connection));
             var executionCount = 0;
             var connectCount = 0;
+            var connectedSpatialAnalyzer = UnavailableEvidence;
+            // As the production worker does, the decision is made once per attachment and
+            // a later verification request reports it unchanged.
+            var verified = false;
 
             while (true)
             {
                 var message = channel.Receive();
                 switch (message.Kind)
                 {
+                    case WorkerControlMessageKind.VerifyExecution when verified:
+                        channel.Send(WorkerControlMessage.ExecutionVerificationResult(
+                            message.CorrelationId,
+                            connection));
+                        break;
+                    case WorkerControlMessageKind.VerifyExecution when connection.State != WorkerConnectionState.Connected:
+                        // Nothing is attached, so there is nothing to verify or arm. The
+                        // production worker answers with its unattached snapshot, which the
+                        // channel refuses to encode for a verification result, and stops
+                        // with exit code 3; so does this fake, without a reply.
+                        return 3;
                     case WorkerControlMessageKind.VerifyExecution:
+                        verified = true;
+                        // The production worker's rule. By default the probe's text is not
+                        // recognized, so the connected SA version stays unavailable and the
+                        // worker arms only when the host reports a matching connected-SA
+                        // attestation: every existing scenario exercises that fallback. The
+                        // runtime-verified scenarios report a recognized version instead,
+                        // which arms only on an exact match, whatever the attestation says.
+                        var request = message.Verification!;
+                        connectedSpatialAnalyzer = RecognizedVersion(options.Scenario) is { } recognized
+                            ? new WorkerRuntimeIdentityEvidence(recognized, WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                            : UnavailableEvidence;
+                        var armed = options.Scenario != SmokeWorkerScenario.Disconnected &&
+                            (connectedSpatialAnalyzer.Version is { } version
+                                ? version == request.ExpectedSpatialAnalyzerVersion
+                                : request.MatchingConnectedSpatialAnalyzerAttestation);
                         connection = ConnectionSnapshot(
                             options.Scenario,
-                            options.Scenario == SmokeWorkerScenario.Disconnected
-                                ? WorkerExecutionReadinessState.Unverified
-                                : WorkerExecutionReadinessState.ExecutionReady);
+                            armed
+                                ? WorkerExecutionReadinessState.ExecutionReady
+                                : WorkerExecutionReadinessState.Unverified,
+                            connectedSpatialAnalyzer);
                         channel.Send(WorkerControlMessage.ExecutionVerificationResult(
                             message.CorrelationId,
                             connection));
@@ -247,12 +278,31 @@ internal static class SmokeWorkerProgram
                             Thread.Sleep(FirstConnectHold);
                         }
 
+                        // A new attachment starts without connected-SA evidence or a decision.
+                        connectedSpatialAnalyzer = UnavailableEvidence;
+                        verified = false;
                         connection = ConnectionSnapshot(
                             options.Scenario,
-                            WorkerExecutionReadinessState.Unverified);
+                            WorkerExecutionReadinessState.Unverified,
+                            connectedSpatialAnalyzer);
                         channel.Send(WorkerControlMessage.ConnectionResult(
                             message.CorrelationId,
                             connection));
+                        break;
+                    case WorkerControlMessageKind.Execute when connection is not
+                    {
+                        State: WorkerConnectionState.Connected,
+                        ExecutionReadinessState: WorkerExecutionReadinessState.ExecutionReady
+                    }:
+                        // As the production worker does, only an armed attachment runs
+                        // work: a disconnected, faulted or held-back one refuses it unrun.
+                        channel.Send(WorkerControlMessage.ExecutionResult(
+                            message.CorrelationId,
+                            new WorkerExecutionResponse(
+                                WorkerExecutionResponseStatus.Unavailable,
+                                Execution: null,
+                                connection,
+                                "sdk-connection-not-ready")));
                         break;
                     case WorkerControlMessageKind.Execute:
                         executionCount++;
@@ -307,18 +357,6 @@ internal static class SmokeWorkerProgram
         int executionCount,
         WorkerConnectionSnapshot connection)
     {
-        if (options.Scenario == SmokeWorkerScenario.Disconnected)
-        {
-            channel.Send(WorkerControlMessage.ExecutionResult(
-                message.CorrelationId,
-                new WorkerExecutionResponse(
-                    WorkerExecutionResponseStatus.Unavailable,
-                    Execution: null,
-                    connection,
-                    "sdk-connection-not-ready")));
-            return;
-        }
-
         if (options.Scenario == SmokeWorkerScenario.HangFirstExecute &&
             ClaimFirstExecution(options.StatePath))
         {
@@ -434,9 +472,22 @@ internal static class SmokeWorkerProgram
             }
         }));
 
+    private static readonly WorkerRuntimeIdentityEvidence UnavailableEvidence =
+        new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable);
+
+    // runtime-verified-match and runtime-verified-mismatch: the readiness probe
+    // recognizes this connected SA version. Every other scenario leaves it unavailable.
+    private static string? RecognizedVersion(SmokeWorkerScenario scenario) => scenario switch
+    {
+        SmokeWorkerScenario.RuntimeVerifiedMatch => "2026.1.0529.7",
+        SmokeWorkerScenario.RuntimeVerifiedMismatch => "2024.1.0508.5",
+        _ => null
+    };
+
     private static WorkerConnectionSnapshot ConnectionSnapshot(
         SmokeWorkerScenario scenario,
-        WorkerExecutionReadinessState readinessState)
+        WorkerExecutionReadinessState readinessState,
+        WorkerRuntimeIdentityEvidence connectedSpatialAnalyzer)
     {
         var connected = scenario != SmokeWorkerScenario.Disconnected;
         return new WorkerConnectionSnapshot(
@@ -447,16 +498,19 @@ internal static class SmokeWorkerProgram
             MaximumAttempts: 1,
             connected ? "connect-ex-connected" : "sdk-connection-not-ready",
             DateTimeOffset.UtcNow,
-            new WorkerRuntimeIdentitySnapshot(
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable),
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable)));
+            new WorkerRuntimeIdentitySnapshot(ActivatedSdk(scenario), connectedSpatialAnalyzer));
     }
 
-    private static WorkerConnectionSnapshot DisconnectedSnapshot() =>
+    // The worker observes the activated SDK once, at SDK start, and reports the same
+    // observation in every snapshot of the generation, Ready included. The
+    // runtime-verified scenarios observe it, so they need no attestation of either
+    // kind; every other scenario leaves it unavailable.
+    private static WorkerRuntimeIdentityEvidence ActivatedSdk(SmokeWorkerScenario scenario) =>
+        RecognizedVersion(scenario) is null
+            ? UnavailableEvidence
+            : new WorkerRuntimeIdentityEvidence("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified);
+
+    private static WorkerConnectionSnapshot DisconnectedSnapshot(SmokeWorkerScenario scenario) =>
         new(
             WorkerConnectionState.Disconnected,
             WorkerExecutionReadinessState.Unverified,
@@ -465,13 +519,7 @@ internal static class SmokeWorkerProgram
             MaximumAttempts: 1,
             "sdk-started",
             DateTimeOffset.UtcNow,
-            new WorkerRuntimeIdentitySnapshot(
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable),
-                new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable)));
+            new WorkerRuntimeIdentitySnapshot(ActivatedSdk(scenario), UnavailableEvidence));
 
     private static bool ClaimFirstExecution(string? statePath)
     {
@@ -509,7 +557,9 @@ internal static class SmokeWorkerProgram
         HangFirstExecute,
         LargeResult,
         CliSmokeInline,
-        CliSmokeSpill
+        CliSmokeSpill,
+        RuntimeVerifiedMatch,
+        RuntimeVerifiedMismatch
     }
 
     private sealed record SmokeWorkerOptions(
@@ -544,6 +594,8 @@ internal static class SmokeWorkerProgram
                 "large-result" => SmokeWorkerScenario.LargeResult,
                 "cli-smoke-inline" => SmokeWorkerScenario.CliSmokeInline,
                 "cli-smoke-spill" => SmokeWorkerScenario.CliSmokeSpill,
+                "runtime-verified-match" => SmokeWorkerScenario.RuntimeVerifiedMatch,
+                "runtime-verified-mismatch" => SmokeWorkerScenario.RuntimeVerifiedMismatch,
                 _ => throw new ArgumentOutOfRangeException(
                     nameof(arguments),
                     scenarioName,

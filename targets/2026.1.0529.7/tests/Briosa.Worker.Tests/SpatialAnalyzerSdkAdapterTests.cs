@@ -925,6 +925,19 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         public bool GetStringArg(string name, ref string value)
         {
             Record($"GetStringArg:{name}");
+            if (IsSaVersionRequest)
+            {
+                // Make a System String with SA Version, as licensed SA 2026.1.0529.7
+                // answers it; a null SaVersionText makes the getter return false.
+                if (SaVersionText is null)
+                {
+                    return false;
+                }
+
+                value = SaVersionText;
+                return true;
+            }
+
             var retrieved = name != FailedOutputName;
             if (retrieved)
             {
@@ -935,6 +948,13 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
             return retrieved;
         }
+
+        public string? SaVersionText { get; init; } = Briosa.Worker.Testing.ScriptedSdkPlan.ObservedSaVersionText;
+
+        private bool IsSaVersionRequest =>
+            _currentStep == "Make a System String" &&
+            StringArguments.TryGetValue("String Content", out var content) &&
+            content == "SA Version";
 
         public bool GetPointNameArg(
             string name,

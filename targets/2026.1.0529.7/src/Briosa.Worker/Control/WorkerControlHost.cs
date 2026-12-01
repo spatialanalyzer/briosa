@@ -31,8 +31,11 @@ internal static class WorkerControlHost
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetHost);
         ArgumentNullException.ThrowIfNull(sdkFactory);
+        // The same writer receives the value-free readiness-probe note and, on an
+        // unexpected fault, the fail-stop line below.
         var connectionOwner = new SdkConnectionManager(targetHost,
-            new SdkConnectionPolicy(MaximumConnectionAttempts, TimeSpan.Zero), sdkFactory);
+            new SdkConnectionPolicy(MaximumConnectionAttempts, TimeSpan.Zero), sdkFactory,
+            diagnostics: diagnostics ?? Console.Error);
         try
         {
             // Only SerializedSdkExecutor owns an STA. The pipe loop owns no COM
@@ -66,7 +69,9 @@ internal static class WorkerControlHost
                             ToControlSnapshot(attached))).ConfigureAwait(false);
                         break;
                     case WorkerControlMessageKind.VerifyExecution:
-                        var verified = await connectionOwner.VerifyExecutionAsync().ConfigureAwait(false);
+                        // The channel admits a VerifyExecution only with its request.
+                        var verified = await connectionOwner.VerifyExecutionAsync(message.Verification!)
+                            .ConfigureAwait(false);
                         await channel.SendAsync(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
                             ToControlSnapshot(verified))).ConfigureAwait(false);
                         break;
@@ -166,9 +171,13 @@ internal static class WorkerControlHost
                 new WorkerRuntimeIdentityEvidence(
                     connection.ActivatedSdkVersion,
                     connection.ActivatedSdkVersion is null ? WorkerRuntimeIdentityEvidenceSource.Unavailable : WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
+                // Only the canonical version the readiness probe recognized for this
+                // attachment; the probe's text never reaches the pipe.
                 new WorkerRuntimeIdentityEvidence(
-                    Version: null,
-                    WorkerRuntimeIdentityEvidenceSource.Unavailable)),
+                    connection.ConnectedSpatialAnalyzerVersion,
+                    connection.ConnectedSpatialAnalyzerVersion is null
+                        ? WorkerRuntimeIdentityEvidenceSource.Unavailable
+                        : WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)),
             connection.Failure);
 
     private static void StartParentMonitor(int parentProcessId)

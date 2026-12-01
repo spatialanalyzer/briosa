@@ -99,8 +99,12 @@ The default layout is only a candidate requiring file-version evidence. Installe
 application discovery excludes user Registry evidence and writable executables
 when an elevated host automatically selects an application. Explicit paths remain
 deliberate per-process choices and must still match the target. Installed
-application, activated SDK and connected SA remain independent claims; existing
-identity/attestation and bounded execution-readiness gates are unchanged.
+application, activated SDK and connected SA remain independent claims, and the
+bounded execution-readiness gate remains required. On `targets/2026.1.0529.7`,
+once the activated-SDK claim is an exact match, the readiness probe reads the
+connected SA version at runtime (taking precedence over any attestation and
+leaving attestation as a fallback only for unrecognized probe text);
+`targets/2024.1.0508.5` still requires both exact-match claims before probing.
 Discovery never activates COM or runs registration commands. Side-by-side installation
 does not imply concurrent execution. No automatic SDK registration changes, competing
 process shutdown, cross-client leases, or MP retries are introduced.

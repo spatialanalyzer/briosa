@@ -535,8 +535,10 @@ internal sealed class SpatialAnalyzerSdkLifecycleCoordinator(
         }
 
         // ConnectEx already attached this generation. The worker would only report
-        // that attachment again: reconnecting cannot change the activated SDK or
-        // supply missing identity evidence, so a new generation is required.
+        // that attachment again, and its readiness probe reads the connected SA
+        // version once per attachment: reconnecting cannot change the activated SDK,
+        // re-read the connected SA version or supply missing identity evidence, so a
+        // new generation is required.
         if (reconnect &&
             current.State == WorkerLifecycleState.Ready &&
             connection?.State == WorkerConnectionState.Connected)

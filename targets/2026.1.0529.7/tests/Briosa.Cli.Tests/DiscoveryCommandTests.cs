@@ -39,6 +39,59 @@ public sealed class DiscoveryCommandTests
         CallOutcomeTests.AssertOnlyKnownRpcs(server);
     }
 
+    // From the server release whose readiness probe reads the connected SA version,
+    // status carries that runtime-verified version as the server publishes it: the
+    // canonical four-part form, never the probe's raw "SA ... ( x64 )" text.
+    [Theory]
+    [InlineData("2026.1.0529.7", true)]
+    [InlineData("2024.1.0508.5", false)]
+    public async Task StatusReportsARuntimeVerifiedConnectedVersionInCanonicalForm(string version, bool matches)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var info = FakeBriosaServer.DefaultServerInfo();
+        info.ConnectedSpatialAnalyzerIdentity = new RuntimeIdentityEvidence
+        {
+            Version = version,
+            Source = RuntimeIdentityEvidenceSource.RuntimeVerification,
+            MatchState = matches ? RuntimeIdentityMatchState.ExactMatch : RuntimeIdentityMatchState.Mismatch
+        };
+        info.ConnectedSpatialAnalyzerVersion = version;
+        info.ConnectedSpatialAnalyzerVersionState = matches
+            ? ConnectedSpatialAnalyzerVersionState.VerifiedMatch
+            : ConnectedSpatialAnalyzerVersionState.VerifiedMismatch;
+        info.ReadyForMp = matches;
+        if (!matches)
+        {
+            info.SpatialAnalyzerExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.Unverified;
+        }
+
+        server.ServerInfo = info;
+
+        var run = await CliRun.RunAsync(["status", "--endpoint", server.Endpoint]);
+
+        Assert.Equal(0, run.ExitCode);
+        var reported = run.Data["server_info"]!;
+        Assert.Equal("RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+            reported["connected_spatial_analyzer_identity"]!["source"]!.GetValue<string>());
+        Assert.Equal(matches
+                ? "CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_VERIFIED_MATCH"
+                : "CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_VERIFIED_MISMATCH",
+            reported["connected_spatial_analyzer_version_state"]!.GetValue<string>());
+        foreach (var value in new[]
+        {
+            reported["connected_spatial_analyzer_version"]!.GetValue<string>(),
+            reported["connected_spatial_analyzer_identity"]!["version"]!.GetValue<string>()
+        })
+        {
+            Assert.Equal(version, value);
+            Assert.Matches(@"^[0-9]{1,8}(\.[0-9]{1,8}){3}$", value);
+        }
+
+        Assert.DoesNotContain("( x64 )", run.Envelope.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(!matches, CallOutcomeTests.Warnings(run).Contains("not-ready-for-mp"));
+        Assert.Empty(server.MpCalls);
+    }
+
     [Theory]
     [InlineData(ConfiguredSpatialAnalyzerInteractionMode.Unchanged)]
     [InlineData(ConfiguredSpatialAnalyzerInteractionMode.Manual)]

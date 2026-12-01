@@ -138,6 +138,89 @@ public sealed class ExactTargetIdentityPolicyTests
                 Unavailable())));
     }
 
+    // The version the readiness probe reads takes precedence over the connected-SA
+    // attestation in both directions, as the activated SDK's runtime evidence does.
+    [Theory]
+    [InlineData(Target, Target, true)]
+    [InlineData(Target, "2024.1.0508.5", true)]
+    [InlineData(Target, null, true)]
+    [InlineData("2024.1.0508.5", Target, false)]
+    [InlineData("2024.1.0508.5", null, false)]
+    public void RuntimeConnectedVersionTakesPrecedenceOverAttestationInBothDirections(
+        string runtimeVersion, string? attestedVersion, bool allowed)
+    {
+        var matchState = allowed ? ServerIdentityMatchState.ExactMatch : ServerIdentityMatchState.Mismatch;
+        var policy = ExactTargetIdentityPolicy.CreateForTesting(Target, Target, attestedVersion);
+
+        var identity = policy.Evaluate(new WorkerRuntimeIdentitySnapshot(Unavailable(), RuntimeVerified(runtimeVersion)));
+
+        Assert.Equal(allowed, identity.AllowsExecution);
+        Assert.Equal(new ServerIdentityEvidence(runtimeVersion, ServerIdentitySource.RuntimeVerification, matchState),
+            identity.ConnectedSpatialAnalyzer);
+    }
+
+    [Theory]
+    [InlineData(Target, true)]
+    [InlineData("2024.1.0508.5", false)]
+    [InlineData(null, false)]
+    public void TheWorkerLearnsOnlyWhetherAMatchingAttestationExists(string? attestedVersion, bool matching)
+    {
+        var policy = ExactTargetIdentityPolicy.CreateForTesting(Target, connectedSpatialAnalyzerVersion: attestedVersion);
+
+        Assert.Equal(matching, policy.HasMatchingConnectedSpatialAnalyzerAttestation);
+        Assert.Equal(new WorkerExecutionVerificationRequest(Target, matching), policy.CreateVerificationRequest());
+        Assert.Equal(["ExpectedSpatialAnalyzerVersion", "MatchingConnectedSpatialAnalyzerAttestation"],
+            typeof(WorkerExecutionVerificationRequest).GetProperties().Select(property => property.Name).Order(StringComparer.Ordinal));
+    }
+
+    // Only the activated SDK claim gates the probe, whatever the connected-SA claim says.
+    [Theory]
+    [InlineData(Target, true)]
+    [InlineData("2025.1.0101.1", false)]
+    [InlineData(null, false)]
+    public void OnlyTheActivatedSdkClaimGatesTheReadinessProbe(string? attestedSdk, bool permitted)
+    {
+        foreach (var attestedConnected in new[] { Target, "2024.1.0508.5", null })
+        {
+            var identity = ExactTargetIdentityPolicy.CreateForTesting(Target, attestedSdk, attestedConnected)
+                .Evaluate(new WorkerRuntimeIdentitySnapshot(Unavailable(), Unavailable()));
+
+            Assert.Equal(permitted, identity.PermitsReadinessProbe);
+        }
+
+        // Runtime SDK evidence decides when present, as for execution.
+        Assert.True(ExactTargetIdentityPolicy.CreateRuntimeOnly(Target)
+            .Evaluate(new WorkerRuntimeIdentitySnapshot(RuntimeVerified(Target), Unavailable())).PermitsReadinessProbe);
+        Assert.False(ExactTargetIdentityPolicy.CreateForTesting(Target, Target)
+            .Evaluate(new WorkerRuntimeIdentitySnapshot(RuntimeVerified("2025.0"), Unavailable())).PermitsReadinessProbe);
+    }
+
+    [Theory]
+    [InlineData("SA 2026.1.0529.7 ( x64 )")]
+    [InlineData("2026.1.0529")]
+    [InlineData("2026,1,0529,7")]
+    [InlineData("2026.1.0529.7 ")]
+    [InlineData("123456789.1.0529.7")]
+    [InlineData("２０２６.1.0529.7")]
+    [InlineData("2025.0")]
+    public void ARuntimeVerifiedConnectedVersionMustBeCanonical(string version)
+    {
+        Assert.False(ExactTargetIdentityPolicy.IsWellFormed(
+            new WorkerRuntimeIdentitySnapshot(RuntimeVerified(Target), RuntimeVerified(version))));
+        // The activated SDK version keeps its own bounded shape.
+        Assert.True(ExactTargetIdentityPolicy.IsWellFormed(
+            new WorkerRuntimeIdentitySnapshot(RuntimeVerified(version), Unavailable())));
+    }
+
+    [Fact]
+    public void ACanonicalConnectedVersionWithVendorPaddingIsWellFormed()
+    {
+        Assert.True(ExactTargetIdentityPolicy.IsWellFormed(
+            new WorkerRuntimeIdentitySnapshot(RuntimeVerified(Target), RuntimeVerified("2024.1.0508.5"))));
+        Assert.True(ExactTargetIdentityPolicy.IsWellFormed(
+            new WorkerRuntimeIdentitySnapshot(Unavailable(), RuntimeVerified("0002026.01.0529.07"))));
+    }
+
     private static ExactTargetIdentityPolicy CreatePolicy(
         IReadOnlyDictionary<string, string?> values)
     {

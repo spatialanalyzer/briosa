@@ -1,7 +1,7 @@
 # Execution outcomes and recovery
 
 - Status: Current
-- Last reviewed: 2026-10-25
+- Last reviewed: 2026-11-30
 
 ## Serialized MP execution
 
@@ -74,7 +74,20 @@ it as a success:
   `SdkCallFaulted` for a getter that threw) carries `PartialSuccess` and code
   `4`, so the code is never lost. Both stay `Completed` and `DoNotReplay`.
 - The audit MP outcome is `partial_success`.
-- The execution-readiness probe still requires code `2`.
+- Both products' execution-readiness probes still require MP code `2`. On
+  `targets/2026.1.0529.7`, a release without the `SA Version` choice fails the
+  probe's MP step and surfaces as a probe failure rather than a mismatch
+  (`targets/2024.1.0508.5` still runs `Get Working Directory` and never
+  requests that choice). On `targets/2026.1.0529.7`, an attachment held
+  back after code `2` because the recognized version differs (or the text is
+  unrecognized with no matching attestation) is not a fault and not a recovery
+  case in the execution-outcome sense: no interaction-mode or ordinary MP
+  command is sent and the worker stays alive and stoppable. For a recognized
+  mismatch, stop the SDK, run the matching SpatialAnalyzer as the SDK owner, and
+  start and connect again; if event `1204` (`ConnectedSaVersionUnrecognized`)
+  identifies unrecognized text, independently verify the running SA version and,
+  if it is the exact target, configure or correct the connected-SA attestation
+  pair, restart the Briosa host to load it, then start the SDK and connect.
 
 The rule covers every operation, whether or not its target documentation lists
 code `4`, except a reviewed per-target list of operations whose documentation
@@ -149,6 +162,16 @@ faults, and any fault from the serialized executor itself, stop the worker. It
 writes only the exception type and HRESULT to standard error and exits without a
 response. The supervisor then retires the generation and reports
 `StartedOutcomeUnknown` with worker replacement.
+
+On `targets/2026.1.0529.7`, an execution, interaction-mode, or heartbeat reply
+that reports a typed SDK fault with the connected-SA version cleared retires the
+worker under that fault (for example `sdk-process-exited`) rather than as an
+invalid reply. For an ordinary MP call, the execution outcome and the retirement
+incident both preserve the disposition proved by the reply (a command that did
+not start stays `NotStarted`, and one that completed stays `Completed`). For the
+automatic interaction-mode step, the lifecycle operation fails and the incident
+records the step's disposition. A heartbeat retirement carries no command
+disposition.
 
 ## Public result and error model
 

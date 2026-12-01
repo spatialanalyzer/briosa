@@ -1,7 +1,7 @@
 # Runtime boundary and lifecycle
 
 - Status: Current
-- Last reviewed: 2026-10-10
+- Last reviewed: 2026-11-30
 
 ## Process and COM ownership
 
@@ -87,32 +87,135 @@ non-sensitive, change-controlled evidence reference. An attestation cannot mask 
 runtime mismatch.
 
 Both effective runtime claims must exactly match the built target before Briosa
-probes or admits MP execution. Missing, partial, malformed, unstable, or mismatched
-identity evidence fails closed. Evidence references are configuration inputs only;
-they are not sent to the worker, returned by discovery, or written to default
-logs.
+admits MP execution. On `targets/2026.1.0529.7`, the activated-SDK claim must
+match before Briosa sends the readiness probe, and the probe reads the
+connected-SA version at runtime; the probe runs even when a connected-SA
+attestation is absent or names another release, because runtime evidence takes
+precedence in both directions. On `targets/2024.1.0508.5`, both effective
+runtime claims must still exactly match the built target before Briosa probes.
+Missing, partial, malformed, unstable, or mismatched identity evidence fails
+closed. Evidence references are configuration inputs only; they are not sent to
+the worker, returned by discovery, or written to default logs.
 
 For the initial target, the worker reads matching file/product version resources
 from the specific live SDK process already identified during COM activation.
 It preserves vendor build padding, reports unavailable on failed or conflicting
 observations, and never substitutes the installed target or registry path. This
 is process-executable evidence; it does not inspect or execute an MP and makes no
-claim about the connected SA application's identity. A mismatched activated SDK
-blocks lifecycle attachment as well as execution. The local 2026 desktop validation
+claim about the connected SA application's identity. A known mismatched
+activated SDK blocks lifecycle attachment before `ConnectEx` (diagnostic
+`activated-sdk-version-mismatch`, guidance `CORRECT_ENVIRONMENT`) as well as
+execution, and an unavailable activated-SDK claim blocks the probe on Connect
+(`runtime-identity-not-ready`) and on pre-connected Start
+(`worker-ready-identity-not-ready`). The local 2026 desktop validation
 observed Windows activating a registered 2024 SDK, motivating this check.
 
-An authoritative connected-application version probe remains provisional pending
-reviewed vendor guidance. Its operator attestation remains an explicit reversible
-minimum, not an inferred compatibility guarantee. Control Center can store
-explicit evidence outside the package and pass it to future managed host launches;
-the host removes identity configuration from worker environments.
+On `targets/2026.1.0529.7`, reading the connected application's version with the
+readiness probe (`Make a System String` with `String Content` = `SA Version` and
+no format string) is **Provisional**. The observed output format
+(`SA 2026.1.0529.7 ( x64 )`, and `SA 2024.1.0508.5 ( x64 )` recorded on
+2026-11-29 in
+[the 2024 observation record](../../targets/2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md))
+comes from one installation per release with no vendor statement. One licensed
+mixed-release check on 2026-11-30 (Gate G2, `#482`) recognized
+`2024.1.0508.5` while the activated SDK was `2026.1.0529.7` and applications
+of both releases were running, so the string did not report the SDK's release
+([mixed-release record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
+That is a single observation of one mixed pair, and which application the SDK
+was attached to is inferred, not observed. One read-only MP step now reaches an
+application whose release is not yet known, and an SA release that lacks the
+`SA Version` choice fails the probe's MP step as a probe failure rather than a
+mismatch. Connected-SA operator attestation remains an explicit fallback on
+`targets/2026.1.0529.7` to arm execution only when the probe succeeds with MP
+code `2` and retrieved text in an unrecognized format, and remains required on
+`targets/2024.1.0508.5` where no connected-application runtime probe is active.
+Control Center can store explicit evidence outside the package and pass it to
+future managed host launches; the host removes identity configuration from
+worker environments (passing only a Boolean indicating whether a matching
+connected-SA attestation is configured inside `VerifyExecution` on
+`targets/2026.1.0529.7`, never the attestation reference).
 
 ## Execution-channel verification
 
-After exact identity matches, the worker performs one bounded read-only MP probe
-using the same SDK adapter and STA that will execute ordinary work. The probe runs
-the complete MP sequence and discards its returned value at the worker boundary.
-It is never logged or exposed through discovery.
+On `targets/2026.1.0529.7`, once the activated-SDK claim is an exact match, the
+worker performs one bounded, read-only, worker-internal MP probe (`Make a System
+String` with `String Content` = `SA Version` and no format string) once per SDK
+attachment using the same SDK adapter and STA that will execute ordinary work,
+under the existing `ReadinessProbeTimeout` bound (leaving published
+`LifecycleBounds` unchanged). The probe is internal to the worker: public
+operation policy (including denying `construction_operations.make_system_string`),
+auditing, and duration classes do not apply to it, and the public
+`GetWorkingDirectory` and `MakeSystemString` RPCs are unchanged. The worker
+strictly matches the entire returned text by ordinal ASCII comparison against
+`SA `, four dot-separated groups of 1 to 8 ASCII digits (keeping vendor zero
+padding such as `0529`), and ` ( x64 )`, at most 128 characters. The raw text is
+discarded inside the worker, never logged, and never sent over the pipe; only
+the canonical four-part version is published.
+
+Probe outcomes on `targets/2026.1.0529.7`:
+
+- **Terminal probe failure** (`OperatorRecoveryRequired`, existing diagnostic
+  codes): SDK fault, `ExecuteStep` returning false, an MP result that is not
+  retrieved or whose code is not `2` (including an SA release without the
+  `SA Version` choice), or an output that is not retrieved or has the wrong
+  shape.
+- **Exact runtime match**: MP code `2` with a recognized version equal to the
+  built target arms `ExecutionReady` (discovery reports `RUNTIME_VERIFICATION`
+  and `VERIFIED_MATCH`).
+- **Held-back attachment**: MP code `2` with a recognized version differing from
+  the target, or unrecognized text with no matching connected-SA attestation,
+  holds the attachment back. It is not a fault: the worker stays alive,
+  supervised, answers heartbeats, and stops cleanly; no interaction-mode or
+  ordinary MP command is sent; published state is lifecycle `Ready`, execution
+  readiness `Unverified`, diagnostic `runtime-identity-not-ready`, and failure
+  `IdentityRejected`. A pre-connected Start succeeds with a supervised,
+  unverified worker (diagnostic `worker-ready-identity-not-ready` if the SDK
+  claim prevented probing, or `runtime-identity-not-ready` if the completed
+  probe held the attachment back), whereas Connect fails with
+  `FAILED_PRECONDITION`, `IDENTITY_MISMATCH`, diagnostic
+  `runtime-identity-not-ready`, and guidance `CORRECT_ENVIRONMENT`, and
+  Reconnect on that attached generation also reports `IDENTITY_MISMATCH` with
+  guidance `STOP_SDK_FIRST`. Discovery reports the observed canonical version
+  with `VERIFIED_MISMATCH`, `UNAVAILABLE` for unrecognized text with no
+  attestation, or the configured version with `OPERATOR_ATTESTATION`,
+  `MISMATCH`, and `OPERATOR_ATTESTED_MISMATCH` for unrecognized text with a
+  non-matching attestation (leaving the application's runtime version unknown).
+  For a recognized mismatch, stop the SDK, run the matching SpatialAnalyzer as
+  the SDK owner, and start and connect again. If event `1204`
+  (`ConnectedSaVersionUnrecognized`) identifies unrecognized text, independently
+  verify the running SA version; if it is the exact target, configure or correct
+  the connected-SA attestation version/reference pair, restart the Briosa host
+  to load it, then start the SDK and connect.
+- **Unrecognized-text fallback**: MP code `2` with retrieved text that does not
+  match the recognized format leaves the runtime connected-SA version
+  unavailable and writes a value-free server warning (event `1204`,
+  `ConnectedSaVersionUnrecognized`, recording only the worker generation and
+  whether a matching attestation is configured); the worker arms
+  `ExecutionReady` only when a matching connected-SA attestation is configured,
+  and otherwise holds the attachment back.
+
+Only the readiness probe supplies a connected-SA version: a worker `Ready` or
+`Connect` reply that already claims one is refused (`worker-startup-failed` or
+`sdk-connection-control-failed`). Connected-SA runtime evidence belongs to one
+attachment: the worker clears it on SDK loss, fault, a new connection attempt,
+stop, or worker replacement, and keeps it across an idempotent Start or Connect.
+The server's published state also drops the connected-SA version as soon as a
+worker generation starts stopping (the supervisor publishes `Stopping` before
+sending Stop to the worker, so discovery no longer shows `VERIFIED_MATCH` or
+`VERIFIED_MISMATCH` while the worker process is still exiting), as well as when
+the generation is retired, quarantined, left with incomplete cleanup, or
+stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
+any), while earlier history snapshots keep the version they observed. A second
+verification on the same attachment sends no second probe. On
+`targets/2026.1.0529.7` the private worker protocol is version `27` (version
+`26` on `targets/2024.1.0508.5`): both verification-request fields are required,
+the channel rejects a verification payload, command, or execution response on an
+unrelated message kind, and a host and worker on different versions fail at
+`Ready`.
+
+On `targets/2024.1.0508.5`, both exact-match claims are still required before
+the worker runs its bounded read-only probe and discards its returned value at
+the worker boundary.
 
 Execution verification belongs to one worker generation. Only a successful probe
 creates `ExecutionReady`; worker replacement loses that evidence. A probe timeout,
@@ -307,7 +410,8 @@ Lifecycle and readiness diagnostics may include curated states, worker generatio
 restart counts, timings, MP status codes, evidence source, match state, and stable
 diagnostic codes. They exclude target hostnames, process identifiers, executable
 paths, raw exceptions, license details, identity references, MP arguments, and
-returned SpatialAnalyzer values.
+returned SpatialAnalyzer values (including raw readiness-probe text; discovery
+publishes only a canonical four-part version when recognized).
 
 Exact SA 2026.1.0529.7 observations and operating procedures are recorded in the
 [target documentation](../../targets/2026.1.0529.7/docs/operations/health-and-discovery.md).

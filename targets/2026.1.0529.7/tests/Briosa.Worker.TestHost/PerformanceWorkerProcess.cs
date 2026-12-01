@@ -14,14 +14,21 @@ internal static class PerformanceWorkerProcess
             PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(10000).ConfigureAwait(false);
         using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+        // As the production worker does, it reports the activated SDK from the start
+        // and the connected SA version only once its readiness probe has read it.
         var identity = new WorkerRuntimeIdentitySnapshot(
             new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified),
-            new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified));
+            new(Version: null, WorkerRuntimeIdentityEvidenceSource.Unavailable));
         WorkerConnectionSnapshot Snapshot(WorkerExecutionReadinessState readiness) => new(
             WorkerConnectionState.Connected, readiness, 0, 1, 1, "synthetic-performance-worker",
             DateTimeOffset.UtcNow, identity);
         await channel.SendAsync(WorkerControlMessage.Ready(Environment.ProcessId,
             Snapshot(WorkerExecutionReadinessState.Unverified))).ConfigureAwait(false);
+        // The verification decision, as the production worker keeps it: made once for the
+        // attachment (this peer starts attached and never reattaches), reported by later
+        // verification requests, Ping and Execute, and only an armed attachment runs work.
+        var readiness = WorkerExecutionReadinessState.Unverified;
+        var verified = false;
         var values = new WorkerDoubleArrayValue([]);
         var executed = 0;
         var pings = 0;
@@ -33,13 +40,25 @@ internal static class PerformanceWorkerProcess
             switch (message.Kind)
             {
                 case WorkerControlMessageKind.VerifyExecution:
+                    if (!verified)
+                    {
+                        verified = true;
+                        identity = identity with
+                        {
+                            ConnectedSpatialAnalyzer = new("2026.1.0529.7", WorkerRuntimeIdentityEvidenceSource.RuntimeVerified)
+                        };
+                        readiness = message.Verification!.ExpectedSpatialAnalyzerVersion == "2026.1.0529.7"
+                            ? WorkerExecutionReadinessState.ExecutionReady
+                            : WorkerExecutionReadinessState.Unverified;
+                    }
+
                     await channel.SendAsync(WorkerControlMessage.ExecutionVerificationResult(message.CorrelationId,
-                        Snapshot(WorkerExecutionReadinessState.ExecutionReady))).ConfigureAwait(false);
+                        Snapshot(readiness))).ConfigureAwait(false);
                     break;
                 case WorkerControlMessageKind.Ping:
                     pings++;
                     await channel.SendAsync(WorkerControlMessage.Pong(message.CorrelationId,
-                        Snapshot(WorkerExecutionReadinessState.ExecutionReady))).ConfigureAwait(false);
+                        Snapshot(readiness))).ConfigureAwait(false);
                     break;
                 case WorkerControlMessageKind.Stop:
                     using (var process = Process.GetCurrentProcess())
@@ -57,6 +76,11 @@ internal static class PerformanceWorkerProcess
                     }
                     await channel.SendAsync(WorkerControlMessage.Stopped(message.CorrelationId)).ConfigureAwait(false);
                     return 0;
+                case WorkerControlMessageKind.Execute when readiness != WorkerExecutionReadinessState.ExecutionReady:
+                    await channel.SendAsync(WorkerControlMessage.ExecutionResult(message.CorrelationId, new(
+                        WorkerExecutionResponseStatus.Unavailable, null, Snapshot(readiness),
+                        "sdk-connection-not-ready"))).ConfigureAwait(false);
+                    break;
                 case WorkerControlMessageKind.Execute:
                     executed++;
                     var command = message.Command!;
