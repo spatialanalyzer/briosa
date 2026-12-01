@@ -734,7 +734,7 @@ public sealed class RuntimeConnectedVersionTests
 
         var json = Google.Protobuf.JsonFormatter.Default.Format(info);
         Assert.DoesNotContain("( x64 )", json, StringComparison.Ordinal);
-        Assert.DoesNotContain("SA 2026", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("SA 2024", json, StringComparison.Ordinal);
         foreach (var version in new[] { info.ConnectedSpatialAnalyzerIdentity.Version, info.ConnectedSpatialAnalyzerVersion })
         {
             Assert.True(version.Length == 0 || WorkerSpatialAnalyzerVersion.IsCanonical(version), version);
