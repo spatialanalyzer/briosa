@@ -166,10 +166,12 @@ response. The supervisor then retires the generation and reports
 On `targets/2026.1.0529.7`, an execution, interaction-mode, or heartbeat reply
 that reports a typed SDK fault with the connected-SA version cleared retires the
 worker under that fault (for example `sdk-process-exited`) rather than as an
-invalid reply. For an execution or interaction-mode reply, the outcome and
-incident also keep the disposition the reply proves (a command that did not
-start stays `NotStarted`, and one that completed stays `Completed`); a heartbeat
-retirement carries no command disposition.
+invalid reply. For an ordinary MP call, the execution outcome and the retirement
+incident both preserve the disposition proved by the reply (a command that did
+not start stays `NotStarted`, and one that completed stays `Completed`). For the
+automatic interaction-mode step, the lifecycle operation fails and the incident
+records the step's disposition. A heartbeat retirement carries no command
+disposition.
 
 ## Public result and error model
 

@@ -215,7 +215,7 @@ The `Briosa.Server` Meter publishes:
 - `briosa.queue.depth`, `briosa.admission.waiters`, and `briosa.execution.active`;
 - `briosa.worker.watchdogs`, `briosa.worker.failures`, and
   `briosa.worker.recovery_attempts` (explicit recovery attempts since startup; a gauge because startup resets it);
-- `briosa.ready` (MP readiness, including open admission) and `briosa.identity.match` (effective match for each of `activated_sdk` and `connected_sa`; a matching attestation can keep an identity series at `1` whenever runtime evidence is absent, including before verification or after Stop, while `briosa.ready` stays `0`—a `connected_sa` value of `1` alone does not show that the probe ran, and only a successful probe with unrecognized text allows a connected-SA attestation to arm execution);
+- `briosa.ready` (MP readiness, including open admission) and `briosa.identity.match` (effective match for each of `activated_sdk` and `connected_sa`). Before verification or after Stop, a matching attestation can give an identity series a value of `1` while readiness is `0`. If the probe retrieves unrecognized text and a matching connected-SA attestation allows admission to open, both `connected_sa` and `briosa.ready` are `1`. A `connected_sa` value of `1` alone does not show that the probe ran;
 - `briosa.log.queue.depth`, `briosa.log.dropped`, and `briosa.log.failures`.
 
 Admission waits for capacity. Queue duration runs from admission until the
