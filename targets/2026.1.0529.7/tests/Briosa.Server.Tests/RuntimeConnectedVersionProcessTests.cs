@@ -53,9 +53,12 @@ public sealed class RuntimeConnectedVersionProcessTests
         var record = Path.GetTempFileName();
         try
         {
+            // Only the heartbeat runs on the test's clock; the shutdown and cleanup bounds
+            // run in real time, so a fake that never exits fails this test within them
+            // (and is terminated) instead of holding the stop and teardown open.
             var clock = new HeartbeatTestClock();
             await using var supervisor = CreateSupervisor("runtime-verified-mismatch", record,
-                ExactTargetIdentityPolicy.CreateForTesting(Target, Target, Target), clock);
+                ExactTargetIdentityPolicy.CreateForTesting(Target, Target, Target), new HeartbeatOnlyClock(clock));
 
             // Retained, not failed: the worker is healthy and only held back.
             Assert.True((await supervisor.StartAsync().WaitAsync(ProcessBound)).Succeeded);
@@ -140,7 +143,7 @@ public sealed class RuntimeConnectedVersionProcessTests
                 new NamedPipeWorkerProcessFactory(_ => new WorkerProcessLaunch(smokeWorker, [],
                     Path.GetDirectoryName(smokeWorker))),
                 new WorkerLifecyclePolicy(
-                    heartbeatInterval: TimeSpan.FromHours(1),
+                    heartbeatInterval: HeartbeatInterval,
                     heartbeatTimeout: TimeSpan.FromSeconds(5),
                     startupTimeout: TimeSpan.FromSeconds(20),
                     shutdownTimeout: ShutdownBound,
@@ -267,12 +270,50 @@ public sealed class RuntimeConnectedVersionProcessTests
         }
     }
 
+    // P3 (#492 review, round 3): from its disconnected Ready, a fake has no attachment to
+    // verify or arm. Like the production worker, it stops (exit code 3) without a reply,
+    // so a host that verifies before connecting cannot get an armed fake.
+    [Theory]
+    [InlineData("smoke", "ready", true)]
+    [InlineData("smoke", "runtime-verified-match", false)]
+    [InlineData("test-host", "disconnected", true)]
+    public async Task AFakeWorkerRefusesToVerifyBeforeItIsAttached(string fake, string scenario, bool attested)
+    {
+        var previous = Environment.GetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO");
+        // This collection runs alone, so no other test's worker inherits the scenario.
+        Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", fake == "smoke" ? scenario : null);
+        try
+        {
+            var executable = fake == "smoke"
+                ? SmokeWorkerPath()
+                : Path.Combine(AppContext.BaseDirectory, "worker-test-host", "Briosa.Worker.TestHost.exe");
+            var exitCode = await ExchangeWithFakeWorkerAsync(new WorkerProcessLaunch(executable,
+                    fake == "smoke" ? [] : ["--scenario", scenario], Path.GetDirectoryName(executable)),
+                async exchange =>
+                {
+                    var pong = await exchange(WorkerControlMessage.Ping(Guid.NewGuid())).ConfigureAwait(true);
+                    Assert.Equal(WorkerConnectionState.Disconnected, pong.Connection!.State);
+                    await Assert.ThrowsAnyAsync<IOException>(() => exchange(WorkerControlMessage.VerifyExecution(
+                        Guid.NewGuid(), new WorkerExecutionVerificationRequest(Target, attested)))).ConfigureAwait(true);
+                }, stop: false).ConfigureAwait(true);
+
+            Assert.Equal(3, exitCode);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BRIOSA_TEST_WORKER_SCENARIO", previous);
+        }
+    }
+
     // Drives one fake worker process directly over the real pipe. Stopped is sent before
     // the process returns, so the helper waits, bounded, for the exit; a fake that is
     // still running when the test ends (a failed assertion, a slow exit) is terminated
     // before its handles are released, so neither error is masked.
-    private static async Task ExchangeWithFakeWorkerAsync(
-        WorkerProcessLaunch launch, Func<Func<WorkerControlMessage, Task<WorkerControlMessage>>, Task> exchanges)
+    // With stop false the exchanges end the conversation themselves, and the helper only
+    // waits for the exit. It returns the process's exit code.
+    private static async Task<int?> ExchangeWithFakeWorkerAsync(
+        WorkerProcessLaunch launch, Func<Func<WorkerControlMessage, Task<WorkerControlMessage>>, Task> exchanges,
+        bool stop = true)
     {
         var worker = await new NamedPipeWorkerProcessFactory(_ => launch).StartAsync(1).ConfigureAwait(true);
         using var bound = new CancellationTokenSource(ProcessBound);
@@ -290,9 +331,14 @@ public sealed class RuntimeConnectedVersionProcessTests
             }
 
             await exchanges(Exchange).ConfigureAwait(true);
-            Assert.Equal(WorkerControlMessageKind.Stopped,
-                (await Exchange(WorkerControlMessage.Stop(Guid.NewGuid())).ConfigureAwait(true)).Kind);
+            if (stop)
+            {
+                Assert.Equal(WorkerControlMessageKind.Stopped,
+                    (await Exchange(WorkerControlMessage.Stop(Guid.NewGuid())).ConfigureAwait(true)).Kind);
+            }
+
             await worker.WaitForExitAsync(bound.Token).ConfigureAwait(true);
+            return worker.ExitCode;
         }
         finally
         {
@@ -321,6 +367,26 @@ public sealed class RuntimeConnectedVersionProcessTests
         new("file_operations.get_working_directory", "Get Working Directory", [],
             [new WorkerMpOutputArgument("Directory", WorkerMpValueKind.Text, "GetStringArg")]);
 
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromHours(1);
+
+    // Virtual time for the heartbeat only: timers with the heartbeat interval run on the
+    // test's clock, which the test advances; every other bound (startup, readiness,
+    // heartbeat timeout, shutdown, cleanup) is a real timer, so it elapses in real time.
+    // Timestamps stay virtual, so a fired heartbeat finds its interval elapsed.
+    private sealed class HeartbeatOnlyClock(HeartbeatTestClock heartbeat) : TimeProvider
+    {
+        public override long TimestampFrequency => heartbeat.TimestampFrequency;
+
+        public override long GetTimestamp() => heartbeat.GetTimestamp();
+
+        public override DateTimeOffset GetUtcNow() => heartbeat.GetUtcNow();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            dueTime == HeartbeatInterval
+                ? heartbeat.CreateTimer(callback, state, dueTime, period)
+                : System.CreateTimer(callback, state, dueTime, period);
+    }
+
     private static WorkerProcessSupervisor CreateSupervisor(
         string scenario, string verificationRecord, ExactTargetIdentityPolicy identityPolicy,
         TimeProvider? clock = null)
@@ -333,7 +399,7 @@ public sealed class RuntimeConnectedVersionProcessTests
                 ["--scenario", scenario, "--verification-record", verificationRecord],
                 Path.GetDirectoryName(executable))),
             new WorkerLifecyclePolicy(
-                heartbeatInterval: TimeSpan.FromHours(1),
+                heartbeatInterval: HeartbeatInterval,
                 heartbeatTimeout: TimeSpan.FromSeconds(5),
                 startupTimeout: TimeSpan.FromSeconds(20),
                 shutdownTimeout: ShutdownBound,
