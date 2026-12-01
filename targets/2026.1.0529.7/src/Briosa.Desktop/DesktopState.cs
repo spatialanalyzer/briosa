@@ -25,7 +25,8 @@ public sealed record DesktopState
         ConnectionState: SpatialAnalyzerConnectionState.Disconnected, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
     // A retryable fault can precede attachment and connected-SA evidence. An attached
     // generation needs to be stopped before it can run another readiness probe.
-    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
+    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch &&
+        Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.ExactMatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Faulted, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
     public bool CanRecover => CanManage && Available && Sdk?.RecoveryState is SpatialAnalyzerSdkRecoveryState.RecoveryAvailable
         or SpatialAnalyzerSdkRecoveryState.OperatorActionRequired;
@@ -92,10 +93,12 @@ public sealed record DesktopState
             MatchState: RuntimeIdentityMatchState.Mismatch })
             return ("Version mismatch", "Stop the SDK. Make sure SpatialAnalyzer " + DesktopProtocol.Target +
                 " is the first eligible instance to open so it owns SDK communication. Start the SDK, then connect again.", true);
+        if (sdk is { SdkState: SpatialAnalyzerSdkState.Running,
+            ConnectionState: SpatialAnalyzerConnectionState.Faulted or SpatialAnalyzerConnectionState.Connected } &&
+            info.ActivatedSdkIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
+            return ("Version identity unavailable", "Briosa could not read the activated SDK version. If you can verify it, stop the server and supply activated SDK fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
         if (sdk is { SdkState: SpatialAnalyzerSdkState.Running, ConnectionState: SpatialAnalyzerConnectionState.Connected })
         {
-            if (info.ActivatedSdkIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
-                return ("Version identity unavailable", "Briosa could not read the activated SDK version. Stop the server and supply activated SDK fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
             if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.OperatorAttestation,
                 MatchState: RuntimeIdentityMatchState.Mismatch })
                 return ("Version mismatch", "Briosa could not read the connected SpatialAnalyzer version, and the saved fallback version differs from " +

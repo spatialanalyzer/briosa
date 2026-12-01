@@ -52,6 +52,26 @@ public sealed class DesktopTests
     }
 
     [Theory]
+    [InlineData(RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable, "", "activated SDK fallback evidence")]
+    [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch, "2024.1.0508.5", "register the matching SDK")]
+    public void RetryableFaultWithUnmatchedActivatedSdkNeedsIdentityCorrection(
+        RuntimeIdentityEvidenceSource source, RuntimeIdentityMatchState match, string version, string guidance)
+    {
+        var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
+            SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Faulted, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
+        var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Source = source, MatchState = match, Version = version } };
+        var state = DesktopState.FromReply(Reply(info, sdk) with
+        {
+            ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState
+                { ApplicationState = SpatialAnalyzerApplicationState.Running })
+        });
+
+        Assert.False(state.CanReconnect);
+        Assert.True(state.NeedsAttention);
+        Assert.Contains(guidance, state.Guidance, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch,
         "Version mismatch", "Stop the SDK.", "first eligible instance to open")]
     [InlineData(RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable,
