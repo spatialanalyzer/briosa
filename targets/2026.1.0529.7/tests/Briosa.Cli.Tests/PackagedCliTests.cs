@@ -80,12 +80,14 @@ public sealed class PackagedCliTests
         // Briosa version, compatibility revision, whether call may send its operation
         { "0.10.0", 0u, false },
         { "0.10.1", 1u, false },
-        { "0.10.2", 2u, true }
+        { "0.10.2", 2u, true },
+        { "0.11.0", 2u, true },
+        { "0.12.0", 3u, true }
     };
 
     [PackagedCliTheory]
     [MemberData(nameof(ServerMetadata))]
-    public async Task OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(string version, uint revision, bool served)
+    public async Task ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(string version, uint revision, bool served)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var info = FakeBriosaServer.DefaultServerInfo(revision);
