@@ -713,9 +713,11 @@ arguments.
      --harness-revision <sha> --restore-sa-interaction-mode <manual|automatic>
    ```
 
-   To allow fallback, add both `--connected-sa-attested-version 2026.1.0529.7`
-   and `--connected-sa-attestation-reference <evidence alias>`. A half pair is
-   rejected before the worker starts.
+   To allow fallback, add both `--connected-sa-attested-version <observed release>`
+   and `--connected-sa-attestation-reference <evidence alias>`. Use the actual
+   connected application release established by retained evidence and the alias
+   for the kind of evidence reviewed. The worker phase requires that release to
+   match the target. A half pair is rejected before the worker starts.
 
    Answer each [operator checkpoint](#operator-checkpoints) as it is printed. The
    worker's step timeout (`--step-timeout-seconds`, default 120 s) is its only

@@ -23,22 +23,26 @@ worker nor an SDK process. The runner refuses ambiguous starting states, an
 occupied loopback port, an unexpected executable, pre-existing Briosa workers,
 or pre-existing SDK engines. It records only value-free lifecycle results.
 
-Example:
+Set `$observedSdkVersion` to the activated SDK release established by retained
+evidence. Set `$sdkEvidenceReference` to the corresponding non-sensitive
+reference and use these values in the command below.
 
 ```powershell
 .\eng\Test-LocalLicensedLifecycle.ps1 `
   -Scenario OwnedApplication `
   -ConfirmLicensedSpatialAnalyzerTest `
   -SpatialAnalyzerExecutablePath "C:\Program Files (x86)\New River Kinematics\SpatialAnalyzer 2026.1.0529.7\x64\Spatial Analyzer64.exe" `
-  -ActivatedSdkAttestedVersion "2026.1.0529.7" `
-  -ActivatedSdkAttestationReference "maintainer-local-validation"
+  -ActivatedSdkAttestedVersion $observedSdkVersion `
+  -ActivatedSdkAttestationReference $sdkEvidenceReference
 ```
 
 With the connected SpatialAnalyzer attestation omitted, the script requires
 `RUNTIME_VERIFICATION` on the lifecycle client's report from each scenario that
 connects. To allow an attestation fallback, supply both
 `-ConnectedSpatialAnalyzerAttestedVersion` and
-`-ConnectedSpatialAnalyzerAttestationReference`. Supply both values or omit both.
+`-ConnectedSpatialAnalyzerAttestationReference`. Use the actual connected
+application release established by retained evidence and its non-sensitive
+reference. Supply both values or omit both.
 A runtime-verified mismatch blocks readiness even when the attested version
 matches the target.
 
