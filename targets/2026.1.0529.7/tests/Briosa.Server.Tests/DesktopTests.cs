@@ -101,6 +101,18 @@ public sealed class DesktopTests
             Assert.DoesNotContain("Connection setup", state.Guidance, StringComparison.Ordinal);
             Assert.DoesNotContain("stop the server", state.Guidance, StringComparison.OrdinalIgnoreCase);
         }
+
+        sdk.LastIncident = new SpatialAnalyzerSdkIncident
+        {
+            SdkGeneration = 1,
+            ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown
+        };
+        sdk.SdkGeneration = 2;
+        var replacement = DesktopState.FromReply(Reply(info, sdk));
+        Assert.True(replacement.OutcomeUnknown);
+        Assert.Equal(heading, replacement.Heading);
+        Assert.Contains(detail, replacement.Guidance, StringComparison.Ordinal);
+        Assert.Contains("An earlier command may have run.", replacement.Guidance, StringComparison.Ordinal);
     }
 
     [Fact]

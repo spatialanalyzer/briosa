@@ -32,8 +32,10 @@ public sealed record DesktopState
         or SpatialAnalyzerSdkRecoveryState.OperatorActionRequired;
     public bool CanStopSdk => CanManage && Available && Sdk is { HasSdkGeneration: true } &&
         Sdk.SdkState is SpatialAnalyzerSdkState.Running or SpatialAnalyzerSdkState.Ready or SpatialAnalyzerSdkState.Faulted;
-    public bool OutcomeUnknown => Sdk?.LastIncident is { HasExecutionDisposition: true,
-        ExecutionDisposition: ExecutionDisposition.StartedOutcomeUnknown };
+    public bool OutcomeUnknown => HasUnknownOutcome(Sdk);
+
+    private static bool HasUnknownOutcome(SpatialAnalyzerSdkLifecycleState? sdk) =>
+        sdk?.LastIncident is { HasExecutionDisposition: true, ExecutionDisposition: ExecutionDisposition.StartedOutcomeUnknown };
 
     // A field that a later server adds is ignored, never a parse failure, but a value this
     // Control Center does not recognize makes the whole reply not recognized (#400).
@@ -49,6 +51,12 @@ public sealed record DesktopState
         bool available = reply.HostState == "Running";
         bool ready = available && info.ReadyForMp && sdk.ReadyForMp;
         var (heading, guidance, attention) = Describe(reply.HostState, info, sdk, application, ready);
+        if (available && HasUnknownOutcome(sdk))
+        {
+            if (ready) heading = "Ready — earlier command outcome unknown";
+            guidance += "\nAn earlier command may have run. Inspect SpatialAnalyzer before deciding what to do. Recovery does not replay it or establish its result.";
+            attention = true;
+        }
         return new DesktopState
         {
             Available = available, CanManage = reply.CanManage, Ready = ready, NeedsAttention = attention,
@@ -77,9 +85,6 @@ public sealed record DesktopState
         SpatialAnalyzerSdkLifecycleState sdk, SpatialAnalyzerLifecycleState application, bool ready)
     {
         if (host != "Running") return ("Server · " + host, "Waiting for the API host. No SDK connection is started automatically.", host == "Failed");
-        if (sdk.LastIncident is { HasExecutionDisposition: true, ExecutionDisposition: ExecutionDisposition.StartedOutcomeUnknown })
-            return (ready ? "Ready — earlier command outcome unknown" : "Command outcome unknown",
-                "An earlier command may have run. Inspect SpatialAnalyzer before deciding what to do. Recovery does not replay it or establish its result.", true);
         if (sdk.RecoveryState is SpatialAnalyzerSdkRecoveryState.OperatorActionRequired or SpatialAnalyzerSdkRecoveryState.Blocked)
             return ("Operator action required", "Establish a clean SDK/SpatialAnalyzer execution owner before recovery. Repeated reconnects can leave competing SDK clients.", true);
         if (sdk.RecoveryState == SpatialAnalyzerSdkRecoveryState.RecoveryAvailable)
