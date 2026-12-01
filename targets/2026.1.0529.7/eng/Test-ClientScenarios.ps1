@@ -13,6 +13,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
     throw "Client host scenarios require 64-bit Windows."
@@ -131,8 +132,8 @@ function Stop-ScenarioProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
-        # The process exited after HasExited was read.
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     $survivors = [Collections.Generic.List[int]]::new()
     if (-not $Process.WaitForExit(30000)) {
@@ -153,8 +154,8 @@ function Stop-ScenarioProcess {
                 $childProcess.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
-            # The child exited after it was found.
+        catch {
+            if (-not $childProcess.HasExited) { throw }
         }
         if (-not $childProcess.WaitForExit(10000)) {
             $survivors.Add($child.ProcessId)
@@ -248,6 +249,8 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardOutput,
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
+        [Parameter(Mandatory)][string]$WorkerProofPath,
+        [Parameter(Mandatory)][string]$SettingsRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [string]$WatchdogTimeout,
         [switch]$DenyOperation
@@ -262,62 +265,70 @@ function Start-ScenarioServer {
     } else {
         $WatchdogTimeout
     }
+    $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
-        "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
-        "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
+
+
         "BRIOSA_TEST_WORKER_SCENARIO" = $WorkerScenario
+        "BRIOSA_TEST_WORKER_PROOF_PATH" = $WorkerProofPath
         "BRIOSA_TEST_WORKER_STATE_PATH" = $StatePath
         "Briosa__Worker__ExecutionWatchdogTimeout" = $effectiveWatchdogTimeout
         "Briosa__Security__Operations__Overrides__file_operations__get_working_directory" = $(if ($DenyOperation) { "deny" } else { $null })
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = "2026.1.0529.7"
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = "portable-fake-worker"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = "2026.1.0529.7"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = "portable-fake-worker"
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $(if ($useAttestation) { "2026.1.0529.7" })
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useAttestation) { "2026.1.0529.7" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
         # Keep each scenario's server log with its diagnostics instead of the
         # user's shared Briosa log directory.
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
-    $previousValues = [ordered]@{}
-    foreach ($entry in $environmentValues.GetEnumerator()) {
-        $previousValues[$entry.Key] =
-            [Environment]::GetEnvironmentVariable($entry.Key)
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-        } else {
-            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-        }
+    $processArguments = @{
+        FilePath = $ServerExecutable
+        # This harness force-stops its API hosts. A tray monitor would outlive
+        # them and retain redirected log handles. Desktop lifecycle coverage
+        # runs separately in Test-WindowsPackage.ps1.
+        ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
+        WorkingDirectory = $WorkingDirectory
+        WindowStyle = "Hidden"
+        RedirectStandardOutput = $StandardOutput
+        RedirectStandardError = $StandardError
+        PassThru = $true
     }
-
-    try {
-        $processArguments = @{
-            FilePath = $ServerExecutable
-            # This harness force-stops its API hosts. A tray monitor would outlive
-            # them and retain redirected log handles. Desktop lifecycle coverage
-            # runs separately in Test-WindowsPackage.ps1.
-            ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
-            WorkingDirectory = $WorkingDirectory
-            WindowStyle = "Hidden"
-            RedirectStandardOutput = $StandardOutput
-            RedirectStandardError = $StandardError
-            PassThru = $true
-        }
-        return Start-Process @processArguments
-    }
-    finally {
-        foreach ($entry in $previousValues.GetEnumerator()) {
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-    }
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable $SettingsRoot
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
     throw "The package archive does not exist."
 }
 $scenarios = @(
+    [pscustomobject]@{
+        Worker = "runtime-verified-match"
+        Client = "runtime-verified-match"
+        Watchdog = $null
+        DenyOperation = $false
+        Expected = [pscustomobject]@{
+            ReadyForMp = $true
+            GrpcStatus = "OK"
+            OperationSucceeded = $true
+            TypedErrorObserved = $false
+            RecoverySucceeded = $false
+            FailureKinds = @()
+        }
+    },
+    [pscustomobject]@{
+        Worker = "runtime-verified-mismatch"
+        Client = "runtime-verified-mismatch"
+        Watchdog = $null
+        DenyOperation = $false
+        Expected = [pscustomobject]@{
+            ReadyForMp = $false
+            GrpcStatus = "UNAVAILABLE"
+            OperationSucceeded = $false
+            TypedErrorObserved = $true
+            RecoverySucceeded = $false
+            FailureKinds = @("SpatialAnalyzerUnavailable", "WorkerUnavailable")
+        }
+    },
     [pscustomobject]@{
         Worker = "ready"
         Client = "ready"
@@ -573,6 +584,7 @@ try {
         $timing = [ordered]@{}
         $stopwatch = [Diagnostics.Stopwatch]::StartNew()
         $scenarioRoot = Join-Path $temporaryRoot $scenario.Client
+        $settingsRoot = "$scenarioRoot-settings"
         [IO.Directory]::CreateDirectory($scenarioRoot) | Out-Null
         $statePath = Join-Path $scenarioRoot "worker-state"
         $standardOutput = Join-Path $scenarioRoot "server.stdout.log"
@@ -597,6 +609,7 @@ try {
                 -WindowStyle Hidden `
                 -PassThru
             $fakeApplicationStartTime = $fakeApplication.StartTime
+            $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
             $serverArguments = @{
                 ServerExecutable = $serverExecutable
                 WorkingDirectory = $packageRoot
@@ -606,6 +619,8 @@ try {
                 StandardOutput = $standardOutput
                 StandardError = $standardError
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
+                WorkerProofPath = $workerProofPath
+                SettingsRoot = $settingsRoot
                 LogDirectory = $serverLogDirectory
                 WatchdogTimeout = $scenario.Watchdog
                 DenyOperation = $scenario.DenyOperation
@@ -615,10 +630,12 @@ try {
             if (-not (Wait-ForListener -Process $serverProcess -Port $port)) {
                 throw "The packaged server did not listen for scenario '$($scenario.Client)'."
             }
+            Assert-HarnessExecutableArguments $serverProcess.Id $smokeWorkerExe $fakeApplicationExecutable
             $timing.listen = $stopwatch.ElapsedMilliseconds
 
             $lifecycleScenario = switch ($scenario.Worker) {
                 "disconnected" { "start-sdk" }
+                "runtime-verified-mismatch" { "external-identity-mismatch" }
                 # The client drives Start and Connect itself; setup only confirms
                 # that the SDK has not started.
                 "delay-first-connect" { "inert" }
@@ -629,6 +646,9 @@ try {
                 "--address", "http://127.0.0.1:$port",
                 "--scenario", $lifecycleScenario,
                 "--timeout-seconds", $clientTimeoutSeconds)
+            if ($scenario.Worker -eq "runtime-verified-match") {
+                $lifecycleArguments += "--require-no-connected-sa-attestation"
+            }
             $phaseStarted = $stopwatch.ElapsedMilliseconds
             $lifecycleOutput = @(
                 & dotnet @lifecycleArguments 2>&1 |
@@ -638,6 +658,13 @@ try {
             Set-Content -LiteralPath $lifecycleLog -Value $lifecycleOutput -Encoding utf8
             if ($lifecycleExitCode -ne 0) {
                 throw "Lifecycle setup failed scenario '$($scenario.Client)': $($lifecycleOutput -join ' ')"
+            }
+            if ($scenario.Worker -ne "delay-first-connect") {
+                Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
+            }
+            if ($scenario.Worker -eq "runtime-verified-match") {
+                $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
+                Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client"
             }
 
             $clientArguments = @(
@@ -660,34 +687,39 @@ try {
             }
 
             $report = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json
-            if (-not $report.success) {
+                ConvertFrom-Json -AsHashtable -NoEnumerate
+            if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
                 throw "The client did not report success."
+            }
+            if ($scenario.Worker -in @("runtime-verified-match", "runtime-verified-mismatch")) {
+                Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client"
             }
 
             # A timing-sensitive scenario reports its own steps, so each run shows
             # its remaining headroom.
-            if ($null -ne $report.timing_milliseconds) {
-                foreach ($step in $report.timing_milliseconds.PSObject.Properties) {
-                    $timing["client_$($step.Name)"] = $step.Value
+            if ($report["timing_milliseconds"] -is [System.Collections.IDictionary]) {
+                foreach ($step in $report["timing_milliseconds"].GetEnumerator()) {
+                    $timing["client_$($step.Key)"] = $step.Value
                 }
             }
 
-            if ($report.ready_for_mp -ne $scenario.Expected.ReadyForMp -or
-                $report.grpc_status -ne $scenario.Expected.GrpcStatus -or
-                $report.operation_succeeded -ne $scenario.Expected.OperationSucceeded -or
-                $report.typed_error_observed -ne $scenario.Expected.TypedErrorObserved -or
-                $report.recovery_succeeded -ne $scenario.Expected.RecoverySucceeded) {
+            if (-not [object]::Equals($report["ready_for_mp"], $scenario.Expected.ReadyForMp) -or
+                -not (Test-HarnessReportText $report["grpc_status"] $scenario.Expected.GrpcStatus) -or
+                -not [object]::Equals($report["operation_succeeded"], $scenario.Expected.OperationSucceeded) -or
+                -not [object]::Equals($report["typed_error_observed"], $scenario.Expected.TypedErrorObserved) -or
+                -not [object]::Equals($report["recovery_succeeded"], $scenario.Expected.RecoverySucceeded)) {
                 throw "The client report does not match scenario '$($scenario.Client)'."
             }
 
             $expectedFailureKinds = @($scenario.Expected.FailureKinds)
             if (($expectedFailureKinds.Count -eq 0 -and
-                    $null -ne $report.failure_kind) -or
+                    $null -ne $report["failure_kind"]) -or
                 ($expectedFailureKinds.Count -gt 0 -and
-                    $report.failure_kind -notin $expectedFailureKinds)) {
+                    -not (Test-HarnessReportTextIn $report["failure_kind"] $expectedFailureKinds))) {
                 throw "The client failure kind does not match scenario '$($scenario.Client)'."
             }
+
+            Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
 
             # As in the conformance runner, the client must leave the externally
             # owned fake application running.
@@ -701,30 +733,44 @@ try {
         finally {
             # Stop only the processes this scenario started, with their children.
             $survivors = [Collections.Generic.List[string]]::new()
-            foreach ($owned in @(
-                    @{ Process = $serverProcess; StartTime = $serverStartTime },
-                    @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
-                try {
-                    foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
-                        $survivors.Add([string]$survivor)
+            try {
+                foreach ($owned in @(
+                        @{ Process = $serverProcess; StartTime = $serverStartTime },
+                        @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
+                    try {
+                        foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
+                            $survivors.Add([string]$survivor)
+                        }
+                    }
+                    catch {
+                        $survivors.Add("A scenario process could not be stopped.")
                     }
                 }
-                catch {
-                    $survivors.Add("cleanup of process $($owned.Process.Id) failed: $_")
-                }
+            }
+            finally {
+                Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $survivors
             }
         }
 
-        if ($null -eq $scenarioFailure -and $survivors.Count -gt 0) {
-            $scenarioFailure = "Processes started for scenario '$($scenario.Client)' did not stop: $($survivors -join '; ')."
+        if ($survivors.Count -gt 0) {
+            if ($null -eq $scenarioFailure) {
+                $scenarioFailure = "Cleanup failed for scenario '$($scenario.Client)' ($($survivors -join ', '))."
+            } else {
+                Write-Warning "Additional scenario cleanup issues ($($survivors -join ', '))." -WarningAction Continue
+            }
         }
         if ($null -ne $scenarioFailure) {
-            $timing.total = $stopwatch.ElapsedMilliseconds
-            Publish-ScenarioFailure `
-                -Scenario $scenario `
-                -ScenarioRoot $scenarioRoot `
-                -Failure "$scenarioFailure" `
-                -Timing $timing
+            try {
+                $timing.total = $stopwatch.ElapsedMilliseconds
+                Publish-ScenarioFailure `
+                    -Scenario $scenario `
+                    -ScenarioRoot $scenarioRoot `
+                    -Failure "$scenarioFailure" `
+                    -Timing $timing
+            }
+            catch {
+                Write-Warning "The failed scenario diagnostics could not be retained." -WarningAction Continue
+            }
             throw $scenarioFailure
         }
 
@@ -738,11 +784,18 @@ try {
     Write-Host "All packaged client scenarios passed without SpatialAnalyzer."
 }
 finally {
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($resolvedTemporaryRoot.StartsWith(
-            $temporaryBase,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
-    }
+    $rootCleanupFailures = [Collections.Generic.List[string]]::new()
+    Invoke-HarnessCleanupStep {
+        $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
+        if ($resolvedTemporaryRoot.StartsWith(
+                $temporaryBase,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
+            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+        }
+    } "The packaged scenarios temporary directory could not be removed." $rootCleanupFailures
+    foreach ($message in $rootCleanupFailures) { Write-Warning $message -WarningAction Continue }
+}
+if ($rootCleanupFailures.Count -ne 0) {
+    throw "Packaged scenario cleanup failed."
 }

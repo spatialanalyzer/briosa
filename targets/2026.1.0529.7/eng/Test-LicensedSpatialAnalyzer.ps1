@@ -18,11 +18,9 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$ActivatedSdkAttestationReference,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestedVersion,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$ConnectedSpatialAnalyzerAttestationReference,
 
@@ -36,14 +34,24 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $ConfirmLicensedSpatialAnalyzerTest) {
     throw "Pass -ConfirmLicensedSpatialAnalyzerTest to acknowledge the licensed-machine prerequisites."
 }
 
-foreach ($version in @(
-        $ActivatedSdkAttestedVersion,
-        $ConnectedSpatialAnalyzerAttestedVersion)) {
+$hasConnectedSaAttestation = $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestedVersion")
+if ($hasConnectedSaAttestation -ne $PSBoundParameters.ContainsKey("ConnectedSpatialAnalyzerAttestationReference")) {
+    throw "Supply both -ConnectedSpatialAnalyzerAttestedVersion and -ConnectedSpatialAnalyzerAttestationReference, or omit both."
+}
+
+$versions = @($ActivatedSdkAttestedVersion)
+$references = @($ActivatedSdkAttestationReference)
+if ($hasConnectedSaAttestation) {
+    $versions += $ConnectedSpatialAnalyzerAttestedVersion
+    $references += $ConnectedSpatialAnalyzerAttestationReference
+}
+foreach ($version in $versions) {
     if ([string]::IsNullOrWhiteSpace($version) -or
         $version.Length -gt 128 -or
         $version.Contains("`r") -or
@@ -52,9 +60,7 @@ foreach ($version in @(
     }
 }
 
-foreach ($reference in @(
-        $ActivatedSdkAttestationReference,
-        $ConnectedSpatialAnalyzerAttestationReference)) {
+foreach ($reference in $references) {
     if ([string]::IsNullOrWhiteSpace($reference) -or
         $reference.Length -gt 256 -or
         $reference.Contains("`r") -or
@@ -89,6 +95,7 @@ else {
 $usesPrebuiltLifecycleClient = -not [string]::IsNullOrWhiteSpace($LifecycleClientPath)
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $temporaryRoot = Join-Path $temporaryBase "briosa-licensed-smoke-$([Guid]::NewGuid().ToString('N'))"
+$settingsRoot = "$temporaryRoot-settings"
 $extractRoot = Join-Path $temporaryRoot "package"
 $standardOutput = Join-Path $temporaryRoot "server.stdout.log"
 $standardError = Join-Path $temporaryRoot "server.stderr.log"
@@ -131,6 +138,19 @@ function Wait-ForListener {
     }
 
     return $false
+}
+
+function Invoke-HarnessClient {
+    param(
+        [Parameter(Mandatory)][string]$ClientPath,
+        [Parameter(Mandatory)][string[]]$ClientArguments
+    )
+
+    if ([IO.Path]::GetExtension($ClientPath) -eq ".dll") {
+        & dotnet $ClientPath @ClientArguments 2>&1 | ForEach-Object { [string]$_ }
+    } else {
+        & $ClientPath @ClientArguments 2>&1 | ForEach-Object { [string]$_ }
+    }
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
@@ -209,9 +229,10 @@ try {
     }
 
     $diagnostics = ($diagnosticsOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json
-    if (-not $diagnostics.ready_to_launch -or
-        $diagnostics.spatial_analyzer_target -ne "2026.1.0529.7") {
+        ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($diagnostics -isnot [System.Collections.IDictionary] -or
+        -not [object]::Equals($diagnostics["ready_to_launch"], $true) -or
+        -not (Test-HarnessReportText $diagnostics["spatial_analyzer_target"] "2026.1.0529.7")) {
         throw "The package diagnostics do not match the licensed test target."
     }
 
@@ -220,10 +241,6 @@ try {
         ArgumentList = @(
             "--Briosa:Endpoint:Port=$Port"
             "--Briosa:Desktop:Mode=Disabled"
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version=$ActivatedSdkAttestedVersion"
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference"
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version=$ConnectedSpatialAnalyzerAttestedVersion"
-            "--Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference=$ConnectedSpatialAnalyzerAttestationReference"
         )
         WorkingDirectory = $packageRoot
         WindowStyle = "Hidden"
@@ -231,77 +248,101 @@ try {
         RedirectStandardError = $standardError
         PassThru = $true
     }
-    $serverProcess = Start-Process @processArguments
+    $identityEnvironment = @{
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = $ActivatedSdkAttestedVersion
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = $ActivatedSdkAttestationReference
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
+        Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
+    }
+    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath $settingsRoot
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The packaged Briosa server did not open its loopback endpoint."
     }
 
+    Assert-HarnessExecutableArguments $serverProcess.Id (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath
     $lifecycleArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "external-connect",
+        "--cleanup-failed-handoff",
         "--timeout-seconds", "90")
-    $lifecycleOutput = @(
-        & dotnet $resolvedLifecycleClient @lifecycleArguments 2>&1 |
-            ForEach-Object { [string]$_ })
-    if ($LASTEXITCODE -ne 0) {
-        throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
+    if (-not $hasConnectedSaAttestation) {
+        $lifecycleArguments += "--require-no-connected-sa-attestation"
     }
-    $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json
-    if (-not $lifecycleReport.success -or
-        -not $lifecycleReport.ready_for_mp -or
-        $lifecycleReport.outcome -ne "external-connected") {
-        throw "The public lifecycle client did not report a ready SDK generation."
-    }
-
-    $clientArguments = @(
-        "--address", "http://127.0.0.1:$Port",
-        "--scenario", "ready",
-        "--timeout-seconds", "30")
-    $clientOutput = if (
-        [IO.Path]::GetExtension($resolvedSmokeClient) -eq ".dll") {
-        @(
-            & dotnet $resolvedSmokeClient @clientArguments 2>&1 |
-                ForEach-Object { [string]$_ })
-    }
-    else {
-        @(
-            & $resolvedSmokeClient @clientArguments 2>&1 |
-                ForEach-Object { [string]$_ })
-    }
-    if ($LASTEXITCODE -ne 0) {
-        $failureReport = $null
-        try {
-            $failureReport = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json
+    $lifecycleOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $lifecycleArguments)
+    $lifecycleExitCode = $LASTEXITCODE
+    $lifecycleReport = ConvertFrom-HarnessReport $lifecycleOutput
+    $sdkGeneration = $null
+    $smokeCompleted = $false
+    try {
+        if ($lifecycleExitCode -ne 0) {
+            $summary = Format-HarnessClientFailure $lifecycleReport "licensed-lifecycle-client-failure-unclassified" -Client Lifecycle
+            throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness ($summary)."
         }
-        catch {
+        if ($null -eq $lifecycleReport -or
+            -not [object]::Equals($lifecycleReport["success"], $true) -or
+            -not (Test-HarnessReportText $lifecycleReport["scenario"] "external-connect") -or
+            -not (Test-HarnessReportText $lifecycleReport["outcome"] "external-connected") -or
+            -not (Test-HarnessReportText $lifecycleReport["application_ownership"] "EXTERNAL")) {
+            throw "The public lifecycle client did not report a ready SDK generation."
         }
+        $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation"
+        if (-not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
+            throw "The public lifecycle client did not report a ready SDK generation."
+        }
+        Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
 
-        $diagnosticCode = [string]$failureReport.diagnostic_code
-        if ($diagnosticCode -notmatch '^[a-z0-9-]{1,128}$') {
-            $diagnosticCode = "licensed-client-failure-unclassified"
+        $clientArguments = @(
+            "--address", "http://127.0.0.1:$Port",
+            "--scenario", "ready",
+            "--timeout-seconds", "30")
+        $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
+        $smokeExitCode = $LASTEXITCODE
+        $report = ConvertFrom-HarnessReport $clientOutput
+        if ($smokeExitCode -ne 0) {
+            $summary = Format-HarnessClientFailure $report "licensed-client-failure-unclassified" -Client Smoke
+            throw "The gRPC client did not complete the licensed smoke test ($summary)."
         }
 
-        throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
+        if ($report -isnot [System.Collections.IDictionary] -or
+            -not [object]::Equals($report["success"], $true) -or
+            -not [object]::Equals($report["ready_for_mp"], $true) -or
+            -not [object]::Equals($report["operation_succeeded"], $true)) {
+            throw "The gRPC client reported an unsuccessful licensed smoke test."
+        }
+        Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client" -AllowAttestation:$hasConnectedSaAttestation
+        $smokeCompleted = $true
     }
-
-    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json
-    if (-not $report.success -or
-        -not $report.ready_for_mp -or
-        -not $report.operation_succeeded) {
-        throw "The gRPC client reported an unsuccessful licensed smoke test."
-    }
-
-    $stopArguments = @(
-        "--address", "http://127.0.0.1:$Port",
-        "--scenario", "stop-sdk",
-        "--timeout-seconds", "90")
-    $stopOutput = @(
-        & dotnet $resolvedLifecycleClient @stopArguments 2>&1 |
-            ForEach-Object { [string]$_ })
-    if ($LASTEXITCODE -ne 0) {
-        throw "The public lifecycle RPCs did not stop the SDK after the smoke test."
+    finally {
+        if ($null -ne $sdkGeneration) {
+            $stopFailure = "licensed-lifecycle-client-failure-unclassified"
+            try {
+                $stopArguments = @(
+                    "--address", "http://127.0.0.1:$Port",
+                    "--scenario", "stop-sdk",
+                    "--timeout-seconds", "90",
+                    "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
+                $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
+                if ($LASTEXITCODE -ne 0) {
+                    $stopReport = ConvertFrom-HarnessReport $stopOutput
+                    if ($null -ne $stopReport -and
+                        [object]::Equals($stopReport["success"], $false) -and
+                        (Test-HarnessReportText $stopReport["scenario"] "stop-sdk") -and
+                        (Test-HarnessReportText $stopReport["diagnostic_code"] "sdk-generation-not-active") -and
+                        [object]::Equals($stopReport["sdk_stop_confirmed_after_failure"], $true)) {
+                        # Report successful wrapper cleanup to the calling shell.
+                        $global:LASTEXITCODE = 0
+                        Write-Host "The SDK was already stopped at the start of cleanup."
+                    } else {
+                        $stopFailure = Format-HarnessClientFailure $stopReport $stopFailure -Client Lifecycle
+                        throw "The public lifecycle Stop request failed after the smoke test ($stopFailure)."
+                    }
+                }
+            }
+            catch {
+                if ($smokeCompleted) { throw }
+                Write-Warning "The SDK stop also failed after the licensed smoke test failed ($stopFailure)." -WarningAction Continue
+            }
+        }
     }
 
     $errorText = [string](
@@ -314,31 +355,49 @@ try {
     Write-Host "Returned SpatialAnalyzer values were intentionally not logged."
 }
 finally {
-    if ($null -ne $serverProcess -and -not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force
-        $serverProcess.WaitForExit()
+    $cleanupFailures = [Collections.Generic.List[string]]::new()
+    try {
+        Invoke-HarnessCleanupStep { Stop-HarnessProcess $serverProcess } "The harness server could not be stopped." $cleanupFailures
+    }
+    finally {
+        Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $cleanupFailures
     }
 
-    Start-Sleep -Seconds 2
-    $newWorkers = @(
-        Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeWorkers })
-    foreach ($worker in $newWorkers) {
-        Stop-Process -Id $worker.Id -Force
-    }
+    Invoke-HarnessCleanupStep {
+        Start-Sleep -Seconds 2
+    } "Waiting for process shutdown failed." $cleanupFailures
+    Invoke-HarnessCleanupStep {
+        $newWorkers = @(
+            Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeWorkers })
+        foreach ($worker in $newWorkers) {
+            Invoke-HarnessCleanupStep { Stop-HarnessProcess $worker } "A Briosa worker could not be stopped." $cleanupFailures
+        }
+    } "Checking for remaining Briosa workers failed." $cleanupFailures
 
-    $residualSdkProcesses = @(
-        Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeSdkProcesses })
-    if ($residualSdkProcesses.Count -ne 0) {
-        Write-Warning "A SpatialAnalyzerSDK process created during the test remains."
-    }
+    Invoke-HarnessCleanupStep {
+        $residualSdkProcesses = @(
+            Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeSdkProcesses })
+        if ($residualSdkProcesses.Count -ne 0) {
+            Write-Warning "A SpatialAnalyzerSDK process created during the test remains." -WarningAction Continue
+        }
+    } "Checking for remaining SpatialAnalyzer processes failed." $cleanupFailures
 
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($resolvedTemporaryRoot.StartsWith(
-            $temporaryBase,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+    Invoke-HarnessCleanupStep {
+        $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
+        if ($resolvedTemporaryRoot.StartsWith(
+                $temporaryBase,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
+            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+        }
+    } "Cleaning up the harness log directory failed." $cleanupFailures
+
+    foreach ($message in $cleanupFailures) {
+        Write-Warning $message -WarningAction Continue
     }
+}
+if ($cleanupFailures.Count -ne 0) {
+    throw "Licensed harness cleanup failed."
 }

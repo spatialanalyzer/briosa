@@ -201,6 +201,11 @@ jobs:
         shell: pwsh
         run: ./eng/Test-LocalSpatialAnalyzerHost.ps1 -NoRestore -ResultsDirectory artifacts/test-results/source-host
 
+      - name: Test licensed harness configuration offline
+        if: matrix.target.sa_version == '2026.1.0529.7'
+        shell: pwsh
+        run: ./eng/Test-HarnessServerConfiguration.ps1
+
       - name: Verify Control Center layout and state controls
         shell: pwsh
         run: dotnet run --project tests/Briosa.ControlCenter.Smoke -c Release --no-restore -- artifacts/control-center-ui

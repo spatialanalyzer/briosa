@@ -32,6 +32,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
     throw "CLI scenarios require 64-bit Windows."
@@ -310,7 +311,8 @@ function Stop-ScenarioProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     $survivors = [Collections.Generic.List[int]]::new()
     if (-not $Process.WaitForExit(30000)) {
@@ -330,7 +332,8 @@ function Stop-ScenarioProcess {
                 $childProcess.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
+        catch {
+            if (-not $childProcess.HasExited) { throw }
         }
         if (-not $childProcess.WaitForExit(10000)) {
             $survivors.Add($child.ProcessId)
@@ -350,55 +353,38 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardOutput,
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
+        [Parameter(Mandatory)][string]$WorkerProofPath,
+        [Parameter(Mandatory)][string]$SettingsRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [switch]$AllowInteractiveUi
     )
 
+    $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
-        "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
-        "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
+
+
         "BRIOSA_TEST_WORKER_SCENARIO" = $WorkerScenario
+        "BRIOSA_TEST_WORKER_PROOF_PATH" = $WorkerProofPath
         "BRIOSA_TEST_WORKER_STATE_PATH" = $null
         # A server whose own configuration admits operator UI: the CLI's read-only
         # restriction must still deny a request that opens it (caller-restriction scenario).
         "Briosa__Security__Operations__Flags__interactive_ui" = $(if ($AllowInteractiveUi) { "allow" } else { $null })
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $targetVersion
-        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = "portable-fake-worker"
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $targetVersion
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = "portable-fake-worker"
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
+        "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
-    $previousValues = [ordered]@{}
-    foreach ($entry in $environmentValues.GetEnumerator()) {
-        $previousValues[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-        } else {
-            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-        }
+    $processArguments = @{
+        FilePath = $ServerExecutable
+        ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
+        WorkingDirectory = $WorkingDirectory
+        WindowStyle = "Hidden"
+        RedirectStandardOutput = $StandardOutput
+        RedirectStandardError = $StandardError
+        PassThru = $true
     }
-
-    try {
-        $processArguments = @{
-            FilePath = $ServerExecutable
-            ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
-            WorkingDirectory = $WorkingDirectory
-            WindowStyle = "Hidden"
-            RedirectStandardOutput = $StandardOutput
-            RedirectStandardError = $StandardError
-            PassThru = $true
-        }
-        return Start-Process @processArguments
-    }
-    finally {
-        foreach ($entry in $previousValues.GetEnumerator()) {
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-    }
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable $SettingsRoot
 }
 
 # --- Run-owned profiles -------------------------------------------------------------
@@ -544,7 +530,8 @@ function Stop-ChildProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     try {
         [void]$Process.WaitForExit(10000)
@@ -1068,7 +1055,8 @@ function Stop-Mcp {
                 $Mcp.Process.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
+        catch {
+            if (-not $Mcp.Process.HasExited) { throw }
         }
         [void]$Mcp.Process.WaitForExit(10000)
         if ($Mcp.Errors.Wait($drainTimeoutSeconds * 1000)) {
@@ -1386,6 +1374,34 @@ function Invoke-UnreachableScenarios {
     }
     Assert-McpSession $mcp @("briosa-cli mcp: briosa_status: server_unreachable (transport-unavailable)")
     Write-Host "Passed CLI and MCP scenarios without a Briosa server: status unreachable; MCP initialize, tools/list"
+}
+
+function Invoke-RuntimeIdentityStatus {
+    param(
+        [Parameter(Mandatory)][string]$ExpectedVersion,
+        [Parameter(Mandatory)][bool]$ExpectedReady,
+        [Parameter(Mandatory)][string]$ExpectedMatch
+    )
+
+    $run = Invoke-Cli $session.Name @("status", "--endpoint", $endpoint)
+    $status = Read-Envelope $run "status" "succeeded" 0 $discoveryMethod "OK"
+    $serverInfo = $null
+    $identity = $null
+    if ($status.data -is [pscustomobject]) {
+        $serverInfo = $status.data.server_info
+    }
+    if ($serverInfo -is [pscustomobject]) {
+        $identity = $serverInfo.connected_spatial_analyzer_identity
+    }
+    Assert-Condition -Condition (
+        $serverInfo -is [pscustomobject] -and
+        $identity -is [pscustomobject] -and
+        [object]::Equals($serverInfo.ready_for_mp, $ExpectedReady) -and
+        (Test-HarnessReportText $identity.source "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION") -and
+        (Test-HarnessReportText $identity.version $ExpectedVersion) -and
+        (Test-HarnessReportText $identity.match_state $ExpectedMatch)
+    ) -Message "status did not report the expected runtime-verified SpatialAnalyzer identity and readiness."
+    Write-Host "Passed CLI scenario: $($session.Name) ($($run.Milliseconds) ms)"
 }
 
 function Invoke-DisconnectedCli {
@@ -1858,6 +1874,8 @@ try {
     Invoke-UnreachableScenarios
 
     foreach ($session in @(
+            [pscustomobject]@{ Name = "runtime-verified-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus $targetVersion $true "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH" } },
+            [pscustomobject]@{ Name = "runtime-verified-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus "2024.1.0508.5" $false "RUNTIME_IDENTITY_MATCH_STATE_MISMATCH" } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -1870,6 +1888,7 @@ try {
         $fakeApplicationStartTime = $null
         $sessionFailure = $null
         $scenarioRoot = Join-Path $temporaryRoot $session.Name
+        $settingsRoot = "$scenarioRoot-settings"
         $logRoot = Join-Path $scenarioRoot "output"
         $cliWorkingDirectory = Join-Path $scenarioRoot "cli-cwd"
         $fakeApplicationRoot = Join-Path $scenarioRoot "fake-spatial-analyzer"
@@ -1887,6 +1906,7 @@ try {
             $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
                 -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
             $fakeApplicationStartTime = $fakeApplication.StartTime
+            $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
             $serverArguments = @{
                 ServerExecutable = $serverExecutable
                 WorkingDirectory = $packageRoot
@@ -1895,6 +1915,8 @@ try {
                 StandardOutput = Join-Path $scenarioRoot "server.stdout.log"
                 StandardError = Join-Path $scenarioRoot "server.stderr.log"
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
+                WorkerProofPath = $workerProofPath
+                SettingsRoot = $settingsRoot
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
             }
@@ -1903,19 +1925,29 @@ try {
             if (-not (Wait-ForListener -Process $serverProcess -Port $port)) {
                 throw "The packaged server did not listen for CLI scenario session '$($session.Name)'."
             }
+            Assert-HarnessExecutableArguments $serverProcess.Id $smokeWorkerExe $fakeApplicationExecutable
             if ($null -ne $session.Disconnected) {
                 & $session.Disconnected
             }
 
             # The CLI attaches only; a lifecycle client starts and connects the fake SDK first.
-            $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario external-connect `
-                    --timeout-seconds $lifecycleTimeoutSeconds 2>&1 | ForEach-Object { [string]$_ })
+            $lifecycleScenario = if ($session.Worker -eq "runtime-verified-mismatch") {
+                "external-identity-mismatch"
+            } else {
+                "external-connect"
+            }
+            $identityArguments = @(if ($session.Worker -eq "runtime-verified-match") {
+                "--require-no-connected-sa-attestation"
+            })
+            $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario $lifecycleScenario `
+                    --timeout-seconds $lifecycleTimeoutSeconds @identityArguments 2>&1 | ForEach-Object { [string]$_ })
             $lifecycleExitCode = $LASTEXITCODE
             Set-Content -LiteralPath (Join-Path $logRoot "lifecycle-client.log") -Value $lifecycleOutput -Encoding utf8
             if ($lifecycleExitCode -ne 0) {
                 throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
             }
 
+            Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
             if ($null -ne $session.Run) { & $session.Run }
 
             if ($session.Name -cin @('fixed-smoke-caller-restriction', 'fixed-smoke-server-policy')) {
@@ -1966,31 +1998,45 @@ try {
         }
         finally {
             $survivors = [Collections.Generic.List[string]]::new()
-            foreach ($owned in @(
-                    @{ Process = $serverProcess; StartTime = $serverStartTime },
-                    @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
-                try {
-                    foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
-                        $survivors.Add([string]$survivor)
+            try {
+                foreach ($owned in @(
+                        @{ Process = $serverProcess; StartTime = $serverStartTime },
+                        @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
+                    try {
+                        foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
+                            $survivors.Add([string]$survivor)
+                        }
+                    }
+                    catch {
+                        $survivors.Add("A scenario process could not be stopped.")
                     }
                 }
-                catch {
-                    $survivors.Add("cleanup of process $($owned.Process.Id) failed: $_")
-                }
+            }
+            finally {
+                Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $survivors
             }
         }
 
-        if ($null -eq $sessionFailure -and $survivors.Count -gt 0) {
-            $sessionFailure = "Processes started for CLI scenario session '$($session.Name)' did not stop: $($survivors -join '; ')."
+        if ($survivors.Count -gt 0) {
+            if ($null -eq $sessionFailure) {
+                $sessionFailure = "Cleanup failed for CLI scenario session '$($session.Name)' ($($survivors -join ', '))."
+            } else {
+                Write-Warning "Additional scenario cleanup issues ($($survivors -join ', '))." -WarningAction Continue
+            }
         }
         if ($null -ne $sessionFailure) {
-            $destination = Join-Path $diagnosticsRoot $session.Name
-            [IO.Directory]::CreateDirectory($destination) | Out-Null
-            foreach ($item in @(Get-ChildItem -LiteralPath $scenarioRoot -Force | Where-Object Name -NE "fake-spatial-analyzer")) {
-                Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+            try {
+                $destination = Join-Path $diagnosticsRoot $session.Name
+                [IO.Directory]::CreateDirectory($destination) | Out-Null
+                foreach ($item in @(Get-ChildItem -LiteralPath $scenarioRoot -Force | Where-Object Name -NE "fake-spatial-analyzer")) {
+                    Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+                }
+                [IO.File]::WriteAllText((Join-Path $destination "failure.txt"), "$sessionFailure")
+                Write-Host "Saved diagnostics for CLI scenario session '$($session.Name)' to '$destination'."
             }
-            [IO.File]::WriteAllText((Join-Path $destination "failure.txt"), "$sessionFailure")
-            Write-Host "Saved diagnostics for CLI scenario session '$($session.Name)' to '$destination'."
+            catch {
+                Write-Warning "The failed scenario diagnostics could not be retained." -WarningAction Continue
+            }
             throw $sessionFailure
         }
     }

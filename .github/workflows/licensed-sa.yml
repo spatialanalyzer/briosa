@@ -12,12 +12,12 @@ on:
         required: true
         type: string
       connected_sa_attested_version:
-        description: Version established by the connected SpatialAnalyzer evidence
-        required: true
+        description: Optional fallback version for the connected SpatialAnalyzer (supply both connected SA inputs or neither)
+        required: false
         type: string
       connected_sa_attestation_reference:
-        description: Reviewed evidence identifying the connected SpatialAnalyzer release
-        required: true
+        description: Optional reviewed evidence reference for the connected SpatialAnalyzer fallback
+        required: false
         type: string
 
 permissions:
@@ -47,6 +47,18 @@ jobs:
       BRIOSA_TARGET_ROOT: targets/2026.1.0529.7
 
     steps:
+      - name: Validate connected SpatialAnalyzer inputs
+        shell: pwsh
+        env:
+          BRIOSA_CONNECTED_SA_ATTESTED_VERSION: ${{ inputs.connected_sa_attested_version }}
+          BRIOSA_CONNECTED_SA_ATTESTATION_REFERENCE: ${{ inputs.connected_sa_attestation_reference }}
+        run: |
+          $hasVersion = -not [string]::IsNullOrEmpty($env:BRIOSA_CONNECTED_SA_ATTESTED_VERSION)
+          $hasReference = -not [string]::IsNullOrEmpty($env:BRIOSA_CONNECTED_SA_ATTESTATION_REFERENCE)
+          if ($hasVersion -ne $hasReference) {
+            throw 'Supply both connected SpatialAnalyzer attestation inputs, or leave both blank.'
+          }
+
       - name: Check out trusted source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,6 +118,7 @@ jobs:
 
           Copy-Item -LiteralPath eng/Test-LicensedSpatialAnalyzer.ps1 `
             -Destination $engineeringRoot
+          Copy-Item -LiteralPath eng/HarnessServer.ps1 -Destination $engineeringRoot
           Copy-Item -LiteralPath eng/Test-LicensedRunnerState.ps1 `
             -Destination $engineeringRoot
           Copy-Item -Path artifacts/licensed-runner/package/*.zip `
@@ -212,6 +225,14 @@ jobs:
             throw 'The trusted payload must contain exactly one Briosa package.'
           }
 
+          $connectedSaArguments = @{}
+          if (-not [string]::IsNullOrEmpty($env:BRIOSA_CONNECTED_SA_ATTESTED_VERSION)) {
+            $connectedSaArguments.ConnectedSpatialAnalyzerAttestedVersion = $env:BRIOSA_CONNECTED_SA_ATTESTED_VERSION
+          }
+          if (-not [string]::IsNullOrEmpty($env:BRIOSA_CONNECTED_SA_ATTESTATION_REFERENCE)) {
+            $connectedSaArguments.ConnectedSpatialAnalyzerAttestationReference = $env:BRIOSA_CONNECTED_SA_ATTESTATION_REFERENCE
+          }
+
           & "$env:RUN_ROOT\payload\eng\Test-LicensedSpatialAnalyzer.ps1" `
             -PackagePath $package[0].FullName `
             -SmokeClientPath "$env:RUN_ROOT\payload\smoke-client\Briosa.SmokeClient.exe" `
@@ -219,9 +240,7 @@ jobs:
             -ConfirmLicensedSpatialAnalyzerTest `
             -ActivatedSdkAttestedVersion $env:BRIOSA_ACTIVATED_SDK_ATTESTED_VERSION `
             -ActivatedSdkAttestationReference $env:BRIOSA_ACTIVATED_SDK_ATTESTATION_REFERENCE `
-            -ConnectedSpatialAnalyzerAttestedVersion $env:BRIOSA_CONNECTED_SA_ATTESTED_VERSION `
-            -ConnectedSpatialAnalyzerAttestationReference $env:BRIOSA_CONNECTED_SA_ATTESTATION_REFERENCE `
-            -NoBuild
+            -NoBuild @connectedSaArguments
 
       - name: Verify licensed runner postflight state
         if: always()

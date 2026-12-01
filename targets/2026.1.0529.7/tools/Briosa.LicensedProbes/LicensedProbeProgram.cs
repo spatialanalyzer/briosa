@@ -15,6 +15,7 @@ internal static class LicensedProbeProgram
           Briosa.LicensedProbes --phase worker --confirm-licensed-sa2026 --fixtures <manifest.json>
               --output-directory <empty dir> --restore-sa-interaction-mode manual|automatic
               --worker-path <package>\Briosa.Worker.exe
+          Optional worker fallback (supply both or omit both):
               --connected-sa-attested-version 2026.1.0529.7 --connected-sa-attestation-reference <id>
           Recovery after a session stopped inside probe 25 or 29: add --interaction-mode-restore-only to either form.
           Optional: --activated-sdk-attestation-reference <id> --harness-revision <sha>
@@ -43,7 +44,8 @@ internal static class LicensedProbeProgram
             new WindowsSpatialAnalyzerProcessPlatform(),
             new WindowsSpatialAnalyzerWindowSource());
         return new WorkerTransport(options.WorkerPath!, options.StepTimeout, ProcessCensus.Instance,
-            () => detector.Observe() == SpatialAnalyzerModalDialogState.ModalDialogOpen);
+            () => detector.Observe() == SpatialAnalyzerModalDialogState.ModalDialogOpen,
+            matchingConnectedSaAttestation: options.MatchingConnectedSaAttestation);
     }
 
     /// <summary>The licensed-run operator console: progress on standard output, checkpoints through files.</summary>
