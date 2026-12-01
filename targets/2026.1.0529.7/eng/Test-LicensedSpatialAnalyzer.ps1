@@ -232,7 +232,7 @@ try {
         ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($diagnostics -isnot [System.Collections.IDictionary] -or
         -not [object]::Equals($diagnostics["ready_to_launch"], $true) -or
-        -not [object]::Equals($diagnostics["spatial_analyzer_target"], "2026.1.0529.7")) {
+        -not (Test-HarnessReportText $diagnostics["spatial_analyzer_target"] "2026.1.0529.7")) {
         throw "The package diagnostics do not match the licensed test target."
     }
 
@@ -280,7 +280,7 @@ try {
         }
         if ($null -eq $lifecycleReport -or
             -not [object]::Equals($lifecycleReport["success"], $true) -or
-            -not [object]::Equals($lifecycleReport["outcome"], "external-connected") -or
+            -not (Test-HarnessReportText $lifecycleReport["outcome"] "external-connected") -or
             -not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
             throw "The public lifecycle client did not report a ready SDK generation."
         }

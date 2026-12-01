@@ -304,14 +304,14 @@ try {
     switch ($Scenario) {
         "OwnedApplication" {
             $report = Invoke-LifecycleClient -ClientScenario "owned"
-            if (-not [object]::Equals($report["outcome"], "owned-complete")) {
+            if (-not (Test-HarnessReportText $report["outcome"] "owned-complete")) {
                 throw "The owned lifecycle scenario did not complete."
             }
         }
         "ExternalApplication" {
             $externalProcessId = $beforeApplicationIds[0]
             $report = Invoke-LifecycleClient -ClientScenario "external"
-            if (-not [object]::Equals($report["outcome"], "external-preserved") -or
+            if (-not (Test-HarnessReportText $report["outcome"] "external-preserved") -or
                 $null -eq (Get-Process -Id $externalProcessId -ErrorAction SilentlyContinue)) {
                 throw "The external SpatialAnalyzer process was not preserved."
             }
@@ -322,9 +322,9 @@ try {
             $recoveryCompleted = $false
             try {
                 $prepare = Invoke-LifecycleClient -ClientScenario "sdk-loss-prepare" -PreparationHandoff $handoff
-                if (-not [object]::Equals($prepare["outcome"], "awaiting-sdk-loss") -or
+                if (-not (Test-HarnessReportText $prepare["outcome"] "awaiting-sdk-loss") -or
                     -not [object]::Equals($prepare["ready_for_mp"], $true) -or
-                    -not [object]::Equals($prepare["application_ownership"], "SERVER_LAUNCHED") -or
+                    -not (Test-HarnessReportText $prepare["application_ownership"] "SERVER_LAUNCHED") -or
                     $null -eq $handoff.Sdk -or $null -eq $handoff.Application) {
                     throw "The lifecycle client did not report an owned application and a ready SDK for the loss scenario."
                 }
@@ -339,8 +339,8 @@ try {
                 $newSdk[0].WaitForExit()
                 $recovered = Invoke-LifecycleClient -ClientScenario "sdk-loss-recover" `
                     -ExpectedSdkGeneration $handoff.Sdk -ExpectedApplicationGeneration $handoff.Application
-                if (-not [object]::Equals($recovered["outcome"], "sdk-loss-recovered") -or
-                    -not [object]::Equals($recovered["incident_kind"], "SDK_PROCESS_EXITED")) {
+                if (-not (Test-HarnessReportText $recovered["outcome"] "sdk-loss-recovered") -or
+                    -not (Test-HarnessReportText $recovered["incident_kind"] "SDK_PROCESS_EXITED")) {
                     throw "The SDK-loss recovery scenario did not preserve the expected incident."
                 }
                 $recoveryCompleted = $true

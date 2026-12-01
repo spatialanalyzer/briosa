@@ -36,6 +36,25 @@ foreach ($allow in @($false, $true)) {
 }
 Write-Host "Passed $($sourceCases.Count * 2) identity-source cases with omission and with a supplied pair."
 
+$textCases = @(
+    @{ Json = '"WorkerUnavailable"'; Accepted = $true }
+    @{ Json = '"Worker\u0000Unavailable"'; Accepted = $false }
+    @{ Json = '"Worker\u00adUnavailable"'; Accepted = $false }
+    @{ Json = '"workerUnavailable"'; Accepted = $false }
+    @{ Json = 'true'; Accepted = $false }
+    @{ Json = '1'; Accepted = $false }
+    @{ Json = '["WorkerUnavailable"]'; Accepted = $false }
+    @{ Json = 'null'; Accepted = $false }
+)
+foreach ($case in $textCases) {
+    $report = ('{"failure_kind":' + $case.Json + '}') | ConvertFrom-Json -AsHashtable
+    if ((Test-HarnessReportText $report["failure_kind"] "WorkerUnavailable") -ne $case.Accepted -or
+        (Test-HarnessReportTextIn $report["failure_kind"] @("Deadline", "WorkerUnavailable")) -ne $case.Accepted) {
+        throw "The fixture text comparison did not match its expected result."
+    }
+}
+Write-Host "Passed $($textCases.Count * 2) ordinal report-text comparisons."
+
 $invalidGenerations = @('true', '"1"', '[1]', '1.5', 'null', '0', '-1', '2147483648')
 foreach ($value in $invalidGenerations) {
     $report = ('{"sdk_generation":' + $value + '}') | ConvertFrom-Json -AsHashtable

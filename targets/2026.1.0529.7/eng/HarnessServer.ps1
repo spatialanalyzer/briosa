@@ -168,10 +168,9 @@ function Assert-HarnessConnectedIdentity {
 
     $identity = $Report["connected_spatial_analyzer_identity"]
     if ($identity -is [System.Collections.IDictionary]) {
-        $source = $identity["source"]
-        if ($source -is [string] -and
-            ([string]::Equals($source, "RUNTIME_VERIFICATION", [StringComparison]::Ordinal) -or
-                ($AllowAttestation -and [string]::Equals($source, "OPERATOR_ATTESTATION", [StringComparison]::Ordinal)))) {
+        $expectedSources = @("RUNTIME_VERIFICATION")
+        if ($AllowAttestation) { $expectedSources += "OPERATOR_ATTESTATION" }
+        if (Test-HarnessReportTextIn $identity["source"] $expectedSources) {
             return
         }
     }

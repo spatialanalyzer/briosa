@@ -704,7 +704,7 @@ try {
             }
 
             if (-not [object]::Equals($report["ready_for_mp"], $scenario.Expected.ReadyForMp) -or
-                -not [object]::Equals($report["grpc_status"], $scenario.Expected.GrpcStatus) -or
+                -not (Test-HarnessReportText $report["grpc_status"] $scenario.Expected.GrpcStatus) -or
                 -not [object]::Equals($report["operation_succeeded"], $scenario.Expected.OperationSucceeded) -or
                 -not [object]::Equals($report["typed_error_observed"], $scenario.Expected.TypedErrorObserved) -or
                 -not [object]::Equals($report["recovery_succeeded"], $scenario.Expected.RecoverySucceeded)) {
@@ -715,8 +715,7 @@ try {
             if (($expectedFailureKinds.Count -eq 0 -and
                     $null -ne $report["failure_kind"]) -or
                 ($expectedFailureKinds.Count -gt 0 -and
-                    ($report["failure_kind"] -isnot [string] -or
-                        $expectedFailureKinds -cnotcontains $report["failure_kind"]))) {
+                    -not (Test-HarnessReportTextIn $report["failure_kind"] $expectedFailureKinds))) {
                 throw "The client failure kind does not match scenario '$($scenario.Client)'."
             }
 

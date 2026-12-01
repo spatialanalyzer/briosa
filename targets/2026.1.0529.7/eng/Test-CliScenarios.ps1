@@ -1397,9 +1397,9 @@ function Invoke-RuntimeIdentityStatus {
         $serverInfo -is [pscustomobject] -and
         $identity -is [pscustomobject] -and
         [object]::Equals($serverInfo.ready_for_mp, $ExpectedReady) -and
-        [object]::Equals($identity.source, "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION") -and
-        [object]::Equals($identity.version, $ExpectedVersion) -and
-        [object]::Equals($identity.match_state, $ExpectedMatch)
+        (Test-HarnessReportText $identity.source "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION") -and
+        (Test-HarnessReportText $identity.version $ExpectedVersion) -and
+        (Test-HarnessReportText $identity.match_state $ExpectedMatch)
     ) -Message "status did not report the expected runtime-verified SpatialAnalyzer identity and readiness."
     Write-Host "Passed CLI scenario: $($session.Name) ($($run.Milliseconds) ms)"
 }
