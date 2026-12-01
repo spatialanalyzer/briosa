@@ -188,6 +188,22 @@ readiness even if the operator attested an exact match. A matching operator
 attestation remains a fallback when the probe succeeds but returns
 unrecognized version text. [Epic #476](https://github.com/spatialanalyzer/briosa/issues/476)
 
+Reading the release this way is **Provisional** until the vendor confirms the
+string's format and meaning. The licensed evidence so far is limited to two
+observations. SpatialAnalyzer 2024.1.0508.5 returned `SA 2024.1.0508.5 ( x64 )`
+for the step
+([record](../../targets/2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md)).
+On a station running both releases, the 2026.1.0529.7 server's probe recognized
+`2024.1.0508.5` while the activated SDK was `2026.1.0529.7`, so the string did
+not report the SDK's release; that the SDK was attached to the 2024.1.0508.5
+application is inferred, not observed
+([record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
+Two licensed checks are still to be recorded: the packaged matching-station
+check on SpatialAnalyzer 2026.1.0529.7
+([#482](https://github.com/spatialanalyzer/briosa/issues/482)), and the first
+run of the 2024.1.0508.5 target's own probe against a licensed SpatialAnalyzer
+([#483](https://github.com/spatialanalyzer/briosa/issues/483)).
+
 This is an additive behavioral revision. The major stays 3, and the public
 protobuf fields, enum values, and diagnostic codes are unchanged. The published
 0.5.x clients require major 3, minimum revision 0, and work unchanged. The
