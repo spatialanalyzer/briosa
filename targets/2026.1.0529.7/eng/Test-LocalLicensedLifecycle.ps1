@@ -39,6 +39,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $ConfirmLicensedSpatialAnalyzerTest) {
     throw "Pass -ConfirmLicensedSpatialAnalyzerTest to acknowledge that this test controls a licensed local SpatialAnalyzer installation."
@@ -156,6 +157,9 @@ function Invoke-LifecycleClient {
         "--address", "http://127.0.0.1:$Port",
         "--scenario", $ClientScenario,
         "--timeout-seconds", "180")
+    if (-not $hasConnectedSaAttestation) {
+        $arguments += "--require-no-connected-sa-attestation"
+    }
     $output = @(if ([IO.Path]::GetExtension($resolvedClient) -eq ".dll") {
         & dotnet $resolvedClient @arguments 2>&1 | ForEach-Object { [string]$_ }
     } else {
@@ -278,35 +282,11 @@ try {
         RedirectStandardError = $serverError
         PassThru = $true
     }
-    # Only this server inherits the selected fallback pair. Clear both spellings
-    # of each configuration key when the caller omits the pair.
-    $connectedSaEnvironment = [ordered]@{
+    $connectedSaEnvironment = @{
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
-        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version" = $null
-        "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Reference" = $null
     }
-    $previousEnvironment = @{}
-    try {
-        foreach ($entry in $connectedSaEnvironment.GetEnumerator()) {
-            $previousEnvironment[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-        $serverProcess = Start-Process @processArguments
-    }
-    finally {
-        foreach ($entry in $previousEnvironment.GetEnumerator()) {
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-    }
+    $serverProcess = Start-HarnessServer $processArguments $connectedSaEnvironment
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The Briosa server did not open its loopback endpoint."
     }

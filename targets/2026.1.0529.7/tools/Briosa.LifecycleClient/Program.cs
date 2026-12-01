@@ -148,6 +148,7 @@ internal static class LifecycleClientProgram
             .ConfigureAwait(false);
         var connected = await Connect(
             sdk,
+            discovery,
             started.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
@@ -165,6 +166,7 @@ internal static class LifecycleClientProgram
             "sdk-generation-did-not-advance");
         var reconnected = await Connect(
             sdk,
+            discovery,
             restarted.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
@@ -215,13 +217,14 @@ internal static class LifecycleClientProgram
             .ConfigureAwait(false);
         if (options.Scenario == LifecycleScenario.ExternalIdentityMismatch)
         {
-            var blocked = await RequireIdentityMismatch(sdk, started.SdkGeneration, options, cancellationToken)
+            var blocked = await RequireIdentityMismatch(sdk, discovery, started.SdkGeneration, options, cancellationToken)
                 .ConfigureAwait(false);
             return Report(options, blocked, applicationState, "external-identity-mismatch");
         }
 
         var connected = await Connect(
             sdk,
+            discovery,
             started.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
@@ -305,6 +308,7 @@ internal static class LifecycleClientProgram
             .ConfigureAwait(false);
         var connected = await Connect(
             sdk,
+            discovery,
             started.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
@@ -355,6 +359,7 @@ internal static class LifecycleClientProgram
             cancellationToken).ConfigureAwait(false);
         var connected = await Connect(
             sdk,
+            discovery,
             recovered.State.SdkGeneration,
             options,
             cancellationToken).ConfigureAwait(false);
@@ -421,26 +426,42 @@ internal static class LifecycleClientProgram
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> Connect(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient client,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         int generation,
         LifecycleOptions options,
-        CancellationToken cancellationToken) =>
-        (await client.ConnectToSpatialAnalyzerAsync(
+        CancellationToken cancellationToken)
+    {
+        if (options.RequireNoConnectedSaAttestation)
+        {
+            // The inert snapshot has no identity. Starting the disconnected
+            // SDK publishes the effective attestation before Connect can probe.
+            var info = await GetServerInfo(discovery, options, cancellationToken).ConfigureAwait(false);
+            Require(info.SpatialAnalyzerConnectionState == global::Briosa.SpatialAnalyzerConnectionState.Disconnected &&
+                !info.ReadyForMp &&
+                info.ConnectedSpatialAnalyzerIdentity is
+                { Source: global::Briosa.RuntimeIdentityEvidenceSource.Unavailable, HasVersion: false },
+                "connected-spatial-analyzer-attestation-not-absent");
+        }
+
+        return (await client.ConnectToSpatialAnalyzerAsync(
             new global::Briosa.ConnectToSpatialAnalyzerRequest
             {
                 ExpectedSdkGeneration = generation
             },
             deadline: Deadline(options),
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
+    }
 
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> RequireIdentityMismatch(
         global::Briosa.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         int generation,
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
         try
         {
-            _ = await Connect(sdk, generation, options, cancellationToken).ConfigureAwait(false);
+            _ = await Connect(sdk, discovery, generation, options, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException exception) when (exception.StatusCode == StatusCode.FailedPrecondition)
         {
@@ -535,13 +556,19 @@ internal static class LifecycleClientProgram
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
-        var info = await discovery.GetServerInfoAsync(
-            new global::Briosa.GetServerInfoRequest(),
-            deadline: Deadline(options),
-            cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+        var info = await GetServerInfo(discovery, options, cancellationToken).ConfigureAwait(false);
         Require(info.ReadyForMp, "discovery-did-not-report-ready");
         return info.ConnectedSpatialAnalyzerIdentity;
     }
+
+    private static Task<global::Briosa.GetServerInfoResponse> GetServerInfo(
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
+        LifecycleOptions options,
+        CancellationToken cancellationToken) =>
+        discovery.GetServerInfoAsync(
+            new global::Briosa.GetServerInfoRequest(),
+            deadline: Deadline(options),
+            cancellationToken: cancellationToken).ResponseAsync;
 
     private static object Report(
         LifecycleOptions options,
@@ -615,7 +642,8 @@ internal static class LifecycleClientProgram
         LifecycleScenario Scenario,
         string ScenarioName,
         TimeSpan Timeout,
-        bool StartMinimized)
+        bool StartMinimized,
+        bool RequireNoConnectedSaAttestation)
     {
         public static LifecycleOptions Parse(string[] arguments)
         {
@@ -657,7 +685,8 @@ internal static class LifecycleClientProgram
                 scenario,
                 scenarioName,
                 TimeSpan.FromSeconds(timeoutSeconds),
-                arguments.Contains("--start-minimized", StringComparer.Ordinal));
+                arguments.Contains("--start-minimized", StringComparer.Ordinal),
+                arguments.Contains("--require-no-connected-sa-attestation", StringComparer.Ordinal));
         }
 
         private static string? GetArgument(string[] arguments, string name)

@@ -118,6 +118,7 @@ jobs:
 
           Copy-Item -LiteralPath eng/Test-LicensedSpatialAnalyzer.ps1 `
             -Destination $engineeringRoot
+          Copy-Item -LiteralPath eng/HarnessServer.ps1 -Destination $engineeringRoot
           Copy-Item -LiteralPath eng/Test-LicensedRunnerState.ps1 `
             -Destination $engineeringRoot
           Copy-Item -Path artifacts/licensed-runner/package/*.zip `
