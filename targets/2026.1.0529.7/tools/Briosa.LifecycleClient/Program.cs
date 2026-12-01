@@ -672,8 +672,8 @@ internal static class LifecycleClientProgram
         // generation in any other state prevents a Stop or Close.
         // Starting, Connecting, Verifying, Recovering, Stopping: wait for the gate
         // to settle. Running, Ready, Faulted: one pinned Stop. Faulted permits Stop
-        // whether recovery is available or operator action is required. A failed
-        // Stop leaves a residual; cleanup never replaces the SDK via Recover.
+        // whether recovery is available or operator action is required. After a
+        // Stop error, one read can confirm that forced shutdown still completed.
         // Unspecified, unknown, or Stopped with a generation: leave a residual.
         // Connection (unspecified/disconnected/connecting/connected/faulted/stopping)
         // and readiness (unspecified/unverified/verifying/ready/competing client/
@@ -684,9 +684,7 @@ internal static class LifecycleClientProgram
         {
             while (true)
             {
-                var response = await sdk.GetSpatialAnalyzerSdkStateAsync(new Api.GetSpatialAnalyzerSdkStateRequest(),
-                    deadline: deadline, cancellationToken: timeout.Token).ResponseAsync.ConfigureAwait(false);
-                var state = response.State;
+                var state = await GetSdk(sdk, deadline, timeout.Token).ConfigureAwait(false);
                 if (state.SdkState == Api.SpatialAnalyzerSdkState.Stopped && !state.HasSdkGeneration)
                 {
                     return state;
@@ -708,8 +706,17 @@ internal static class LifecycleClientProgram
                     case Api.SpatialAnalyzerSdkState.Running:
                     case Api.SpatialAnalyzerSdkState.Faulted:
                         var retryDeadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
-                        var stopped = await StopSdk(sdk, state.SdkGeneration, retryDeadline, CancellationToken.None)
-                            .ConfigureAwait(false);
+                        Api.SpatialAnalyzerSdkLifecycleState stopped;
+                        try
+                        {
+                            stopped = await StopSdk(sdk, state.SdkGeneration, retryDeadline, CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                        catch (RpcException)
+                        {
+                            var confirmationDeadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+                            stopped = await GetSdk(sdk, confirmationDeadline, CancellationToken.None).ConfigureAwait(false);
+                        }
                         return stopped is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false }
                             ? stopped : null;
                     default:
@@ -749,14 +756,20 @@ internal static class LifecycleClientProgram
             ? TimeSpan.FromMilliseconds(Math.Min(publishedMilliseconds.Value, 600_000U)) + TimeSpan.FromSeconds(5)
             : TimeSpan.FromSeconds(fallbackSeconds));
 
+    private static Task<Api.SpatialAnalyzerSdkLifecycleState> GetSdk(
+        Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient client,
+        LifecycleOptions options,
+        CancellationToken cancellationToken) =>
+        GetSdk(client, Deadline(options), cancellationToken);
+
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> GetSdk(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient client,
-        LifecycleOptions options,
+        DateTime deadline,
         CancellationToken cancellationToken) =>
         (await client.GetSpatialAnalyzerSdkStateAsync(
             new global::Briosa.GetSpatialAnalyzerSdkStateRequest(),
-            deadline: Deadline(options),
+            deadline: deadline,
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
 
     private static async Task<global::Briosa.SpatialAnalyzerLifecycleState> GetApplication(
