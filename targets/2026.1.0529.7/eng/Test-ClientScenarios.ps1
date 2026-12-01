@@ -13,6 +13,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
     throw "Client host scenarios require 64-bit Windows."
@@ -278,41 +279,19 @@ function Start-ScenarioServer {
         # user's shared Briosa log directory.
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
-    $previousValues = [ordered]@{}
-    foreach ($entry in $environmentValues.GetEnumerator()) {
-        $previousValues[$entry.Key] =
-            [Environment]::GetEnvironmentVariable($entry.Key)
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-        } else {
-            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-        }
+    $processArguments = @{
+        FilePath = $ServerExecutable
+        # This harness force-stops its API hosts. A tray monitor would outlive
+        # them and retain redirected log handles. Desktop lifecycle coverage
+        # runs separately in Test-WindowsPackage.ps1.
+        ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
+        WorkingDirectory = $WorkingDirectory
+        WindowStyle = "Hidden"
+        RedirectStandardOutput = $StandardOutput
+        RedirectStandardError = $StandardError
+        PassThru = $true
     }
-
-    try {
-        $processArguments = @{
-            FilePath = $ServerExecutable
-            # This harness force-stops its API hosts. A tray monitor would outlive
-            # them and retain redirected log handles. Desktop lifecycle coverage
-            # runs separately in Test-WindowsPackage.ps1.
-            ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
-            WorkingDirectory = $WorkingDirectory
-            WindowStyle = "Hidden"
-            RedirectStandardOutput = $StandardOutput
-            RedirectStandardError = $StandardError
-            PassThru = $true
-        }
-        return Start-Process @processArguments
-    }
-    finally {
-        foreach ($entry in $previousValues.GetEnumerator()) {
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-    }
+    return Start-HarnessServer $processArguments $environmentValues
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
@@ -659,6 +638,9 @@ try {
                 "--address", "http://127.0.0.1:$port",
                 "--scenario", $lifecycleScenario,
                 "--timeout-seconds", $clientTimeoutSeconds)
+            if ($scenario.Worker -eq "runtime-verified-match") {
+                $lifecycleArguments += "--require-no-connected-sa-attestation"
+            }
             $phaseStarted = $stopwatch.ElapsedMilliseconds
             $lifecycleOutput = @(
                 & dotnet @lifecycleArguments 2>&1 |

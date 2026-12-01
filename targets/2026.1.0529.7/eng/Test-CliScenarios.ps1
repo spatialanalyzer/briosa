@@ -32,6 +32,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "HarnessServer.ps1")
 
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
     throw "CLI scenarios require 64-bit Windows."
@@ -369,37 +370,16 @@ function Start-ScenarioServer {
         "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
-    $previousValues = [ordered]@{}
-    foreach ($entry in $environmentValues.GetEnumerator()) {
-        $previousValues[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-        } else {
-            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-        }
+    $processArguments = @{
+        FilePath = $ServerExecutable
+        ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
+        WorkingDirectory = $WorkingDirectory
+        WindowStyle = "Hidden"
+        RedirectStandardOutput = $StandardOutput
+        RedirectStandardError = $StandardError
+        PassThru = $true
     }
-
-    try {
-        $processArguments = @{
-            FilePath = $ServerExecutable
-            ArgumentList = @("--Briosa:Endpoint:Port=$Port", "--Briosa:Desktop:Mode=Disabled")
-            WorkingDirectory = $WorkingDirectory
-            WindowStyle = "Hidden"
-            RedirectStandardOutput = $StandardOutput
-            RedirectStandardError = $StandardError
-            PassThru = $true
-        }
-        return Start-Process @processArguments
-    }
-    finally {
-        foreach ($entry in $previousValues.GetEnumerator()) {
-            if ($null -eq $entry.Value) {
-                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
-            }
-        }
-    }
+    return Start-HarnessServer $processArguments $environmentValues
 }
 
 # --- Run-owned profiles -------------------------------------------------------------
@@ -1936,8 +1916,11 @@ try {
             } else {
                 "external-connect"
             }
+            $identityArguments = @(if ($session.Worker -eq "runtime-verified-match") {
+                "--require-no-connected-sa-attestation"
+            })
             $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario $lifecycleScenario `
-                    --timeout-seconds $lifecycleTimeoutSeconds 2>&1 | ForEach-Object { [string]$_ })
+                    --timeout-seconds $lifecycleTimeoutSeconds @identityArguments 2>&1 | ForEach-Object { [string]$_ })
             $lifecycleExitCode = $LASTEXITCODE
             Set-Content -LiteralPath (Join-Path $logRoot "lifecycle-client.log") -Value $lifecycleOutput -Encoding utf8
             if ($lifecycleExitCode -ne 0) {
