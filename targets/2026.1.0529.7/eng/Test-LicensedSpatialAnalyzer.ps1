@@ -262,6 +262,7 @@ try {
     $lifecycleArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "external-connect",
+        "--cleanup-failed-handoff",
         "--timeout-seconds", "90")
     if (-not $hasConnectedSaAttestation) {
         $lifecycleArguments += "--require-no-connected-sa-attestation"
@@ -274,52 +275,65 @@ try {
         ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($lifecycleReport -isnot [System.Collections.IDictionary] -or
         -not [object]::Equals($lifecycleReport["success"], $true) -or
-        -not [object]::Equals($lifecycleReport["ready_for_mp"], $true) -or
         -not [object]::Equals($lifecycleReport["outcome"], "external-connected")) {
         throw "The public lifecycle client did not report a ready SDK generation."
     }
-    Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
     $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation"
+    $smokeCompleted = $false
+    try {
+        if (-not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
+            throw "The public lifecycle client did not report a ready SDK generation."
+        }
+        Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
 
-    $clientArguments = @(
-        "--address", "http://127.0.0.1:$Port",
-        "--scenario", "ready",
-        "--timeout-seconds", "30")
-    $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
-    if ($LASTEXITCODE -ne 0) {
-        $diagnosticCode = "licensed-client-failure-unclassified"
+        $clientArguments = @(
+            "--address", "http://127.0.0.1:$Port",
+            "--scenario", "ready",
+            "--timeout-seconds", "30")
+        $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
+        if ($LASTEXITCODE -ne 0) {
+            $diagnosticCode = "licensed-client-failure-unclassified"
+            try {
+                $failureReport = ($clientOutput -join [Environment]::NewLine) |
+                    ConvertFrom-Json -AsHashtable -NoEnumerate
+                if ($failureReport -is [System.Collections.IDictionary] -and
+                    $failureReport["diagnostic_code"] -is [string] -and
+                    $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
+                    $diagnosticCode = $failureReport["diagnostic_code"]
+                }
+            }
+            catch {
+            }
+
+            throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
+        }
+
+        $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
+        if ($report -isnot [System.Collections.IDictionary] -or
+            -not [object]::Equals($report["success"], $true) -or
+            -not [object]::Equals($report["ready_for_mp"], $true) -or
+            -not [object]::Equals($report["operation_succeeded"], $true)) {
+            throw "The gRPC client reported an unsuccessful licensed smoke test."
+        }
+        Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client" -AllowAttestation:$hasConnectedSaAttestation
+        $smokeCompleted = $true
+    }
+    finally {
         try {
-            $failureReport = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json -AsHashtable -NoEnumerate
-            if ($failureReport -is [System.Collections.IDictionary] -and
-                $failureReport["diagnostic_code"] -is [string] -and
-                $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
-                $diagnosticCode = $failureReport["diagnostic_code"]
+            $stopArguments = @(
+                "--address", "http://127.0.0.1:$Port",
+                "--scenario", "stop-sdk",
+                "--timeout-seconds", "90",
+                "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
+            $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
+            if ($LASTEXITCODE -ne 0) {
+                throw "The public lifecycle RPCs did not stop the SDK after the smoke test."
             }
         }
         catch {
+            if ($smokeCompleted) { throw }
+            Write-Warning "The SDK stop also failed after the licensed smoke test failed."
         }
-
-        throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
-    }
-
-    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
-    if ($report -isnot [System.Collections.IDictionary] -or
-        -not [object]::Equals($report["success"], $true) -or
-        -not [object]::Equals($report["ready_for_mp"], $true) -or
-        -not [object]::Equals($report["operation_succeeded"], $true)) {
-        throw "The gRPC client reported an unsuccessful licensed smoke test."
-    }
-    Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client" -AllowAttestation:$hasConnectedSaAttestation
-
-    $stopArguments = @(
-        "--address", "http://127.0.0.1:$Port",
-        "--scenario", "stop-sdk",
-        "--timeout-seconds", "90",
-        "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
-    $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
-    if ($LASTEXITCODE -ne 0) {
-        throw "The public lifecycle RPCs did not stop the SDK after the smoke test."
     }
 
     $errorText = [string](

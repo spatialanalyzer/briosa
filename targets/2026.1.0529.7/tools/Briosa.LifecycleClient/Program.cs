@@ -31,7 +31,7 @@ internal static class LifecycleClientProgram
             var application = new global::Briosa.SpatialAnalyzerLifecycle
                 .SpatialAnalyzerLifecycleClient(channel);
             var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
-            if (options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
+            if (options.CleanupFailedHandoff || options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
                 LifecycleScenario.SdkLossPrepare or LifecycleScenario.SdkLossRecover)
             {
                 options = options with
@@ -196,7 +196,7 @@ internal static class LifecycleClientProgram
         return Report(options, reconnected, closed!, "owned-complete", identity);
     }
 
-    private static async Task<object> External(
+    private static async Task<object?> External(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
@@ -235,11 +235,15 @@ internal static class LifecycleClientProgram
             connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
             RequireReady(connected, started.SdkGeneration, applicationState.ApplicationGeneration);
             identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+            if (!stopSdk)
+            {
+                WriteReport(Report(options, connected, applicationState, "external-connected", identity));
+            }
             observed = true;
         }
         finally
         {
-            if (stopSdk)
+            if (stopSdk || (options.CleanupFailedHandoff && !observed))
             {
                 (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null, options,
                     preservePrimaryFailure: !observed, cancellationToken).ConfigureAwait(false);
@@ -248,7 +252,7 @@ internal static class LifecycleClientProgram
 
         if (!stopSdk)
         {
-            return Report(options, connected, applicationState, "external-connected", identity);
+            return null;
         }
 
         var stillExternal = await GetApplication(
@@ -800,6 +804,7 @@ internal static class LifecycleClientProgram
         TimeSpan Timeout,
         bool StartMinimized,
         bool RequireNoConnectedSaAttestation,
+        bool CleanupFailedHandoff,
         int? ExpectedSdkGeneration,
         int? ExpectedApplicationGeneration)
     {
@@ -843,6 +848,8 @@ internal static class LifecycleClientProgram
 
             var expectedSdk = ReadGeneration(arguments, "--expected-sdk-generation");
             var expectedApplication = ReadGeneration(arguments, "--expected-application-generation");
+            var cleanupFailedHandoff = arguments.Contains("--cleanup-failed-handoff", StringComparer.Ordinal);
+            Require(!cleanupFailedHandoff || scenario == LifecycleScenario.ExternalConnect, "unexpected-cleanup-option");
             if (scenario == LifecycleScenario.SdkLossRecover)
             {
                 Require(expectedSdk.HasValue && expectedApplication.HasValue, "sdk-loss-prepared-generations-required");
@@ -860,6 +867,7 @@ internal static class LifecycleClientProgram
                 TimeSpan.FromSeconds(timeoutSeconds),
                 arguments.Contains("--start-minimized", StringComparer.Ordinal),
                 arguments.Contains("--require-no-connected-sa-attestation", StringComparer.Ordinal),
+                cleanupFailedHandoff,
                 expectedSdk,
                 expectedApplication);
         }
