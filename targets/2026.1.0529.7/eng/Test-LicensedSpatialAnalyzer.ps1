@@ -275,7 +275,7 @@ try {
     $smokeCompleted = $false
     try {
         if ($lifecycleExitCode -ne 0) {
-            $summary = Format-HarnessClientFailure $lifecycleReport "licensed-lifecycle-client-failure-unclassified"
+            $summary = Format-HarnessClientFailure $lifecycleReport "licensed-lifecycle-client-failure-unclassified" -Client Lifecycle
             throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness ($summary)."
         }
         if ($null -eq $lifecycleReport -or
@@ -299,7 +299,7 @@ try {
         $smokeExitCode = $LASTEXITCODE
         $report = ConvertFrom-HarnessReport $clientOutput
         if ($smokeExitCode -ne 0) {
-            $summary = Format-HarnessClientFailure $report "licensed-client-failure-unclassified"
+            $summary = Format-HarnessClientFailure $report "licensed-client-failure-unclassified" -Client Smoke
             throw "The gRPC client did not complete the licensed smoke test ($summary)."
         }
 
@@ -323,7 +323,7 @@ try {
                     "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
                 $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
                 if ($LASTEXITCODE -ne 0) {
-                    $stopFailure = Format-HarnessClientFailure (ConvertFrom-HarnessReport $stopOutput) $stopFailure
+                    $stopFailure = Format-HarnessClientFailure (ConvertFrom-HarnessReport $stopOutput) $stopFailure -Client Lifecycle
                     throw "The public lifecycle Stop request failed after the smoke test ($stopFailure)."
                 }
             }

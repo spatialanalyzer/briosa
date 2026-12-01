@@ -180,7 +180,7 @@ function Invoke-LifecycleClient {
     $clientExitCode = $LASTEXITCODE
     $report = ConvertFrom-HarnessReport $output
     if ($clientExitCode -ne 0) {
-        $summary = Format-HarnessClientFailure $report "licensed-lifecycle-client-failure-unclassified"
+        $summary = Format-HarnessClientFailure $report "licensed-lifecycle-client-failure-unclassified" -Client Lifecycle
         $failure = [InvalidOperationException]::new("The lifecycle client failed during '$ClientScenario' ($summary).")
         $failure.Data["LifecycleFailureSummary"] = $summary
         throw $failure

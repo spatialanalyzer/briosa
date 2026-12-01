@@ -1166,13 +1166,10 @@ internal static class SmokeClientProgram
         {
             try
             {
-                var diagnosticCode = OperationError.Parser
-                    .ParseFrom(detail.ValueBytes)
-                    .DiagnosticCode;
-                if (Regex.IsMatch(diagnosticCode, "^[a-z0-9-]{1,128}$"))
+                var kind = OperationError.Parser.ParseFrom(detail.ValueBytes).Kind;
+                if (kind != OperationFailureKind.Unspecified && Enum.IsDefined(kind))
                 {
-                    return new SmokeFailureException(
-                        $"{operation}-{diagnosticCode}");
+                    return new SmokeFailureException($"{operation}-failure-{kind}");
                 }
             }
             catch (Google.Protobuf.InvalidProtocolBufferException)

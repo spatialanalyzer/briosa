@@ -205,26 +205,128 @@ function Test-HarnessReportTextIn {
     return $false
 }
 
+function Get-HarnessClientDiagnosticCodes {
+    param([ValidateSet("Lifecycle", "Smoke")][string]$Client)
+
+    # The gRPC enum names used by both clients, excluding the success status.
+    $statuses = @(
+        "Cancelled", "Unknown", "InvalidArgument", "DeadlineExceeded", "NotFound", "AlreadyExists",
+        "PermissionDenied", "ResourceExhausted", "FailedPrecondition", "Aborted", "OutOfRange",
+        "Unimplemented", "Internal", "Unavailable", "DataLoss", "Unauthenticated")
+
+    if ($Client -eq "Lifecycle") {
+        @(
+            "connected-spatial-analyzer-attestation-not-absent",
+            "discovery-did-not-report-ready",
+            "expected-runtime-identity-mismatch",
+            "external-scenario-requires-one-external-spatial-analyzer",
+            "external-spatial-analyzer-was-not-preserved",
+            "invalid-expected-generation",
+            "lifecycle-address-must-be-loopback-http",
+            "lifecycle-client-unexpected-failure",
+            "lifecycle-timeout-out-of-range",
+            "manual-server-startup-not-inert",
+            "owned-cleanup-application-generation-required",
+            "owned-cleanup-sdk-stop-unconfirmed",
+            "owned-scenario-requires-no-spatial-analyzer",
+            "owned-spatial-analyzer-did-not-close",
+            "sdk-did-not-become-execution-ready",
+            "sdk-did-not-start-disconnected",
+            "sdk-generation-did-not-advance",
+            "sdk-generation-not-active",
+            "sdk-loss-application-not-owned",
+            "sdk-loss-incident-not-observed",
+            "sdk-loss-prepared-generations-required",
+            "sdk-loss-scenario-requires-no-spatial-analyzer",
+            "sdk-recovery-did-not-create-disconnected-generation",
+            "spatial-analyzer-was-not-launched-owned",
+            "unexpected-cleanup-option",
+            "unexpected-generation-options",
+            "unsupported-lifecycle-scenario"
+        )
+        foreach ($status in $statuses) {
+            "unexpected-rpc-" + [regex]::Replace($status, '(?<!^)[A-Z]', '_$0').ToUpperInvariant()
+        }
+        return
+    }
+
+    @(
+        "capability-classification-mismatch",
+        "capability-policy-identity-mismatch",
+        "capability-target-identity-mismatch",
+        "concurrent-connect-unexpectedly-completed",
+        "denied-capability-mismatch",
+        "detached-connect-ended-unready",
+        "detached-connect-generation-changed",
+        "detached-connect-readiness-timeout",
+        "external-spatial-analyzer-required",
+        "interrupted-call-unexpectedly-succeeded",
+        "interrupted-connect-unexpectedly-completed",
+        "large-result-content-mismatch",
+        "large-result-expectation-missing",
+        "large-result-length-mismatch",
+        "lifecycle-shutdown-not-clean",
+        "operation-error-detail-missing",
+        "operation-policy-capability-mismatch",
+        "operation-unexpectedly-succeeded",
+        "sdk-did-not-start-disconnected",
+        "sdk-lifecycle-error-detail-missing",
+        "server-not-ready-for-mp",
+        "server-target-identity-mismatch",
+        "server-unexpectedly-ready",
+        "smoke-address-must-be-loopback-http",
+        "smoke-client-unexpected-failure",
+        "smoke-timeout-out-of-range",
+        "unexpected-active-collection-success-shape",
+        "unexpected-active-units-success-shape",
+        "unexpected-collection-count-success-shape",
+        "unexpected-collection-name-success-shape",
+        "unexpected-detached-connect-ready-shape",
+        "unexpected-operation-failure-shape",
+        "unexpected-operation-success-shape",
+        "unexpected-partial-success-failure-shape",
+        "unexpected-partial-success-shape",
+        "unexpected-policy-denial-shape",
+        "unexpected-sdk-call-fault-shape",
+        "unexpected-transition-in-progress-shape",
+        "unexpected-unavailable-kind",
+        "unexpected-watchdog-failure-shape",
+        "unexpected-working-frame-success-shape",
+        "unsupported-service-unexpectedly-succeeded",
+        "unsupported-smoke-scenario",
+        "watchdog-sdk-recovery-not-ready",
+        "watchdog-sdk-state-not-faulted"
+    )
+    foreach ($status in $statuses) { "unexpected-rpc-$status" }
+
+    # SmokeClient's three identified operation reads use a gRPC status fallback
+    # or a defined, nonzero OperationFailureKind from a typed trailer.
+    $kinds = @(
+        "Validation", "Unsupported", "SpatialAnalyzerUnavailable", "WorkerUnavailable",
+        "CallerCancelled", "CallerDeadlineExceeded", "WorkerWatchdogTimeout", "WorkerFailure",
+        "ExecuteStepRejected", "MpFailure", "OutputRetrievalFailure", "Internal", "PolicyDenied",
+        "MpResultRetrievalFailure", "SdkArgumentRejected", "Overloaded", "SdkCallFaulted")
+    foreach ($operation in @("active-collection", "active-units", "working-frame")) {
+        foreach ($status in $statuses) { "$operation-rpc-$status" }
+        foreach ($kind in $kinds) { "$operation-failure-$kind" }
+    }
+}
+
 function Format-HarnessClientFailure {
-    param([System.Collections.IDictionary]$Report, [string]$DefaultCode)
+    param(
+        [System.Collections.IDictionary]$Report,
+        [string]$DefaultCode,
+        [Parameter(Mandatory)][ValidateSet("Lifecycle", "Smoke")][string]$Client
+    )
 
     if ($null -eq $Report) { return $DefaultCode }
 
     $code = $Report["diagnostic_code"]
-    $rpcCodes = @(
-        "unexpected-rpc-CANCELLED", "unexpected-rpc-UNKNOWN", "unexpected-rpc-INVALID_ARGUMENT",
-        "unexpected-rpc-DEADLINE_EXCEEDED", "unexpected-rpc-NOT_FOUND", "unexpected-rpc-ALREADY_EXISTS",
-        "unexpected-rpc-PERMISSION_DENIED", "unexpected-rpc-RESOURCE_EXHAUSTED",
-        "unexpected-rpc-FAILED_PRECONDITION", "unexpected-rpc-ABORTED", "unexpected-rpc-OUT_OF_RANGE",
-        "unexpected-rpc-UNIMPLEMENTED", "unexpected-rpc-INTERNAL", "unexpected-rpc-UNAVAILABLE",
-        "unexpected-rpc-DATA_LOSS", "unexpected-rpc-UNAUTHENTICATED")
-    if ($code -isnot [string] -or
-        (-not [regex]::IsMatch($code, '\A[a-z0-9-]{1,128}\z') -and
-         -not (Test-HarnessReportTextIn $code $rpcCodes))) {
+    if (-not (Test-HarnessReportTextIn $code @(Get-HarnessClientDiagnosticCodes $Client))) {
         $code = $DefaultCode
     }
     $confirmed = $Report["sdk_stop_confirmed_after_failure"]
-    if ($confirmed -is [bool]) {
+    if ($Client -eq "Lifecycle" -and $confirmed -is [bool]) {
         return "$code, sdk_stop_confirmed_after_failure=$($confirmed.ToString().ToLowerInvariant())"
     }
     return $code
