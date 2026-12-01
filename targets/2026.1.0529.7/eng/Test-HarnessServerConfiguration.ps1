@@ -54,6 +54,10 @@ Write-Host "Passed $($invalidGenerations.Count + 1) generation value cases."
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "briosa harness settings $([Guid]::NewGuid().ToString('N'))"
 $serverRoot = Join-Path $root "fixture"
+$executables = @{
+    WorkerExecutable = Join-Path $root "fake worker.exe"
+    SpatialAnalyzerExecutable = Join-Path $root "Spatial Analyzer64.exe"
+}
 $baseline = @'
 {
   "bRiOsA": {
@@ -91,6 +95,11 @@ $aliases = foreach ($prefix in @("", "dOtNeT_", "aSpNeTcOrE_")) {
         $prefix + $identityPath.Replace(":", "__")
         $prefix + $identityPath.Replace(":Identity:", "__Identity:")
     }
+    foreach ($pathKey in @("bRiOsA:Worker:ExecutablePath", "bRiOsA:SpatialAnalyzer:ExecutablePath")) {
+        "$prefix$pathKey"
+        $prefix + $pathKey.Replace(":", "__")
+        $prefix + $pathKey.Replace(":ExecutablePath", "__ExecutablePath")
+    }
 }
 $ambient = @{}
 foreach ($aliasName in $aliases) {
@@ -107,8 +116,10 @@ function Start-Process {
     ++$script:launchCount
     $settingsRoot = Join-Path (Split-Path -Parent $RedirectStandardOutput) "server-settings"
     if ($ArgumentList -cnotcontains "--environment=Production" -or
-        $ArgumentList -cnotcontains "--contentRoot=`"$settingsRoot`"") {
-        throw "The child must use the isolated content root and the Production environment."
+        $ArgumentList -cnotcontains "--contentRoot=`"$settingsRoot`"" -or
+        $ArgumentList -cnotcontains "--Briosa:Worker:ExecutablePath=`"$($executables.WorkerExecutable)`"" -or
+        $ArgumentList -cnotcontains "--Briosa:SpatialAnalyzer:ExecutablePath=`"$($executables.SpatialAnalyzerExecutable)`"") {
+        throw "The child must receive the isolated settings and both explicit executable paths."
     }
     $staged = Get-Content -LiteralPath (Join-Path $settingsRoot "appsettings.json") -Raw
     if (@(Get-ChildItem -LiteralPath $settingsRoot -Force).Count -ne 1 -or
@@ -141,7 +152,7 @@ try {
         ArgumentList = @("--test")
         RedirectStandardOutput = Join-Path $root "server.stdout.log"
     }
-    if ((Start-HarnessServer $launch @{}) -cne "isolated-launch") {
+    if ((Start-HarnessServer $launch @{} @executables) -cne "isolated-launch") {
         throw "The isolated launch was not called."
     }
     $suppliedRoot = Join-Path $root "supplied"
@@ -152,7 +163,7 @@ try {
         Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = "2026.1.0529.7"
         Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = "fixture record"
     }
-    if ((Start-HarnessServer $launch $expectedChild) -cne "isolated-launch") {
+    if ((Start-HarnessServer $launch $expectedChild @executables) -cne "isolated-launch") {
         throw "The launch with an activated SDK attestation was not called."
     }
     $bothRoot = Join-Path $root "both"
@@ -161,7 +172,7 @@ try {
     $launch.RedirectStandardOutput = Join-Path $bothRoot "server.stdout.log"
     $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version"] = "2026.1.0529.7"
     $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference"] = "connected fixture"
-    if ((Start-HarnessServer $launch $expectedChild) -cne "isolated-launch") {
+    if ((Start-HarnessServer $launch $expectedChild @executables) -cne "isolated-launch") {
         throw "The launch with both explicit pairs was not called."
     }
     $invalidRoot = Join-Path $root "invalid"
@@ -170,7 +181,7 @@ try {
     $launch.RedirectStandardOutput = Join-Path $invalidRoot "server.stdout.log"
     Set-Content -LiteralPath (Join-Path $serverRoot "appsettings.json") -Value "{ invalid }"
     try {
-        Start-HarnessServer $launch @{}
+        Start-HarnessServer $launch @{} @executables
         throw "The launch accepted malformed settings."
     }
     catch {
@@ -184,7 +195,7 @@ try {
             throw "The harness did not restore the parent environment."
         }
     }
-    Write-Host "Passed the isolated launch with $($aliases.Count) seeded identity aliases and two ambient settings files."
+    Write-Host "Passed the isolated launch with $($aliases.Count) seeded identity and executable-path aliases and two ambient settings files."
     Write-Host "Passed the isolated launch with a multi-word activated SDK reference."
     Write-Host "Passed the isolated launch with both explicitly supplied pairs."
     Write-Host "Passed rejection of malformed settings before startup."

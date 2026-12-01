@@ -253,11 +253,12 @@ try {
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
     }
-    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment
+    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The packaged Briosa server did not open its loopback endpoint."
     }
 
+    Assert-HarnessExecutableArguments $serverProcess.Id (Join-Path $packageRoot "Briosa.Worker.exe") $saProcesses[0].ExecutablePath
     $lifecycleArguments = @(
         "--address", "http://127.0.0.1:$Port",
         "--scenario", "external-connect",

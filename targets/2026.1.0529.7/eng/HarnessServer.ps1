@@ -17,10 +17,19 @@ function Remove-HarnessFileAttestations {
     }
 }
 
+function Get-HarnessExecutableArguments {
+    param([string]$WorkerExecutable, [string]$SpatialAnalyzerExecutable)
+
+    "--Briosa:Worker:ExecutablePath=`"$WorkerExecutable`""
+    "--Briosa:SpatialAnalyzer:ExecutablePath=`"$SpatialAnalyzerExecutable`""
+}
+
 function Start-HarnessServer {
     param(
         [Parameter(Mandatory)][hashtable]$ProcessArguments,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$EnvironmentValues
+        [Parameter(Mandatory)][System.Collections.IDictionary]$EnvironmentValues,
+        [Parameter(Mandatory)][string]$WorkerExecutable,
+        [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable
     )
 
     # Stage only the base settings. The explicit environment and content root
@@ -39,6 +48,7 @@ function Start-HarnessServer {
     catch {
         throw "Could not stage the harness server settings."
     }
+    $ProcessArguments.ArgumentList += @(Get-HarnessExecutableArguments $WorkerExecutable $SpatialAnalyzerExecutable)
     $ProcessArguments.ArgumentList += @("--environment=Production", "--contentRoot=`"$settingsRoot`"")
 
     # .NET normalizes double underscores to colons and strips host prefixes.
@@ -46,7 +56,8 @@ function Start-HarnessServer {
     $childValues = @{}
     foreach ($name in [Environment]::GetEnvironmentVariables().Keys) {
         $configurationKey = $name -replace '^(DOTNET_|ASPNETCORE_)', '' -replace '__', ':'
-        if ($configurationKey -match '^Briosa:SpatialAnalyzer:Identity:(ActivatedSdk|ConnectedSpatialAnalyzer):OperatorAttestation(?::|$)') {
+        if ($configurationKey -match '^Briosa:SpatialAnalyzer:Identity:(ActivatedSdk|ConnectedSpatialAnalyzer):OperatorAttestation(?::|\z)' -or
+            $configurationKey -match '^Briosa:(Worker|SpatialAnalyzer):ExecutablePath\z') {
             $childValues[$name] = $null
         }
     }
@@ -76,6 +87,37 @@ function Start-HarnessServer {
                 [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
             }
         }
+    }
+}
+
+function Assert-HarnessExecutableArguments {
+    param(
+        [Parameter(Mandatory)][int]$ServerProcessId,
+        [Parameter(Mandatory)][string]$WorkerExecutable,
+        [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable
+    )
+
+    # The listener is up, but the worker has not been started. Check the
+    # live host's launch arguments before any SDK lifecycle call.
+    $started = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ServerProcessId"
+    $commandLine = if ($null -ne $started) { $started.CommandLine }
+    foreach ($argument in @(Get-HarnessExecutableArguments $WorkerExecutable $SpatialAnalyzerExecutable)) {
+        if ($commandLine -isnot [string] -or
+            -not $commandLine.Contains($argument, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "The running harness server did not receive its pinned executable paths."
+        }
+    }
+}
+
+function Assert-HarnessFakeWorker {
+    param([string]$ProofPath, [string]$WorkerExecutable)
+
+    $path = [IO.Path]::GetFullPath($WorkerExecutable).ToUpperInvariant()
+    $expected = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($path)))
+    if (-not (Test-Path -LiteralPath $ProofPath -PathType Leaf) -or
+        -not [object]::Equals((Get-Content -LiteralPath $ProofPath -Raw), $expected)) {
+        throw "The worker started by the packaged server did not prove it used the fake executable."
     }
 }
 

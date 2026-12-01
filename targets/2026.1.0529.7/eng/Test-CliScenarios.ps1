@@ -351,15 +351,17 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardOutput,
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
+        [Parameter(Mandatory)][string]$WorkerProofPath,
         [Parameter(Mandatory)][string]$LogDirectory,
         [switch]$AllowInteractiveUi
     )
 
     $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
-        "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
-        "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
+
+
         "BRIOSA_TEST_WORKER_SCENARIO" = $WorkerScenario
+        "BRIOSA_TEST_WORKER_PROOF_PATH" = $WorkerProofPath
         "BRIOSA_TEST_WORKER_STATE_PATH" = $null
         # A server whose own configuration admits operator UI: the CLI's read-only
         # restriction must still deny a request that opens it (caller-restriction scenario).
@@ -379,7 +381,7 @@ function Start-ScenarioServer {
         RedirectStandardError = $StandardError
         PassThru = $true
     }
-    return Start-HarnessServer $processArguments $environmentValues
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable
 }
 
 # --- Run-owned profiles -------------------------------------------------------------
@@ -1890,6 +1892,7 @@ try {
             $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
                 -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
             $fakeApplicationStartTime = $fakeApplication.StartTime
+            $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
             $serverArguments = @{
                 ServerExecutable = $serverExecutable
                 WorkingDirectory = $packageRoot
@@ -1898,6 +1901,7 @@ try {
                 StandardOutput = Join-Path $scenarioRoot "server.stdout.log"
                 StandardError = Join-Path $scenarioRoot "server.stderr.log"
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
+                WorkerProofPath = $workerProofPath
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
             }
@@ -1906,6 +1910,7 @@ try {
             if (-not (Wait-ForListener -Process $serverProcess -Port $port)) {
                 throw "The packaged server did not listen for CLI scenario session '$($session.Name)'."
             }
+            Assert-HarnessExecutableArguments $serverProcess.Id $smokeWorkerExe $fakeApplicationExecutable
             if ($null -ne $session.Disconnected) {
                 & $session.Disconnected
             }
@@ -1927,6 +1932,7 @@ try {
                 throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
             }
 
+            Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
             if ($null -ne $session.Run) { & $session.Run }
 
             if ($session.Name -cin @('fixed-smoke-caller-restriction', 'fixed-smoke-server-policy')) {

@@ -249,6 +249,7 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$StandardOutput,
         [Parameter(Mandatory)][string]$StandardError,
         [Parameter(Mandatory)][string]$SpatialAnalyzerExecutable,
+        [Parameter(Mandatory)][string]$WorkerProofPath,
         [Parameter(Mandatory)][string]$LogDirectory,
         [string]$WatchdogTimeout,
         [switch]$DenyOperation
@@ -265,9 +266,10 @@ function Start-ScenarioServer {
     }
     $useAttestation = $WorkerScenario -ne "runtime-verified-match"
     $environmentValues = [ordered]@{
-        "Briosa__Worker__ExecutablePath" = $smokeWorkerExe
-        "Briosa__SpatialAnalyzer__ExecutablePath" = $SpatialAnalyzerExecutable
+
+
         "BRIOSA_TEST_WORKER_SCENARIO" = $WorkerScenario
+        "BRIOSA_TEST_WORKER_PROOF_PATH" = $WorkerProofPath
         "BRIOSA_TEST_WORKER_STATE_PATH" = $StatePath
         "Briosa__Worker__ExecutionWatchdogTimeout" = $effectiveWatchdogTimeout
         "Briosa__Security__Operations__Overrides__file_operations__get_working_directory" = $(if ($DenyOperation) { "deny" } else { $null })
@@ -291,7 +293,7 @@ function Start-ScenarioServer {
         RedirectStandardError = $StandardError
         PassThru = $true
     }
-    return Start-HarnessServer $processArguments $environmentValues
+    return Start-HarnessServer $processArguments $environmentValues $smokeWorkerExe $SpatialAnalyzerExecutable
 }
 
 if (-not (Test-Path -LiteralPath $resolvedPackage -PathType Leaf)) {
@@ -605,6 +607,7 @@ try {
                 -WindowStyle Hidden `
                 -PassThru
             $fakeApplicationStartTime = $fakeApplication.StartTime
+            $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
             $serverArguments = @{
                 ServerExecutable = $serverExecutable
                 WorkingDirectory = $packageRoot
@@ -614,6 +617,7 @@ try {
                 StandardOutput = $standardOutput
                 StandardError = $standardError
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
+                WorkerProofPath = $workerProofPath
                 LogDirectory = $serverLogDirectory
                 WatchdogTimeout = $scenario.Watchdog
                 DenyOperation = $scenario.DenyOperation
@@ -623,6 +627,7 @@ try {
             if (-not (Wait-ForListener -Process $serverProcess -Port $port)) {
                 throw "The packaged server did not listen for scenario '$($scenario.Client)'."
             }
+            Assert-HarnessExecutableArguments $serverProcess.Id $smokeWorkerExe $fakeApplicationExecutable
             $timing.listen = $stopwatch.ElapsedMilliseconds
 
             $lifecycleScenario = switch ($scenario.Worker) {
@@ -650,6 +655,9 @@ try {
             Set-Content -LiteralPath $lifecycleLog -Value $lifecycleOutput -Encoding utf8
             if ($lifecycleExitCode -ne 0) {
                 throw "Lifecycle setup failed scenario '$($scenario.Client)': $($lifecycleOutput -join ' ')"
+            }
+            if ($scenario.Worker -ne "delay-first-connect") {
+                Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
             }
             if ($scenario.Worker -eq "runtime-verified-match") {
                 $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) | ConvertFrom-Json
@@ -710,6 +718,8 @@ try {
                     $report.failure_kind -notin $expectedFailureKinds)) {
                 throw "The client failure kind does not match scenario '$($scenario.Client)'."
             }
+
+            Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
 
             # As in the conformance runner, the client must leave the externally
             # owned fake application running.
