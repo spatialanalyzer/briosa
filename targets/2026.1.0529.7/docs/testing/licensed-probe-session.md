@@ -1426,7 +1426,7 @@ stopped by the maintainer's decision, is listed in the evidence.
 ### Recording and posting
 
 Each command writes a JSON record and a markdown draft into its own output folder:
-`probe-277-<phase>-2026.1.0529.7.*` (schema 5) and `process-observation-2026.1.0529.7.*`
+`probe-277-<phase>-2026.1.0529.7.*` (schema 6) and `process-observation-2026.1.0529.7.*`
 (schema 3). None holds a returned value, a path, a process id, license data, or free
 text: checkpoint answers are a closed vocabulary, and any diagnostic code, version,
 revision, field name or enum value from the server, the worker or a log that is not
@@ -1471,7 +1471,7 @@ Post afterwards, per target, each observation stated as this target's own:
 
 ## Recording
 
-Each phase writes `probe-277-<phase>-2026.1.0529.7.json` (structured, schema 5;
+Each phase writes `probe-277-<phase>-2026.1.0529.7.json` (structured, schema 6;
 schema 2 added the `exclusions` object and the `excluded` step classification;
 schema 3 added `interaction_mode` and, per step, the planned checkpoints, the
 operator's checkpoint answers, the client deadline, and the elapsed time;
@@ -1480,7 +1480,9 @@ schema 4 adds `selection`, `server_interaction_mode_setting`, and
 the `empty-list-argument` variant kind, and per outcome `recovery_guidance` and
 `execution_state`; schema 5 adds `fixtures_missing` and `response_limits`, per step
 `required_fixture`, `measures_response_size` and the `fixture-missing`
-classification, and per outcome `response_size`)
+classification, and per outcome `response_size`. Schema 6 adds
+`identity.connected_sa_evidence` for the evidence source and
+`identity.connected_sa_runtime_version` for the recognized four-part release)
 and a markdown draft in the style of
 [`string-setters-2026-09-28.md`](evidence/string-setters-2026-09-28.md). Review
 the draft, add follow-up tasks, and commit it under `docs/testing/evidence/`
