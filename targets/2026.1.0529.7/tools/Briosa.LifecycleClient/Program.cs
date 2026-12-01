@@ -289,6 +289,7 @@ internal static class LifecycleClientProgram
         options.SdkStopConfirmedAfterFailure = false;
         var current = await GetSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
+        options.SdkStopConfirmedAfterFailure = IsSdkStopped(current);
         Require(current.HasSdkGeneration && current.SdkGeneration > 0 &&
             (options.ExpectedSdkGeneration is null || current.SdkGeneration == options.ExpectedSdkGeneration),
             "sdk-generation-not-active");

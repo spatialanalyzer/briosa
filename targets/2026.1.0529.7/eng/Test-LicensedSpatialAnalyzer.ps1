@@ -323,8 +323,17 @@ try {
                     "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
                 $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
                 if ($LASTEXITCODE -ne 0) {
-                    $stopFailure = Format-HarnessClientFailure (ConvertFrom-HarnessReport $stopOutput) $stopFailure -Client Lifecycle
-                    throw "The public lifecycle Stop request failed after the smoke test ($stopFailure)."
+                    $stopReport = ConvertFrom-HarnessReport $stopOutput
+                    if ($null -ne $stopReport -and
+                        [object]::Equals($stopReport["success"], $false) -and
+                        (Test-HarnessReportText $stopReport["scenario"] "stop-sdk") -and
+                        (Test-HarnessReportText $stopReport["diagnostic_code"] "sdk-generation-not-active") -and
+                        [object]::Equals($stopReport["sdk_stop_confirmed_after_failure"], $true)) {
+                        Write-Host "The SDK was already stopped at the start of cleanup."
+                    } else {
+                        $stopFailure = Format-HarnessClientFailure $stopReport $stopFailure -Client Lifecycle
+                        throw "The public lifecycle Stop request failed after the smoke test ($stopFailure)."
+                    }
                 }
             }
             catch {
