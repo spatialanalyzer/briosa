@@ -2,6 +2,7 @@
 
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2026.1.0529.7.
+Briosa Server 0.12.0 works with the existing first-party 0.5.x clients.
 
 ## Open or start
 
@@ -23,18 +24,22 @@ API host and its worker; SpatialAnalyzer remains open.
 ## Become ready
 
 Starting the API host does not start SpatialAnalyzer or its SDK. Open the
-separately installed and licensed exact-target SpatialAnalyzer application,
-select **Start SDK**, and then **Connect**. The worker observes the file/product
-version of the exact SDK process created during activation. Windows can activate
-an older registered SDK even when the correct SA application is running.
+separately installed and licensed SpatialAnalyzer 2026.1.0529.7. In
+**Overview**, select **Start server**, **Start SDK**, then **Connect**.
+Briosa reads the activated SDK process version at runtime. Once the SDK version
+matches, the readiness probe during **Connect** reads the connected
+SpatialAnalyzer version and verifies that the SDK can run commands. When both
+versions are verified and the probe succeeds, Control Center shows **Ready for
+commands** with both **Connection setup** groups empty.
 
-**Connection setup** accepts independent operator evidence. With the server
-stopped, enter the connected SA version and a non-sensitive reference to your
-verification record, then save. Check the actual running application and its SDK
-communication ownership; an installed package alone does not establish which
-application is connected. Leave the optional SDK fallback fields empty when its
-version is observed automatically. Each claim needs both a version and reference,
-or neither. Runtime observations take precedence and cannot be overridden.
+**Connection setup** has two independent optional fallbacks. Use the activated
+SDK fields if Briosa cannot read the activated process version. Use the
+connected SA fields if the readiness probe succeeds but returns version text
+Briosa cannot recognize. With the server stopped, enter the version you verified
+and a non-sensitive reference to your verification record, then save. Verify
+which running SpatialAnalyzer instance owns SDK communication before entering
+its version. Each fallback needs both a version and a reference, or neither.
+Runtime version evidence takes precedence over saved evidence.
 
 Evidence is stored privately per distribution and applied to future managed
 server launches. It does not edit the installed package or another launcher's
@@ -45,8 +50,19 @@ are not sent to the worker, logged, or exported.
 If **Version mismatch** identifies an older SDK, stop the SDK and use the matching
 SA installation's `SpatialAnalyzerSDK-register-server.bat` with administrator
 rights. This changes COM registration for other SDK clients too. Briosa does not
-change it automatically. Start a new SDK generation afterward. Reconnecting the
-same generation cannot change the SDK executable or supply missing evidence.
+change it automatically. Start a new SDK generation afterward.
+
+If **Version mismatch** identifies a different connected SA release verified at
+runtime, stop the SDK and make sure SpatialAnalyzer 2026.1.0529.7 is the first
+eligible instance to open so it owns SDK communication. Start the SDK, then
+connect again. The server can stay running.
+
+If Briosa cannot read the connected SA version, stop the server and supply
+optional connected SA fallback evidence in **Connection setup** if you can verify
+the running application. If **Version mismatch** identifies an operator-attested
+connected SA version, stop the server and clear or update that fallback. When
+clearing a version supplied by the server configuration or environment, remove
+it at its source. Start the server and SDK, then connect again.
 
 Only **Ready for commands** means that current execution readiness is established.
 Inspect **Overview** for attachment, SDK/SA evidence sources and match states,
@@ -55,9 +71,10 @@ means retained details are stale; the controller does not keep showing Ready.
 
 ## Recovery and shutdown
 
-- **Reconnect** reuses a healthy SDK generation when connection state permits.
-  It is rejected while an attached generation is not ready for commands; stop
-  the SDK and start a new generation after correcting the cause.
+- **Reconnect** retries a connection that failed before attachment when the SDK
+  generation is still running and recovery is unnecessary. If attachment
+  succeeded but the version checks blocked commands, follow the guidance in
+  **Overview** before starting a new SDK generation.
 - **Recover SDK** replaces a faulted generation without connecting or replaying.
   Correct competing-client/environment problems first, then connect explicitly.
 - **Restart server** waits for confirmed owned-process shutdown before launching
@@ -101,7 +118,8 @@ notification preferences, an app theme selector, and a sanitized ZIP export.
 Appearance matches Briosa Installer: select Windows, Light, or Dark; Windows
 high-contrast settings take priority. Exports contain safe
 version/state metadata and recent curated activity. They exclude endpoint
-addresses, paths, configuration, credentials, raw exceptions, and MP values.
+addresses, paths, configuration, credentials, raw exceptions, and MP values,
+including unrecognized version text from the readiness probe.
 Keep or delete exported files according to your own support-retention policy.
 
 ## Headless operation and packaging
