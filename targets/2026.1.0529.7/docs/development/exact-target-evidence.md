@@ -97,9 +97,13 @@ Live licensed observations of `Make a System String` with
 both keeping vendor zero padding (`0529` and `0508`). These are observations
 from one installation per release with matching SDK/SA pairs and no vendor
 statement: variation across license editions, locales, or build variants is
-unknown, and whether the string reports the connected application's version
-rather than the activated SDK's when the two differ has not yet been verified
-(a licensed mixed-version check, Gate G2 in `#482`, will test it). The
+unknown. A licensed mixed-release check on 2026-11-30 (Gate G2 in `#482`)
+activated the `2026.1.0529.7` SDK while the SDK attached to an SA
+`2024.1.0508.5` application: the readiness probe recognized `2024.1.0508.5`
+and reported a runtime-verified mismatch, so the string reported the connected
+application's release, not the activated SDK's
+([mixed-release record](../testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
+That is one observation of one mixed pair on one station. The
 readiness probe therefore remains **Provisional** and strictly accepts only
 ordinal ASCII `SA <4-part-version> ( x64 )` up to 128 characters, discarding
 the raw text inside the worker; an SA release without the `SA Version` choice

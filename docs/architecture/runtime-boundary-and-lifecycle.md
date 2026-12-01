@@ -116,10 +116,12 @@ no format string) is **Provisional**. The observed output format
 (`SA 2026.1.0529.7 ( x64 )`, and `SA 2024.1.0508.5 ( x64 )` recorded on
 2026-11-29 in
 [the 2024 observation record](../../targets/2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md))
-comes from one installation per release with no vendor statement, and whether
-the string reports the connected application's version rather than the activated
-SDK's when the two differ has not yet been verified; a licensed mixed-version
-check (Gate G2, `#482`) will test it. One read-only MP step now reaches an
+comes from one installation per release with no vendor statement. One licensed
+mixed-release check on 2026-11-30 (Gate G2, `#482`) observed the string
+reporting the connected application's release (`2024.1.0508.5`) while the
+activated SDK was `2026.1.0529.7`
+([mixed-release record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md));
+that is a single observation of one mixed pair. One read-only MP step now reaches an
 application whose release is not yet known, and an SA release that lacks the
 `SA Version` choice fails the probe's MP step as a probe failure rather than a
 mismatch. Connected-SA operator attestation remains an explicit fallback on
