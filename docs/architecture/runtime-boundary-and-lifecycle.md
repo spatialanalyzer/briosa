@@ -102,8 +102,12 @@ from the specific live SDK process already identified during COM activation.
 It preserves vendor build padding, reports unavailable on failed or conflicting
 observations, and never substitutes the installed target or registry path. This
 is process-executable evidence; it does not inspect or execute an MP and makes no
-claim about the connected SA application's identity. A mismatched activated SDK
-blocks lifecycle attachment as well as execution. The local 2026 desktop validation
+claim about the connected SA application's identity. A known mismatched
+activated SDK blocks lifecycle attachment before `ConnectEx` (diagnostic
+`activated-sdk-version-mismatch`, guidance `CORRECT_ENVIRONMENT`) as well as
+execution, and an unavailable activated-SDK claim blocks the probe on Connect
+(`runtime-identity-not-ready`) and on pre-connected Start
+(`worker-ready-identity-not-ready`). The local 2026 desktop validation
 observed Windows activating a registered 2024 SDK, motivating this check.
 
 On `targets/2026.1.0529.7`, reading the connected application's version with the
@@ -118,9 +122,9 @@ SDK's when the two differ has not yet been verified; a licensed mixed-version
 check (Gate G2, `#482`) will test it. One read-only MP step now reaches an
 application whose release is not yet known, and an SA release that lacks the
 `SA Version` choice fails the probe's MP step as a probe failure rather than a
-mismatch. Operator attestation remains an explicit fallback on
-`targets/2026.1.0529.7` only when the probe succeeds with MP code `2` and
-retrieved text in an unrecognized format, and remains required on
+mismatch. Connected-SA operator attestation remains an explicit fallback on
+`targets/2026.1.0529.7` to arm execution only when the probe succeeds with MP
+code `2` and retrieved text in an unrecognized format, and remains required on
 `targets/2024.1.0508.5` where no connected-application runtime probe is active.
 Control Center can store explicit evidence outside the package and pass it to
 future managed host launches; the host removes identity configuration from

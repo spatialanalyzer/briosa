@@ -215,7 +215,7 @@ The `Briosa.Server` Meter publishes:
 - `briosa.queue.depth`, `briosa.admission.waiters`, and `briosa.execution.active`;
 - `briosa.worker.watchdogs`, `briosa.worker.failures`, and
   `briosa.worker.recovery_attempts` (explicit recovery attempts since startup; a gauge because startup resets it);
-- `briosa.ready` and `briosa.identity.match` (separate SDK/SA claims; on this target the connected-SA claim comes from the readiness probe at runtime, with operator attestation used only when probe text is unrecognized);
+- `briosa.ready` and `briosa.identity.match` (separate SDK/SA claims; each gauge reflects the effective claim, so it can reflect a configured attestation whenever runtime evidence is absent, including before a probe and after its evidence is dropped—a connected-SA gauge of `1` alone does not show that the probe ran, and only a successful probe with unrecognized text allows a connected-SA attestation to arm execution);
 - `briosa.log.queue.depth`, `briosa.log.dropped`, and `briosa.log.failures`.
 
 Admission waits for capacity. Queue duration runs from admission until the

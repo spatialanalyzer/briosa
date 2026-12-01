@@ -60,11 +60,13 @@ arguments, hostnames, process identifiers, licenses, or raw server diagnostics.
 Licensed validation uses the same packaged public server and generated-client path
 against an already-running exact-target SpatialAnalyzer. It requires fresh explicit
 permission for the task, independently established activated-SDK and connected-SA
-identity evidence (on `targets/2026.1.0529.7`, the readiness probe reads the
-connected-SA version at runtime once the activated-SDK claim matches, so
-connected-SA attestation is needed only when the probe returns unrecognized
-text; `targets/2024.1.0508.5` still requires connected-SA attestation), one clean
-eligible SA instance, and no competing SDK clients.
+identity evidence (on `targets/2026.1.0529.7`, the server normally reads the
+connected-SA version during its readiness probe once the activated-SDK claim
+matches, but the protected licensed workflow and
+`eng/Test-LicensedSpatialAnalyzer.ps1` still require both attestation pairs as
+inputs on every run, including on runtime-matched stations, until `#481` makes
+them optional; `targets/2024.1.0508.5` still requires connected-SA attestation),
+one clean eligible SA instance, and no competing SDK clients.
 
 The standard licensed workflow is read-only and success-path only. Failure, hang,
 crash, malformed-result, competing-client, and mutation injection remain portable
