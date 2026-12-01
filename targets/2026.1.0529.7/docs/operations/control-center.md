@@ -51,10 +51,7 @@ If **Version mismatch** identifies an activated SDK mismatch verified at runtime
 stop the SDK and use the matching SA installation's
 `SpatialAnalyzerSDK-register-server.bat` with administrator rights. This changes
 COM registration for other SDK clients too. Briosa does not change it
-automatically. Start a new SDK generation afterward. For an operator-attested
-SDK mismatch, stop the server and clear or correct the activated SDK fallback
-at its source. Use verified matching evidence if Briosa still cannot read the
-SDK version.
+automatically. Start a new SDK generation afterward.
 
 If **Version mismatch** identifies a different connected SA release verified at
 runtime, stop the SDK and make sure SpatialAnalyzer 2026.1.0529.7 is the first
@@ -63,12 +60,20 @@ connect again. The server can stay running.
 
 If Briosa cannot read the connected SA version, stop the server and supply
 optional connected SA fallback evidence in **Connection setup** if you can verify
-the running application. If **Version mismatch** identifies an operator-attested
-connected SA version, stop the server and clear or update that fallback. When
-clearing fallback evidence supplied by the server configuration or environment,
-remove the version and reference at their source. Start the server and SDK, then
-connect again. If the probe still returns unrecognized text, readiness requires
-verified fallback evidence for the matching SpatialAnalyzer version.
+the running application.
+
+For an operator-attested SDK or connected SA mismatch, stop the server and
+correct the fallback at its source.
+
+- For **Connection setup** or a server configuration file, clear or correct the
+  version and reference there, then start the server again.
+- For environment variables, clear or correct both variables in the launching
+  environment. Choose **Exit tray application** and relaunch Control Center from
+  the corrected environment before starting the server again. The tray process
+  retains the environment it had when it started.
+
+If Briosa still cannot read the version, readiness requires verified matching
+fallback evidence. After restarting the server, start the SDK and connect.
 
 Only **Ready for commands** means that current execution readiness is established.
 Inspect **Overview** for attachment, SDK/SA evidence sources and match states,

@@ -136,7 +136,7 @@
             </StackPanel></Expander>
             <Button x:Name="SaveSetupButton" Content="Save connection setup" Click="SaveSetupClicked" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,20,0,12" />
           </StackPanel>
-          <TextBlock Text="Runtime evidence takes precedence over these entries. Saved evidence applies to future servers launched by this Control Center. Empty pairs use existing server configuration. Evidence references are excluded from logs and support exports." />
+          <TextBlock Text="Runtime evidence takes precedence over these entries. Saved evidence applies to future servers launched by this Control Center. Empty pairs keep existing configuration and inherited environment values. Exit and relaunch Control Center from the corrected environment to apply changes to those variables. Evidence references are excluded from logs and support exports." />
         </StackPanel></Border></ScrollViewer>
       </Grid>
     </Grid>

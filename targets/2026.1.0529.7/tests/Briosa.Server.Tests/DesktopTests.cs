@@ -8,6 +8,9 @@ namespace Briosa.Server.Tests;
 
 public sealed class DesktopTests
 {
+    private const string EnvironmentRecovery =
+        "choose Exit tray application, then relaunch Control Center from the corrected environment";
+
     [Fact]
     public void ConnectionSetupRequiresIndependentCompleteEvidenceAndUsesOnlyChildEnvironment()
     {
@@ -26,7 +29,7 @@ public sealed class DesktopTests
 
     [Theory]
     [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, "register the matching SDK", "registration steps")]
-    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "clear or correct the activated SDK fallback", "fallback steps")]
+    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "Clear or correct the activated SDK fallback", "fallback steps")]
     public void MismatchedSdkCannotConnectAndShowsRecoveryForItsEvidence(
         RuntimeIdentityEvidenceSource source, string guidance, string feedback)
     {
@@ -44,6 +47,8 @@ public sealed class DesktopTests
         {
             Assert.StartsWith("Stop the server.", state.Guidance, StringComparison.Ordinal);
             Assert.DoesNotContain("register", state.Guidance, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Connection setup or the server configuration file", state.Guidance, StringComparison.Ordinal);
+            Assert.Contains(EnvironmentRecovery, state.Guidance, StringComparison.Ordinal);
         }
     }
 
@@ -112,7 +117,7 @@ public sealed class DesktopTests
     [InlineData(RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable,
         "Version identity unavailable", "stop the server", "supply optional connected SA fallback evidence in Connection setup")]
     [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, RuntimeIdentityMatchState.Mismatch,
-        "Version mismatch", "Stop the server", "clear or update the connected SA fallback in Connection setup")]
+        "Version mismatch", "Stop the server", "Clear or correct the connected SA fallback in Connection setup")]
     public void AttachedIdentityRejectionExplainsTheRequiredRecovery(RuntimeIdentityEvidenceSource source,
         RuntimeIdentityMatchState match, string heading, string action, string detail)
     {
@@ -138,9 +143,9 @@ public sealed class DesktopTests
         }
         if (source == RuntimeIdentityEvidenceSource.OperatorAttestation)
         {
-            Assert.Contains("Remove inherited evidence", state.Guidance, StringComparison.Ordinal);
-            Assert.Contains("server configuration or environment", state.Guidance, StringComparison.Ordinal);
-            Assert.Contains("Ready for commands requires verified matching fallback evidence", state.Guidance, StringComparison.Ordinal);
+            Assert.Contains(EnvironmentRecovery, state.Guidance, StringComparison.Ordinal);
+            Assert.Contains("Connection setup or the server configuration file", state.Guidance, StringComparison.Ordinal);
+            Assert.Contains("requires verified matching evidence", state.Guidance, StringComparison.Ordinal);
         }
 
         sdk.LastIncident = new SpatialAnalyzerSdkIncident

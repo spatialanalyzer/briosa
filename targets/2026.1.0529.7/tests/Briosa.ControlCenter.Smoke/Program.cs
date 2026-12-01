@@ -90,10 +90,23 @@ internal static class Program
         window.Render(DesktopState.FromReply(reply with { ServerInfoJson = JsonFormatter.Default.Format(rejectedInfo),
             SdkStateJson = JsonFormatter.Default.Format(rejectedSdk) }));
         var guidance = ((TextBlock)window.FindName("GuidanceText")).Text;
-        if (!guidance.Contains("server configuration or environment", StringComparison.Ordinal) ||
+        if (!guidance.Contains("relaunch Control Center from the corrected environment", StringComparison.Ordinal) ||
             !guidance.Contains("An earlier command may have run.", StringComparison.Ordinal))
             throw new InvalidOperationException("The current fallback guidance and earlier outcome warning must both be visible.");
         Save(window, Path.Combine(output, "identity-recovery.png"), 1140, 800, 1);
+        rejectedInfo.ActivatedSdkIdentity = rejectedInfo.ConnectedSpatialAnalyzerIdentity;
+        rejectedInfo.ConnectedSpatialAnalyzerIdentity = new() { Source = RuntimeIdentityEvidenceSource.Unavailable,
+            MatchState = RuntimeIdentityMatchState.Unavailable };
+        rejectedSdk.ConnectionState = SpatialAnalyzerConnectionState.Disconnected;
+        rejectedSdk.LastIncident = null;
+        window.Render(DesktopState.FromReply(reply with { ServerInfoJson = JsonFormatter.Default.Format(rejectedInfo),
+            SdkStateJson = JsonFormatter.Default.Format(rejectedSdk) }));
+        guidance = ((TextBlock)window.FindName("GuidanceText")).Text;
+        if (!guidance.Contains("activated SDK fallback", StringComparison.Ordinal) ||
+            !guidance.Contains("relaunch Control Center from the corrected environment", StringComparison.Ordinal) ||
+            ((Button)window.FindName("ConnectButton")).IsEnabled)
+            throw new InvalidOperationException("A stale SDK fallback must show its recovery steps and block Connect.");
+        Save(window, Path.Combine(output, "sdk-identity-recovery.png"), 1140, 800, 1);
         window.Render(state.Unavailable());
         if (stop.IsEnabled) throw new InvalidOperationException("Stale status enabled management.");
         Save(window, Path.Combine(output, "stale-150-percent.png"), 800, 680, 1.5);

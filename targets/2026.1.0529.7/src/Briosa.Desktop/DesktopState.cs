@@ -102,7 +102,7 @@ public sealed record DesktopState
             {
                 RuntimeIdentityEvidenceSource.RuntimeVerification => "Stop the SDK and register the matching SDK for SpatialAnalyzer " +
                     DesktopProtocol.Target + " using the vendor's installation tools. Start the SDK, then connect again.",
-                RuntimeIdentityEvidenceSource.OperatorAttestation => "Stop the server. Verify the activated SDK version, then clear or correct the activated SDK fallback in Connection setup or at its source.",
+                RuntimeIdentityEvidenceSource.OperatorAttestation => FallbackMismatchGuidance("activated SDK"),
                 _ => "Review the activated SDK evidence. Its version must match SpatialAnalyzer " + DesktopProtocol.Target + "."
             };
             return ("Version mismatch", guidance, true);
@@ -119,7 +119,7 @@ public sealed record DesktopState
         {
             if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.OperatorAttestation,
                 MatchState: RuntimeIdentityMatchState.Mismatch })
-                return ("Version mismatch", "Stop the server, then clear or update the connected SA fallback in Connection setup. Remove inherited evidence at its source in the server configuration or environment. If Briosa still cannot read the version, Ready for commands requires verified matching fallback evidence.", true);
+                return ("Version mismatch", FallbackMismatchGuidance("connected SA"), true);
             if (info.ConnectedSpatialAnalyzerIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
                 return ("Version identity unavailable", "Briosa could not read the connected SpatialAnalyzer version. If you can verify the running application, stop the server and supply optional connected SA fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
         }
@@ -134,6 +134,11 @@ public sealed record DesktopState
             return ("SDK disconnected", "Connect to the local SpatialAnalyzer application when its environment is ready.", false);
         return ("Commands unavailable", "Review SDK state, identity evidence, and the latest diagnostic before taking another action.", sdk.SdkState == SpatialAnalyzerSdkState.Faulted);
     }
+
+    private static string FallbackMismatchGuidance(string identity) =>
+        $"Stop the server. Clear or correct the {identity} fallback in Connection setup or the server configuration file. " +
+        "For environment variables, clear or correct the pair, choose Exit tray application, then relaunch Control Center from the corrected environment. " +
+        "An unreadable version requires verified matching evidence.";
 
     public static string IdentityText(RuntimeIdentityEvidence? identity) => identity is null ? "Unavailable" :
         $"{SafeText.IdentityVersion(identity)} · {SafeText.Label(identity.Source)} · {SafeText.Label(identity.MatchState)}";

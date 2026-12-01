@@ -87,8 +87,11 @@ automatically retried.
 Connection setup stores two independent, optional version/evidence-reference
 pairs keyed by distribution path in the protected per-user directory. Editing
 requires the selected host to be stopped. Saved pairs enter only future managed
-host environments; empty pairs retain existing host configuration. References
-are removed from worker environments and excluded from diagnostics/exports.
+host environments; empty pairs retain existing host configuration. A managed
+host inherits environment variables from the tray process. Applying a change to
+an inherited pair requires relaunching Control Center from the corrected
+environment. References are removed from worker environments and excluded from
+diagnostics/exports.
 Observed versions take precedence over attestation for each identity, including
 on a mismatch. If the probe succeeds and returns unrecognized text, the server
 can use a matching connected SA fallback. A stale connected SA attestation
