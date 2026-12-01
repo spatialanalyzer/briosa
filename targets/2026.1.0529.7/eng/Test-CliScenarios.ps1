@@ -1882,13 +1882,13 @@ try {
             [pscustomobject]@{ Name = "partial-success-cli"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessCli } },
             [pscustomobject]@{ Name = "partial-success-mcp"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessMcp } },
             [pscustomobject]@{ Name = "large-result"; Worker = "large-result"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ResultFileScenarios } })) {
-        $settingsRoot = "$scenarioRoot-settings"
         $serverProcess = $null
         $serverStartTime = $null
         $fakeApplication = $null
         $fakeApplicationStartTime = $null
         $sessionFailure = $null
         $scenarioRoot = Join-Path $temporaryRoot $session.Name
+        $settingsRoot = "$scenarioRoot-settings"
         $logRoot = Join-Path $scenarioRoot "output"
         $cliWorkingDirectory = Join-Path $scenarioRoot "cli-cwd"
         $fakeApplicationRoot = Join-Path $scenarioRoot "fake-spatial-analyzer"

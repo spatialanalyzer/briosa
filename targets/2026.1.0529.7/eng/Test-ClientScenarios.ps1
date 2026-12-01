@@ -576,7 +576,6 @@ try {
     }
 
     foreach ($scenario in $scenarios) {
-        $settingsRoot = "$scenarioRoot-settings"
         $serverProcess = $null
         $serverStartTime = $null
         $fakeApplication = $null
@@ -585,6 +584,7 @@ try {
         $timing = [ordered]@{}
         $stopwatch = [Diagnostics.Stopwatch]::StartNew()
         $scenarioRoot = Join-Path $temporaryRoot $scenario.Client
+        $settingsRoot = "$scenarioRoot-settings"
         [IO.Directory]::CreateDirectory($scenarioRoot) | Out-Null
         $statePath = Join-Path $scenarioRoot "worker-state"
         $standardOutput = Join-Path $scenarioRoot "server.stdout.log"
