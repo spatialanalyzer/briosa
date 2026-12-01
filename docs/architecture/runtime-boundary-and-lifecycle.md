@@ -182,12 +182,14 @@ Only the readiness probe supplies a connected-SA version: a worker `Ready` or
 `sdk-connection-control-failed`). Connected-SA runtime evidence belongs to one
 attachment: the worker clears it on SDK loss, fault, a new connection attempt,
 stop, or worker replacement, and keeps it across an idempotent Start or Connect.
-The server's published state also drops the connected-SA version when a worker
-generation is retired, quarantined, left with incomplete cleanup, or stopped, so
-discovery then shows `UNAVAILABLE` (or a configured attestation, if any) instead
-of `VERIFIED_MATCH` or `VERIFIED_MISMATCH`, while earlier history snapshots keep
-the version they observed. A second verification on the same attachment sends no
-second probe. On `targets/2026.1.0529.7` the private worker protocol is version
+The server's published state also drops the connected-SA version as soon as a
+worker generation starts stopping (the supervisor publishes `Stopping` before
+sending Stop to the worker, so discovery no longer shows `VERIFIED_MATCH` or
+`VERIFIED_MISMATCH` while the worker process is still exiting), as well as when
+the generation is retired, quarantined, left with incomplete cleanup, or
+stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
+any), while earlier history snapshots keep the version they observed. A second
+verification on the same attachment sends no second probe. On `targets/2026.1.0529.7` the private worker protocol is version
 `27` (version `26` on `targets/2024.1.0508.5`): both new verification-request
 fields are required, a frame carrying another message kind's payload is refused,
 and a host and worker on different versions fail at `Ready`.

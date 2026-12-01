@@ -86,7 +86,7 @@ warning naming what an older server does not report.
 
 | Command | What it does |
 | --- | --- |
-| `status` | The server's identity, target, and compatibility; worker, connection, and execution-readiness states; the activated-SDK and connected-SpatialAnalyzer identity evidence (on Server 0.12.0 and later for this target, normally runtime-verified canonical four-part versions rather than operator attestations); the configured interaction mode; the admission profile and policy fingerprint. It warns when the configured interaction mode is not `SILENT`, because an operator dialog can then block an MP call. |
+| `status` | The server's identity, target, and compatibility; worker, connection, and execution-readiness states; the activated-SDK and connected-SpatialAnalyzer identity evidence (on Server 0.12.0 and later for this target, normally runtime-verified; a runtime-verified connected-SA version is always in canonical four-part form, while an operator-attested connected-SA version is shown exactly as it was configured and is always a mismatch that never admits MP work if it is not the target's exact version text); the configured interaction mode; the admission profile and policy fingerprint. It warns when the configured interaction mode is not `SILENT`, because an operator dialog can then block an MP call. |
 | `ops categories` | The MP service categories with the number of operations each has, how many the server admits and denies, and how many fall in each bridge tier. |
 | `ops search` | A page of operations matching the filters. |
 | `ops describe OPERATION_ID` | One operation: its classification, bridge tier, reviewed request options, and a JSON Schema for its request. |
