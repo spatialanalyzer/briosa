@@ -31,7 +31,8 @@ internal static class LifecycleClientProgram
             var application = new global::Briosa.SpatialAnalyzerLifecycle
                 .SpatialAnalyzerLifecycleClient(channel);
             var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
-            if (options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or LifecycleScenario.SdkLossRecover)
+            if (options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
+                LifecycleScenario.SdkLossPrepare or LifecycleScenario.SdkLossRecover)
             {
                 options = options with
                 {
@@ -90,7 +91,10 @@ internal static class LifecycleClientProgram
                 _ => throw new LifecycleFailureException(
                     "unsupported-lifecycle-scenario")
             };
-            Console.WriteLine(JsonSerializer.Serialize(outcome, JsonOptions));
+            if (outcome is not null)
+            {
+                WriteReport(outcome);
+            }
             return 0;
         }
         catch (LifecycleFailureException exception)
@@ -302,7 +306,7 @@ internal static class LifecycleClientProgram
         return Report(options, started, applicationState, "sdk-started");
     }
 
-    private static async Task<object> SdkLossPrepare(
+    private static async Task<object?> SdkLossPrepare(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
@@ -316,17 +320,27 @@ internal static class LifecycleClientProgram
             "sdk-loss-scenario-requires-no-spatial-analyzer");
         var started = await StartSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
-        var launched = await Launch(application, options, cancellationToken)
-            .ConfigureAwait(false);
-        var connected = await Connect(
-            sdk,
-            discovery,
-            started.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        RequireReady(connected, started.SdkGeneration, launched.ApplicationGeneration);
-        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
-        return Report(options, connected, launched, "awaiting-sdk-loss", identity);
+        int? applicationGeneration = null;
+        var handedOff = false;
+        try
+        {
+            var launched = await Launch(application, options, cancellationToken).ConfigureAwait(false);
+            applicationGeneration = launched.ApplicationGeneration;
+            var connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
+            RequireReady(connected, started.SdkGeneration, launched.ApplicationGeneration);
+            var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+            WriteReport(Report(options, connected, launched, "awaiting-sdk-loss", identity));
+            handedOff = true;
+            return null;
+        }
+        finally
+        {
+            if (!handedOff)
+            {
+                _ = await TearDown(sdk, application, started.SdkGeneration, applicationGeneration, options,
+                    preservePrimaryFailure: true, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task<object> SdkLossRecover(
@@ -711,6 +725,9 @@ internal static class LifecycleClientProgram
             index > 0 && char.IsUpper(character)
                 ? $"_{char.ToUpperInvariant(character)}"
                 : char.ToUpperInvariant(character).ToString()));
+
+    private static void WriteReport(object report) =>
+        Console.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
 
     private static void WriteFailure(
         LifecycleOptions? options,
