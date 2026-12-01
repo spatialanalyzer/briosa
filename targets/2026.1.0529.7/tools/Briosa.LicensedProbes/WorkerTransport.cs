@@ -6,6 +6,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using Briosa.Worker.Control;
 using Microsoft.Win32.SafeHandles;
+using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes;
 
@@ -193,14 +194,26 @@ internal sealed class WorkerTransport : IProbeTransport
                 WorkerControlMessageKind.ExecutionVerificationResult, AttachTimeout, cancellationToken).ConfigureAwait(false);
             if (verified.Connection?.RuntimeIdentity?.ActivatedSdk is { } reported && reported != activated)
                 throw new ProbeRefusedException("activated-sdk-identity-mismatch");
-            if (!AcceptsArmedReply(verified.Connection, activated, _matchingConnectedSaAttestation))
-                throw new ProbeRefusedException("execution-readiness-not-verified");
-
-            return new SessionIdentity
+            var armed = AcceptsArmedReply(verified.Connection, activated, _matchingConnectedSaAttestation);
+            var connectedSa = verified.Connection?.RuntimeIdentity?.ConnectedSpatialAnalyzer;
+            var identity = new SessionIdentity
             {
                 ActivatedSdkVersion = activated.Version,
-                ActivatedSdkEvidence = "runtime-verified"
+                ActivatedSdkEvidence = "runtime-verified",
+                ConnectedSpatialAnalyzerEvidence = connectedSa?.Source switch
+                {
+                    WorkerRuntimeIdentityEvidenceSource.RuntimeVerified => Api.RuntimeIdentityEvidenceSource.RuntimeVerification,
+                    WorkerRuntimeIdentityEvidenceSource.Unavailable when armed => Api.RuntimeIdentityEvidenceSource.OperatorAttestation,
+                    WorkerRuntimeIdentityEvidenceSource.Unavailable => Api.RuntimeIdentityEvidenceSource.Unavailable,
+                    _ => null
+                },
+                ConnectedSpatialAnalyzerRuntimeVersion = connectedSa is { Source: WorkerRuntimeIdentityEvidenceSource.RuntimeVerified }
+                    ? connectedSa.Version
+                    : null
             };
+            if (!armed)
+                throw new ProbeRefusedException("execution-readiness-not-verified", identity);
+            return identity;
         }
         catch (LicenseAbortedException)
         {

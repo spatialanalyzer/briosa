@@ -8,7 +8,12 @@ public sealed class ProbeOptionsTests
     private static readonly string[] WorkerLicensed =
     [
         "--phase", "worker", ProbeTarget.ConfirmFlag, "--fixtures", "m.json", "--output-directory", "out",
-        "--worker-path", @"C:\package\Briosa.Worker.exe",
+        "--worker-path", @"C:\package\Briosa.Worker.exe"
+    ];
+
+    private static readonly string[] WorkerWithAttestation =
+    [
+        .. WorkerLicensed,
         "--connected-sa-attested-version", ProbeTarget.SpatialAnalyzerTarget,
         "--connected-sa-attestation-reference", "sa-title-bar"
     ];
@@ -60,15 +65,30 @@ public sealed class ProbeOptionsTests
     }
 
     [Fact]
-    public void TheWorkerPhaseRequiresAnExactConnectedSaAttestation()
+    public void TheWorkerPhaseAcceptsOmittedOrExactConnectedSaAttestation()
     {
-        var options = ProbeOptions.Parse(WorkerLicensed);
-        Assert.Equal("sa-title-bar", options.ConnectedSaAttestationReference);
+        var omitted = ProbeOptions.Parse(WorkerLicensed);
+        Assert.Null(omitted.ConnectedSaAttestedVersion);
+        Assert.Null(omitted.ConnectedSaAttestationReference);
+        Assert.False(omitted.MatchingConnectedSaAttestation);
 
-        var wrongVersion = WorkerLicensed.Select(static a => a == ProbeTarget.SpatialAnalyzerTarget ? "1.0.0.0" : a).ToArray();
+        var options = ProbeOptions.Parse(WorkerWithAttestation);
+        Assert.Equal("sa-title-bar", options.ConnectedSaAttestationReference);
+        Assert.True(options.MatchingConnectedSaAttestation);
+
+        var wrongVersion = WorkerWithAttestation.Select(static a => a == ProbeTarget.SpatialAnalyzerTarget ? "1.0.0.0" : a).ToArray();
         Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(wrongVersion));
-        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(WorkerLicensed.Take(WorkerLicensed.Length - 2).ToArray()));
-        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(WorkerLicensed.Select(static a => a == "sa-title-bar" ? @"C:\evidence\file" : a).ToArray()));
+        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(WorkerWithAttestation.Select(static a => a == "sa-title-bar" ? @"C:\evidence\file" : a).ToArray()));
+    }
+
+    [Theory]
+    [InlineData("--connected-sa-attested-version", ProbeTarget.SpatialAnalyzerTarget)]
+    [InlineData("--connected-sa-attestation-reference", "sa-title-bar")]
+    public void AHalfAttestationIsRefusedBeforeAnyConnection(string option, string value)
+    {
+        var refusal = Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. WorkerLicensed, option, value]));
+        Assert.Contains("or omit both", refusal.Message, StringComparison.Ordinal);
+        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. PublicLicensed, option, value]));
     }
 
     [Theory]
@@ -91,7 +111,7 @@ public sealed class ProbeOptionsTests
     {
         // Well formed is not enough: a machine, account or free-form name is refused.
         var exception = Assert.Throws<ProbeUsageException>(() =>
-            ProbeOptions.Parse(WorkerLicensed.Select(a => a == "sa-title-bar" ? reference : a).ToArray()));
+            ProbeOptions.Parse(WorkerWithAttestation.Select(a => a == "sa-title-bar" ? reference : a).ToArray()));
         Assert.Contains("predefined evidence aliases", exception.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(reference, exception.Message, StringComparison.Ordinal);
         Assert.All(ProbeOptions.AttestationAliases, static alias => Assert.True(ProbeOptions.IsSafeReference(alias)));
@@ -102,6 +122,7 @@ public sealed class ProbeOptionsTests
     {
         Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. WorkerLicensed, "--address", "http://127.0.0.1:50051"]));
         Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. PublicLicensed, "--worker-path", "Briosa.Worker.exe"]));
+        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. PublicLicensed, .. WorkerWithAttestation[^4..]]));
     }
 
     [Fact]

@@ -75,20 +75,25 @@ internal sealed class PublicApiTransport : IProbeTransport
         if (info.Version?.SpatialAnalyzerTarget != ProbeTarget.SpatialAnalyzerTarget ||
             capabilities.SpatialAnalyzerTarget != ProbeTarget.SpatialAnalyzerTarget)
             throw new ProbeRefusedException("server-target-identity-mismatch");
+
+        var connectedSa = info.ConnectedSpatialAnalyzerIdentity;
+        var identity = new SessionIdentity
+        {
+            ServerVersion = info.Version.HasBriosaVersion ? ExternalValues.Version(info.Version.BriosaVersion) : null,
+            ServerSourceRevision = info.Version.HasSourceRevision ? ExternalValues.Revision(info.Version.SourceRevision) : null,
+            ConnectedSpatialAnalyzerEvidence = connectedSa?.Source,
+            ConnectedSpatialAnalyzerRuntimeVersion = connectedSa is { Source: Api.RuntimeIdentityEvidenceSource.RuntimeVerification, HasVersion: true }
+                ? connectedSa.Version
+                : null
+        };
         if (!info.ReadyForMp || info.WorkerState != Api.WorkerRuntimeState.Ready ||
             info.SpatialAnalyzerConnectionState != Api.SpatialAnalyzerConnectionState.Connected)
-            throw new ProbeRefusedException("server-not-ready-for-mp");
+            throw new ProbeRefusedException("server-not-ready-for-mp", identity);
 
         var admitted = capabilities.Operations.Select(static operation => operation.FullyQualifiedMethod).ToHashSet(StringComparer.Ordinal);
         if (!plan.FullyQualifiedMethods.All(admitted.Contains))
-            throw new ProbeRefusedException("probe-operations-not-admitted");
-
-        return new SessionIdentity
-        {
-            // External values: only a release-version shape and a full commit SHA reach a record.
-            ServerVersion = info.Version.HasBriosaVersion ? ExternalValues.Version(info.Version.BriosaVersion) : null,
-            ServerSourceRevision = info.Version.HasSourceRevision ? ExternalValues.Revision(info.Version.SourceRevision) : null
-        };
+            throw new ProbeRefusedException("probe-operations-not-admitted", identity);
+        return identity;
     }
 
     public async Task<ProbeOutcome> ExecuteAsync(ProbeStep step, CancellationToken cancellationToken)

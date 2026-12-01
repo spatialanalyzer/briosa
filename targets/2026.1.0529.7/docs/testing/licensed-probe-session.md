@@ -48,10 +48,11 @@ Connect and on the armed verification reply, refusing with
 `activated-sdk-identity-mismatch`, or `worker-startup-failed` for an invalid
 attachment. It attaches with one `ConnectEx` attempt and proves execution
 readiness with the bounded `Make a System String` (`SA Version`) probe before
-any step, reading the connected SA version at runtime (until #481 passes the
-fallback flag to the harness, the operator's connected-SA attestation is still
-required and recorded by the harness, but it does not admit unrecognized version
-text). The worker reports diagnostic codes only, never raw exception text.
+any step, reading the connected SA version at runtime. A verified match admits
+the session. A verified mismatch blocks it even when the operator supplied a
+matching connected-SA attestation. If the probe succeeds with MP code 2 and
+returns unrecognized version text, a matching attestation can supply the missing
+identity. The worker reports diagnostic codes only, never raw exception text.
 
 Every worker command starts from the target's own shipped command builder for
 the same request that the public phase uses. At most one explicit variation is
@@ -654,9 +655,10 @@ arguments.
 2. Run `./eng/Test-LicensedRunnerState.ps1 -Phase Preflight`. For session 4, run it
    through the [state check](#running-the-state-check) wrapper instead.
 3. Extract the package. Start `Briosa.Server.exe` with
-   `--Briosa:Desktop:Mode=Disabled`, the loopback port, and the four
-   `--Briosa:SpatialAnalyzer:Identity:...:OperatorAttestation:...` values,
-   exactly as `eng/Test-LicensedSpatialAnalyzer.ps1` does. Add every
+   `--Briosa:Desktop:Mode=Disabled`, the loopback port, and the activated-SDK
+   attestation version and reference. Leave the connected-SA attestation
+   unconfigured to require runtime verification, or configure both its version
+   and reference to allow the fallback. Add every
    `--Briosa:` argument that the public-phase dry run prints for the same plan
    (the same `--probe` or `--exclude-probe` options): the `Server admission`
    arguments and the `InteractionMode` setting. The
@@ -670,7 +672,9 @@ arguments.
    30 s quick budget would end the run as an unknown outcome first. Record the
    setting in the evidence.
 4. Run `Briosa.LifecycleClient --address http://127.0.0.1:50051 --scenario external-connect --timeout-seconds 90`.
-   It must report `ready_for_mp`. For session 4, a license prompt during this step
+   It must report `ready_for_mp`. If the connected-SA attestation was omitted,
+   check that `connected_spatial_analyzer_identity.source` is `RUNTIME_VERIFICATION`.
+   For session 4, a license prompt during this step
    has its own branch in [License prompt first](#license-prompt-first).
 5. Run the public phase. Its client step timeout must exceed the 2-minute quick
    budget:
@@ -706,10 +710,12 @@ arguments.
      --fixtures C:\briosa-277\fixtures.json `
      --output-directory artifacts\probe-277\worker `
      --worker-path <extracted package>\Briosa.Worker.exe `
-     --connected-sa-attested-version 2026.1.0529.7 `
-     --connected-sa-attestation-reference <evidence alias> `
      --harness-revision <sha> --restore-sa-interaction-mode <manual|automatic>
    ```
+
+   To allow fallback, add both `--connected-sa-attested-version 2026.1.0529.7`
+   and `--connected-sa-attestation-reference <evidence alias>`. A half pair is
+   rejected before the worker starts.
 
    Answer each [operator checkpoint](#operator-checkpoints) as it is printed. The
    worker's step timeout (`--step-timeout-seconds`, default 120 s) is its only
@@ -718,6 +724,11 @@ arguments.
 4. For session 4, follow [Session 4 postflight](#session-4-postflight) now and skip
    the rest of this step. Otherwise, run `Test-LicensedRunnerState.ps1 -Phase Postflight`
    and close SA without saving.
+
+Both phases record the observed connected-SA evidence source in
+`identity.connected_sa_evidence`. When runtime verification supplies a
+recognized release, `identity.connected_sa_runtime_version` records the
+four-part release number. The record omits raw probe text.
 
 Exit code `0` means every step that was not excluded was observed as planned. `1` means the session
 stopped or was refused, and the record says where and why. `2` means a usage or
@@ -1220,8 +1231,9 @@ R2 is authorized.
 | A2 R2 | `--phase worker --probe 34` | no server | 5 to 10 min | 30 min |
 
 "Standard arguments" are those of [Phase 1](#phase-1-public-api), step 3:
-`--Briosa:Desktop:Mode=Disabled`, the loopback port, and the four identity
-attestation values, whose references are predefined evidence aliases (see
+`--Briosa:Desktop:Mode=Disabled`, the loopback port, and the activated-SDK
+attestation pair. Use the connected-SA pair only when allowing fallback.
+References are predefined evidence aliases (see
 [Licensed session](#licensed-session-only-after-the-session-time-go-ahead)). R1 and
 R2 follow Phase 1 and Phase 2 with the session 4 selection, with two differences:
 each starts from the clean state above instead of Phase 1's step 1, and each ends
@@ -1251,8 +1263,6 @@ R2's harness command (Phase 2's step 3):
   --fixtures <manifest> `
   --output-directory <new folder for R2> `
   --worker-path <extracted package>\Briosa.Worker.exe `
-  --connected-sa-attested-version 2026.1.0529.7 `
-  --connected-sa-attestation-reference <evidence alias> `
   --harness-revision <sha>
 ```
 
