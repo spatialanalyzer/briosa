@@ -1,5 +1,6 @@
 using Grpc.Core;
 using Grpc.Net.Client;
+using Briosa.Worker.Control;
 using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes;
@@ -24,7 +25,8 @@ internal sealed class PublicApiTransport : IProbeTransport
     private LicenseAbortSignal _licenseAbort = LicenseAbortSignal.Never;
     private bool _abandoned;
 
-    public PublicApiTransport(Uri address, TimeSpan stepTimeout, TimeSpan operatorTimeout, IProcessCensus census)
+    public PublicApiTransport(Uri address, TimeSpan stepTimeout, TimeSpan operatorTimeout, IProcessCensus census,
+        HttpMessageHandler? httpHandler = null)
     {
         ArgumentNullException.ThrowIfNull(address);
         ArgumentNullException.ThrowIfNull(census);
@@ -33,7 +35,11 @@ internal sealed class PublicApiTransport : IProbeTransport
             throw new ArgumentException("The probe address must be loopback HTTP.", nameof(address));
         }
 
-        _channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { MaxReceiveMessageSize = MeasurementReceiveLimitBytes });
+        _channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions
+        {
+            MaxReceiveMessageSize = MeasurementReceiveLimitBytes,
+            HttpHandler = httpHandler
+        });
         _stepTimeout = stepTimeout;
         _operatorTimeout = operatorTimeout;
         _census = census;
@@ -57,35 +63,26 @@ internal sealed class PublicApiTransport : IProbeTransport
         var discovery = new Api.DiscoveryService.DiscoveryServiceClient(_channel);
         Api.GetServerInfoResponse info;
         Api.ListCapabilitiesResponse capabilities;
+        SessionIdentity? identity = null;
         try
         {
             // Each read-only discovery call is sent only while no license prompt is signalled.
             RefuseIfAbandoning();
             info = await discovery.GetServerInfoAsync(new Api.GetServerInfoRequest(), deadline: deadline,
                 cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-            RefuseIfAbandoning();
+            identity = ReadIdentity(info);
+            RefuseIfAbandoning(identity);
             capabilities = await discovery.ListCapabilitiesAsync(new Api.ListCapabilitiesRequest(), deadline: deadline,
                 cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
         }
         catch (RpcException)
         {
-            throw new ProbeRefusedException("server-discovery-unavailable");
+            throw new ProbeRefusedException("server-discovery-unavailable", identity);
         }
 
         if (info.Version?.SpatialAnalyzerTarget != ProbeTarget.SpatialAnalyzerTarget ||
             capabilities.SpatialAnalyzerTarget != ProbeTarget.SpatialAnalyzerTarget)
-            throw new ProbeRefusedException("server-target-identity-mismatch");
-
-        var connectedSa = info.ConnectedSpatialAnalyzerIdentity;
-        var identity = new SessionIdentity
-        {
-            ServerVersion = info.Version.HasBriosaVersion ? ExternalValues.Version(info.Version.BriosaVersion) : null,
-            ServerSourceRevision = info.Version.HasSourceRevision ? ExternalValues.Revision(info.Version.SourceRevision) : null,
-            ConnectedSpatialAnalyzerEvidence = connectedSa?.Source,
-            ConnectedSpatialAnalyzerRuntimeVersion = connectedSa is { Source: Api.RuntimeIdentityEvidenceSource.RuntimeVerification, HasVersion: true }
-                ? connectedSa.Version
-                : null
-        };
+            throw new ProbeRefusedException("server-target-identity-mismatch", identity);
         if (!info.ReadyForMp || info.WorkerState != Api.WorkerRuntimeState.Ready ||
             info.SpatialAnalyzerConnectionState != Api.SpatialAnalyzerConnectionState.Connected)
             throw new ProbeRefusedException("server-not-ready-for-mp", identity);
@@ -94,6 +91,21 @@ internal sealed class PublicApiTransport : IProbeTransport
         if (!plan.FullyQualifiedMethods.All(admitted.Contains))
             throw new ProbeRefusedException("probe-operations-not-admitted", identity);
         return identity;
+    }
+
+    private static SessionIdentity ReadIdentity(Api.GetServerInfoResponse info)
+    {
+        var connectedSa = info.ConnectedSpatialAnalyzerIdentity;
+        return new SessionIdentity
+        {
+            ServerVersion = info.Version is { HasBriosaVersion: true } build
+                ? ExternalValues.Version(build.BriosaVersion) : null,
+            ServerSourceRevision = info.Version is { HasSourceRevision: true } revision
+                ? ExternalValues.Revision(revision.SourceRevision) : null,
+            ConnectedSpatialAnalyzerEvidence = connectedSa?.Source is { } source && Enum.IsDefined(source) ? source : null,
+            ConnectedSpatialAnalyzerRuntimeVersion = connectedSa is { Source: Api.RuntimeIdentityEvidenceSource.RuntimeVerification, HasVersion: true } &&
+                WorkerSpatialAnalyzerVersion.IsCanonical(connectedSa.Version) ? connectedSa.Version : null
+        };
     }
 
     public async Task<ProbeOutcome> ExecuteAsync(ProbeStep step, CancellationToken cancellationToken)
@@ -129,10 +141,10 @@ internal sealed class PublicApiTransport : IProbeTransport
         return _abandoned;
     }
 
-    private void RefuseIfAbandoning()
+    private void RefuseIfAbandoning(SessionIdentity? identity = null)
     {
         if (Abandoning())
-            throw new ProbeRefusedException(ProbeSession.LicensePromptStop);
+            throw new ProbeRefusedException(ProbeSession.LicensePromptStop, identity);
     }
 
     public ValueTask DisposeAsync()
