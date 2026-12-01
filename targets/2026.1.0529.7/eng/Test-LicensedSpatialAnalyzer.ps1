@@ -228,7 +228,7 @@ try {
     }
 
     $diagnostics = ($diagnosticsOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json -AsHashtable
+        ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($diagnostics -isnot [System.Collections.IDictionary] -or
         -not [object]::Equals($diagnostics["ready_to_launch"], $true) -or
         -not [object]::Equals($diagnostics["spatial_analyzer_target"], "2026.1.0529.7")) {
@@ -270,7 +270,7 @@ try {
         throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
     }
     $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json -AsHashtable
+        ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($lifecycleReport -isnot [System.Collections.IDictionary] -or
         -not [object]::Equals($lifecycleReport["success"], $true) -or
         -not [object]::Equals($lifecycleReport["ready_for_mp"], $true) -or
@@ -289,7 +289,7 @@ try {
         $diagnosticCode = "licensed-client-failure-unclassified"
         try {
             $failureReport = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json -AsHashtable
+                ConvertFrom-Json -AsHashtable -NoEnumerate
             if ($failureReport -is [System.Collections.IDictionary] -and
                 $failureReport["diagnostic_code"] -is [string] -and
                 $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
@@ -302,7 +302,7 @@ try {
         throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
     }
 
-    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
+    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($report -isnot [System.Collections.IDictionary] -or
         -not [object]::Equals($report["success"], $true) -or
         -not [object]::Equals($report["ready_for_mp"], $true) -or

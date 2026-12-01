@@ -178,7 +178,7 @@ function Invoke-LifecycleClient {
     if ($LASTEXITCODE -ne 0) {
         $diagnosticCode = "licensed-lifecycle-client-failure-unclassified"
         try {
-            $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
+            $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
             if ($failure -is [System.Collections.IDictionary] -and
                 $failure["diagnostic_code"] -is [string] -and
                 $failure["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
@@ -191,7 +191,7 @@ function Invoke-LifecycleClient {
         throw "The lifecycle client failed during '$ClientScenario' ($diagnosticCode)."
     }
 
-    $report = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
+    $report = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
         throw "The lifecycle client returned an unsuccessful report."
     }
