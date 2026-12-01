@@ -212,16 +212,16 @@ if (-not (Test-Path -LiteralPath $resolvedSaExecutable -PathType Leaf) -or
 
 $beforeWorkers = @(Get-ProcessIds -Name "Briosa.Worker")
 $beforeSdk = @(Get-ProcessIds -Name "SpatialAnalyzerSDK")
-$beforeApplications = @(Get-EligibleSpatialAnalyzerProcesses)
+$beforeApplicationIds = @(Get-EligibleSpatialAnalyzerProcesses | ForEach-Object { [int]$_.ProcessId })
 if ($beforeWorkers.Count -ne 0 -or $beforeSdk.Count -ne 0) {
     throw "Close existing Briosa workers and standalone SpatialAnalyzer SDK clients before this test."
 }
 if ($Scenario -eq "ExternalApplication") {
-    if ($beforeApplications.Count -ne 1) {
+    if ($beforeApplicationIds.Count -ne 1) {
         throw "ExternalApplication requires exactly one exact-target SpatialAnalyzer process started outside Briosa."
     }
 }
-elseif ($beforeApplications.Count -ne 0) {
+elseif ($beforeApplicationIds.Count -ne 0) {
     throw "$Scenario requires no exact-target SpatialAnalyzer process at startup."
 }
 
@@ -305,7 +305,7 @@ try {
             }
         }
         "ExternalApplication" {
-            $externalProcessId = [int]$beforeApplications[0].ProcessId
+            $externalProcessId = $beforeApplicationIds[0]
             $report = Invoke-LifecycleClient -ClientScenario "external"
             if ($report.outcome -ne "external-preserved" -or
                 $null -eq (Get-Process -Id $externalProcessId -ErrorAction SilentlyContinue)) {
@@ -337,7 +337,7 @@ try {
             Where-Object { $_.Id -notin $beforeSdk })
     $newApplicationsAfter = @(
         Get-EligibleSpatialAnalyzerProcesses |
-            Where-Object { $_.ProcessId -notin $beforeApplications.ProcessId })
+            Where-Object { $_.ProcessId -notin $beforeApplicationIds })
     if ($newSdkAfter.Count -ne 0 -or $newApplicationsAfter.Count -ne 0) {
         throw "A process created by the lifecycle scenario remains; stop and inspect it manually."
     }
@@ -369,7 +369,7 @@ finally {
 
     $residualApplications = @(
         Get-EligibleSpatialAnalyzerProcesses |
-            Where-Object { $_.ProcessId -notin $beforeApplications.ProcessId })
+            Where-Object { $_.ProcessId -notin $beforeApplicationIds })
     if ($residualApplications.Count -ne 0) {
         Write-Warning "A SpatialAnalyzer process created during the test remains. It was not forcefully terminated."
     }
