@@ -164,15 +164,25 @@ Probe outcomes on `targets/2026.1.0529.7`:
   holds the attachment back. It is not a fault: the worker stays alive,
   supervised, answers heartbeats, and stops cleanly; no interaction-mode or
   ordinary MP command is sent; published state is lifecycle `Ready`, execution
-  readiness `Unverified`, diagnostic `runtime-identity-not-ready` (for both
-  Connect and a pre-connected Start; a pre-connected Start rejected before any
-  probe because the activated-SDK claim is not an exact match keeps
-  `worker-ready-identity-not-ready`), and failure `IdentityRejected`; Connect
-  fails with `IDENTITY_MISMATCH` and Reconnect on the attached generation
-  returns `STOP_SDK_FIRST`; discovery reports the observed version with
-  `VERIFIED_MISMATCH` (or `UNAVAILABLE` for unrecognized text with no
-  attestation). Recovery stops the SDK, runs the matching SpatialAnalyzer as the
-  SDK owner, and starts and connects again.
+  readiness `Unverified`, diagnostic `runtime-identity-not-ready`, and failure
+  `IdentityRejected`. A pre-connected Start succeeds with a supervised,
+  unverified worker (diagnostic `worker-ready-identity-not-ready` if the SDK
+  claim prevented probing, or `runtime-identity-not-ready` if the completed
+  probe held the attachment back), whereas Connect fails with
+  `FAILED_PRECONDITION`, `IDENTITY_MISMATCH`, diagnostic
+  `runtime-identity-not-ready`, and guidance `CORRECT_ENVIRONMENT`, and
+  Reconnect on that attached generation also reports `IDENTITY_MISMATCH` with
+  guidance `STOP_SDK_FIRST`. Discovery reports the observed canonical version
+  with `VERIFIED_MISMATCH`, `UNAVAILABLE` for unrecognized text with no
+  attestation, or the configured version with `OPERATOR_ATTESTATION`,
+  `MISMATCH`, and `OPERATOR_ATTESTED_MISMATCH` for unrecognized text with a
+  non-matching attestation (leaving the application's runtime version unknown).
+  For a recognized mismatch, stop the SDK, run the matching SpatialAnalyzer as
+  the SDK owner, and start and connect again. If event `1204`
+  (`ConnectedSaVersionUnrecognized`) identifies unrecognized text, independently
+  verify the running SA version; if it is the exact target, configure or correct
+  the connected-SA attestation version/reference pair, restart the Briosa host
+  to load it, then start the SDK and connect.
 - **Unrecognized-text fallback**: MP code `2` with retrieved text that does not
   match the recognized format leaves the runtime connected-SA version
   unavailable and writes a value-free server warning (event `1204`,
@@ -193,10 +203,12 @@ sending Stop to the worker, so discovery no longer shows `VERIFIED_MATCH` or
 the generation is retired, quarantined, left with incomplete cleanup, or
 stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
 any), while earlier history snapshots keep the version they observed. A second
-verification on the same attachment sends no second probe. On `targets/2026.1.0529.7` the private worker protocol is version
-`27` (version `26` on `targets/2024.1.0508.5`): both new verification-request
-fields are required, a frame carrying another message kind's payload is refused,
-and a host and worker on different versions fail at `Ready`.
+verification on the same attachment sends no second probe. On
+`targets/2026.1.0529.7` the private worker protocol is version `27` (version
+`26` on `targets/2024.1.0508.5`): both verification-request fields are required,
+the channel rejects a verification payload, command, or execution response on an
+unrelated message kind, and a host and worker on different versions fail at
+`Ready`.
 
 On `targets/2024.1.0508.5`, both exact-match claims are still required before
 the worker runs its bounded read-only probe and discards its returned value at

@@ -76,7 +76,7 @@ ServerInstanceId, SpatialAnalyzerTarget, and applicable event metadata.
 | --- | --- | --- |
 | 1000 | ControlPlaneReady | Information |
 | 1001 | EndpointListening (ElapsedMilliseconds since process start) | Information |
-| 1201 | WorkerTransition | Information; Warning for blocked attached identity (missing or mismatched activated-SDK claim, runtime-verified connected-SA mismatch, or unrecognized probe text without a matching attestation); Error for degraded worker |
+| 1201 | WorkerTransition | Error for a degraded generation; otherwise Warning whenever an attached snapshot lacks two effective exact matches (including during `Verifying` on a zero-attestation Connect before the probe completes, or when `Stopping` drops the runtime connected-SA version), and Information otherwise; read the diagnostic and subsequent state to distinguish a normal transition from a held-back attachment |
 | 1202 | InteractionModeApplied (SaInteractionMode, MpInteractionMode, MpDialogInteractionMode, MpResultCode) | Information; Warning when the mode was not applied |
 | 1203 | WorkerStartPhase (Generation, Phase, ElapsedMilliseconds) | Information; Warning when the startup bound expired or the start failed |
 | 1204 | ConnectedSaVersionUnrecognized (Generation, MatchingAttestationConfigured) | Warning (emitted when the readiness probe completes with unrecognized SA version text; value-free, never logs the raw probe text) |
@@ -215,7 +215,7 @@ The `Briosa.Server` Meter publishes:
 - `briosa.queue.depth`, `briosa.admission.waiters`, and `briosa.execution.active`;
 - `briosa.worker.watchdogs`, `briosa.worker.failures`, and
   `briosa.worker.recovery_attempts` (explicit recovery attempts since startup; a gauge because startup resets it);
-- `briosa.ready` and `briosa.identity.match` (separate SDK/SA claims; each gauge reflects the effective claim, so it can reflect a configured attestation whenever runtime evidence is absent, including before a probe and after its evidence is dropped—a connected-SA gauge of `1` alone does not show that the probe ran, and only a successful probe with unrecognized text allows a connected-SA attestation to arm execution);
+- `briosa.ready` (MP readiness, including open admission) and `briosa.identity.match` (effective match for each of `activated_sdk` and `connected_sa`; a matching attestation can keep an identity series at `1` whenever runtime evidence is absent, including before verification or after Stop, while `briosa.ready` stays `0`—a `connected_sa` value of `1` alone does not show that the probe ran, and only a successful probe with unrecognized text allows a connected-SA attestation to arm execution);
 - `briosa.log.queue.depth`, `briosa.log.dropped`, and `briosa.log.failures`.
 
 Admission waits for capacity. Queue duration runs from admission until the

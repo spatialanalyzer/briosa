@@ -62,11 +62,12 @@ against an already-running exact-target SpatialAnalyzer. It requires fresh expli
 permission for the task, independently established activated-SDK and connected-SA
 identity evidence (on `targets/2026.1.0529.7`, the server normally reads the
 connected-SA version during its readiness probe once the activated-SDK claim
-matches, but the protected licensed workflow and
-`eng/Test-LicensedSpatialAnalyzer.ps1` still require both attestation pairs as
-inputs on every run, including on runtime-matched stations, until `#481` makes
-them optional; `targets/2024.1.0508.5` still requires connected-SA attestation),
-one clean eligible SA instance, and no competing SDK clients.
+matches, while the protected licensed workflow and
+`eng/Test-LicensedSpatialAnalyzer.ps1` still require both version/reference
+pairs on every run, including on runtime-matched stations; `#481` tracks making
+the connected-SA pair optional for the 2026 target; `targets/2024.1.0508.5`
+still requires connected-SA attestation), one clean eligible SA instance, and no
+competing SDK clients.
 
 The standard licensed workflow is read-only and success-path only. Failure, hang,
 crash, malformed-result, competing-client, and mutation injection remain portable

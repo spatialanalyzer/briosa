@@ -82,9 +82,12 @@ it as a success:
   back after code `2` because the recognized version differs (or the text is
   unrecognized with no matching attestation) is not a fault and not a recovery
   case in the execution-outcome sense: no interaction-mode or ordinary MP
-  command is sent, the worker stays alive and stoppable, and the operator stops
-  the SDK, runs the matching SpatialAnalyzer as the SDK owner, and starts and
-  connects again.
+  command is sent and the worker stays alive and stoppable. For a recognized
+  mismatch, stop the SDK, run the matching SpatialAnalyzer as the SDK owner, and
+  start and connect again; if event `1204` (`ConnectedSaVersionUnrecognized`)
+  identifies unrecognized text, independently verify the running SA version and,
+  if it is the exact target, configure or correct the connected-SA attestation
+  pair, restart the Briosa host to load it, then start the SDK and connect.
 
 The rule covers every operation, whether or not its target documentation lists
 code `4`, except a reviewed per-target list of operations whose documentation
@@ -163,8 +166,10 @@ response. The supervisor then retires the generation and reports
 On `targets/2026.1.0529.7`, an execution, interaction-mode, or heartbeat reply
 that reports a typed SDK fault with the connected-SA version cleared retires the
 worker under that fault (for example `sdk-process-exited`) rather than as an
-invalid reply, and keeps the reply's own execution disposition: a command that
-did not start stays `NotStarted`, and one that completed stays `Completed`.
+invalid reply. For an execution or interaction-mode reply, the outcome and
+incident also keep the disposition the reply proves (a command that did not
+start stays `NotStarted`, and one that completed stays `Completed`); a heartbeat
+retirement carries no command disposition.
 
 ## Public result and error model
 
