@@ -311,7 +311,8 @@ function Stop-ScenarioProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     $survivors = [Collections.Generic.List[int]]::new()
     if (-not $Process.WaitForExit(30000)) {
@@ -331,7 +332,8 @@ function Stop-ScenarioProcess {
                 $childProcess.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
+        catch {
+            if (-not $childProcess.HasExited) { throw }
         }
         if (-not $childProcess.WaitForExit(10000)) {
             $survivors.Add($child.ProcessId)
@@ -528,7 +530,8 @@ function Stop-ChildProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     try {
         [void]$Process.WaitForExit(10000)
@@ -1052,7 +1055,8 @@ function Stop-Mcp {
                 $Mcp.Process.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
+        catch {
+            if (-not $childProcess.HasExited) { throw }
         }
         [void]$Mcp.Process.WaitForExit(10000)
         if ($Mcp.Errors.Wait($drainTimeoutSeconds * 1000)) {
@@ -1878,6 +1882,7 @@ try {
             [pscustomobject]@{ Name = "partial-success-cli"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessCli } },
             [pscustomobject]@{ Name = "partial-success-mcp"; Worker = "mp-partial-success"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-PartialSuccessMcp } },
             [pscustomobject]@{ Name = "large-result"; Worker = "large-result"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ResultFileScenarios } })) {
+        $settingsRoot = "$scenarioRoot-settings"
         $serverProcess = $null
         $serverStartTime = $null
         $fakeApplication = $null
@@ -1911,7 +1916,7 @@ try {
                 StandardError = Join-Path $scenarioRoot "server.stderr.log"
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
                 WorkerProofPath = $workerProofPath
-                SettingsRoot = "$scenarioRoot-settings"
+                SettingsRoot = $settingsRoot
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
             }
@@ -1993,31 +1998,45 @@ try {
         }
         finally {
             $survivors = [Collections.Generic.List[string]]::new()
-            foreach ($owned in @(
-                    @{ Process = $serverProcess; StartTime = $serverStartTime },
-                    @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
-                try {
-                    foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
-                        $survivors.Add([string]$survivor)
+            try {
+                foreach ($owned in @(
+                        @{ Process = $serverProcess; StartTime = $serverStartTime },
+                        @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
+                    try {
+                        foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
+                            $survivors.Add([string]$survivor)
+                        }
+                    }
+                    catch {
+                        $survivors.Add("A scenario process could not be stopped.")
                     }
                 }
-                catch {
-                    $survivors.Add("cleanup of process $($owned.Process.Id) failed: $_")
-                }
+            }
+            finally {
+                Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $survivors
             }
         }
 
-        if ($null -eq $sessionFailure -and $survivors.Count -gt 0) {
-            $sessionFailure = "Processes started for CLI scenario session '$($session.Name)' did not stop: $($survivors -join '; ')."
+        if ($survivors.Count -gt 0) {
+            if ($null -eq $sessionFailure) {
+                $sessionFailure = "Cleanup failed for CLI scenario session '$($session.Name)' ($($survivors -join ', '))."
+            } else {
+                Write-Warning "Additional scenario cleanup issues ($($survivors -join ', '))." -WarningAction Continue
+            }
         }
         if ($null -ne $sessionFailure) {
-            $destination = Join-Path $diagnosticsRoot $session.Name
-            [IO.Directory]::CreateDirectory($destination) | Out-Null
-            foreach ($item in @(Get-ChildItem -LiteralPath $scenarioRoot -Force | Where-Object Name -NE "fake-spatial-analyzer")) {
-                Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+            try {
+                $destination = Join-Path $diagnosticsRoot $session.Name
+                [IO.Directory]::CreateDirectory($destination) | Out-Null
+                foreach ($item in @(Get-ChildItem -LiteralPath $scenarioRoot -Force | Where-Object Name -NE "fake-spatial-analyzer")) {
+                    Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+                }
+                [IO.File]::WriteAllText((Join-Path $destination "failure.txt"), "$sessionFailure")
+                Write-Host "Saved diagnostics for CLI scenario session '$($session.Name)' to '$destination'."
             }
-            [IO.File]::WriteAllText((Join-Path $destination "failure.txt"), "$sessionFailure")
-            Write-Host "Saved diagnostics for CLI scenario session '$($session.Name)' to '$destination'."
+            catch {
+                Write-Warning "The failed scenario diagnostics could not be retained." -WarningAction Continue
+            }
             throw $sessionFailure
         }
     }

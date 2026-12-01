@@ -385,43 +385,59 @@ try {
     Write-Host "No MP values, paths, identity references, or proprietary data were logged."
 }
 finally {
-    if ($null -ne $serverProcess -and -not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force
-        $serverProcess.WaitForExit()
+    $cleanupFailures = [Collections.Generic.List[string]]::new()
+    try {
+        Invoke-HarnessCleanupStep { Stop-HarnessProcess $serverProcess } "The harness server could not be stopped." $cleanupFailures
+    }
+    finally {
+        Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $cleanupFailures
     }
 
-    Remove-HarnessServerSettings $settingsRoot
+    Invoke-HarnessCleanupStep {
+        Start-Sleep -Seconds 2
+    } "Waiting for process shutdown failed." $cleanupFailures
+    Invoke-HarnessCleanupStep {
+        $newWorkers = @(
+            Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeWorkers })
+        foreach ($worker in $newWorkers) {
+            Invoke-HarnessCleanupStep { Stop-HarnessProcess $worker } "A Briosa worker could not be stopped." $cleanupFailures
+        }
+    } "Checking for remaining Briosa workers failed." $cleanupFailures
 
-    Start-Sleep -Seconds 2
-    $newWorkers = @(
-        Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeWorkers })
-    foreach ($worker in $newWorkers) {
-        Stop-Process -Id $worker.Id -Force
-    }
+    Invoke-HarnessCleanupStep {
+        $residualSdk = @(
+            Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeSdk })
+        if ($residualSdk.Count -ne 0) {
+            Write-Warning "An SDK process created during the test remains. It was not broadly terminated." -WarningAction Continue
+        }
 
-    $residualSdk = @(
-        Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeSdk })
-    if ($residualSdk.Count -ne 0) {
-        Write-Warning "An SDK process created during the test remains. It was not broadly terminated."
-    }
+        $residualApplications = @(
+            Get-EligibleSpatialAnalyzerProcesses |
+                Where-Object { $_.ProcessId -notin $beforeApplicationIds })
+        if ($residualApplications.Count -ne 0) {
+            Write-Warning "A SpatialAnalyzer process created during the test remains. It was not forcefully terminated." -WarningAction Continue
+        }
+    } "Checking for remaining SpatialAnalyzer processes failed." $cleanupFailures
 
-    $residualApplications = @(
-        Get-EligibleSpatialAnalyzerProcesses |
-            Where-Object { $_.ProcessId -notin $beforeApplicationIds })
-    if ($residualApplications.Count -ne 0) {
-        Write-Warning "A SpatialAnalyzer process created during the test remains. It was not forcefully terminated."
-    }
+    Invoke-HarnessCleanupStep {
+        $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
+        if ($scenarioCompleted -and $resolvedTemporaryRoot.StartsWith(
+                $temporaryBase,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
+            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+        }
+        elseif (Test-Path -LiteralPath $resolvedTemporaryRoot) {
+            Write-Warning "The failed lifecycle run retained its local server stdout/stderr logs at $resolvedTemporaryRoot." -WarningAction Continue
+        }
+    } "Cleaning up the harness log directory failed." $cleanupFailures
 
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($scenarioCompleted -and $resolvedTemporaryRoot.StartsWith(
-            $temporaryBase,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+    foreach ($message in $cleanupFailures) {
+        Write-Warning $message -WarningAction Continue
     }
-    elseif (Test-Path -LiteralPath $resolvedTemporaryRoot) {
-        Write-Warning "The failed lifecycle run retained its local server stdout/stderr logs at $resolvedTemporaryRoot."
-    }
+}
+if ($cleanupFailures.Count -ne 0) {
+    throw "Licensed harness cleanup failed."
 }

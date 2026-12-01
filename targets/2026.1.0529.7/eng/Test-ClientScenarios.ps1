@@ -132,8 +132,8 @@ function Stop-ScenarioProcess {
             $Process.Kill($true)
         }
     }
-    catch [InvalidOperationException] {
-        # The process exited after HasExited was read.
+    catch {
+        if (-not $Process.HasExited) { throw }
     }
     $survivors = [Collections.Generic.List[int]]::new()
     if (-not $Process.WaitForExit(30000)) {
@@ -154,8 +154,8 @@ function Stop-ScenarioProcess {
                 $childProcess.Kill($true)
             }
         }
-        catch [InvalidOperationException] {
-            # The child exited after it was found.
+        catch {
+            if (-not $childProcess.HasExited) { throw }
         }
         if (-not $childProcess.WaitForExit(10000)) {
             $survivors.Add($child.ProcessId)
@@ -576,6 +576,7 @@ try {
     }
 
     foreach ($scenario in $scenarios) {
+        $settingsRoot = "$scenarioRoot-settings"
         $serverProcess = $null
         $serverStartTime = $null
         $fakeApplication = $null
@@ -619,7 +620,7 @@ try {
                 StandardError = $standardError
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
                 WorkerProofPath = $workerProofPath
-                SettingsRoot = "$scenarioRoot-settings"
+                SettingsRoot = $settingsRoot
                 LogDirectory = $serverLogDirectory
                 WatchdogTimeout = $scenario.Watchdog
                 DenyOperation = $scenario.DenyOperation
@@ -733,30 +734,44 @@ try {
         finally {
             # Stop only the processes this scenario started, with their children.
             $survivors = [Collections.Generic.List[string]]::new()
-            foreach ($owned in @(
-                    @{ Process = $serverProcess; StartTime = $serverStartTime },
-                    @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
-                try {
-                    foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
-                        $survivors.Add([string]$survivor)
+            try {
+                foreach ($owned in @(
+                        @{ Process = $serverProcess; StartTime = $serverStartTime },
+                        @{ Process = $fakeApplication; StartTime = $fakeApplicationStartTime })) {
+                    try {
+                        foreach ($survivor in @(Stop-ScenarioProcess @owned)) {
+                            $survivors.Add([string]$survivor)
+                        }
+                    }
+                    catch {
+                        $survivors.Add("A scenario process could not be stopped.")
                     }
                 }
-                catch {
-                    $survivors.Add("cleanup of process $($owned.Process.Id) failed: $_")
-                }
+            }
+            finally {
+                Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $survivors
             }
         }
 
-        if ($null -eq $scenarioFailure -and $survivors.Count -gt 0) {
-            $scenarioFailure = "Processes started for scenario '$($scenario.Client)' did not stop: $($survivors -join '; ')."
+        if ($survivors.Count -gt 0) {
+            if ($null -eq $scenarioFailure) {
+                $scenarioFailure = "Cleanup failed for scenario '$($scenario.Client)' ($($survivors -join ', '))."
+            } else {
+                Write-Warning "Additional scenario cleanup issues ($($survivors -join ', '))." -WarningAction Continue
+            }
         }
         if ($null -ne $scenarioFailure) {
-            $timing.total = $stopwatch.ElapsedMilliseconds
-            Publish-ScenarioFailure `
-                -Scenario $scenario `
-                -ScenarioRoot $scenarioRoot `
-                -Failure "$scenarioFailure" `
-                -Timing $timing
+            try {
+                $timing.total = $stopwatch.ElapsedMilliseconds
+                Publish-ScenarioFailure `
+                    -Scenario $scenario `
+                    -ScenarioRoot $scenarioRoot `
+                    -Failure "$scenarioFailure" `
+                    -Timing $timing
+            }
+            catch {
+                Write-Warning "The failed scenario diagnostics could not be retained." -WarningAction Continue
+            }
             throw $scenarioFailure
         }
 
@@ -770,11 +785,18 @@ try {
     Write-Host "All packaged client scenarios passed without SpatialAnalyzer."
 }
 finally {
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($resolvedTemporaryRoot.StartsWith(
-            $temporaryBase,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
-    }
+    $rootCleanupFailures = [Collections.Generic.List[string]]::new()
+    Invoke-HarnessCleanupStep {
+        $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
+        if ($resolvedTemporaryRoot.StartsWith(
+                $temporaryBase,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
+            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+        }
+    } "The packaged scenarios temporary directory could not be removed." $rootCleanupFailures
+    foreach ($message in $rootCleanupFailures) { Write-Warning $message -WarningAction Continue }
+}
+if ($rootCleanupFailures.Count -ne 0) {
+    throw "Packaged scenario cleanup failed."
 }

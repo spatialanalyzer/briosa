@@ -342,33 +342,49 @@ try {
     Write-Host "Returned SpatialAnalyzer values were intentionally not logged."
 }
 finally {
-    if ($null -ne $serverProcess -and -not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force
-        $serverProcess.WaitForExit()
+    $cleanupFailures = [Collections.Generic.List[string]]::new()
+    try {
+        Invoke-HarnessCleanupStep { Stop-HarnessProcess $serverProcess } "The harness server could not be stopped." $cleanupFailures
+    }
+    finally {
+        Invoke-HarnessCleanupStep { Remove-HarnessServerSettings $settingsRoot } "The private harness settings could not be removed." $cleanupFailures
     }
 
-    Remove-HarnessServerSettings $settingsRoot
+    Invoke-HarnessCleanupStep {
+        Start-Sleep -Seconds 2
+    } "Waiting for process shutdown failed." $cleanupFailures
+    Invoke-HarnessCleanupStep {
+        $newWorkers = @(
+            Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeWorkers })
+        foreach ($worker in $newWorkers) {
+            Invoke-HarnessCleanupStep { Stop-HarnessProcess $worker } "A Briosa worker could not be stopped." $cleanupFailures
+        }
+    } "Checking for remaining Briosa workers failed." $cleanupFailures
 
-    Start-Sleep -Seconds 2
-    $newWorkers = @(
-        Get-Process -Name "Briosa.Worker" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeWorkers })
-    foreach ($worker in $newWorkers) {
-        Stop-Process -Id $worker.Id -Force
-    }
+    Invoke-HarnessCleanupStep {
+        $residualSdkProcesses = @(
+            Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -notin $beforeSdkProcesses })
+        if ($residualSdkProcesses.Count -ne 0) {
+            Write-Warning "A SpatialAnalyzerSDK process created during the test remains." -WarningAction Continue
+        }
+    } "Checking for remaining SpatialAnalyzer processes failed." $cleanupFailures
 
-    $residualSdkProcesses = @(
-        Get-Process -Name "SpatialAnalyzerSDK" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -notin $beforeSdkProcesses })
-    if ($residualSdkProcesses.Count -ne 0) {
-        Write-Warning "A SpatialAnalyzerSDK process created during the test remains."
-    }
+    Invoke-HarnessCleanupStep {
+        $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
+        if ($resolvedTemporaryRoot.StartsWith(
+                $temporaryBase,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
+            Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+        }
+    } "Cleaning up the harness log directory failed." $cleanupFailures
 
-    $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
-    if ($resolvedTemporaryRoot.StartsWith(
-            $temporaryBase,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $resolvedTemporaryRoot)) {
-        Remove-Item -LiteralPath $resolvedTemporaryRoot -Recurse -Force
+    foreach ($message in $cleanupFailures) {
+        Write-Warning $message -WarningAction Continue
     }
+}
+if ($cleanupFailures.Count -ne 0) {
+    throw "Licensed harness cleanup failed."
 }

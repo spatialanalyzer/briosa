@@ -101,14 +101,31 @@ function Remove-HarnessServerSettings {
     param([string]$SettingsRoot)
 
     if ([IO.Directory]::Exists($SettingsRoot)) {
-        try {
-            [IO.File]::Delete((Join-Path $SettingsRoot "appsettings.json"))
-            [IO.Directory]::Delete($SettingsRoot)
-        }
-        catch {
-            Write-Warning "The private harness settings could not be removed."
-        }
+        [IO.File]::Delete((Join-Path $SettingsRoot "appsettings.json"))
+        [IO.Directory]::Delete($SettingsRoot)
     }
+}
+
+function Stop-HarnessProcess {
+    param($Process)
+
+    if ($null -eq $Process -or $Process.HasExited) { return }
+    try {
+        Stop-Process -InputObject $Process -Force -ErrorAction Stop
+    }
+    catch {
+        if (-not $Process.HasExited) { throw }
+    }
+    if (-not $Process.WaitForExit(30000)) {
+        throw "The harness process did not exit."
+    }
+}
+
+function Invoke-HarnessCleanupStep {
+    param([scriptblock]$Action, [string]$FailureMessage, [Collections.Generic.List[string]]$Failures)
+
+    try { & $Action }
+    catch { $Failures.Add($FailureMessage) }
 }
 
 function Assert-HarnessExecutableArguments {
