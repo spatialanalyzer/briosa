@@ -28,6 +28,7 @@ internal static class LifecycleClientProgram
                 .SpatialAnalyzerSdkLifecycleClient(channel);
             var application = new global::Briosa.SpatialAnalyzerLifecycle
                 .SpatialAnalyzerLifecycleClient(channel);
+            var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
             var outcome = options.Scenario switch
             {
                 LifecycleScenario.Inert => await Inert(
@@ -38,17 +39,20 @@ internal static class LifecycleClientProgram
                 LifecycleScenario.Owned => await Owned(
                     sdk,
                     application,
+                    discovery,
                     options,
                     timeout.Token).ConfigureAwait(false),
                 LifecycleScenario.External => await External(
                     sdk,
                     application,
+                    discovery,
                     options,
                     stopSdk: true,
                     timeout.Token).ConfigureAwait(false),
                 LifecycleScenario.ExternalConnect => await External(
                     sdk,
                     application,
+                    discovery,
                     options,
                     stopSdk: false,
                     timeout.Token).ConfigureAwait(false),
@@ -65,11 +69,13 @@ internal static class LifecycleClientProgram
                 LifecycleScenario.SdkLossPrepare => await SdkLossPrepare(
                     sdk,
                     application,
+                    discovery,
                     options,
                     timeout.Token).ConfigureAwait(false),
                 LifecycleScenario.SdkLossRecover => await SdkLossRecover(
                     sdk,
                     application,
+                    discovery,
                     options,
                     timeout.Token).ConfigureAwait(false),
                 _ => throw new LifecycleFailureException(
@@ -124,6 +130,7 @@ internal static class LifecycleClientProgram
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
             .SpatialAnalyzerLifecycleClient application,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
@@ -162,6 +169,7 @@ internal static class LifecycleClientProgram
             options,
             cancellationToken).ConfigureAwait(false);
         RequireReady(reconnected, launched.ApplicationGeneration);
+        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
         _ = await StopSdk(
             sdk,
             reconnected.SdkGeneration,
@@ -179,7 +187,7 @@ internal static class LifecycleClientProgram
                 global::Briosa.SpatialAnalyzerApplicationState.NotRunning &&
             closed.State.Ownership == global::Briosa.SpatialAnalyzerOwnership.None,
             "owned-spatial-analyzer-did-not-close");
-        return Report(options, reconnected, closed.State, "owned-complete");
+        return Report(options, reconnected, closed.State, "owned-complete", identity);
     }
 
     private static async Task<object> External(
@@ -187,6 +195,7 @@ internal static class LifecycleClientProgram
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
             .SpatialAnalyzerLifecycleClient application,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         LifecycleOptions options,
         bool stopSdk,
         CancellationToken cancellationToken)
@@ -210,9 +219,10 @@ internal static class LifecycleClientProgram
             options,
             cancellationToken).ConfigureAwait(false);
         RequireReady(connected, applicationState.ApplicationGeneration);
+        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
         if (!stopSdk)
         {
-            return Report(options, connected, applicationState, "external-connected");
+            return Report(options, connected, applicationState, "external-connected", identity);
         }
 
         var stopped = await StopSdk(
@@ -230,7 +240,7 @@ internal static class LifecycleClientProgram
             stillExternal.Ownership ==
                 global::Briosa.SpatialAnalyzerOwnership.External,
             "external-spatial-analyzer-was-not-preserved");
-        return Report(options, stopped, stillExternal, "external-preserved");
+        return Report(options, stopped, stillExternal, "external-preserved", identity);
     }
 
     private static async Task<object> StopCurrentSdk(
@@ -278,6 +288,7 @@ internal static class LifecycleClientProgram
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
             .SpatialAnalyzerLifecycleClient application,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
@@ -291,7 +302,8 @@ internal static class LifecycleClientProgram
             options,
             cancellationToken).ConfigureAwait(false);
         RequireReady(connected, launched.ApplicationGeneration);
-        return Report(options, connected, launched, "awaiting-sdk-loss");
+        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+        return Report(options, connected, launched, "awaiting-sdk-loss", identity);
     }
 
     private static async Task<object> SdkLossRecover(
@@ -299,6 +311,7 @@ internal static class LifecycleClientProgram
             .SpatialAnalyzerSdkLifecycleClient sdk,
         global::Briosa.SpatialAnalyzerLifecycle
             .SpatialAnalyzerLifecycleClient application,
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
         LifecycleOptions options,
         CancellationToken cancellationToken)
     {
@@ -339,6 +352,7 @@ internal static class LifecycleClientProgram
             options,
             cancellationToken).ConfigureAwait(false);
         RequireReady(connected, applicationState.ApplicationGeneration);
+        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
         _ = await StopSdk(
             sdk,
             connected.SdkGeneration,
@@ -351,7 +365,7 @@ internal static class LifecycleClientProgram
             },
             deadline: Deadline(options),
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-        return Report(options, recovered.State, closed.State, "sdk-loss-recovered");
+        return Report(options, recovered.State, closed.State, "sdk-loss-recovered", identity);
     }
 
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> StartSdk(
@@ -481,11 +495,25 @@ internal static class LifecycleClientProgram
             state.ApplicationGeneration == applicationGeneration,
             "sdk-did-not-become-execution-ready");
 
+    private static async Task<global::Briosa.RuntimeIdentityEvidence?> GetReadyIdentity(
+        global::Briosa.DiscoveryService.DiscoveryServiceClient discovery,
+        LifecycleOptions options,
+        CancellationToken cancellationToken)
+    {
+        var info = await discovery.GetServerInfoAsync(
+            new global::Briosa.GetServerInfoRequest(),
+            deadline: Deadline(options),
+            cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+        Require(info.ReadyForMp, "discovery-did-not-report-ready");
+        return info.ConnectedSpatialAnalyzerIdentity;
+    }
+
     private static object Report(
         LifecycleOptions options,
         global::Briosa.SpatialAnalyzerSdkLifecycleState sdk,
         global::Briosa.SpatialAnalyzerLifecycleState application,
-        string outcome) => new
+        string outcome,
+        global::Briosa.RuntimeIdentityEvidence? identity = null) => new
         {
             schema_version = 1,
             success = true,
@@ -499,6 +527,8 @@ internal static class LifecycleClientProgram
                 ? application.ApplicationGeneration
                 : (int?)null,
             ready_for_mp = sdk.ReadyForMp,
+            connected_spatial_analyzer_identity =
+                identity is null ? null : new { source = Canonical(identity.Source.ToString()) },
             incident_kind = sdk.LastIncident is null
                 ? null
                 : Canonical(sdk.LastIncident.TerminationKind.ToString())
