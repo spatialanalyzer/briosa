@@ -161,15 +161,31 @@ function Assert-HarnessConnectedIdentity {
     throw "The $ClientName did not report an accepted connected SpatialAnalyzer identity source."
 }
 
+function ConvertFrom-HarnessReport {
+    param([string[]]$OutputLines)
+
+    try {
+        $report = ($OutputLines -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+        if ($report -is [System.Collections.IDictionary]) {
+            return $report
+        }
+    }
+    catch {
+    }
+}
+
 function Get-HarnessGeneration {
     param(
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Report,
-        [Parameter(Mandatory)][string]$Key
+        [System.Collections.IDictionary]$Report,
+        [Parameter(Mandatory)][string]$Key,
+        [switch]$Optional
     )
 
-    $generation = $Report[$Key]
+    $generation = $null
+    if ($null -ne $Report) { $generation = $Report[$Key] }
     if (($generation -isnot [int] -and $generation -isnot [long]) -or
         $generation -le 0 -or $generation -gt [int]::MaxValue) {
+        if ($Optional) { return }
         throw "The lifecycle report did not contain a valid $Key."
     }
     return [int]$generation

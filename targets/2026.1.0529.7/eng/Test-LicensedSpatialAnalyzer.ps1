@@ -269,21 +269,22 @@ try {
         $lifecycleArguments += "--require-no-connected-sa-attestation"
     }
     $lifecycleOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $lifecycleArguments)
-    if ($LASTEXITCODE -ne 0) {
-        throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
-    }
-    $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json -AsHashtable -NoEnumerate
-    if ($lifecycleReport -isnot [System.Collections.IDictionary] -or
-        -not [object]::Equals($lifecycleReport["success"], $true) -or
-        -not [object]::Equals($lifecycleReport["outcome"], "external-connected")) {
-        throw "The public lifecycle client did not report a ready SDK generation."
-    }
-    $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation"
+    $lifecycleExitCode = $LASTEXITCODE
+    $lifecycleReport = ConvertFrom-HarnessReport $lifecycleOutput
+    $sdkGeneration = Get-HarnessGeneration $lifecycleReport "sdk_generation" -Optional
     $smokeCompleted = $false
     try {
-        if (-not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
+        if ($lifecycleExitCode -ne 0) {
+            throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
+        }
+        if ($null -eq $lifecycleReport -or
+            -not [object]::Equals($lifecycleReport["success"], $true) -or
+            -not [object]::Equals($lifecycleReport["outcome"], "external-connected") -or
+            -not [object]::Equals($lifecycleReport["ready_for_mp"], $true)) {
             throw "The public lifecycle client did not report a ready SDK generation."
+        }
+        if ($null -eq $sdkGeneration) {
+            throw "The lifecycle report did not contain a valid sdk_generation."
         }
         Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
 
@@ -320,20 +321,22 @@ try {
         $smokeCompleted = $true
     }
     finally {
-        try {
-            $stopArguments = @(
-                "--address", "http://127.0.0.1:$Port",
-                "--scenario", "stop-sdk",
-                "--timeout-seconds", "90",
-                "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
-            $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
-            if ($LASTEXITCODE -ne 0) {
-                throw "The public lifecycle Stop request failed after the smoke test."
+        if ($null -ne $sdkGeneration) {
+            try {
+                $stopArguments = @(
+                    "--address", "http://127.0.0.1:$Port",
+                    "--scenario", "stop-sdk",
+                    "--timeout-seconds", "90",
+                    "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
+                $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
+                if ($LASTEXITCODE -ne 0) {
+                    throw "The public lifecycle Stop request failed after the smoke test."
+                }
             }
-        }
-        catch {
-            if ($smokeCompleted) { throw }
-            Write-Warning "The SDK stop also failed after the licensed smoke test failed."
+            catch {
+                if ($smokeCompleted) { throw }
+                Write-Warning "The SDK stop also failed after the licensed smoke test failed."
+            }
         }
     }
 

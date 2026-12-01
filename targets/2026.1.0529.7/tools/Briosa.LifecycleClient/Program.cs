@@ -33,7 +33,7 @@ internal static class LifecycleClientProgram
             var discovery = new global::Briosa.DiscoveryService.DiscoveryServiceClient(channel);
             if (options.CleanupFailedHandoff ||
                 (options.Scenario == LifecycleScenario.StopSdk && options.ExpectedSdkGeneration.HasValue) ||
-                options.Scenario is LifecycleScenario.Owned or LifecycleScenario.External or
+                options.Scenario is LifecycleScenario.CleanupOwned or LifecycleScenario.Owned or LifecycleScenario.External or
                 LifecycleScenario.SdkLossPrepare or LifecycleScenario.SdkLossRecover)
             {
                 options = options with
@@ -73,6 +73,7 @@ internal static class LifecycleClientProgram
                     application,
                     options,
                     timeout.Token).ConfigureAwait(false),
+                LifecycleScenario.CleanupOwned => await CleanupOwned(sdk, application, options).ConfigureAwait(false),
                 LifecycleScenario.StartSdk => await StartOnly(
                     sdk,
                     application,
@@ -327,6 +328,33 @@ internal static class LifecycleClientProgram
         return Report(options, started, applicationState, "sdk-started");
     }
 
+    private static async Task<object> CleanupOwned(
+        Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
+        LifecycleOptions options)
+    {
+        var stopped = await ConfirmSdkStopped(sdk, options.ExpectedSdkGeneration, options.CleanupBounds)
+            .ConfigureAwait(false);
+        options.SdkStopConfirmedAfterFailure = stopped is not null;
+        if (stopped is null)
+        {
+            throw new LifecycleFailureException("owned-cleanup-sdk-stop-unconfirmed");
+        }
+
+        var deadline = CleanupDeadline(options.CleanupBounds?.CloseOwnedSpatialAnalyzerMilliseconds, fallbackSeconds: 45);
+        var current = (await application.GetSpatialAnalyzerStateAsync(new Api.GetSpatialAnalyzerStateRequest(),
+            deadline: deadline).ResponseAsync.ConfigureAwait(false)).State;
+        if (current is not { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
+            Ownership: Api.SpatialAnalyzerOwnership.None, HasApplicationGeneration: false })
+        {
+            current = await CloseOwnedApplication(application, options.ExpectedApplicationGeneration!.Value,
+                deadline, CancellationToken.None).ConfigureAwait(false);
+        }
+        Require(current is { ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
+            Ownership: Api.SpatialAnalyzerOwnership.None }, "owned-spatial-analyzer-did-not-close");
+        return Report(options, stopped, current, "owned-cleanup-complete");
+    }
+
     private static async Task<object?> SdkLossPrepare(
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient sdk,
@@ -547,6 +575,16 @@ internal static class LifecycleClientProgram
             deadline: deadline,
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
 
+    private static async Task<Api.SpatialAnalyzerLifecycleState> CloseOwnedApplication(
+        Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
+        int generation,
+        DateTime deadline,
+        CancellationToken cancellationToken) =>
+        (await application.CloseOwnedSpatialAnalyzerAsync(
+            new Api.CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = generation },
+            deadline: deadline,
+            cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
+
     private static async Task<(Api.SpatialAnalyzerSdkLifecycleState? Sdk, Api.SpatialAnalyzerLifecycleState? Application)> TearDown(
         Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
         Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
@@ -584,18 +622,23 @@ internal static class LifecycleClientProgram
                 canClose = await RecoverFailedStop(sdk, sdkId, options).ConfigureAwait(false);
             }
         }
+        else if (applicationGeneration.HasValue)
+        {
+            // A failed restart or recovery may have created a generation whose
+            // ID the caller never received. Close only if none is active.
+            var current = await ConfirmSdkStopped(sdk, null, options.CleanupBounds).ConfigureAwait(false);
+            canClose = current is not null;
+        }
         if (canClose && applicationGeneration is { } applicationId)
         {
             var freshDeadline = preservePrimaryFailure || cleanupError is not null;
             try
             {
-                var response = await application.CloseOwnedSpatialAnalyzerAsync(
-                    new Api.CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = applicationId },
-                    deadline: freshDeadline
+                closed = await CloseOwnedApplication(application, applicationId,
+                    freshDeadline
                         ? CleanupDeadline(options.CleanupBounds?.CloseOwnedSpatialAnalyzerMilliseconds, fallbackSeconds: 45)
                         : options.Deadline,
-                    cancellationToken: freshDeadline ? CancellationToken.None : cleanupToken).ResponseAsync.ConfigureAwait(false);
-                closed = response.State;
+                    freshDeadline ? CancellationToken.None : cleanupToken).ConfigureAwait(false);
             }
             catch (RpcException exception)
             {
@@ -615,11 +658,28 @@ internal static class LifecycleClientProgram
         int expectedGeneration,
         LifecycleOptions options)
     {
-        // An accepted Stop can still be in progress. A withdrawn Stop can leave
-        // the same generation running and eligible for one fresh attempt.
-        var deadline = CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+        var stopped = await ConfirmSdkStopped(sdk, expectedGeneration, options.CleanupBounds).ConfigureAwait(false);
+        options.SdkStopConfirmedAfterFailure = stopped is not null;
+        return stopped is not null;
+    }
+
+    private static async Task<Api.SpatialAnalyzerSdkLifecycleState?> ConfirmSdkStopped(
+        Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        int? expectedGeneration,
+        Api.LifecycleBounds? bounds)
+    {
+        // Stopped without a generation confirms teardown. A different or missing
+        // generation in any other state prevents a Stop or Close.
+        // Starting, Connecting, Verifying, Recovering, Stopping: wait for the gate
+        // to settle. Running, Ready, Faulted: one pinned Stop. Faulted permits Stop
+        // whether recovery is available or operator action is required. A failed
+        // Stop leaves a residual; cleanup never replaces the SDK via Recover.
+        // Unspecified, unknown, or Stopped with a generation: leave a residual.
+        // Connection (unspecified/disconnected/connecting/connected/faulted/stopping)
+        // and readiness (unspecified/unverified/verifying/ready/competing client/
+        // operator recovery required) are observational. Stop admission uses SDK state.
+        var deadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
         using var timeout = new CancellationTokenSource(deadline - DateTime.UtcNow);
-        options.SdkStopConfirmedAfterFailure = false;
         try
         {
             while (true)
@@ -629,32 +689,37 @@ internal static class LifecycleClientProgram
                 var state = response.State;
                 if (state.SdkState == Api.SpatialAnalyzerSdkState.Stopped && !state.HasSdkGeneration)
                 {
-                    options.SdkStopConfirmedAfterFailure = true;
-                    return true;
+                    return state;
                 }
                 if (!state.HasSdkGeneration || state.SdkGeneration != expectedGeneration)
                 {
-                    return false;
+                    return null;
                 }
-                if (state.SdkState is Api.SpatialAnalyzerSdkState.Ready or Api.SpatialAnalyzerSdkState.Running)
+                switch (state.SdkState)
                 {
-                    var retryDeadline = CleanupDeadline(options.CleanupBounds?.StopSdkMilliseconds, fallbackSeconds: 30);
-                    var stopped = await StopSdk(sdk, expectedGeneration, retryDeadline, CancellationToken.None)
-                        .ConfigureAwait(false);
-                    var confirmed = stopped is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false };
-                    options.SdkStopConfirmedAfterFailure = confirmed;
-                    return confirmed;
+                    case Api.SpatialAnalyzerSdkState.Starting:
+                    case Api.SpatialAnalyzerSdkState.Connecting:
+                    case Api.SpatialAnalyzerSdkState.Verifying:
+                    case Api.SpatialAnalyzerSdkState.Recovering:
+                    case Api.SpatialAnalyzerSdkState.Stopping:
+                        await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token).ConfigureAwait(false);
+                        break;
+                    case Api.SpatialAnalyzerSdkState.Ready:
+                    case Api.SpatialAnalyzerSdkState.Running:
+                    case Api.SpatialAnalyzerSdkState.Faulted:
+                        var retryDeadline = CleanupDeadline(bounds?.StopSdkMilliseconds, fallbackSeconds: 30);
+                        var stopped = await StopSdk(sdk, state.SdkGeneration, retryDeadline, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        return stopped is { SdkState: Api.SpatialAnalyzerSdkState.Stopped, HasSdkGeneration: false }
+                            ? stopped : null;
+                    default:
+                        return null;
                 }
-                if (state.SdkState != Api.SpatialAnalyzerSdkState.Stopping)
-                {
-                    return false;
-                }
-                await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is RpcException or OperationCanceledException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -834,6 +899,7 @@ internal static class LifecycleClientProgram
         ExternalConnect,
         ExternalIdentityMismatch,
         StopSdk,
+        CleanupOwned,
         StartSdk,
         SdkLossPrepare,
         SdkLossRecover
@@ -874,6 +940,7 @@ internal static class LifecycleClientProgram
                 "external-connect" => LifecycleScenario.ExternalConnect,
                 "external-identity-mismatch" => LifecycleScenario.ExternalIdentityMismatch,
                 "stop-sdk" => LifecycleScenario.StopSdk,
+                "cleanup-owned" => LifecycleScenario.CleanupOwned,
                 "start-sdk" => LifecycleScenario.StartSdk,
                 "sdk-loss-prepare" => LifecycleScenario.SdkLossPrepare,
                 "sdk-loss-recover" => LifecycleScenario.SdkLossRecover,
@@ -896,6 +963,10 @@ internal static class LifecycleClientProgram
             if (scenario == LifecycleScenario.SdkLossRecover)
             {
                 Require(expectedSdk.HasValue && expectedApplication.HasValue, "sdk-loss-prepared-generations-required");
+            }
+            else if (scenario == LifecycleScenario.CleanupOwned)
+            {
+                Require(expectedApplication.HasValue, "owned-cleanup-application-generation-required");
             }
             else
             {
