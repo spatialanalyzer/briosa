@@ -1056,7 +1056,7 @@ function Stop-Mcp {
             }
         }
         catch {
-            if (-not $childProcess.HasExited) { throw }
+            if (-not $Mcp.Process.HasExited) { throw }
         }
         [void]$Mcp.Process.WaitForExit(10000)
         if ($Mcp.Errors.Wait($drainTimeoutSeconds * 1000)) {
