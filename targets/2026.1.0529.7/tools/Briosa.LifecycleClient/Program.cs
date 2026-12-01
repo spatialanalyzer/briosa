@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
+using Api = global::Briosa;
 
 return await LifecycleClientProgram.RunAsync(args).ConfigureAwait(false);
 
@@ -144,52 +146,43 @@ internal static class LifecycleClientProgram
             "owned-scenario-requires-no-spatial-analyzer");
         var started = await StartSdk(sdk, options, cancellationToken)
             .ConfigureAwait(false);
-        var launched = await Launch(application, options, cancellationToken)
-            .ConfigureAwait(false);
-        var connected = await Connect(
-            sdk,
-            discovery,
-            started.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        RequireReady(connected, launched.ApplicationGeneration);
-        _ = await StopSdk(
-            sdk,
-            connected.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
+        int? sdkGeneration = started.SdkGeneration;
+        int? applicationGeneration = null;
+        var observed = false;
+        Api.SpatialAnalyzerSdkLifecycleState reconnected;
+        Api.RuntimeIdentityEvidence? identity;
+        Api.SpatialAnalyzerLifecycleState? closed;
+        try
+        {
+            var launched = await Launch(application, options, cancellationToken).ConfigureAwait(false);
+            applicationGeneration = launched.ApplicationGeneration;
+            var connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
+            RequireReady(connected, launched.ApplicationGeneration);
+            _ = await StopSdk(sdk, started.SdkGeneration, Deadline(options), cancellationToken).ConfigureAwait(false);
+            sdkGeneration = null;
 
-        var restarted = await StartSdk(sdk, options, cancellationToken)
-            .ConfigureAwait(false);
+            var restarted = await StartSdk(sdk, options, cancellationToken).ConfigureAwait(false);
+            sdkGeneration = restarted.SdkGeneration;
+            Require(restarted.SdkGeneration != started.SdkGeneration, "sdk-generation-did-not-advance");
+            reconnected = await Connect(sdk, discovery, restarted.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
+            RequireReady(reconnected, launched.ApplicationGeneration);
+            identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+            observed = true;
+        }
+        finally
+        {
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration,
+                preservePrimaryFailure: !observed).ConfigureAwait(false);
+        }
+
         Require(
-            restarted.SdkGeneration != connected.SdkGeneration,
-            "sdk-generation-did-not-advance");
-        var reconnected = await Connect(
-            sdk,
-            discovery,
-            restarted.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        RequireReady(reconnected, launched.ApplicationGeneration);
-        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
-        _ = await StopSdk(
-            sdk,
-            reconnected.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        var closed = await application.CloseOwnedSpatialAnalyzerAsync(
-            new global::Briosa.CloseOwnedSpatialAnalyzerRequest
+            closed is
             {
-                ExpectedApplicationGeneration = launched.ApplicationGeneration
+                ApplicationState: Api.SpatialAnalyzerApplicationState.NotRunning,
+                Ownership: Api.SpatialAnalyzerOwnership.None
             },
-            deadline: Deadline(options),
-            cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-        Require(
-            closed.State.ApplicationState ==
-                global::Briosa.SpatialAnalyzerApplicationState.NotRunning &&
-            closed.State.Ownership == global::Briosa.SpatialAnalyzerOwnership.None,
             "owned-spatial-analyzer-did-not-close");
-        return Report(options, reconnected, closed.State, "owned-complete", identity);
+        return Report(options, reconnected, closed!, "owned-complete", identity);
     }
 
     private static async Task<object> External(
@@ -222,24 +215,31 @@ internal static class LifecycleClientProgram
             return Report(options, blocked, applicationState, "external-identity-mismatch");
         }
 
-        var connected = await Connect(
-            sdk,
-            discovery,
-            started.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        RequireReady(connected, applicationState.ApplicationGeneration);
-        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+        var observed = false;
+        Api.SpatialAnalyzerSdkLifecycleState connected;
+        Api.SpatialAnalyzerSdkLifecycleState? stopped = null;
+        Api.RuntimeIdentityEvidence? identity;
+        try
+        {
+            connected = await Connect(sdk, discovery, started.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
+            RequireReady(connected, applicationState.ApplicationGeneration);
+            identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+            observed = true;
+        }
+        finally
+        {
+            if (stopSdk)
+            {
+                (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null,
+                    preservePrimaryFailure: !observed).ConfigureAwait(false);
+            }
+        }
+
         if (!stopSdk)
         {
             return Report(options, connected, applicationState, "external-connected", identity);
         }
 
-        var stopped = await StopSdk(
-            sdk,
-            connected.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
         var stillExternal = await GetApplication(
             application,
             options,
@@ -250,7 +250,7 @@ internal static class LifecycleClientProgram
             stillExternal.Ownership ==
                 global::Briosa.SpatialAnalyzerOwnership.External,
             "external-spatial-analyzer-was-not-preserved");
-        return Report(options, stopped, stillExternal, "external-preserved", identity);
+        return Report(options, stopped!, stillExternal, "external-preserved", identity);
     }
 
     private static async Task<object> StopCurrentSdk(
@@ -267,7 +267,7 @@ internal static class LifecycleClientProgram
         var stopped = await StopSdk(
             sdk,
             current.SdkGeneration,
-            options,
+            Deadline(options),
             cancellationToken).ConfigureAwait(false);
         var applicationState = await GetApplication(
             application,
@@ -345,39 +345,37 @@ internal static class LifecycleClientProgram
             },
             deadline: Deadline(options),
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-        Require(
-            recovered.State.SdkState == global::Briosa.SpatialAnalyzerSdkState.Running &&
-            recovered.State.ConnectionState ==
-                global::Briosa.SpatialAnalyzerConnectionState.Disconnected &&
-            recovered.State.SdkGeneration != faulted.SdkGeneration &&
-            recovered.State.LastIncident is not null &&
-            !recovered.State.ReadyForMp,
-            "sdk-recovery-did-not-create-disconnected-generation");
-        var applicationState = await GetApplication(
-            application,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        var connected = await Connect(
-            sdk,
-            discovery,
-            recovered.State.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        RequireReady(connected, applicationState.ApplicationGeneration);
-        var identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
-        _ = await StopSdk(
-            sdk,
-            connected.SdkGeneration,
-            options,
-            cancellationToken).ConfigureAwait(false);
-        var closed = await application.CloseOwnedSpatialAnalyzerAsync(
-            new global::Briosa.CloseOwnedSpatialAnalyzerRequest
-            {
-                ExpectedApplicationGeneration = applicationState.ApplicationGeneration
-            },
-            deadline: Deadline(options),
-            cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
-        return Report(options, recovered.State, closed.State, "sdk-loss-recovered", identity);
+        int? sdkGeneration = recovered.State.HasSdkGeneration && recovered.State.SdkGeneration != faulted.SdkGeneration
+            ? recovered.State.SdkGeneration : null;
+        int? applicationGeneration = null;
+        var observed = false;
+        Api.RuntimeIdentityEvidence? identity;
+        Api.SpatialAnalyzerLifecycleState? closed;
+        try
+        {
+            Require(
+                recovered.State.SdkState == Api.SpatialAnalyzerSdkState.Running &&
+                recovered.State.ConnectionState == Api.SpatialAnalyzerConnectionState.Disconnected &&
+                sdkGeneration.HasValue &&
+                recovered.State.LastIncident is not null &&
+                !recovered.State.ReadyForMp,
+                "sdk-recovery-did-not-create-disconnected-generation");
+            var applicationState = await GetApplication(application, options, cancellationToken).ConfigureAwait(false);
+            Require(applicationState.Ownership == Api.SpatialAnalyzerOwnership.ServerLaunched &&
+                applicationState.HasApplicationGeneration, "sdk-loss-application-not-owned");
+            applicationGeneration = applicationState.ApplicationGeneration;
+            var connected = await Connect(sdk, discovery, recovered.State.SdkGeneration, options, cancellationToken).ConfigureAwait(false);
+            RequireReady(connected, applicationState.ApplicationGeneration);
+            identity = await GetReadyIdentity(discovery, options, cancellationToken).ConfigureAwait(false);
+            observed = true;
+        }
+        finally
+        {
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration,
+                preservePrimaryFailure: !observed).ConfigureAwait(false);
+        }
+
+        return Report(options, recovered.State, closed!, "sdk-loss-recovered", identity);
     }
 
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> StartSdk(
@@ -485,15 +483,59 @@ internal static class LifecycleClientProgram
         global::Briosa.SpatialAnalyzerSdkLifecycle
             .SpatialAnalyzerSdkLifecycleClient client,
         int generation,
-        LifecycleOptions options,
+        DateTime deadline,
         CancellationToken cancellationToken) =>
         (await client.StopSpatialAnalyzerSdkAsync(
             new global::Briosa.StopSpatialAnalyzerSdkRequest
             {
                 ExpectedSdkGeneration = generation
             },
-            deadline: Deadline(options),
+            deadline: deadline,
             cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false)).State;
+
+    private static async Task<(Api.SpatialAnalyzerSdkLifecycleState? Sdk, Api.SpatialAnalyzerLifecycleState? Application)> TearDown(
+        Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient sdk,
+        Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient application,
+        int? sdkGeneration,
+        int? applicationGeneration,
+        bool preservePrimaryFailure)
+    {
+        // The scenario's cancellation token may have expired during discovery.
+        Api.SpatialAnalyzerSdkLifecycleState? stopped = null;
+        Api.SpatialAnalyzerLifecycleState? closed = null;
+        RpcException? cleanupError = null;
+        if (sdkGeneration is { } sdkId)
+        {
+            try
+            {
+                stopped = await StopSdk(sdk, sdkId, DateTime.UtcNow.AddSeconds(30), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (RpcException exception)
+            {
+                cleanupError = exception;
+            }
+        }
+        if (applicationGeneration is { } applicationId)
+        {
+            try
+            {
+                var response = await application.CloseOwnedSpatialAnalyzerAsync(
+                    new Api.CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = applicationId },
+                    deadline: DateTime.UtcNow.AddSeconds(45)).ResponseAsync.ConfigureAwait(false);
+                closed = response.State;
+            }
+            catch (RpcException exception)
+            {
+                cleanupError ??= exception;
+            }
+        }
+
+        if (!preservePrimaryFailure && cleanupError is not null)
+        {
+            ExceptionDispatchInfo.Throw(cleanupError);
+        }
+        return (stopped, closed);
+    }
 
     private static async Task<global::Briosa.SpatialAnalyzerSdkLifecycleState> GetSdk(
         global::Briosa.SpatialAnalyzerSdkLifecycle
