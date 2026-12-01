@@ -26,6 +26,7 @@ foreach ($aliasName in $aliases) {
 }
 $ambient["DOTNET_ENVIRONMENT"] = "Development"
 $ambient["ASPNETCORE_CONTENTROOT"] = $serverRoot
+$expectedChild = @{}
 
 function Start-Process {
     param($FilePath, $WorkingDirectory, $ArgumentList, $RedirectStandardOutput)
@@ -40,8 +41,8 @@ function Start-Process {
         throw "The child content root must contain only the base settings."
     }
     foreach ($aliasName in $aliases) {
-        if ($null -ne [Environment]::GetEnvironmentVariable($aliasName)) {
-            throw "An inherited identity setting reached the child."
+        if ([Environment]::GetEnvironmentVariable($aliasName) -cne $expectedChild[$aliasName]) {
+            throw "The child received an unexpected identity setting."
         }
     }
     "isolated-launch"
@@ -67,12 +68,24 @@ try {
     if ((Start-HarnessServer $launch @{}) -cne "isolated-launch") {
         throw "The isolated launch was not called."
     }
+    $suppliedRoot = Join-Path $root "supplied"
+    New-Item -ItemType Directory -Path $suppliedRoot | Out-Null
+    $launch.ArgumentList = @("--test")
+    $launch.RedirectStandardOutput = Join-Path $suppliedRoot "server.stdout.log"
+    $expectedChild = @{
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = "2026.1.0529.7"
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = "fixture record"
+    }
+    if ((Start-HarnessServer $launch $expectedChild) -cne "isolated-launch") {
+        throw "The launch with an activated SDK attestation was not called."
+    }
     foreach ($entry in $ambient.GetEnumerator()) {
         if ([Environment]::GetEnvironmentVariable($entry.Key) -cne $entry.Value) {
             throw "The harness did not restore the parent environment."
         }
     }
     Write-Host "Passed the isolated launch with $($aliases.Count) seeded identity aliases and two ambient settings files."
+    Write-Host "Passed the isolated launch with a multi-word activated SDK reference."
 }
 finally {
     foreach ($entry in $previous.GetEnumerator()) {

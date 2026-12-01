@@ -273,20 +273,20 @@ try {
         ArgumentList = @(
             "--Briosa:Endpoint:Port=$Port",
             "--Briosa:Worker:ExecutablePath=`"$workerExecutable`"",
-            "--Briosa:SpatialAnalyzer:ExecutablePath=`"$resolvedSaExecutable`"",
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version=$ActivatedSdkAttestedVersion",
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference")
+            "--Briosa:SpatialAnalyzer:ExecutablePath=`"$resolvedSaExecutable`"")
         WorkingDirectory = [IO.Path]::GetDirectoryName($resolvedServer)
         WindowStyle = "Hidden"
         RedirectStandardOutput = $serverOutput
         RedirectStandardError = $serverError
         PassThru = $true
     }
-    $connectedSaEnvironment = @{
+    $identityEnvironment = @{
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = $ActivatedSdkAttestedVersion
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = $ActivatedSdkAttestationReference
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
     }
-    $serverProcess = Start-HarnessServer $processArguments $connectedSaEnvironment
+    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The Briosa server did not open its loopback endpoint."
     }

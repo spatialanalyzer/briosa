@@ -239,8 +239,6 @@ try {
         ArgumentList = @(
             "--Briosa:Endpoint:Port=$Port"
             "--Briosa:Desktop:Mode=Disabled"
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Version=$ActivatedSdkAttestedVersion"
-            "--Briosa:SpatialAnalyzer:Identity:ActivatedSdk:OperatorAttestation:Reference=$ActivatedSdkAttestationReference"
         )
         WorkingDirectory = $packageRoot
         WindowStyle = "Hidden"
@@ -248,11 +246,13 @@ try {
         RedirectStandardError = $standardError
         PassThru = $true
     }
-    $connectedSaEnvironment = @{
+    $identityEnvironment = @{
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version = $ActivatedSdkAttestedVersion
+        Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference = $ActivatedSdkAttestationReference
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestedVersion })
         Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference = $(if ($hasConnectedSaAttestation) { $ConnectedSpatialAnalyzerAttestationReference })
     }
-    $serverProcess = Start-HarnessServer $processArguments $connectedSaEnvironment
+    $serverProcess = Start-HarnessServer $processArguments $identityEnvironment
     if (-not (Wait-ForListener -Process $serverProcess -ListenerPort $Port)) {
         throw "The packaged Briosa server did not open its loopback endpoint."
     }
