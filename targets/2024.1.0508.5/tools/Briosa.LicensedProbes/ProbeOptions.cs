@@ -42,6 +42,9 @@ internal sealed record ProbeOptions
 
     public string? ConnectedSaAttestationReference { get; init; }
 
+    public bool MatchingConnectedSaAttestation => ConnectedSaAttestationReference is not null &&
+        string.Equals(ConnectedSaAttestedVersion, ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal);
+
     public string? ActivatedSdkAttestationReference { get; init; }
 
     public string? HarnessRevision { get; init; }
@@ -173,6 +176,13 @@ internal sealed record ProbeOptions
                 throw new ProbeUsageException($"{RestoreOnlyFlag} requires {RestoreModeOption}.");
         }
 
+        if ((options.ConnectedSaAttestedVersion is null) != (options.ConnectedSaAttestationReference is null))
+            throw new ProbeUsageException("Supply both --connected-sa-attested-version and --connected-sa-attestation-reference, or omit both.");
+        if (options.ConnectedSaAttestedVersion is not null && !options.MatchingConnectedSaAttestation)
+            throw new ProbeUsageException("The connected-SA attestation must name the exact target.");
+        if (phase == ProbePhase.PublicApi && options.MatchingConnectedSaAttestation)
+            throw new ProbeUsageException("Configure the connected-SA attestation on the server for the public-api phase.");
+
         foreach (var reference in new[] { options.ConnectedSaAttestationReference, options.ActivatedSdkAttestationReference })
         {
             if (reference is not null && !IsSafeReference(reference))
@@ -199,7 +209,7 @@ internal sealed record ProbeOptions
 
         if (phase == ProbePhase.PublicApi)
         {
-            if (options.WorkerPath is not null || options.ConnectedSaAttestedVersion is not null)
+            if (options.WorkerPath is not null)
                 throw new ProbeUsageException("Worker options are not valid for the public-api phase.");
             var address = new Uri(Value(values, "--address") ?? "http://127.0.0.1:50051", UriKind.Absolute);
             if (!address.IsLoopback || address.Scheme != Uri.UriSchemeHttp)
@@ -212,10 +222,6 @@ internal sealed record ProbeOptions
         if (options.WorkerPath is null)
             throw new ProbeUsageException("The worker phase requires --worker-path.");
 
-        // The worker cannot runtime-verify the connected SA release; the operator attests it.
-        if (!string.Equals(options.ConnectedSaAttestedVersion, ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal) ||
-            options.ConnectedSaAttestationReference is null)
-            throw new ProbeUsageException("The worker phase requires an exact connected-SA attestation and reference.");
         return options;
     }
 

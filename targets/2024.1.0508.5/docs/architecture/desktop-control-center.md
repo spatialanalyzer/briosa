@@ -34,7 +34,8 @@ coordinator used by the public gRPC services, with the same generation guards,
 typed errors, identity gates, and recovery behavior. Public protobuf state is
 serialized inside the private envelope. Routing desktop mutations through this
 instance-bound channel avoids a check-then-call race if another host acquires a
-previous host's public TCP port. Public gRPC contracts remain unchanged.
+previous host's public TCP port. Briosa Server 0.12.0 works with the existing
+first-party 0.5.x clients.
 
 A private StopServer request acknowledges the owner and invokes the host's
 ordinary shutdown path. The existing supervisor closes admission and performs
@@ -66,21 +67,40 @@ running-host snapshot with both authoritative ready flags produces Ready.
 Lost observation clears Ready and management controls and labels retained values
 stale. Monitoring never sends an MP probe or creates another SDK client.
 
-Reconnect, recovery, and server restart are distinct operator actions. Recovery
-creates a disconnected SDK generation and never replays an MP. Unknown command
-completion remains visible independently of restored availability. A lifecycle
-timeout is reported as unconfirmed and is not automatically retried.
+Connect delegates to the server's readiness path. Once the activated SDK matches,
+the server runs one bounded probe to verify the execution channel and read the
+connected SA version. Both identities can be verified with **Connection setup**
+empty. The runtime observation of the connected SA version is unavailable until
+the probe. Before then, discovery can already show a configured attestation.
+A version recognized by the probe supersedes that attestation. The SA 2024
+readiness probe is **Provisional** and awaits licensed validation. A retryable
+attachment fault leaves **Reconnect** available when the activated SDK matches
+and the application can accept a connection. An attached generation rejected
+by identity checks needs to be stopped before another attempt.
+
+Recovery creates a disconnected SDK generation and never replays an MP.
+Unknown command completion remains visible independently of restored
+availability. A lifecycle timeout is reported as unconfirmed and is not
+automatically retried.
 
 ## Activity and local data
 
 Connection setup stores two independent, optional version/evidence-reference
 pairs keyed by distribution path in the protected per-user directory. Editing
 requires the selected host to be stopped. Saved pairs enter only future managed
-host environments; empty pairs retain existing host configuration. References
-are removed from worker environments and excluded from diagnostics/exports.
-The SDK's observed process version wins over an attestation, including on a
-mismatch. The controller never infers evidence from its own target or changes
-SDK registration. Operators must recheck evidence when their SA environment changes.
+host environments; empty pairs retain existing host configuration. A managed
+host inherits environment variables from the tray process. Applying a change to
+an inherited pair requires relaunching Control Center from the corrected
+environment. References are removed from worker environments and excluded from
+diagnostics/exports.
+Observed versions take precedence over attestation for each identity, including
+on a mismatch. If the probe succeeds and returns unrecognized text, the server
+can use a matching connected SA fallback. A stale connected SA attestation
+allows Connect so the probe can read the runtime version. Control Center directs
+operators to correct SDK communication ownership after a runtime SA mismatch
+and to review the optional fallback when the probe returns unrecognized text.
+The controller never infers evidence from its own target or changes SDK
+registration. Operators must recheck evidence when their SA environment changes.
 
 The activity reader tails at most three files and 256 KiB per file, retains at
 most 2,000 projected events, and accepts only schema-1 records for the selected
@@ -91,8 +111,9 @@ original records never enter the displayed or exported event model.
 Support export explicitly projects version coordinates, manifest hash, safe
 runtime state, stable codes, and recent curated events. It excludes the private
 envelope, endpoint, paths, ownership receipts, configuration, environment,
-credentials, raw exceptions, and command values. Exports are operator-selected
-files; no upload occurs. Existing server log retention continues to apply.
+credentials, raw exceptions, and command values, including unrecognized
+version text from the readiness probe. Exports are operator-selected files;
+no upload occurs. Existing server log retention continues to apply.
 
 Preferences and ownership state are stored outside immutable product payloads
 in `%LOCALAPPDATA%\Briosa\ControlCenter\2024.1.0508.5`. The directory grants access

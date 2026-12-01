@@ -10,6 +10,7 @@ internal enum ScriptedExecutionKind
     ExecuteRejected,
     MpFailure,
     MalformedOutput,
+    OutputNotRetrieved,
     Delay,
     Hang,
     Crash
@@ -41,6 +42,10 @@ internal sealed record ScriptedExecution(
 
     public static ScriptedExecution MalformedOutput() =>
         new(ScriptedExecutionKind.MalformedOutput);
+
+    // MP code 2, but each output getter returns false.
+    public static ScriptedExecution OutputNotRetrieved() =>
+        new(ScriptedExecutionKind.OutputNotRetrieved);
 
     public static ScriptedExecution Delay(ManualResetEventSlim gate) =>
         new(ScriptedExecutionKind.Delay, gate ?? throw new ArgumentNullException(nameof(gate)));
@@ -104,6 +109,15 @@ internal sealed class ScriptedSdkPlan
     public int MaximumActiveAdapterCount => Volatile.Read(ref _maximumActiveAdapterCount);
 
     public Func<SdkLivenessStatus> GetLiveness { get; init; } = () => SdkLivenessStatus.Alive;
+
+    /// <summary>
+    /// The text Make a System String returns for SA Version, as observed on licensed
+    /// SpatialAnalyzer 2024.1.0508.5. Every other text output stays scripted-output.
+    /// </summary>
+    public const string ObservedSaVersionText = "SA 2024.1.0508.5 ( x64 )";
+
+    /// <summary>The text the readiness probe reads; null makes its getter return false.</summary>
+    public string? SaVersionText { get; set; } = ObservedSaVersionText;
 
     public ScriptedSdkPlan ConnectsSuccessfully(int statusCode = 0)
     {
@@ -225,7 +239,11 @@ internal sealed class ScriptedSdkPlan
                 ScriptedExecutionKind.ExecuteRejected => new WorkerExecuteRejected(3, "scripted-execute-rejected"),
                 ScriptedExecutionKind.MpFailure => new WorkerMpResultAvailable(3, 7, [], "scripted-mp-failure"),
                 ScriptedExecutionKind.MalformedOutput => new WorkerMpResultAvailable(2, 5, [], null),
-                _ => new WorkerMpResultAvailable(2, 5, [.. command.OutputArguments.Select(CreateOutputValue)], null)
+                ScriptedExecutionKind.OutputNotRetrieved => new WorkerMpResultAvailable(2, 5,
+                    [.. command.OutputArguments.Select(output => new WorkerUnavailableOutput(output.Name, output.Kind))],
+                    "sdk-output-retrieval-failed"),
+                _ => new WorkerMpResultAvailable(2, 5,
+                    [.. command.OutputArguments.Select(output => plan.CreateOutputValue(command, output))], null)
             };
         }
 
@@ -248,8 +266,28 @@ internal sealed class ScriptedSdkPlan
         _events.Enqueue(new ScriptedCallEvent(sequence, command.OperationId, phase, behavior));
     }
 
-    private static WorkerMpOutputValue CreateOutputValue(WorkerMpOutputArgument output) =>
-        output.Kind == WorkerMpValueKind.Text
-            ? new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerTextValue("scripted-output"))
+    private WorkerMpOutputValue CreateOutputValue(WorkerMpCommand command, WorkerMpOutputArgument output)
+    {
+        if (output.Kind != WorkerMpValueKind.Text)
+        {
+            return new WorkerUnavailableOutput(output.Name, output.Kind);
+        }
+
+        if (!IsSaVersionRequest(command))
+        {
+            return new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerTextValue("scripted-output"));
+        }
+
+        return SaVersionText is { } text
+            ? new WorkerRetrievedOutput(output.Name, output.Kind, new WorkerTextValue(text))
             : new WorkerUnavailableOutput(output.Name, output.Kind);
+    }
+
+    // Make a System String with String Content = SA Version, whether the readiness
+    // probe or the public operation sends it: SpatialAnalyzer answers both alike.
+    private static bool IsSaVersionRequest(WorkerMpCommand command) =>
+        command.StepName == "Make a System String" &&
+        command.InputArguments.Any(argument =>
+            argument.Name == "String Content" &&
+            argument.Value is WorkerChoiceValue<WorkerSystemStringValue> { Value: WorkerSystemStringValue.SaVersion });
 }

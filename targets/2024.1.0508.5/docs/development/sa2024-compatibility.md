@@ -127,11 +127,19 @@ SpatialAnalyzer window was not inspected). The shape matches the SA `2026.1.0529
 output: `SA`, four dot-separated digit groups with the vendor's zero padding,
 and the ` ( x64 )` suffix. See the
 [SA Version observation](../testing/evidence/sa-version-system-string-2026-11-29.md).
-The SDK and the application were the same release, so the observation does not
-show which of the two the string reports when they differ, and it comes from one
-installation. This product still requires the connected-SA operator attestation;
-the observation only settles the format question for
-[#483](https://github.com/spatialanalyzer/briosa/issues/483).
+This single-installation check used the same SDK and application release and
+established the format for [#483](https://github.com/spatialanalyzer/briosa/issues/483).
+In a separate [mixed-release check](../../../2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md),
+the 2026 server's probe recognized `2024.1.0508.5` while the activated SDK was
+`2026.1.0529.7`. Attachment to the 2024 application was inferred from the
+start order and returned release.
+
+The 2024 readiness probe uses the same strict parser and keeps vendor zero
+padding. It runs once per attachment after the activated-SDK claim matches and
+admits MP work with a matching runtime version, or with a matching operator
+attestation when a successful probe retrieves unrecognized text. The 2024 probe
+is **Provisional**. Its zero-attestation readiness and optional fallback paths
+still await licensed validation on SA `2024.1.0508.5`.
 
 Ordinary CI and release matrices explicitly include this target. The separate
 `licensed-sa-2024.yml` workflow accepts manual dispatch from trusted `main` only,

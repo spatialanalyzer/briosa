@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes;
 
@@ -57,12 +58,14 @@ internal interface IOperatorConsole
     LicenseAbortSignal LicenseAbort { get; }
 }
 
-/// <summary>A refusal before any MP work, carrying one stable diagnostic code.</summary>
+/// <summary>A refusal before any planned step, with any identity observed during startup.</summary>
 [SuppressMessage("Design", "CA1032:Implement standard exception constructors",
-    Justification = "The refusal carries exactly one stable diagnostic code and never wraps vendor exceptions.")]
-internal sealed class ProbeRefusedException(string diagnosticCode) : Exception(diagnosticCode)
+    Justification = "The refusal carries a stable diagnostic code and never wraps vendor exceptions.")]
+internal sealed class ProbeRefusedException(string diagnosticCode, SessionIdentity? identity = null) : Exception(diagnosticCode)
 {
     public string DiagnosticCode { get; } = SafeCode.OrNull(diagnosticCode) ?? "probe-refused";
+
+    public SessionIdentity? Identity { get; } = identity;
 }
 
 /// <summary>Non-sensitive identity facts recorded with a session.</summary>
@@ -75,6 +78,10 @@ internal sealed record SessionIdentity
     public string? ActivatedSdkVersion { get; init; }
 
     public string? ActivatedSdkEvidence { get; init; }
+
+    public Api.RuntimeIdentityEvidenceSource? ConnectedSpatialAnalyzerEvidence { get; init; }
+
+    public string? ConnectedSpatialAnalyzerRuntimeVersion { get; init; }
 
     public string? ConnectedSpatialAnalyzerAttestedVersion { get; init; }
 
@@ -239,7 +246,8 @@ internal static class ProbeSession
         {
             records.AddRange(plan.CatalogSteps.Select(step => Unsent(plan, step)));
             return WithLicensePrecedence(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
-                clock.GetUtcNow(), operatorIdentity, records, StoppedAt: null, refusal.DiagnosticCode), plan), licenseAbort, transport);
+                clock.GetUtcNow(), Merge(refusal.Identity ?? SessionIdentity.None, operatorIdentity),
+                records, StoppedAt: null, refusal.DiagnosticCode), plan), licenseAbort, transport);
         }
 
         var history = new Dictionary<string, ProbeOutcome>(StringComparer.Ordinal);

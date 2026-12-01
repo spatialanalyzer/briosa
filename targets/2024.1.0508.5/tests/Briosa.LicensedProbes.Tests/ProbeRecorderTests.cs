@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes.Tests;
 
@@ -34,6 +35,39 @@ public sealed class ProbeRecorderTests
         Assert.Equal(2, omit.GetProperty("outcome").GetProperty("mp_result_code").GetInt32());
         Assert.Equal("observed", omit.GetProperty("classification").GetString());
         Assert.DoesNotContain(TestSupport.Sentinel, json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStartupRefusalRecordsTheObservedVersionAndSourceWithoutRawText()
+    {
+        var transport = new FakeTransport(ProbePhase.Worker, TestSupport.Succeeding)
+        {
+            Refusal = new ProbeRefusedException("execution-readiness-not-verified", new SessionIdentity
+            {
+                ConnectedSpatialAnalyzerRuntimeVersion = "2026.1.0529.7",
+                ConnectedSpatialAnalyzerEvidence = Api.RuntimeIdentityEvidenceSource.RuntimeVerification
+            })
+        };
+        var record = await ProbeSession.RunAsync(ProbePlan.Create(ProbePhase.Worker, TestSupport.SentinelManifest()),
+            transport, new FixedClock(), SessionIdentity.None, new FakeOperator(), CancellationToken.None);
+
+        Assert.Empty(transport.Executed);
+        Assert.Equal("execution-readiness-not-verified", record.StopReason);
+        using var document = JsonDocument.Parse(ProbeRecorder.ToJson(record));
+        var identity = document.RootElement.GetProperty("identity");
+        Assert.Equal("2026.1.0529.7", identity.GetProperty("connected_sa_runtime_version").GetString());
+        Assert.Equal("RuntimeVerification", identity.GetProperty("connected_sa_evidence").GetString());
+        Assert.Equal(JsonValueKind.Null, identity.GetProperty("connected_sa_attested_version").ValueKind);
+        Assert.Contains("runtime version: `2026.1.0529.7`", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+
+        var raw = record with
+        {
+            Identity = record.Identity with { ConnectedSpatialAnalyzerRuntimeVersion = TestSupport.Sentinel }
+        };
+        using var rawDocument = JsonDocument.Parse(ProbeRecorder.ToJson(raw));
+        Assert.Equal(JsonValueKind.Null,
+            rawDocument.RootElement.GetProperty("identity").GetProperty("connected_sa_runtime_version").ValueKind);
+        Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToMarkdown(raw), StringComparison.Ordinal);
     }
 
     [Fact]

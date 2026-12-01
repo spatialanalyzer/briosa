@@ -55,9 +55,13 @@ these results do not establish SpatialAnalyzer throughput.
 - `New-ProtocolArtifact.ps1` packages the handwritten `.proto` sources and Buf descriptor set for normal ecosystem client generation.
 - `ProtocolDescriptor.psm1` is the one descriptor build that both scripts use: it copies `buf.yaml` and the `proto` tree with LF line endings and runs Buf on that copy.
 - `Test-ProtocolArtifact.ps1` verifies reproducibility, manifests, checksums, and descriptor equivalence.
-- `New-ClientConformancePackage.ps1` composes the real self-contained server (built by `New-WindowsPackage.ps1`, so it also needs Buf), a deterministic fake worker, the handwritten scenario contract, and the language-neutral runner into a target-qualified first-party client test artifact.
+- `New-ClientConformancePackage.ps1` composes the real self-contained server (built by `New-WindowsPackage.ps1`, so it also needs Buf), a deterministic fake worker, the handwritten scenario definitions, and the language-neutral runner into a target-qualified first-party client test artifact.
 - `Test-ClientConformancePackage.ps1` builds that artifact twice, verifies its manifest, schema, checksums, and byte reproducibility, and exercises the runner with a minimal fixture. The artifact requires no SpatialAnalyzer installation, SDK binary, or license.
 - `Test-ClientScenarios.ps1` starts the packaged server inert, uses the public lifecycle RPCs with a fake application and worker, and then runs standard generated gRPC scenarios. It covers success, unavailability, policy rejection, MP failure, getter failure, deadlines, cancellation, explicit watchdog recovery, and unsupported services.
+
+The packaged gRPC scenarios verify readiness with no attestation configured
+and verify that a different runtime release blocks readiness when a matching
+connected SpatialAnalyzer attestation is configured.
 
 ## Interop provenance
 
@@ -67,18 +71,25 @@ Do not run it merely to satisfy an ordinary build. Confirm redistribution approv
 
 ## Licensed SpatialAnalyzer
 
+Run `./eng/Test-HarnessServerConfiguration.ps1` to verify settings isolation
+and identity-source validation with synthetic inputs. The fixture runs in
+ordinary Windows CI for SA `2024.1.0508.5` and requires no SpatialAnalyzer
+installation or license.
+
 `Test-LicensedSpatialAnalyzer.ps1` is the explicit local/package runner for the reviewed read-only generated-client workflow. It requires:
 
 - Windows x64;
 - a separately installed and licensed SpatialAnalyzer `2024.1.0508.5`;
 - no competing SpatialAnalyzer SDK clients;
-- independent activated-SDK and connected-SA identity evidence; and
+- an activated-SDK attestation version and evidence reference; and
 - `-ConfirmLicensedSpatialAnalyzerTest`.
 
-It starts or uses only the explicitly authorized exact-target environment, exercises the public gRPC API, emits structural status only, and never prints returned SpatialAnalyzer values.
+It starts or uses only the explicitly authorized exact-target environment, exercises the public gRPC API, and emits structural status. Leave both connected SpatialAnalyzer attestation parameters omitted to require `RUNTIME_VERIFICATION` from discovery in both client reports. Supply both parameters to allow fallback. A runtime-verified mismatch blocks readiness in either case. The script invokes a client executable directly and runs a client DLL through `dotnet`.
 
-`Test-LocalLicensedLifecycle.ps1` is an opt-in lifecycle suite. It has not been
-executed against this target; see the [validation record](../docs/development/sa2024-compatibility.md).
+`Test-LocalLicensedLifecycle.ps1` is an opt-in lifecycle suite for
+`OwnedApplication`, `ExternalApplication`, and `SdkLossRecovery`. The SA 2024 readiness
+probe is **Provisional** and awaits licensed validation. See the
+[validation record](../docs/development/sa2024-compatibility.md).
 The [instrument scenarios](../docs/operations/legacy-instruments.md) are separately
 opt-in and require approved hardware fixtures.
 
