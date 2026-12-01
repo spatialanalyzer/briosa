@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Briosa.ControlCenter;
 using Briosa.Desktop;
 using Google.Protobuf;
@@ -30,24 +31,41 @@ internal static class Program
         window.Left = -20000; window.Top = -20000;
         window.ShowActivated = false; window.ShowInTaskbar = false;
         window.Show();
+        if (!((Button)window.FindName("StartButton")).IsEnabled ||
+            ((TextBox)window.FindName("ApplicationVersionBox")).Text.Length != 0 ||
+            ((TextBox)window.FindName("SdkVersionBox")).Text.Length != 0)
+            throw new InvalidOperationException("A fresh window should offer Start server with empty fallback settings.");
         var info = new GetServerInfoResponse { ReadyForMp = true,
             Version = new() { BriosaVersion = "0.2.0-review", SpatialAnalyzerTarget = DesktopProtocol.Target, ProtocolPackage = "briosa" },
-            ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.ExactMatch },
-            ConnectedSpatialAnalyzerIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ConnectedSpatialAnalyzerIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
             LifecycleBounds = new() { StartupWithLaunchMilliseconds = 100_000, HostGracefulShutdown = new() { FiniteMilliseconds = 105_000 } },
             ConfiguredSpatialAnalyzerInteractionMode = ConfiguredSpatialAnalyzerInteractionMode.Silent };
         var sdk = new SpatialAnalyzerSdkLifecycleState { ReadyForMp = true, SdkState = SpatialAnalyzerSdkState.Ready,
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Connected,
             ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady,
             RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
-        var state = DesktopState.FromReply(new() { Instance = DesktopProtocol.NewInstance(), Target = DesktopProtocol.Target,
+        var reply = new DesktopReply { Instance = DesktopProtocol.NewInstance(), Target = DesktopProtocol.Target,
             Endpoint = "http://127.0.0.1:50051", HostState = "Running", CanManage = true,
             ServerInfoJson = JsonFormatter.Default.Format(info), SdkStateJson = JsonFormatter.Default.Format(sdk),
             ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState { ApplicationState = SpatialAnalyzerApplicationState.Running,
-                Ownership = SpatialAnalyzerOwnership.External }) });
+                Ownership = SpatialAnalyzerOwnership.External }) };
+        var state = DesktopState.FromReply(reply);
         if (DesktopStopWait.For(state.Info) != TimeSpan.FromSeconds(110))
             throw new InvalidOperationException("The stop wait did not follow the published host shutdown bound.");
+        var stoppedSdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Stopped };
+        window.Render(state with { Ready = false, Sdk = stoppedSdk, Info = new GetServerInfoResponse() });
+        if (!((Button)window.FindName("StartSdkButton")).IsEnabled)
+            throw new InvalidOperationException("Start SDK should be available without version evidence.");
+        stoppedSdk.SdkState = SpatialAnalyzerSdkState.Running;
+        stoppedSdk.ConnectionState = SpatialAnalyzerConnectionState.Disconnected;
+        stoppedSdk.RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired;
+        window.Render(state with { Ready = false, Sdk = stoppedSdk, Info = new GetServerInfoResponse() });
+        if (!((Button)window.FindName("ConnectButton")).IsEnabled)
+            throw new InvalidOperationException("Connect should be available before version evidence is read.");
         window.Render(state);
+        if (((TextBlock)window.FindName("HeadingText")).Text != "Ready for commands")
+            throw new InvalidOperationException("Runtime verification should display Ready for commands.");
         var stop = (Button)window.FindName("StopButton");
         if (!stop.IsEnabled || new ButtonAutomationPeer(stop).GetName().Length == 0) throw new InvalidOperationException("Owned stop control is inaccessible.");
         BrandTheme.ApplyPreference(app, "light");
@@ -59,6 +77,36 @@ internal static class Program
         BrandTheme.ApplyPreference(app, "dark");
         CheckTheme(app, "dark");
         Save(window, Path.Combine(output, "overview-dark.png"), 1140, 800, 1);
+        var rejectedInfo = info.Clone();
+        rejectedInfo.ReadyForMp = false;
+        rejectedInfo.ConnectedSpatialAnalyzerIdentity = new() { Version = "2026.1.0529.7",
+            Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.Mismatch };
+        var rejectedSdk = sdk.Clone();
+        rejectedSdk.ReadyForMp = false;
+        rejectedSdk.SdkState = SpatialAnalyzerSdkState.Running;
+        rejectedSdk.SdkGeneration = 2;
+        rejectedSdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.Unverified;
+        rejectedSdk.LastIncident = new() { SdkGeneration = 1, ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown };
+        window.Render(DesktopState.FromReply(reply with { ServerInfoJson = JsonFormatter.Default.Format(rejectedInfo),
+            SdkStateJson = JsonFormatter.Default.Format(rejectedSdk) }));
+        var guidance = ((TextBlock)window.FindName("GuidanceText")).Text;
+        if (!guidance.Contains("relaunch Control Center from the corrected environment", StringComparison.Ordinal) ||
+            !guidance.Contains("An earlier command may have run.", StringComparison.Ordinal))
+            throw new InvalidOperationException("The current fallback guidance and earlier outcome warning must both be visible.");
+        Save(window, Path.Combine(output, "identity-recovery.png"), 1140, 800, 1);
+        rejectedInfo.ActivatedSdkIdentity = rejectedInfo.ConnectedSpatialAnalyzerIdentity;
+        rejectedInfo.ConnectedSpatialAnalyzerIdentity = new() { Source = RuntimeIdentityEvidenceSource.Unavailable,
+            MatchState = RuntimeIdentityMatchState.Unavailable };
+        rejectedSdk.ConnectionState = SpatialAnalyzerConnectionState.Disconnected;
+        rejectedSdk.LastIncident = null;
+        window.Render(DesktopState.FromReply(reply with { ServerInfoJson = JsonFormatter.Default.Format(rejectedInfo),
+            SdkStateJson = JsonFormatter.Default.Format(rejectedSdk) }));
+        guidance = ((TextBlock)window.FindName("GuidanceText")).Text;
+        if (!guidance.Contains("activated SDK fallback", StringComparison.Ordinal) ||
+            !guidance.Contains("relaunch Control Center from the corrected environment", StringComparison.Ordinal) ||
+            ((Button)window.FindName("ConnectButton")).IsEnabled)
+            throw new InvalidOperationException("A stale SDK fallback must show its recovery steps and block Connect.");
+        Save(window, Path.Combine(output, "sdk-identity-recovery.png"), 1140, 800, 1);
         window.Render(state.Unavailable());
         if (stop.IsEnabled) throw new InvalidOperationException("Stale status enabled management.");
         Save(window, Path.Combine(output, "stale-150-percent.png"), 800, 680, 1.5);
@@ -71,7 +119,18 @@ internal static class Program
         Save(window, Path.Combine(output, "activity.png"), 1000, 760, 1);
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 2;
         Save(window, Path.Combine(output, "support.png"), 1000, 760, 1);
+        window.Render(new DesktopState());
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 3;
+        var fallback = (Expander)window.FindName("ApplicationFallback");
+        if (fallback.IsExpanded || !Equals(fallback.Header, "Connected SA fallback · optional"))
+            throw new InvalidOperationException("Connected SA should be presented as a collapsed optional fallback.");
+        fallback.IsExpanded = true;
+        // Let the Fluent Expander's reveal animation finish before capturing its fields.
+        var expansion = new DispatcherFrame();
+        var settle = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(500) };
+        settle.Tick += (_, _) => { settle.Stop(); expansion.Continue = false; };
+        settle.Start();
+        Dispatcher.PushFrame(expansion);
         Save(window, Path.Combine(output, "connection-setup.png"), 1140, 800, 1);
         BrandTheme.Apply(app, dark: false, highContrast: true);
         if (app.Resources["BriosaWorkspaceBrush"] is not SolidColorBrush contrast || contrast.Color != SystemColors.WindowColor)
@@ -144,7 +203,7 @@ internal static class Program
         window.Measure(new Size(width, height));
         window.Arrange(new Rect(0, 0, width, height));
         window.UpdateLayout();
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         var selected = ((ListBox)window.FindName("Navigation")).SelectedIndex;
         // This render harness deliberately places its window outside the desktop.
         // ScrollViewer's automation child projection depends on screen visibility and

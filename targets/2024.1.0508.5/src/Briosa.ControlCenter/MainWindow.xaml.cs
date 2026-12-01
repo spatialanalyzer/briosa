@@ -41,7 +41,7 @@ public partial class MainWindow : Window
             ApplicationVersionBox.Text = settings.ApplicationVersion; ApplicationReferenceBox.Text = settings.ApplicationReference;
         }
         catch (Exception exception) when (ExpectedFailure(exception))
-        { ActionText.Text = "Saved connection setup could not be read. Review and save valid version evidence before starting."; }
+        { ActionText.Text = "Saved connection setup could not be read. Review the optional fallback fields and save Connection setup again."; }
         ApplyTheme();
         Render(_session.State);
     }
@@ -72,7 +72,7 @@ public partial class MainWindow : Window
         RecoverButton.IsEnabled = !_busy && state.CanRecover;
         IdentityFields.IsEnabled = !_busy && !_session.HasServer;
         SetupStatus.Text = _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
-            : "Save evidence, then start the server and SDK from Overview and connect.";
+            : "Save any fallback changes before starting the server.";
         ServerStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -217,10 +217,10 @@ public partial class MainWindow : Window
         {
             _session.SaveIdentitySettings(new(SdkVersionBox.Text.Trim(), SdkReferenceBox.Text.Trim(),
                 ApplicationVersionBox.Text.Trim(), ApplicationReferenceBox.Text.Trim()));
-            ActionText.Text = "Connection setup saved. Start the server from Overview to use it.";
+            ActionText.Text = "Connection setup saved. The next server launch from Overview will use these fallback settings.";
         }
         catch (ArgumentException)
-        { ActionText.Text = "Enter both a numeric version and a non-sensitive evidence reference for each claim, or leave both empty."; }
+        { ActionText.Text = "For each optional fallback, leave both fields empty or enter a numeric version and a non-sensitive evidence reference."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         { ActionText.Text = "Connection setup could not be saved. Stop the server and check access to your Briosa settings."; }
     }
