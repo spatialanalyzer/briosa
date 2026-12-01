@@ -72,7 +72,9 @@ means retained details are stale; the controller does not keep showing Ready.
 ## Recovery and shutdown
 
 - **Reconnect** retries a connection that failed before attachment when the SDK
-  generation is still running and recovery is unnecessary. If attachment
+  generation is still running, the activated SDK version matches, and recovery
+  is unnecessary. Open SpatialAnalyzer 2026.1.0529.7 before selecting
+  **Connect** or **Reconnect**. If attachment
   succeeded but the version checks blocked commands, follow the guidance in
   **Overview** before starting a new SDK generation.
 - **Recover SDK** replaces a faulted generation without connecting or replaying.

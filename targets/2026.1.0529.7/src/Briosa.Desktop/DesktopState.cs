@@ -21,11 +21,12 @@ public sealed record DesktopState
     public bool IdentityMismatch => Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch ||
         Info?.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.RuntimeVerification,
             MatchState: RuntimeIdentityMatchState.Mismatch };
-    public bool CanConnect => CanManage && Available && !IdentityMismatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
+    public bool CanConnect => CanManage && Available && !IdentityMismatch && CanAttachToApplication(Application) &&
+        Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Disconnected, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
     // A retryable fault can precede attachment and connected-SA evidence. An attached
     // generation needs to be stopped before it can run another readiness probe.
-    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch &&
+    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch && CanAttachToApplication(Application) &&
         Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.ExactMatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Faulted, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
     public bool CanRecover => CanManage && Available && Sdk?.RecoveryState is SpatialAnalyzerSdkRecoveryState.RecoveryAvailable
@@ -36,6 +37,9 @@ public sealed record DesktopState
 
     private static bool HasUnknownOutcome(SpatialAnalyzerSdkLifecycleState? sdk) =>
         sdk?.LastIncident is { HasExecutionDisposition: true, ExecutionDisposition: ExecutionDisposition.StartedOutcomeUnknown };
+
+    private static bool CanAttachToApplication(SpatialAnalyzerLifecycleState? application) =>
+        application?.ApplicationState is SpatialAnalyzerApplicationState.Running or SpatialAnalyzerApplicationState.Ambiguous;
 
     // A field that a later server adds is ignored, never a parse failure, but a value this
     // Control Center does not recognize makes the whole reply not recognized (#400).
@@ -111,8 +115,13 @@ public sealed record DesktopState
             if (info.ConnectedSpatialAnalyzerIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
                 return ("Version identity unavailable", "Briosa could not read the connected SpatialAnalyzer version. If you can verify the running application, stop the server and supply optional connected SA fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
         }
-        if (application.ApplicationState == SpatialAnalyzerApplicationState.NotRunning)
-            return ("Waiting for SpatialAnalyzer", "Open the exact-target SpatialAnalyzer application, then connect the SDK.", false);
+        if (!CanAttachToApplication(application) && sdk is { SdkState: SpatialAnalyzerSdkState.Running,
+            ConnectionState: SpatialAnalyzerConnectionState.Disconnected or SpatialAnalyzerConnectionState.Faulted })
+        {
+            var action = sdk.ConnectionState == SpatialAnalyzerConnectionState.Faulted ? "Reconnect" : "Connect";
+            return ("Waiting for SpatialAnalyzer", "Make sure SpatialAnalyzer " + DesktopProtocol.Target +
+                " is running, then select " + action + ".", false);
+        }
         if (sdk.ConnectionState == SpatialAnalyzerConnectionState.Disconnected)
             return ("SDK disconnected", "Connect to the local SpatialAnalyzer application when its environment is ready.", false);
         return ("Commands unavailable", "Review SDK state, identity evidence, and the latest diagnostic before taking another action.", sdk.SdkState == SpatialAnalyzerSdkState.Faulted);

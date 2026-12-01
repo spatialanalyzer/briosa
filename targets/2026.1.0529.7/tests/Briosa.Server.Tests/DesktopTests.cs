@@ -60,15 +60,40 @@ public sealed class DesktopTests
         var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Faulted, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
         var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Source = source, MatchState = match, Version = version } };
-        var state = DesktopState.FromReply(Reply(info, sdk) with
-        {
-            ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState
-                { ApplicationState = SpatialAnalyzerApplicationState.Running })
-        });
+        var state = DesktopState.FromReply(Reply(info, sdk));
 
         Assert.False(state.CanReconnect);
         Assert.True(state.NeedsAttention);
         Assert.Contains(guidance, state.Guidance, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(SpatialAnalyzerApplicationState.Unspecified, false)]
+    [InlineData(SpatialAnalyzerApplicationState.NotRunning, false)]
+    [InlineData(SpatialAnalyzerApplicationState.Starting, false)]
+    [InlineData(SpatialAnalyzerApplicationState.Running, true)]
+    [InlineData(SpatialAnalyzerApplicationState.Closing, false)]
+    [InlineData(SpatialAnalyzerApplicationState.Exited, false)]
+    [InlineData(SpatialAnalyzerApplicationState.Ambiguous, true)]
+    [InlineData(SpatialAnalyzerApplicationState.Faulted, false)]
+    public void ConnectionActionsFollowTheApplicationState(SpatialAnalyzerApplicationState applicationState, bool canAttach)
+    {
+        var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
+            SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Disconnected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
+        var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target,
+            Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch } };
+        var disconnected = DesktopState.FromReply(Reply(info, sdk, applicationState));
+        sdk.ConnectionState = SpatialAnalyzerConnectionState.Faulted;
+        var faulted = DesktopState.FromReply(Reply(info, sdk, applicationState));
+
+        Assert.Equal((canAttach, canAttach), (disconnected.CanConnect, faulted.CanReconnect));
+        if (!canAttach)
+        {
+            Assert.Contains(DesktopProtocol.Target, disconnected.Guidance, StringComparison.Ordinal);
+            Assert.Contains("select Connect", disconnected.Guidance, StringComparison.Ordinal);
+            Assert.Contains(DesktopProtocol.Target, faulted.Guidance, StringComparison.Ordinal);
+            Assert.Contains("select Reconnect", faulted.Guidance, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -262,11 +287,13 @@ public sealed class DesktopTests
         Assert.Throws<ArgumentException>(() => DesktopProtocol.PipeName("../../another-server"));
     }
 
-    private static DesktopReply Reply(GetServerInfoResponse info, SpatialAnalyzerSdkLifecycleState sdk) => new()
+    private static DesktopReply Reply(GetServerInfoResponse info, SpatialAnalyzerSdkLifecycleState sdk,
+        SpatialAnalyzerApplicationState application = SpatialAnalyzerApplicationState.Running) => new()
     {
         Instance = DesktopProtocol.NewInstance(), Target = DesktopProtocol.Target, Endpoint = "http://127.0.0.1:50051",
         HostState = "Running", CanManage = true, ServerInfoJson = JsonFormatter.Default.Format(info),
-        SdkStateJson = JsonFormatter.Default.Format(sdk), ApplicationStateJson = "{}"
+        SdkStateJson = JsonFormatter.Default.Format(sdk),
+        ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState { ApplicationState = application })
     };
 
     private static string LogRecord(string instance) => JsonSerializer.Serialize(new
