@@ -87,11 +87,10 @@ non-sensitive, change-controlled evidence reference. An attestation cannot mask 
 runtime mismatch.
 
 Both effective runtime claims must exactly match the built target before Briosa
-admits MP execution. The activated-SDK claim must
-match before Briosa sends the readiness probe, and the probe reads the
-connected-SA version at runtime; the probe runs even when a connected-SA
-attestation is absent or names another release, because runtime evidence takes
-precedence in both directions.
+admits MP execution. Once the activated-SDK claim matches, Briosa sends the
+readiness probe to read the connected-SA version. The probe also runs when
+connected-SA attestation is absent or names another release. Runtime evidence
+takes precedence.
 Missing, partial, malformed, unstable, or mismatched identity evidence fails
 closed. Evidence references are configuration inputs only; they are not sent to
 the worker, returned by discovery, or written to default logs.
@@ -205,10 +204,10 @@ the generation is retired, quarantined, left with incomplete cleanup, or
 stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
 any), while earlier history snapshots keep the version they observed. A second
 verification on the same attachment sends no second probe. Both targets use
-private worker protocol version `27`. Both verification-request fields are required,
-the channel rejects a verification payload, command, or execution response on an
-unrelated message kind, and a host and worker on different versions fail at
-`Ready`.
+private worker protocol version `27`. Both verification-request fields are
+required. The channel rejects a verification payload, command, or execution
+response on an unrelated message kind. A host and worker on different versions
+fail at `Ready`.
 
 Execution verification belongs to one worker generation. Only a successful probe
 creates `ExecutionReady`; worker replacement loses that evidence. A probe timeout,

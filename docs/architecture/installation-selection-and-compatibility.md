@@ -100,7 +100,8 @@ application discovery excludes user Registry evidence and writable executables
 when an elevated host automatically selects an application. Explicit paths remain
 deliberate per-process choices and must still match the target. Installed
 application, activated SDK and connected SA remain independent claims, and the
-bounded execution-readiness gate remains required. For both targets, once the activated-SDK claim is an exact match, the readiness probe reads the
+bounded execution-readiness gate remains required. For both targets, once the
+activated-SDK claim is an exact match, the readiness probe reads the
 connected SA version at runtime (taking precedence over any attestation and
 leaving attestation as a fallback only for unrecognized probe text).
 Discovery never activates COM or runs registration commands. Side-by-side installation
