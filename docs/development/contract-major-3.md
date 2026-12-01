@@ -10,6 +10,7 @@ published on 2026-11-28, and
 [Server 0.11.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.11.0),
 published on 2026-11-30, they declare major 3, revision 2. See
 [revision 2](#revision-2) and the [Server 0.11.0 record](#server-0110).
+Both targets declare [revision 3](#revision-3) for the planned Server 0.12.0.
 [Server 0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0)
 was published on 2026-11-21 at 03:03 UTC (tag `v0.10.0` at
 `ee16784d9fdaf67ce7d7bb0b68609a98fe403e1c`), with the first-party clients at
@@ -176,6 +177,24 @@ used the operator's confirmation of the connected SpatialAnalyzer version.
 | --- | --- | --- | --- |
 | 2026.1.0529.7 | `624d195785487d81798ad2016ceaf635351026222eb61fed5713e5af6dbe37fb` | `05e9709fc901d645ccd1cb52984a0ba424f1f20a47f63efaec472583fc9c8634` | `9cebe6a0899a6fd32842c95caec399b309ded4b5197653cf92bdcb254f9393f5` |
 | 2024.1.0508.5 | `139b3bdbe2cc64b40d51892fadee1667197af539573e0d5d3dea36cba2db89d6` | `9d5b467c6b4b2d92fdfeca495bf862d3ef4541b178719eadedf5ff492202b880` | `c6b78a24db7b97e7b9d7fe234a47ee7432bf85fdd221496f68ce6ccb2ffbb839` |
+
+## Revision 3
+
+The planned Server 0.12.0 raises the declared revision of both exact-SA targets
+from 2 to 3. During readiness, the server uses the bounded `Make a System String`
+probe with the `SA Version` choice to identify the connected SpatialAnalyzer
+release and prove the execution channel. A runtime-verified mismatch blocks MP
+readiness even if the operator attested an exact match. A matching operator
+attestation remains a fallback when the probe succeeds but returns
+unrecognized version text. [Epic #476](https://github.com/spatialanalyzer/briosa/issues/476)
+
+This is an additive behavioral revision. The major stays 3, and the public
+protobuf fields, enum values, and diagnostic codes are unchanged. The published
+0.5.x clients require major 3, minimum revision 0, and work unchanged. The
+published 0.4.0 clients require major 2 and remain incompatible.
+
+The [compatibility matrix](../../compatibility/matrix.json) records 3.2 until
+the Server 0.12.0 release evidence is added.
 
 ## Protocol checkpoint
 
