@@ -178,8 +178,8 @@ internal static class LifecycleClientProgram
         }
         finally
         {
-            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options, cancellationToken,
-                preservePrimaryFailure: !observed).ConfigureAwait(false);
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, applicationGeneration, options,
+                preservePrimaryFailure: !observed, cancellationToken).ConfigureAwait(false);
         }
 
         Require(
@@ -237,8 +237,8 @@ internal static class LifecycleClientProgram
         {
             if (stopSdk)
             {
-                (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null, options, cancellationToken,
-                    preservePrimaryFailure: !observed).ConfigureAwait(false);
+                (stopped, _) = await TearDown(sdk, application, started.SdkGeneration, null, options,
+                    preservePrimaryFailure: !observed, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -388,8 +388,8 @@ internal static class LifecycleClientProgram
         }
         finally
         {
-            (_, closed) = await TearDown(sdk, application, sdkGeneration, preparedApplicationGeneration, options, cancellationToken,
-                preservePrimaryFailure: !observed).ConfigureAwait(false);
+            (_, closed) = await TearDown(sdk, application, sdkGeneration, preparedApplicationGeneration, options,
+                preservePrimaryFailure: !observed, cancellationToken).ConfigureAwait(false);
         }
 
         return Report(options, recovered.State, closed!, "sdk-loss-recovered", identity);
@@ -518,8 +518,8 @@ internal static class LifecycleClientProgram
         int? sdkGeneration,
         int? applicationGeneration,
         LifecycleOptions options,
-        CancellationToken cancellationToken,
-        bool preservePrimaryFailure)
+        bool preservePrimaryFailure,
+        CancellationToken cancellationToken)
     {
         // Only failure cleanup needs fresh deadlines and an independent token.
         var cleanupToken = preservePrimaryFailure ? CancellationToken.None : cancellationToken;
