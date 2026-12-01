@@ -93,6 +93,12 @@ internal static class TestWorkerProcess
                 var message = channel.Receive();
                 switch (message.Kind)
                 {
+                    case WorkerControlMessageKind.VerifyExecution when connection.State != WorkerConnectionState.Connected:
+                        // Nothing is attached, so there is nothing to verify or arm. The
+                        // production worker answers with its unattached snapshot, which the
+                        // channel refuses to encode for a verification result, and stops
+                        // with exit code 3; so does this fake, without a reply.
+                        return 3;
                     case WorkerControlMessageKind.VerifyExecution:
                         if (options.Scenario == TestWorkerScenario.HangOnVerify)
                         {

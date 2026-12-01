@@ -233,6 +233,12 @@ internal static class SmokeWorkerProgram
                             message.CorrelationId,
                             connection));
                         break;
+                    case WorkerControlMessageKind.VerifyExecution when connection.State != WorkerConnectionState.Connected:
+                        // Nothing is attached, so there is nothing to verify or arm. The
+                        // production worker answers with its unattached snapshot, which the
+                        // channel refuses to encode for a verification result, and stops
+                        // with exit code 3; so does this fake, without a reply.
+                        return 3;
                     case WorkerControlMessageKind.VerifyExecution:
                         verified = true;
                         // The production worker's rule. By default the probe's text is not

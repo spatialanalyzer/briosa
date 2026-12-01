@@ -567,6 +567,42 @@ public sealed class ProductionWorkerControlTests
         }
     }
 
+    // The production worker has no attachment before Connect, so a verification request
+    // there runs no probe: its unattached reply cannot be encoded as a verification
+    // result, and the worker stops with exit code 3 without answering. The fake workers
+    // in the server tests mirror this.
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The production connection manager owns and disposes this injected SDK on its STA; the test must not dispose it on a different thread.")]
+    public async Task TheProductionWorkerStopsWhenAskedToVerifyBeforeItIsAttached()
+    {
+        var name = $"briosa-control-test-{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var sdk = new ControlledSdk();
+        var host = WorkerControlHost.RunAsync(name, "localhost", () => { sdk.Observe(); return sdk; });
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new WorkerControlChannel(pipe, leaveOpen: true);
+            var ready = await channel.ReceiveAsync(timeout.Token);
+            Assert.Equal(WorkerConnectionState.Disconnected, ready.Connection!.State);
+
+            await channel.SendAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequests.Attested),
+                timeout.Token);
+
+            Assert.Equal(3, await host.WaitAsync(timeout.Token));
+            await Assert.ThrowsAsync<EndOfStreamException>(() => channel.ReceiveAsync(timeout.Token).AsTask());
+            Assert.Equal(0, sdk.ProbeCalls);
+            Assert.Equal(0, sdk.OperationCalls);
+        }
+        finally
+        {
+            await pipe.DisposeAsync();
+            await host.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
     private static async Task ConnectAndVerify(WorkerControlChannel channel, CancellationToken token)
     {
         Assert.Equal(WorkerControlMessageKind.Ready, (await channel.ReceiveAsync(token).ConfigureAwait(false)).Kind);
@@ -591,6 +627,7 @@ public sealed class ProductionWorkerControlTests
         public bool AllCallsOnSta { get; private set; } = true;
         public bool Disposed { get; private set; }
         public int OperationCalls { get; private set; }
+        public int ProbeCalls { get; private set; }
         public WorkerMpCommand? LastCommand { get; private set; }
         public void Observe()
         {
@@ -605,9 +642,13 @@ public sealed class ProductionWorkerControlTests
         {
             Observe();
             if (command.OperationId == SdkConnectionManager.VerificationOperationId)
+            {
+                ProbeCalls++;
                 return new WorkerMpResultAvailable(2, 1,
                     [new WorkerRetrievedOutput(SdkConnectionManager.VerificationOutputName, WorkerMpValueKind.Text,
                         new WorkerTextValue(ScriptedSdkPlan.ObservedSaVersionText))], null);
+            }
+
             OperationCalls++;
             LastCommand = command;
             WorkerMpOutputValue value = command.OperationId switch
