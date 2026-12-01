@@ -181,15 +181,12 @@ function Invoke-LifecycleClient {
         throw "The lifecycle client failed during '$ClientScenario' ($diagnosticCode)."
     }
 
-    $report = ($output -join [Environment]::NewLine) | ConvertFrom-Json
+    $report = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
     if (-not $report.success) {
         throw "The lifecycle client returned an unsuccessful report."
     }
-    if (-not $hasConnectedSaAttestation -and
-        $ClientScenario -in @("owned", "external", "sdk-loss-prepare", "sdk-loss-recover") -and
-        ($null -eq $report.connected_spatial_analyzer_identity -or
-            $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
-        throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
+    if ($ClientScenario -in @("owned", "external", "sdk-loss-prepare", "sdk-loss-recover")) {
+        Assert-HarnessConnectedIdentity -Report $report -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
     }
 
     return $report

@@ -269,17 +269,13 @@ try {
         throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
     }
     $lifecycleReport = ($lifecycleOutput -join [Environment]::NewLine) |
-        ConvertFrom-Json
+        ConvertFrom-Json -AsHashtable
     if (-not $lifecycleReport.success -or
         -not $lifecycleReport.ready_for_mp -or
         $lifecycleReport.outcome -ne "external-connected") {
         throw "The public lifecycle client did not report a ready SDK generation."
     }
-    if (-not $hasConnectedSaAttestation -and
-        ($null -eq $lifecycleReport.connected_spatial_analyzer_identity -or
-            $lifecycleReport.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
-        throw "The lifecycle client did not report runtime verification of connected SpatialAnalyzer."
-    }
+    Assert-HarnessConnectedIdentity -Report $lifecycleReport -ClientName "lifecycle client" -AllowAttestation:$hasConnectedSaAttestation
 
     $clientArguments = @(
         "--address", "http://127.0.0.1:$Port",
@@ -303,17 +299,13 @@ try {
         throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
     }
 
-    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
     if (-not $report.success -or
         -not $report.ready_for_mp -or
         -not $report.operation_succeeded) {
         throw "The gRPC client reported an unsuccessful licensed smoke test."
     }
-    if (-not $hasConnectedSaAttestation -and
-        ($null -eq $report.connected_spatial_analyzer_identity -or
-            $report.connected_spatial_analyzer_identity.source -cne "RUNTIME_VERIFICATION")) {
-        throw "The smoke client did not report runtime verification of connected SpatialAnalyzer."
-    }
+    Assert-HarnessConnectedIdentity -Report $report -ClientName "smoke client" -AllowAttestation:$hasConnectedSaAttestation
 
     $stopArguments = @(
         "--address", "http://127.0.0.1:$Port",

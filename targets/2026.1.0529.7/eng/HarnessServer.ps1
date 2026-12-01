@@ -48,3 +48,18 @@ function Start-HarnessServer {
         }
     }
 }
+
+function Assert-HarnessConnectedIdentity {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Report,
+        [Parameter(Mandatory)][string]$ClientName,
+        [switch]$AllowAttestation
+    )
+
+    $identity = $Report["connected_spatial_analyzer_identity"]
+    $source = if ($identity -is [System.Collections.IDictionary]) { $identity["source"] }
+    if ($source -cne "RUNTIME_VERIFICATION" -and
+        (-not $AllowAttestation -or $source -cne "OPERATOR_ATTESTATION")) {
+        throw "The $ClientName did not report an accepted connected SpatialAnalyzer identity source."
+    }
+}
