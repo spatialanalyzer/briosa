@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Briosa.ControlCenter;
 using Briosa.Desktop;
 using Google.Protobuf;
@@ -87,11 +88,18 @@ internal static class Program
         Save(window, Path.Combine(output, "activity.png"), 1000, 760, 1);
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 2;
         Save(window, Path.Combine(output, "support.png"), 1000, 760, 1);
+        window.Render(new DesktopState());
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 3;
         var fallback = (Expander)window.FindName("ApplicationFallback");
         if (fallback.IsExpanded || !Equals(fallback.Header, "Connected SA fallback · optional"))
             throw new InvalidOperationException("Connected SA should be presented as a collapsed optional fallback.");
         fallback.IsExpanded = true;
+        // Let the Fluent Expander's reveal animation finish before capturing its fields.
+        var expansion = new DispatcherFrame();
+        var settle = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(500) };
+        settle.Tick += (_, _) => { settle.Stop(); expansion.Continue = false; };
+        settle.Start();
+        Dispatcher.PushFrame(expansion);
         Save(window, Path.Combine(output, "connection-setup.png"), 1140, 800, 1);
         BrandTheme.Apply(app, dark: false, highContrast: true);
         if (app.Resources["BriosaWorkspaceBrush"] is not SolidColorBrush contrast || contrast.Color != SystemColors.WindowColor)
@@ -164,7 +172,7 @@ internal static class Program
         window.Measure(new Size(width, height));
         window.Arrange(new Rect(0, 0, width, height));
         window.UpdateLayout();
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         var selected = ((ListBox)window.FindName("Navigation")).SelectedIndex;
         // This render harness deliberately places its window outside the desktop.
         // ScrollViewer's automation child projection depends on screen visibility and
