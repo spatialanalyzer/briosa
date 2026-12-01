@@ -166,16 +166,16 @@ function Invoke-LifecycleClient {
         & $resolvedClient @arguments 2>&1 | ForEach-Object { [string]$_ }
     })
     if ($LASTEXITCODE -ne 0) {
-        $failure = $null
+        $diagnosticCode = "licensed-lifecycle-client-failure-unclassified"
         try {
-            $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json
+            $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable
+            if ($failure -is [System.Collections.IDictionary] -and
+                $failure["diagnostic_code"] -is [string] -and
+                $failure["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}$') {
+                $diagnosticCode = $failure["diagnostic_code"]
+            }
         }
         catch {
-        }
-
-        $diagnosticCode = [string]$failure.diagnostic_code
-        if ($diagnosticCode -notmatch '^[a-z0-9-]{1,128}$') {
-            $diagnosticCode = "licensed-lifecycle-client-failure-unclassified"
         }
 
         throw "The lifecycle client failed during '$ClientScenario' ($diagnosticCode)."

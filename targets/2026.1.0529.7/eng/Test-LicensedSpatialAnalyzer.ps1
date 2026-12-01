@@ -287,17 +287,17 @@ try {
         "--timeout-seconds", "30")
     $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
     if ($LASTEXITCODE -ne 0) {
-        $failureReport = $null
+        $diagnosticCode = "licensed-client-failure-unclassified"
         try {
             $failureReport = ($clientOutput -join [Environment]::NewLine) |
-                ConvertFrom-Json
+                ConvertFrom-Json -AsHashtable
+            if ($failureReport -is [System.Collections.IDictionary] -and
+                $failureReport["diagnostic_code"] -is [string] -and
+                $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}$') {
+                $diagnosticCode = $failureReport["diagnostic_code"]
+            }
         }
         catch {
-        }
-
-        $diagnosticCode = [string]$failureReport.diagnostic_code
-        if ($diagnosticCode -notmatch '^[a-z0-9-]{1,128}$') {
-            $diagnosticCode = "licensed-client-failure-unclassified"
         }
 
         throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
