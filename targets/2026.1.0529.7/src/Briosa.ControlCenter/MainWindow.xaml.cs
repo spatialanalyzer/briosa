@@ -115,8 +115,7 @@ public partial class MainWindow : Window
         catch (Exception exception) when (ExpectedFailure(exception))
         {
             ActionText.Text = "The action could not be confirmed. Refresh and review server state before trying again. No action was retried.";
-            if (exception is DesktopActionRejectedException rejection)
-                ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic, _session.State.Info?.ActivatedSdkIdentity?.Source);
+            if (exception is DesktopActionRejectedException rejection) ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
         }
         finally { _busy = false; if (!_exiting) Render(_session.State); }
     }

@@ -28,10 +28,10 @@ public sealed class DesktopTests
     }
 
     [Theory]
-    [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, "register the matching SDK", "registration steps")]
-    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "Clear or correct the activated SDK fallback", "fallback steps")]
+    [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, "register the matching SDK")]
+    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "Clear or correct the activated SDK fallback")]
     public void MismatchedSdkCannotConnectAndShowsRecoveryForItsEvidence(
-        RuntimeIdentityEvidenceSource source, string guidance, string feedback)
+        RuntimeIdentityEvidenceSource source, string guidance)
     {
         var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Disconnected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
@@ -42,7 +42,13 @@ public sealed class DesktopTests
         Assert.False(state.CanConnect);
         Assert.True(state.CanStopSdk);
         Assert.Contains(guidance, state.Guidance, StringComparison.Ordinal);
-        Assert.Contains(feedback, DesktopActionFeedback.Rejected("activated-sdk-version-mismatch", source), StringComparison.Ordinal);
+        // The rejection text names no evidence source: the state that arrives with a rejection
+        // can already describe a later generation, so Overview alone says which recovery applies.
+        var feedback = DesktopActionFeedback.Rejected("activated-sdk-version-mismatch");
+        Assert.Contains("recovery steps in Overview", feedback, StringComparison.Ordinal);
+        Assert.DoesNotContain("fallback", feedback, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("regist", feedback, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("runtime", feedback, StringComparison.OrdinalIgnoreCase);
         if (source == RuntimeIdentityEvidenceSource.OperatorAttestation)
         {
             Assert.StartsWith("Stop the server.", state.Guidance, StringComparison.Ordinal);
