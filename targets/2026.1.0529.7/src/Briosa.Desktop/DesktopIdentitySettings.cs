@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Briosa.Desktop;
 
-/// <summary>Explicit operator evidence for this package; never inferred from its target.</summary>
+/// <summary>Optional operator evidence for the activated SDK and connected SpatialAnalyzer versions when runtime evidence is unavailable.</summary>
 public sealed record DesktopIdentitySettings(string SdkVersion = "", string SdkReference = "",
     string ApplicationVersion = "", string ApplicationReference = "")
 {
@@ -33,7 +33,7 @@ public sealed record DesktopIdentitySettings(string SdkVersion = "", string SdkR
 
     private static void ApplyClaim(ProcessStartInfo start, string claim, string version, string reference)
     {
-        // Empty fields preserve explicitly configured server/environment evidence.
+        // Empty pairs preserve fallback evidence already configured for the child server.
         if (string.IsNullOrEmpty(version)) return;
         start.Environment[Prefix + claim + "__OperatorAttestation__Version"] = version;
         start.Environment[Prefix + claim + "__OperatorAttestation__Reference"] = reference;

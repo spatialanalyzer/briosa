@@ -19,13 +19,14 @@ public sealed record DesktopState
 
     public bool CanStartSdk => CanManage && Available && Sdk?.SdkState == SpatialAnalyzerSdkState.Stopped;
     public bool IdentityMismatch => Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch ||
-        Info?.ConnectedSpatialAnalyzerIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch;
+        Info?.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.RuntimeVerification,
+            MatchState: RuntimeIdentityMatchState.Mismatch };
     public bool CanConnect => CanManage && Available && !IdentityMismatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
         ConnectionState: SpatialAnalyzerConnectionState.Disconnected, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
-    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch &&
-        Info?.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.ExactMatch &&
-        Info?.ConnectedSpatialAnalyzerIdentity?.MatchState == RuntimeIdentityMatchState.ExactMatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
-        ConnectionState: SpatialAnalyzerConnectionState.Connected or SpatialAnalyzerConnectionState.Faulted, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
+    // A retryable fault can precede attachment and connected-SA evidence. An attached
+    // generation needs to be stopped before it can run another readiness probe.
+    public bool CanReconnect => CanManage && Available && !Ready && !IdentityMismatch && Sdk is { SdkState: SpatialAnalyzerSdkState.Running,
+        ConnectionState: SpatialAnalyzerConnectionState.Faulted, RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired };
     public bool CanRecover => CanManage && Available && Sdk?.RecoveryState is SpatialAnalyzerSdkRecoveryState.RecoveryAvailable
         or SpatialAnalyzerSdkRecoveryState.OperatorActionRequired;
     public bool CanStopSdk => CanManage && Available && Sdk is { HasSdkGeneration: true } &&
@@ -87,12 +88,21 @@ public sealed record DesktopState
             return ("Server running · SDK stopped", "Start the SDK, then connect to the separately running SpatialAnalyzer application.", false);
         if (info.ActivatedSdkIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch)
             return ("Version mismatch", "The activated SDK and connected SpatialAnalyzer must both be " + DesktopProtocol.Target + ". Stop the SDK and register the matching SDK using the vendor's installation tools. Review Connection setup before starting again.", true);
-        if (info.ConnectedSpatialAnalyzerIdentity?.MatchState == RuntimeIdentityMatchState.Mismatch)
-            return ("Version mismatch", "The connected SpatialAnalyzer must be " + DesktopProtocol.Target + ". Stop the server, verify the running SA application, and review its evidence in Connection setup before starting again.", true);
-        if (sdk.ConnectionState == SpatialAnalyzerConnectionState.Connected &&
-            (info.ActivatedSdkIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch ||
-             info.ConnectedSpatialAnalyzerIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch))
-            return ("Version identity unavailable", "Attachment succeeded, but commands are blocked. Stop the server, open Connection setup, and supply the missing operator evidence. Start the server and SDK, then connect again.", true);
+        if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.RuntimeVerification,
+            MatchState: RuntimeIdentityMatchState.Mismatch })
+            return ("Version mismatch", "Stop the SDK. Make sure SpatialAnalyzer " + DesktopProtocol.Target +
+                " is the first eligible instance to open so it owns SDK communication. Start the SDK, then connect again.", true);
+        if (sdk is { SdkState: SpatialAnalyzerSdkState.Running, ConnectionState: SpatialAnalyzerConnectionState.Connected })
+        {
+            if (info.ActivatedSdkIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
+                return ("Version identity unavailable", "Briosa could not read the activated SDK version. Stop the server and supply activated SDK fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
+            if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.OperatorAttestation,
+                MatchState: RuntimeIdentityMatchState.Mismatch })
+                return ("Version mismatch", "Briosa could not read the connected SpatialAnalyzer version, and the saved fallback version differs from " +
+                    DesktopProtocol.Target + ". Stop the server and clear or update the connected SA fallback in Connection setup. Start the server and SDK, then connect again.", true);
+            if (info.ConnectedSpatialAnalyzerIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
+                return ("Version identity unavailable", "Briosa could not read the connected SpatialAnalyzer version. If you can verify the running application, stop the server and supply optional connected SA fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
+        }
         if (application.ApplicationState == SpatialAnalyzerApplicationState.NotRunning)
             return ("Waiting for SpatialAnalyzer", "Open the exact-target SpatialAnalyzer application, then connect the SDK.", false);
         if (sdk.ConnectionState == SpatialAnalyzerConnectionState.Disconnected)
