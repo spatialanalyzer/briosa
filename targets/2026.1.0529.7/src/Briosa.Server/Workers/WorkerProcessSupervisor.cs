@@ -1390,10 +1390,13 @@ internal sealed partial class WorkerProcessSupervisor :
         (reply?.ConnectedSpatialAnalyzer == attached?.ConnectedSpatialAnalyzer ||
             attached?.ConnectedSpatialAnalyzer.Source == WorkerRuntimeIdentityEvidenceSource.Unavailable);
 
-    // The connected SA version describes one live attachment. A retired or stopped
-    // generation, or a connection that is no longer Connected, has none, so the
-    // published state drops it; earlier snapshots in the history and the incident keep
-    // what was observed. The activated SDK observation belongs to the generation and stays.
+    // The connected SA version describes one live attachment. A retired generation, one
+    // that is stopping or stopped, or a connection that is no longer Connected, has none,
+    // so the published state drops it; earlier snapshots in the history and the incident
+    // keep what was observed. Stopping counts because the worker disposes its SDK
+    // connection before it acknowledges Stop, and the supervisor then waits for the
+    // process to exit: discovery must not report the ended attachment meanwhile. The
+    // activated SDK observation belongs to the generation and stays.
     private static WorkerConnectionSnapshot? WithoutEndedAttachmentVersion(
         WorkerLifecycleState state, WorkerConnectionSnapshot? connection) =>
         connection is
@@ -1403,7 +1406,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 ConnectedSpatialAnalyzer.Source: WorkerRuntimeIdentityEvidenceSource.RuntimeVerified
             } identity
         } &&
-        (state is WorkerLifecycleState.Degraded or WorkerLifecycleState.Stopped ||
+        (state is WorkerLifecycleState.Degraded or WorkerLifecycleState.Stopping or WorkerLifecycleState.Stopped ||
             connection.State != WorkerConnectionState.Connected)
             ? connection with
             {

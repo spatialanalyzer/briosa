@@ -634,21 +634,76 @@ public sealed class RuntimeConnectedVersionTests
             snapshot.RuntimeIdentity?.ConnectedSpatialAnalyzer.Source == ServerIdentitySource.RuntimeVerification);
     }
 
+    // Round 2 (#492 review): the worker disposes its SDK connection before it
+    // acknowledges Stop, and the supervisor then waits for the process to exit. In that
+    // window discovery must not report the ended attachment's version.
+    [Theory]
+    [InlineData(Target)]
+    [InlineData(OtherRelease)]
+    public async Task StoppingDropsTheConnectedVersionWhileTheProcessIsStillExiting(string version)
+    {
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var process = new ScriptedWorkerProcess { ConnectedSpatialAnalyzerVersion = version, ExitAfterStop = exit.Task };
+        await using var processScope = process.ConfigureAwait(true);
+        // No connected-SA attestation: a version in discovery could only be the probe's.
+        await using var supervisor = CreateSupervisor(process, ExactTargetIdentityPolicy.CreateForTesting(Target, Target));
+        Assert.True((await supervisor.StartAsync().WaitAsync(HangGuard)).Succeeded);
+        Assert.Equal(version == Target
+                ? Api.ConnectedSpatialAnalyzerVersionState.VerifiedMatch
+                : Api.ConnectedSpatialAnalyzerVersionState.VerifiedMismatch,
+            Discovery(supervisor).CreateServerInfo().ConnectedSpatialAnalyzerVersionState);
+
+        var stop = supervisor.StopAsync();
+        try
+        {
+            // The worker has acknowledged Stop; its process has not exited.
+            Assert.True(SpinWait.SpinUntil(() => process.Received.Contains(WorkerControlMessageKind.Stop), HangGuard));
+            Assert.False(process.HasExited);
+            Assert.False(stop.IsCompleted);
+
+            Assert.Equal(WorkerLifecycleState.Stopping, supervisor.Current.State);
+            Assert.Equal(ServerIdentitySource.Unavailable,
+                supervisor.Current.RuntimeIdentity!.ConnectedSpatialAnalyzer.Source);
+            var info = Discovery(supervisor).CreateServerInfo();
+            Assert.Equal(Api.ConnectedSpatialAnalyzerVersionState.Unavailable, info.ConnectedSpatialAnalyzerVersionState);
+            Assert.False(info.HasConnectedSpatialAnalyzerVersion);
+            Assert.False(info.ReadyForMp);
+        }
+        finally
+        {
+            exit.TrySetResult();
+        }
+
+        Assert.True((await stop.WaitAsync(HangGuard)).Succeeded);
+        Assert.Equal(WorkerLifecycleState.Stopped, supervisor.Current.State);
+        Assert.Equal(WorkerTerminationKind.Graceful, supervisor.Current.LastTermination);
+    }
+
     // P3 (#492 review): what the CLI's status shows is GetServerInfo, which it passes
     // through unchanged. Over a real gRPC channel from the production discovery service,
     // the probe's text never appears: unrecognized text publishes no version, and a
-    // worker that leaks the raw text is refused at the pipe or by the policy.
+    // worker that leaks the raw text is refused at the pipe or by the policy. In the
+    // armed cases the armed-mismatch check would also refuse the reply; the held cases
+    // (round 2) send a Connected + Unverified reply whose decision agrees with the
+    // policy, so only the syntax validation, in the pipe codec or the policy, keeps the
+    // raw text out of discovery.
     [Theory]
     [InlineData("unrecognized", false)]
     [InlineData("unrecognized", true)]
     [InlineData("leaked-through-pipe", true)]
     [InlineData("leaked-past-pipe", true)]
+    [InlineData("held-leaked-through-pipe", false)]
+    [InlineData("held-leaked-past-pipe", false)]
+    [InlineData("held-leaked-past-pipe", true)]
     public async Task GetServerInfoNeverCarriesTheProbeText(string worker, bool attested)
     {
+        ArgumentNullException.ThrowIfNull(worker);
         const string RawText = "SA 2026.1.0529.7 ( x64 )";
         var process = new ScriptedWorkerProcess
         {
-            ConnectedSpatialAnalyzerVersion = worker == "unrecognized" ? null : Target,
+            // A held worker reads another release, so its own decision is Unverified.
+            ConnectedSpatialAnalyzerVersion = worker == "unrecognized" ? null
+                : worker.StartsWith("held", StringComparison.Ordinal) ? OtherRelease : Target,
             TransformReply = reply =>
             {
                 if (worker == "unrecognized" || reply.Kind != WorkerControlMessageKind.ExecutionVerificationResult)
@@ -664,7 +719,7 @@ public sealed class RuntimeConnectedVersionTests
                     }
                 };
                 // Through the production encoder, which refuses to write it.
-                return worker == "leaked-through-pipe" ? RoundTrip(leaked) : leaked;
+                return worker.EndsWith("through-pipe", StringComparison.Ordinal) ? RoundTrip(leaked) : leaked;
             }
         };
         await using var processScope = process.ConfigureAwait(true);

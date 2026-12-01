@@ -72,6 +72,13 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
     /// <summary>Fails each termination and keeps running until disposed, as a stuck child does.</summary>
     public bool RefuseTermination { get; init; }
 
+    /// <summary>
+    /// When set, Stop is acknowledged at once but the process exits only when this
+    /// completes, as a worker does that has disposed its SDK connection and is still
+    /// shutting down.
+    /// </summary>
+    public Task? ExitAfterStop { get; init; }
+
     /// <summary>Completes when a probe or command is being held.</summary>
     public Task Held => _held.Task;
 
@@ -136,7 +143,15 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
                 break;
             case WorkerControlMessageKind.Stop:
                 Write(WorkerControlMessage.Stopped(message.CorrelationId));
-                MarkExited();
+                if (ExitAfterStop is { } exit)
+                {
+                    _ = exit.ContinueWith(_ => MarkExited(), TaskScheduler.Default);
+                }
+                else
+                {
+                    MarkExited();
+                }
+
                 break;
             default:
                 throw new InvalidDataException($"Unexpected message kind {message.Kind}.");
