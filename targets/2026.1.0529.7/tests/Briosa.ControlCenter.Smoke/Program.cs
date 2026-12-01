@@ -45,11 +45,12 @@ internal static class Program
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Connected,
             ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady,
             RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
-        var state = DesktopState.FromReply(new() { Instance = DesktopProtocol.NewInstance(), Target = DesktopProtocol.Target,
+        var reply = new DesktopReply { Instance = DesktopProtocol.NewInstance(), Target = DesktopProtocol.Target,
             Endpoint = "http://127.0.0.1:50051", HostState = "Running", CanManage = true,
             ServerInfoJson = JsonFormatter.Default.Format(info), SdkStateJson = JsonFormatter.Default.Format(sdk),
             ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState { ApplicationState = SpatialAnalyzerApplicationState.Running,
-                Ownership = SpatialAnalyzerOwnership.External }) });
+                Ownership = SpatialAnalyzerOwnership.External }) };
+        var state = DesktopState.FromReply(reply);
         if (DesktopStopWait.For(state.Info) != TimeSpan.FromSeconds(110))
             throw new InvalidOperationException("The stop wait did not follow the published host shutdown bound.");
         var stoppedSdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Stopped };
@@ -76,6 +77,23 @@ internal static class Program
         BrandTheme.ApplyPreference(app, "dark");
         CheckTheme(app, "dark");
         Save(window, Path.Combine(output, "overview-dark.png"), 1140, 800, 1);
+        var rejectedInfo = info.Clone();
+        rejectedInfo.ReadyForMp = false;
+        rejectedInfo.ConnectedSpatialAnalyzerIdentity = new() { Version = "2024.1.0508.5",
+            Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.Mismatch };
+        var rejectedSdk = sdk.Clone();
+        rejectedSdk.ReadyForMp = false;
+        rejectedSdk.SdkState = SpatialAnalyzerSdkState.Running;
+        rejectedSdk.SdkGeneration = 2;
+        rejectedSdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.Unverified;
+        rejectedSdk.LastIncident = new() { SdkGeneration = 1, ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown };
+        window.Render(DesktopState.FromReply(reply with { ServerInfoJson = JsonFormatter.Default.Format(rejectedInfo),
+            SdkStateJson = JsonFormatter.Default.Format(rejectedSdk) }));
+        var guidance = ((TextBlock)window.FindName("GuidanceText")).Text;
+        if (!guidance.Contains("server configuration or environment", StringComparison.Ordinal) ||
+            !guidance.Contains("An earlier command may have run.", StringComparison.Ordinal))
+            throw new InvalidOperationException("The current fallback guidance and earlier outcome warning must both be visible.");
+        Save(window, Path.Combine(output, "identity-recovery.png"), 1140, 800, 1);
         window.Render(state.Unavailable());
         if (stop.IsEnabled) throw new InvalidOperationException("Stale status enabled management.");
         Save(window, Path.Combine(output, "stale-150-percent.png"), 800, 680, 1.5);

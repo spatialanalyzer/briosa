@@ -61,8 +61,10 @@ If Briosa cannot read the connected SA version, stop the server and supply
 optional connected SA fallback evidence in **Connection setup** if you can verify
 the running application. If **Version mismatch** identifies an operator-attested
 connected SA version, stop the server and clear or update that fallback. When
-clearing a version supplied by the server configuration or environment, remove
-it at its source. Start the server and SDK, then connect again.
+clearing fallback evidence supplied by the server configuration or environment,
+remove the version and reference at their source. Start the server and SDK, then
+connect again. If the probe still returns unrecognized text, readiness requires
+verified fallback evidence for the matching SpatialAnalyzer version.
 
 Only **Ready for commands** means that current execution readiness is established.
 Inspect **Overview** for attachment, SDK/SA evidence sources and match states,

@@ -126,6 +126,12 @@ public sealed class DesktopTests
             Assert.DoesNotContain("Connection setup", state.Guidance, StringComparison.Ordinal);
             Assert.DoesNotContain("stop the server", state.Guidance, StringComparison.OrdinalIgnoreCase);
         }
+        if (source == RuntimeIdentityEvidenceSource.OperatorAttestation)
+        {
+            Assert.Contains("Remove inherited evidence", state.Guidance, StringComparison.Ordinal);
+            Assert.Contains("server configuration or environment", state.Guidance, StringComparison.Ordinal);
+            Assert.Contains("Ready for commands requires verified matching fallback evidence", state.Guidance, StringComparison.Ordinal);
+        }
 
         sdk.LastIncident = new SpatialAnalyzerSdkIncident
         {

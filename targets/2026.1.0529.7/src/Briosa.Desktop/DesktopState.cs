@@ -110,8 +110,7 @@ public sealed record DesktopState
         {
             if (info.ConnectedSpatialAnalyzerIdentity is { Source: RuntimeIdentityEvidenceSource.OperatorAttestation,
                 MatchState: RuntimeIdentityMatchState.Mismatch })
-                return ("Version mismatch", "Briosa could not read the connected SpatialAnalyzer version, and the saved fallback version differs from " +
-                    DesktopProtocol.Target + ". Stop the server and clear or update the connected SA fallback in Connection setup. Start the server and SDK, then connect again.", true);
+                return ("Version mismatch", "Stop the server, then clear or update the connected SA fallback in Connection setup. Remove inherited evidence at its source in the server configuration or environment. If Briosa still cannot read the version, Ready for commands requires verified matching fallback evidence.", true);
             if (info.ConnectedSpatialAnalyzerIdentity?.MatchState != RuntimeIdentityMatchState.ExactMatch)
                 return ("Version identity unavailable", "Briosa could not read the connected SpatialAnalyzer version. If you can verify the running application, stop the server and supply optional connected SA fallback evidence in Connection setup. Start the server and SDK, then connect again.", true);
         }
