@@ -14,14 +14,25 @@ namespace Briosa.Server.Tests;
 public sealed class DesktopHostTests
 {
     [Fact]
-    public async Task PrivateChannelGuardsOwnershipAndGenerationAndReusesSdkLifecycle()
+    public async Task PrivateChannelGuardsOwnershipAndGenerationAndConnectsWithoutAttestation()
     {
+        // This test collection runs alone. Clear inherited evidence before building
+        // the configuration, and give the child fake the matching runtime scenario.
+        using var environment = new RuntimeOnlyEnvironment();
         var instance = DesktopProtocol.NewInstance();
         var credential = DesktopProtocol.NewCredential();
         var configuration = new ConfigurationBuilder()
+            .AddEnvironmentVariables()
             .AddInMemoryCollection(new Dictionary<string, string?> { [OperationPolicy.ProfileKey] = "standard" })
             .Build();
-        await using var supervisor = CreateSupervisor("disconnected");
+        var identity = SpatialAnalyzerIdentityOptions.BindAndValidate(configuration);
+        Assert.Null(identity.ActivatedSdk);
+        Assert.Null(identity.ConnectedSpatialAnalyzer);
+        var frameworkOutput = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var smokeWorker = Path.Combine(frameworkOutput.Parent!.Parent!.Parent!.Parent!.FullName,
+            "Briosa.SmokeWorker", "bin", frameworkOutput.Parent.Name, frameworkOutput.Name, "Briosa.SmokeWorker.exe");
+        await using var supervisor = CreateSupervisor(new WorkerProcessLaunch(smokeWorker),
+            ExactTargetIdentityPolicy.Create(identity, DesktopProtocol.Target));
         var application = new FakeApplication();
         await using var sdk = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor, new(supervisor), application);
         var discovery = new ServerDiscoveryService(supervisor, new FakeIdentity(), OperationPolicy.Create(configuration, SpatialAnalyzerApi.Operations));
@@ -35,6 +46,8 @@ public sealed class DesktopHostTests
         Assert.False(monitor.CanManage);
         Assert.Equal("Running", monitor.HostState);
         Assert.False(DesktopState.FromReply(monitor).Ready);
+        var owned = await DesktopProtocol.SendAsync(new(instance, Credential: credential), timeout.Token);
+        Assert.True(DesktopState.FromReply(owned).CanStartSdk);
         var rejected = await DesktopProtocol.SendAsync(new(instance, DesktopAction.StartSdk), timeout.Token);
         Assert.False(rejected.Accepted);
         Assert.Equal(SpatialAnalyzerSdkState.Stopped, sdk.Current.SdkState);
@@ -44,12 +57,22 @@ public sealed class DesktopHostTests
         var startedState = DesktopState.FromReply(started);
         Assert.True(started.Accepted);
         Assert.Equal(SpatialAnalyzerSdkState.Running, startedState.Sdk!.SdkState);
+        Assert.True(startedState.CanConnect);
         Assert.False(startedState.Ready);
+        Assert.Equal(RuntimeIdentityEvidenceSource.Unavailable, startedState.Info!.ConnectedSpatialAnalyzerIdentity.Source);
         var stale = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Connect, credential, 999), timeout.Token);
         Assert.False(stale.Accepted);
         var connected = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Connect, credential, startedState.Sdk.SdkGeneration), timeout.Token);
         Assert.True(connected.Accepted);
-        Assert.True(DesktopState.FromReply(connected).Ready);
+        var ready = DesktopState.FromReply(connected);
+        Assert.True(ready.Ready);
+        Assert.Equal("Ready for commands", ready.Heading);
+        Assert.All(new[] { ready.Info!.ActivatedSdkIdentity, ready.Info.ConnectedSpatialAnalyzerIdentity }, evidence =>
+        {
+            Assert.Equal(RuntimeIdentityEvidenceSource.RuntimeVerification, evidence.Source);
+            Assert.Equal(RuntimeIdentityMatchState.ExactMatch, evidence.MatchState);
+            Assert.Equal(DesktopProtocol.Target, evidence.Version);
+        });
         Assert.False((await DesktopProtocol.SendAsync(new(instance, DesktopAction.StopServer, DesktopProtocol.NewCredential()), timeout.Token)).Accepted);
         Assert.False(lifetime.Stopped.IsCancellationRequested);
         var stop = await DesktopProtocol.SendAsync(new(instance, DesktopAction.StopServer, credential), timeout.Token);
@@ -65,7 +88,8 @@ public sealed class DesktopHostTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [OperationPolicy.ProfileKey] = "standard" })
             .Build();
-        await using var supervisor = CreateSupervisor("sdk-activation-failed");
+        await using var supervisor = CreateSupervisor(FakeWorker("sdk-activation-failed"),
+            ExactTargetIdentityPolicy.CreateRuntimeOnly(DesktopProtocol.Target));
         var application = new FakeApplication();
         await using var sdk = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor, new(supervisor), application);
         var credential = DesktopProtocol.NewCredential();
@@ -86,12 +110,13 @@ public sealed class DesktopHostTests
     }
 
     [Fact]
-    public async Task ReconnectWithoutExecutionReadinessRepliesWithTypedDiagnostic()
+    public async Task RetryableConnectAndAttachedIdentityRejectionOfferDifferentActions()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [OperationPolicy.ProfileKey] = "standard" })
             .Build();
-        await using var supervisor = CreateSupervisor("disconnected", attested: false);
+        await using var supervisor = CreateSupervisor(FakeWorker("connect-unavailable-once"),
+            ExactTargetIdentityPolicy.CreateForTesting(DesktopProtocol.Target, activatedSdkVersion: DesktopProtocol.Target));
         var application = new FakeApplication();
         await using var sdk = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor, new(supervisor), application);
         var credential = DesktopProtocol.NewCredential();
@@ -106,27 +131,69 @@ public sealed class DesktopHostTests
         var started = DesktopState.FromReply(await DesktopProtocol.SendAsync(new(instance, DesktopAction.StartSdk, credential), timeout.Token));
         var generation = started.Sdk!.SdkGeneration;
         var connect = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Connect, credential, generation), timeout.Token);
-        var reconnect = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Reconnect, credential, generation), timeout.Token);
         Assert.False(connect.Accepted);
-        Assert.Equal("runtime-identity-not-ready", connect.Diagnostic);
-        Assert.False(reconnect.Accepted);
-        Assert.Equal("runtime-identity-not-ready", reconnect.Diagnostic);
-        var state = DesktopState.FromReply(reconnect);
+        Assert.Equal("connect-ex-unavailable", connect.Diagnostic);
+        var faulted = DesktopState.FromReply(connect);
+        Assert.Equal(SpatialAnalyzerConnectionState.Faulted, faulted.Sdk!.ConnectionState);
+        Assert.Equal(RuntimeIdentityEvidenceSource.Unavailable, faulted.Info!.ConnectedSpatialAnalyzerIdentity.Source);
+        Assert.False(faulted.CanConnect);
+        Assert.True(faulted.CanReconnect);
+
+        var attached = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Reconnect, credential, generation), timeout.Token);
+        Assert.False(attached.Accepted);
+        Assert.Equal("runtime-identity-not-ready", attached.Diagnostic);
+        var state = DesktopState.FromReply(attached);
         Assert.False(state.Ready);
         Assert.Equal(SpatialAnalyzerConnectionState.Connected, state.Sdk!.ConnectionState);
+        Assert.Equal(RuntimeIdentityEvidenceSource.Unavailable, state.Info!.ConnectedSpatialAnalyzerIdentity.Source);
+        Assert.Empty(state.Info.ConnectedSpatialAnalyzerIdentity.Version);
+        Assert.False(state.CanConnect);
+        Assert.False(state.CanReconnect);
+        Assert.True(state.CanStopSdk);
         Assert.False(sdk.Current.ReadyForMp);
+        var rejected = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Reconnect, credential, generation), timeout.Token);
+        Assert.False(rejected.Accepted);
+        Assert.Equal("runtime-identity-not-ready", rejected.Diagnostic);
         await host.StopAsync(timeout.Token);
     }
 
-    private static WorkerProcessSupervisor CreateSupervisor(string scenario, bool attested = true) => new(
-        new NamedPipeWorkerProcessFactory(_ => new WorkerProcessLaunch(Path.Combine(AppContext.BaseDirectory,
-            "worker-test-host", "Briosa.Worker.TestHost.exe"), ["--scenario", scenario])),
+    private static WorkerProcessLaunch FakeWorker(string scenario) => new(Path.Combine(AppContext.BaseDirectory,
+        "worker-test-host", "Briosa.Worker.TestHost.exe"), ["--scenario", scenario]);
+
+    private static WorkerProcessSupervisor CreateSupervisor(WorkerProcessLaunch worker, ExactTargetIdentityPolicy identity) => new(
+        new NamedPipeWorkerProcessFactory(_ => worker),
         new WorkerLifecyclePolicy(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(2)),
         new WorkerExecutionPolicy(TimeSpan.FromSeconds(2), 4),
-        identityPolicy: attested
-            ? ExactTargetIdentityPolicy.CreateForTesting(DesktopProtocol.Target, DesktopProtocol.Target, DesktopProtocol.Target)
-            : ExactTargetIdentityPolicy.CreateForTesting(DesktopProtocol.Target));
+        identityPolicy: identity);
+
+    private sealed class RuntimeOnlyEnvironment : IDisposable
+    {
+        private readonly Dictionary<string, string?> _previous = new(StringComparer.OrdinalIgnoreCase);
+
+        public RuntimeOnlyEnvironment()
+        {
+            foreach (var key in new[] { ExactTargetIdentityPolicy.ActivatedSdkVersionKey, ExactTargetIdentityPolicy.ActivatedSdkReferenceKey,
+                ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerVersionKey, ExactTargetIdentityPolicy.ConnectedSpatialAnalyzerReferenceKey })
+            {
+                Set(key, null);
+                Set(key.Replace(":", "__", StringComparison.Ordinal), null);
+            }
+            Set("BRIOSA_TEST_WORKER_SCENARIO", "runtime-verified-match");
+        }
+
+        private void Set(string key, string? value)
+        {
+            _previous.Add(key, Environment.GetEnvironmentVariable(key));
+            Environment.SetEnvironmentVariable(key, value);
+        }
+
+        public void Dispose()
+        {
+            foreach (var (key, value) in _previous)
+                Environment.SetEnvironmentVariable(key, value);
+        }
+    }
 
     private sealed class FakeApplication : ISpatialAnalyzerLifecycleStateProvider
     {

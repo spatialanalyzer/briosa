@@ -25,7 +25,7 @@ public sealed class DesktopTests
     }
 
     [Fact]
-    public void MismatchedSdkCannotConnectAndMissingEvidenceDoesNotOfferFutileReconnect()
+    public void MismatchedSdkCannotConnect()
     {
         var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
             SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Disconnected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
@@ -35,13 +35,61 @@ public sealed class DesktopTests
         Assert.Equal("Version mismatch", state.Heading);
         Assert.False(state.CanConnect);
         Assert.True(state.CanStopSdk);
-        info.ActivatedSdkIdentity.MatchState = RuntimeIdentityMatchState.ExactMatch;
-        sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected;
-        Assert.False(DesktopState.FromReply(Reply(info, sdk)).CanReconnect);
-        info.ConnectedSpatialAnalyzerIdentity = new() { MatchState = RuntimeIdentityMatchState.ExactMatch };
-        sdk.ConnectionState = SpatialAnalyzerConnectionState.Faulted;
-        Assert.True(DesktopState.FromReply(Reply(info, sdk)).CanReconnect);
-        Assert.Contains("Attachment succeeded", DesktopActionFeedback.Rejected("runtime-identity-not-ready"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AttestedConnectedSaMismatchDoesNotPreventConnect()
+    {
+        var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
+            SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Disconnected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
+        var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target,
+            Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ConnectedSpatialAnalyzerIdentity = new() { Version = "2024.1.0508.5",
+                Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.Mismatch } };
+        var state = DesktopState.FromReply(Reply(info, sdk));
+        Assert.True(state.CanConnect);
+        Assert.Equal("SDK disconnected", state.Heading);
+    }
+
+    [Theory]
+    [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, RuntimeIdentityMatchState.Mismatch,
+        "Version mismatch", "Stop the SDK.", "first eligible instance to open")]
+    [InlineData(RuntimeIdentityEvidenceSource.Unavailable, RuntimeIdentityMatchState.Unavailable,
+        "Version identity unavailable", "stop the server", "supply optional connected SA fallback evidence in Connection setup")]
+    [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, RuntimeIdentityMatchState.Mismatch,
+        "Version mismatch", "Stop the server", "clear or update the connected SA fallback in Connection setup")]
+    public void AttachedIdentityRejectionExplainsTheRequiredRecovery(RuntimeIdentityEvidenceSource source,
+        RuntimeIdentityMatchState match, string heading, string action, string detail)
+    {
+        var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
+            SdkGeneration = 1, ConnectionState = SpatialAnalyzerConnectionState.Connected, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired };
+        var info = new GetServerInfoResponse { ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target,
+            Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ConnectedSpatialAnalyzerIdentity = new() { Source = source, MatchState = match,
+                Version = match == RuntimeIdentityMatchState.Mismatch ? "2024.1.0508.5" : "" } };
+        var state = DesktopState.FromReply(Reply(info, sdk));
+        Assert.False(state.CanConnect);
+        Assert.False(state.CanReconnect);
+        Assert.True(state.CanStopSdk);
+        Assert.True(state.NeedsAttention);
+        Assert.Equal(heading, state.Heading);
+        Assert.Contains(action, state.Guidance, StringComparison.Ordinal);
+        Assert.Contains(detail, state.Guidance, StringComparison.Ordinal);
+        if (source == RuntimeIdentityEvidenceSource.RuntimeVerification)
+        {
+            Assert.Contains(DesktopProtocol.Target, state.Guidance, StringComparison.Ordinal);
+            Assert.DoesNotContain("Connection setup", state.Guidance, StringComparison.Ordinal);
+            Assert.DoesNotContain("stop the server", state.Guidance, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void SharedIdentityDiagnosticCoversRuntimeMismatchAndOptionalFallback()
+    {
+        var feedback = DesktopActionFeedback.Rejected("runtime-identity-not-ready");
+        Assert.Contains("Attachment succeeded", feedback, StringComparison.Ordinal);
+        Assert.Contains("stop the SDK", feedback, StringComparison.Ordinal);
+        Assert.Contains("optional fallback in Connection setup", feedback, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -121,11 +169,17 @@ public sealed class DesktopTests
         var path = Path.Combine(directory, "support.zip");
         try
         {
+            // Simulate a status projection that incorrectly carries raw probe text.
+            // The worker tests send the same sentinel through the actual probe.
+            const string malformedVersion = "SA 2026.1.0529.7 ( x86 ) SENTINEL-c4f1";
             var state = DesktopState.FromReply(Reply(new()
             {
                 Version = new() { BriosaVersion = "1.0.0", SourceRevision = "SECRET", InteropFingerprint = "SECRET" },
-                ActivatedSdkIdentity = new() { Version = "C:\\SECRET" }
+                ActivatedSdkIdentity = new() { Version = "C:\\SECRET" },
+                ConnectedSpatialAnalyzerIdentity = new() { Version = malformedVersion,
+                    Source = RuntimeIdentityEvidenceSource.Unavailable, MatchState = RuntimeIdentityMatchState.Unavailable }
             }, new() { DiagnosticCode = "C:\\SECRET" }) with { LogDirectory = "C:\\SECRET", Endpoint = "http://127.0.0.1:1234" });
+            Assert.Equal("Unavailable · Unavailable · Unavailable", DesktopState.IdentityText(state.Info!.ConnectedSpatialAnalyzerIdentity));
             var entry = ActivityReader.Parse(LogRecord("0123456789abcdef0123456789abcdef"), "0123456789abcdef0123456789abcdef")!;
             SupportBundle.Export(path, state, [entry], true, directory);
             SupportBundle.Export(path, state, [entry], true, directory);
@@ -136,8 +190,14 @@ public sealed class DesktopTests
                 using var reader = new StreamReader(item.Open());
                 var text = reader.ReadToEnd();
                 Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("SENTINEL-c4f1", text, StringComparison.Ordinal);
                 Assert.DoesNotContain("127.0.0.1", text, StringComparison.Ordinal);
                 Assert.DoesNotContain("Credential", text, StringComparison.Ordinal);
+                if (item.Name == "status.json")
+                {
+                    using var status = JsonDocument.Parse(text);
+                    Assert.Equal("Unavailable", status.RootElement.GetProperty("saIdentity").GetProperty("version").GetString());
+                }
             }
         }
         finally { File.Delete(path); Directory.Delete(directory); }

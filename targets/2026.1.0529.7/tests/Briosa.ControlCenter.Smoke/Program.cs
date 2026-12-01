@@ -30,10 +30,14 @@ internal static class Program
         window.Left = -20000; window.Top = -20000;
         window.ShowActivated = false; window.ShowInTaskbar = false;
         window.Show();
+        if (!((Button)window.FindName("StartButton")).IsEnabled ||
+            ((TextBox)window.FindName("ApplicationVersionBox")).Text.Length != 0 ||
+            ((TextBox)window.FindName("SdkVersionBox")).Text.Length != 0)
+            throw new InvalidOperationException("A fresh window should offer Start server with empty fallback settings.");
         var info = new GetServerInfoResponse { ReadyForMp = true,
             Version = new() { BriosaVersion = "0.2.0-review", SpatialAnalyzerTarget = DesktopProtocol.Target, ProtocolPackage = "briosa" },
-            ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.ExactMatch },
-            ConnectedSpatialAnalyzerIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ActivatedSdkIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
+            ConnectedSpatialAnalyzerIdentity = new() { Version = DesktopProtocol.Target, Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch },
             LifecycleBounds = new() { StartupWithLaunchMilliseconds = 100_000, HostGracefulShutdown = new() { FiniteMilliseconds = 105_000 } },
             ConfiguredSpatialAnalyzerInteractionMode = ConfiguredSpatialAnalyzerInteractionMode.Silent };
         var sdk = new SpatialAnalyzerSdkLifecycleState { ReadyForMp = true, SdkState = SpatialAnalyzerSdkState.Ready,
@@ -47,7 +51,19 @@ internal static class Program
                 Ownership = SpatialAnalyzerOwnership.External }) });
         if (DesktopStopWait.For(state.Info) != TimeSpan.FromSeconds(110))
             throw new InvalidOperationException("The stop wait did not follow the published host shutdown bound.");
+        var stoppedSdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Stopped };
+        window.Render(state with { Ready = false, Sdk = stoppedSdk, Info = new GetServerInfoResponse() });
+        if (!((Button)window.FindName("StartSdkButton")).IsEnabled)
+            throw new InvalidOperationException("Start SDK should be available without version evidence.");
+        stoppedSdk.SdkState = SpatialAnalyzerSdkState.Running;
+        stoppedSdk.ConnectionState = SpatialAnalyzerConnectionState.Disconnected;
+        stoppedSdk.RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired;
+        window.Render(state with { Ready = false, Sdk = stoppedSdk, Info = new GetServerInfoResponse() });
+        if (!((Button)window.FindName("ConnectButton")).IsEnabled)
+            throw new InvalidOperationException("Connect should be available before version evidence is read.");
         window.Render(state);
+        if (((TextBlock)window.FindName("HeadingText")).Text != "Ready for commands")
+            throw new InvalidOperationException("Runtime verification should display Ready for commands.");
         var stop = (Button)window.FindName("StopButton");
         if (!stop.IsEnabled || new ButtonAutomationPeer(stop).GetName().Length == 0) throw new InvalidOperationException("Owned stop control is inaccessible.");
         BrandTheme.ApplyPreference(app, "light");
@@ -72,6 +88,10 @@ internal static class Program
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 2;
         Save(window, Path.Combine(output, "support.png"), 1000, 760, 1);
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 3;
+        var fallback = (Expander)window.FindName("ApplicationFallback");
+        if (fallback.IsExpanded || !Equals(fallback.Header, "Connected SA fallback · optional"))
+            throw new InvalidOperationException("Connected SA should be presented as a collapsed optional fallback.");
+        fallback.IsExpanded = true;
         Save(window, Path.Combine(output, "connection-setup.png"), 1140, 800, 1);
         BrandTheme.Apply(app, dark: false, highContrast: true);
         if (app.Resources["BriosaWorkspaceBrush"] is not SolidColorBrush contrast || contrast.Color != SystemColors.WindowColor)
