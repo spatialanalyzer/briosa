@@ -275,7 +275,8 @@ try {
     $smokeCompleted = $false
     try {
         if ($lifecycleExitCode -ne 0) {
-            throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness."
+            $summary = Format-HarnessClientFailure $lifecycleReport "licensed-lifecycle-client-failure-unclassified"
+            throw "The public lifecycle RPCs did not establish SpatialAnalyzer readiness ($summary)."
         }
         if ($null -eq $lifecycleReport -or
             -not [object]::Equals($lifecycleReport["success"], $true) -or
@@ -293,24 +294,13 @@ try {
             "--scenario", "ready",
             "--timeout-seconds", "30")
         $clientOutput = @(Invoke-HarnessClient $resolvedSmokeClient $clientArguments)
-        if ($LASTEXITCODE -ne 0) {
-            $diagnosticCode = "licensed-client-failure-unclassified"
-            try {
-                $failureReport = ($clientOutput -join [Environment]::NewLine) |
-                    ConvertFrom-Json -AsHashtable -NoEnumerate
-                if ($failureReport -is [System.Collections.IDictionary] -and
-                    $failureReport["diagnostic_code"] -is [string] -and
-                    $failureReport["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
-                    $diagnosticCode = $failureReport["diagnostic_code"]
-                }
-            }
-            catch {
-            }
-
-            throw "The gRPC client did not complete the licensed smoke test ($diagnosticCode)."
+        $smokeExitCode = $LASTEXITCODE
+        $report = ConvertFrom-HarnessReport $clientOutput
+        if ($smokeExitCode -ne 0) {
+            $summary = Format-HarnessClientFailure $report "licensed-client-failure-unclassified"
+            throw "The gRPC client did not complete the licensed smoke test ($summary)."
         }
 
-        $report = ($clientOutput -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
         if ($report -isnot [System.Collections.IDictionary] -or
             -not [object]::Equals($report["success"], $true) -or
             -not [object]::Equals($report["ready_for_mp"], $true) -or
@@ -322,6 +312,7 @@ try {
     }
     finally {
         if ($null -ne $sdkGeneration) {
+            $stopFailure = "licensed-lifecycle-client-failure-unclassified"
             try {
                 $stopArguments = @(
                     "--address", "http://127.0.0.1:$Port",
@@ -330,12 +321,13 @@ try {
                     "--expected-sdk-generation", $sdkGeneration.ToString([Globalization.CultureInfo]::InvariantCulture))
                 $stopOutput = @(Invoke-HarnessClient $resolvedLifecycleClient $stopArguments)
                 if ($LASTEXITCODE -ne 0) {
-                    throw "The public lifecycle Stop request failed after the smoke test."
+                    $stopFailure = Format-HarnessClientFailure (ConvertFrom-HarnessReport $stopOutput) $stopFailure
+                    throw "The public lifecycle Stop request failed after the smoke test ($stopFailure)."
                 }
             }
             catch {
                 if ($smokeCompleted) { throw }
-                Write-Warning "The SDK stop also failed after the licensed smoke test failed."
+                Write-Warning "The SDK stop also failed after the licensed smoke test failed ($stopFailure)." -WarningAction Continue
             }
         }
     }

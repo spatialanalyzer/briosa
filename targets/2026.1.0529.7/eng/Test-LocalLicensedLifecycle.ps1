@@ -184,19 +184,10 @@ function Invoke-LifecycleClient {
         $PreparationHandoff.Application = Get-HarnessGeneration $report "application_generation" -Optional
     }
     if ($clientExitCode -ne 0) {
-        $diagnosticCode = "licensed-lifecycle-client-failure-unclassified"
-        try {
-            $failure = ($output -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable -NoEnumerate
-            if ($failure -is [System.Collections.IDictionary] -and
-                $failure["diagnostic_code"] -is [string] -and
-                $failure["diagnostic_code"] -cmatch '^[a-z0-9-]{1,128}\z') {
-                $diagnosticCode = $failure["diagnostic_code"]
-            }
-        }
-        catch {
-        }
-
-        throw "The lifecycle client failed during '$ClientScenario' ($diagnosticCode)."
+        $summary = Format-HarnessClientFailure $report "licensed-lifecycle-client-failure-unclassified"
+        $failure = [InvalidOperationException]::new("The lifecycle client failed during '$ClientScenario' ($summary).")
+        $failure.Data["LifecycleFailureSummary"] = $summary
+        throw $failure
     }
 
     if ($report -isnot [System.Collections.IDictionary] -or -not [object]::Equals($report["success"], $true)) {
@@ -367,7 +358,12 @@ try {
                         }
                     }
                     catch {
-                        Write-Warning "Cleanup of the prepared lifecycle generations also failed."
+                        $summary = $_.Exception.Data["LifecycleFailureSummary"]
+                        if ($summary -is [string]) {
+                            Write-Warning "Cleanup of the prepared lifecycle generations also failed ($summary)." -WarningAction Continue
+                        } else {
+                            Write-Warning "Cleanup of the prepared lifecycle generations also failed." -WarningAction Continue
+                        }
                     }
                 }
             }

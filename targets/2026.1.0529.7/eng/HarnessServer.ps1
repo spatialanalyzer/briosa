@@ -174,6 +174,46 @@ function ConvertFrom-HarnessReport {
     }
 }
 
+function Test-HarnessReportText {
+    param($Value, [string]$Expected)
+
+    return $Value -is [string] -and [string]::Equals($Value, $Expected, [StringComparison]::Ordinal)
+}
+
+function Test-HarnessReportTextIn {
+    param($Value, [string[]]$Expected)
+
+    foreach ($text in $Expected) {
+        if (Test-HarnessReportText $Value $text) { return $true }
+    }
+    return $false
+}
+
+function Format-HarnessClientFailure {
+    param([System.Collections.IDictionary]$Report, [string]$DefaultCode)
+
+    if ($null -eq $Report) { return $DefaultCode }
+
+    $code = $Report["diagnostic_code"]
+    $rpcCodes = @(
+        "unexpected-rpc-CANCELLED", "unexpected-rpc-UNKNOWN", "unexpected-rpc-INVALID_ARGUMENT",
+        "unexpected-rpc-DEADLINE_EXCEEDED", "unexpected-rpc-NOT_FOUND", "unexpected-rpc-ALREADY_EXISTS",
+        "unexpected-rpc-PERMISSION_DENIED", "unexpected-rpc-RESOURCE_EXHAUSTED",
+        "unexpected-rpc-FAILED_PRECONDITION", "unexpected-rpc-ABORTED", "unexpected-rpc-OUT_OF_RANGE",
+        "unexpected-rpc-UNIMPLEMENTED", "unexpected-rpc-INTERNAL", "unexpected-rpc-UNAVAILABLE",
+        "unexpected-rpc-DATA_LOSS", "unexpected-rpc-UNAUTHENTICATED")
+    if ($code -isnot [string] -or
+        (-not [regex]::IsMatch($code, '\A[a-z0-9-]{1,128}\z') -and
+         -not (Test-HarnessReportTextIn $code $rpcCodes))) {
+        $code = $DefaultCode
+    }
+    $confirmed = $Report["sdk_stop_confirmed_after_failure"]
+    if ($confirmed -is [bool]) {
+        return "$code, sdk_stop_confirmed_after_failure=$($confirmed.ToString().ToLowerInvariant())"
+    }
+    return $code
+}
+
 function Get-HarnessGeneration {
     param(
         [System.Collections.IDictionary]$Report,
