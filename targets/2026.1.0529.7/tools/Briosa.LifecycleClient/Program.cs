@@ -628,6 +628,7 @@ internal static class LifecycleClientProgram
             // ID the caller never received. Close only if none is active.
             var current = await ConfirmSdkStopped(sdk, null, options.CleanupBounds).ConfigureAwait(false);
             canClose = current is not null;
+            options.SdkStopConfirmedAfterFailure = canClose;
         }
         if (canClose && applicationGeneration is { } applicationId)
         {
