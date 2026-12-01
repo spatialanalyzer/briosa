@@ -38,7 +38,32 @@ Write-Host "Passed $($sourceCases.Count * 2) identity-source cases with omission
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "briosa harness settings $([Guid]::NewGuid().ToString('N'))"
 $serverRoot = Join-Path $root "fixture"
-$baseline = '{"Briosa":{"Security":{"Operations":{"Profile":"standard"}}}}'
+$baseline = @'
+{
+  "bRiOsA": {
+    "Security": {"Operations": {"Profile": "standard"}},
+    "SpatialAnalyzer": {"Identity": {
+      "ActivatedSdk": {"OperatorAttestation": {"Version": "2024.1.0508.5"}},
+      "ConnectedSpatialAnalyzer:OperatorAttestation": {"Reference": "ambient"}
+    }}
+  },
+  "BRIOSA:SpatialAnalyzer:Identity:ActivatedSdk:operatorAttestation:Reference": "ambient",
+  "Briosa:SpatialAnalyzer:Identity:ConnectedSpatialAnalyzer:OperatorAttestation:Version": "2024.1.0508.5",
+  "Unrelated": {"Version": "2024.1.0508.5", "Reference": "retained", "Timestamp": "2026-12-01T00:00:00Z"}
+}
+'@
+$expectedSettings = @'
+{
+  "bRiOsA": {
+    "Security": {"Operations": {"Profile": "standard"}},
+    "SpatialAnalyzer": {"Identity": {
+      "ActivatedSdk": {"OperatorAttestation": {}},
+      "ConnectedSpatialAnalyzer:OperatorAttestation": {}
+    }}
+  },
+  "Unrelated": {"Version": "2024.1.0508.5", "Reference": "retained", "Timestamp": "2026-12-01T00:00:00Z"}
+}
+'@
 $identityPaths = foreach ($identity in @("ActivatedSdk", "ConnectedSpatialAnalyzer")) {
     foreach ($suffix in @("Version", "Reference")) {
         "bRiOsA:SpatialAnalyzer:Identity:${identity}:OperatorAttestation:$suffix"
@@ -58,18 +83,22 @@ foreach ($aliasName in $aliases) {
 $ambient["DOTNET_ENVIRONMENT"] = "Development"
 $ambient["ASPNETCORE_CONTENTROOT"] = $serverRoot
 $expectedChild = @{}
+$script:launchCount = 0
 
 function Start-Process {
     param($FilePath, $WorkingDirectory, $ArgumentList, $RedirectStandardOutput)
 
+    ++$script:launchCount
     $settingsRoot = Join-Path (Split-Path -Parent $RedirectStandardOutput) "server-settings"
     if ($ArgumentList -cnotcontains "--environment=Production" -or
         $ArgumentList -cnotcontains "--contentRoot=`"$settingsRoot`"") {
         throw "The child must use the isolated content root and the Production environment."
     }
+    $staged = Get-Content -LiteralPath (Join-Path $settingsRoot "appsettings.json") -Raw
     if (@(Get-ChildItem -LiteralPath $settingsRoot -Force).Count -ne 1 -or
-        (Get-Content -LiteralPath (Join-Path $settingsRoot "appsettings.json") -Raw) -cne $baseline) {
-        throw "The child content root must contain only the base settings."
+        [System.Text.Json.Nodes.JsonNode]::Parse($staged).ToJsonString() -cne
+        [System.Text.Json.Nodes.JsonNode]::Parse($expectedSettings).ToJsonString()) {
+        throw "The settings must preserve the profile and unrelated values while removing both base identity pairs."
     }
     foreach ($aliasName in $aliases) {
         if ([Environment]::GetEnvironmentVariable($aliasName) -cne $expectedChild[$aliasName]) {
@@ -110,6 +139,30 @@ try {
     if ((Start-HarnessServer $launch $expectedChild) -cne "isolated-launch") {
         throw "The launch with an activated SDK attestation was not called."
     }
+    $bothRoot = Join-Path $root "both"
+    New-Item -ItemType Directory -Path $bothRoot | Out-Null
+    $launch.ArgumentList = @("--test")
+    $launch.RedirectStandardOutput = Join-Path $bothRoot "server.stdout.log"
+    $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version"] = "2026.1.0529.7"
+    $expectedChild["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference"] = "connected fixture"
+    if ((Start-HarnessServer $launch $expectedChild) -cne "isolated-launch") {
+        throw "The launch with both explicit pairs was not called."
+    }
+    $invalidRoot = Join-Path $root "invalid"
+    New-Item -ItemType Directory -Path $invalidRoot | Out-Null
+    $launch.ArgumentList = @("--test")
+    $launch.RedirectStandardOutput = Join-Path $invalidRoot "server.stdout.log"
+    Set-Content -LiteralPath (Join-Path $serverRoot "appsettings.json") -Value "{ invalid }"
+    try {
+        Start-HarnessServer $launch @{}
+        throw "The launch accepted malformed settings."
+    }
+    catch {
+        if ($_.Exception.Message -cne "Could not stage the harness server settings.") { throw }
+    }
+    if ($script:launchCount -ne 3) {
+        throw "Malformed settings reached the launch."
+    }
     foreach ($entry in $ambient.GetEnumerator()) {
         if ([Environment]::GetEnvironmentVariable($entry.Key) -cne $entry.Value) {
             throw "The harness did not restore the parent environment."
@@ -117,6 +170,8 @@ try {
     }
     Write-Host "Passed the isolated launch with $($aliases.Count) seeded identity aliases and two ambient settings files."
     Write-Host "Passed the isolated launch with a multi-word activated SDK reference."
+    Write-Host "Passed the isolated launch with both explicitly supplied pairs."
+    Write-Host "Passed rejection of malformed settings before startup."
 }
 finally {
     foreach ($entry in $previous.GetEnumerator()) {
