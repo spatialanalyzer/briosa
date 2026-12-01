@@ -1380,8 +1380,14 @@ function Invoke-RuntimeIdentityStatus {
 
     $run = Invoke-Cli $session.Name @("status", "--endpoint", $endpoint)
     $status = Read-Envelope $run "status" "succeeded" 0 $discoveryMethod "OK"
-    $serverInfo = $status.data.server_info
-    $identity = if ($serverInfo -is [pscustomobject]) { $serverInfo.connected_spatial_analyzer_identity }
+    $serverInfo = $null
+    $identity = $null
+    if ($status.data -is [pscustomobject]) {
+        $serverInfo = $status.data.server_info
+    }
+    if ($serverInfo -is [pscustomobject]) {
+        $identity = $serverInfo.connected_spatial_analyzer_identity
+    }
     Assert-Condition -Condition (
         $serverInfo -is [pscustomobject] -and
         $identity -is [pscustomobject] -and
