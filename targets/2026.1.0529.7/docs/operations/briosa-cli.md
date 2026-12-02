@@ -230,7 +230,7 @@ with four independent facts.
 | `request_sent` | Whether the CLI handed the changing request to the transport. |
 | `acceptance` | `not_accepted`, `accepted`, or `unknown`. Some refusals require a state revision equal to the one read immediately before dispatch. |
 | `completion` | `ended`, `continuing`, `unknown`, or null before acceptance. `server_stopped_waiting` is reserved for a delivered application request. |
-| `effect` | `reached`, `not_reached`, `unknown`, or null when there was no changing reply or attempt. State can show the requested effect even after a typed failure, for example a Stop timeout with SDK state `STOPPED`. |
+| `effect` | `reached`, `not_reached`, `unknown`, or null when no changing request was sent. State can show the requested effect even after a typed failure, for example a Stop timeout with SDK state `STOPPED`. |
 
 `evidence` records `response`, `lifecycle_error`, `cli`, or null.
 `failure_kind` and `recovery_guidance` carry the typed lifecycle values, when

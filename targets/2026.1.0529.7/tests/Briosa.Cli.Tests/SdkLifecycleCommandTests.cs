@@ -112,6 +112,96 @@ public sealed class SdkLifecycleCommandTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationOnEitherSideOfTransportHandOffPreservesTheSendFact(bool changing)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        using var cancellation = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heldMethod = changing ? Start : Read;
+        server.Reply = call =>
+        {
+            if (call.Path == heldMethod)
+            {
+                entered.TrySetResult();
+                return FakeReply.Hang();
+            }
+
+            return SdkRead(State(SpatialAnalyzerSdkState.Stopped));
+        };
+        var pending = CliRun.RunAsync(Arguments("start-spatial-analyzer-sdk", server),
+            cancellationToken: cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cancellation.CancelAsync();
+
+        var run = await pending;
+        Assert.Equal(changing ? 16 : 4, run.ExitCode);
+        Assert.Equal(changing, RequestSent(run));
+        Assert.Equal(changing ? "unknown" : "not_accepted", Fact(run, "acceptance"));
+        Assert.Equal(heldMethod, run.Envelope["transport"]!["method"]!.GetValue<string>());
+        Assert.Equal("CANCELLED", run.Envelope["transport"]!["status"]!.GetValue<string>());
+        Assert.Equal(changing ? [Read, Start] : new[] { Read }, LifecyclePaths(server));
+    }
+
+    [Fact]
+    public async Task ChangingDeadlineUsesOneRequestAndBareStatusLeavesItsOutcomeUnknown()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = call => call.Path == Read ? SdkRead(State(SpatialAnalyzerSdkState.Stopped)) : FakeReply.Hang();
+        var run = await CliRun.RunAsync([.. Arguments("start-spatial-analyzer-sdk", server), "--deadline-seconds", "1"]);
+        Assert.Equal(16, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Equal("unknown", Fact(run, "acceptance"));
+        Assert.Equal("DEADLINE_EXCEEDED", run.Envelope["transport"]!["status"]!.GetValue<string>());
+        Assert.Equal("transport-deadline-exceeded", run.DiagnosticCode);
+        Assert.Equal(1_000, run.Data["request"]!["deadline_milliseconds"]!.GetValue<long>());
+        Assert.Equal([Read, Start], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("Start", 55_000, 11_000)]
+    [InlineData("Connect", 100_000, 53_000)]
+    [InlineData("Reconnect", 100_000, 53_000)]
+    [InlineData("Recover", 65_000, 19_000)]
+    [InlineData("Stop", 55_000, 45_000)]
+    public void DeadlineUsesThePublishedBoundsAndTheLargerApplicationWait(string name, long fallback, long published)
+    {
+        var action = Enum.Parse<SdkLifecycleAction>(name);
+        var command = new LifecycleRequest(action, 7, []);
+        Assert.Equal(fallback, LifecycleTransport.DeadlineMilliseconds(command, null));
+        Assert.Equal(fallback, LifecycleTransport.DeadlineMilliseconds(command, new LifecycleBounds()));
+        var bounds = new LifecycleBounds
+        {
+            StartSdkMilliseconds = 1_000,
+            ConnectSpatialAnalyzerMilliseconds = 3_000,
+            RecoverSdkMilliseconds = 9_000,
+            StopSdkMilliseconds = 5_000,
+            LaunchSpatialAnalyzerMilliseconds = 25_000,
+            CloseOwnedSpatialAnalyzerMilliseconds = 40_000
+        };
+        Assert.Equal(published, LifecycleTransport.DeadlineMilliseconds(command, bounds));
+        Assert.Equal(2_000, LifecycleTransport.DeadlineMilliseconds(command with { Deadline = TimeSpan.FromSeconds(2) }, bounds));
+    }
+
+    [Theory]
+    [InlineData(0U)]
+    [InlineData(1U)]
+    public async Task OlderServersCanReadButCannotChangeLifecycle(uint revision)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.ServerInfo.Compatibility.Revision = revision;
+        server.Reply = call => call.Path == Read ? SdkRead(State()) : ApplicationRead();
+        var status = await CliRun.RunAsync(["lifecycle", "status", "--endpoint", server.Endpoint]);
+        Assert.Equal(0, status.ExitCode);
+        var run = await CliRun.RunAsync(Arguments("stop-spatial-analyzer-sdk", server, 7));
+        Assert.Equal(5, run.ExitCode);
+        Assert.False(RequestSent(run));
+        Assert.Equal("lifecycle-server-too-old", run.DiagnosticCode);
+        Assert.Equal([Read, App], LifecyclePaths(server));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TargetNotIdentifiedRefusesAfterReads(bool ambiguous)

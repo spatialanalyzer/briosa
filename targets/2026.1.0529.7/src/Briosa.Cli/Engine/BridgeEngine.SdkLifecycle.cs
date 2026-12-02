@@ -263,9 +263,21 @@ internal sealed partial class BridgeEngine
     {
         try
         {
-            var info = await connection.GetServerInfoAsync(cancellationToken).ConfigureAwait(false);
-            var state = await lifecycle.ReadSdkAsync(cancellationToken).ConfigureAwait(false);
-            if (state is not null && LifecycleStates.Understood(state) && ServerAssessment.Assess(info).Verified)
+            GetServerInfoResponse? info;
+            try
+            {
+                info = await connection.GetServerInfoAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (RpcException)
+            {
+                info = null;
+            }
+
+            var state = connection.Unusable || cancellationToken.IsCancellationRequested
+                ? null
+                : await lifecycle.ReadSdkAsync(cancellationToken).ConfigureAwait(false);
+            if (info is not null && state is not null && LifecycleStates.Understood(state) &&
+                ServerAssessment.Assess(info).Verified)
             {
                 data["server_info"] = ProtocolJson.ToNode(info);
                 data["server_info_read"] = "after_request";

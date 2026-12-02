@@ -97,6 +97,59 @@ public sealed class McpLifecycleTests
         Assert.Single(server.Calls, call => call.Path == Stop);
     }
 
+    [Fact]
+    public async Task AnApplicationGenerationDoesNotAuthorizeAnSdkChange()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State();
+        server.Reply = call => call.Path == App ? ApplicationRead() : SdkRead(sdk);
+        await using var run = McpRun.Start(server.Endpoint, allowed: ["sdk-lifecycle"]);
+        await run.InitializeAsync();
+
+        var status = await run.ToolAsync(2, StatusTool, "{}");
+        Assert.Equal(1, status.Data["spatial_analyzer_state"]!["application_generation"]!.GetValue<int>());
+        Assert.Equal(7, status.Data["sdk_state"]!["sdk_generation"]!.GetValue<int>());
+        sdk = State(generation: 1);
+        var refused = await run.ToolAsync(3, StopTool, """{"expected_sdk_generation":1}""");
+        Assert.Equal("lifecycle-generation-not-read", refused.DiagnosticCode);
+        Assert.Equal([Read, App, Read], LifecyclePaths(server));
+    }
+
+    [Fact]
+    public async Task ANewAttachmentForgetsPreviouslyShownGenerations()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var drop = false;
+        server.Reply = call => call.Path switch
+        {
+            Read when drop => FakeReply.Drop(),
+            Read => SdkRead(State()),
+            App => ApplicationRead(),
+            Stop => FakeReply.Ok(new StopSpatialAnalyzerSdkResponse { State = State(SpatialAnalyzerSdkState.Stopped) }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+        await using var run = McpRun.Start(server.Endpoint, allowed: ["sdk-lifecycle"]);
+        await run.InitializeAsync();
+
+        var first = await run.ToolAsync(2, StatusTool, "{}");
+        Assert.Equal("attached", first.SessionState);
+        drop = true;
+        var lost = await run.ToolAsync(3, StatusTool, "{}");
+        Assert.Equal("invalid", lost.SessionState);
+        drop = false;
+        var reattached = await run.ToolAsync(4, "briosa_status",
+            $$"""{"reattach_attachment_id":"{{first.AttachmentId}}"}""");
+        Assert.Equal("attached", reattached.SessionState);
+        Assert.NotEqual(first.AttachmentId, reattached.AttachmentId);
+        var refused = await run.ToolAsync(5, StopTool, Expected);
+        Assert.Equal("lifecycle-generation-not-read", refused.DiagnosticCode);
+        Assert.DoesNotContain(server.Calls, call => call.Path == Stop);
+
+        var stopped = await run.ToolAsync(6, StopTool, Expected);
+        Assert.Equal("succeeded", stopped.Outcome);
+        Assert.Single(server.Calls, call => call.Path == Stop);
+    }
+
     [Theory]
     [InlineData("after-send", "client-fault-after-send")]
     [InlineData("session-returning", "client-fault-after-send")]
