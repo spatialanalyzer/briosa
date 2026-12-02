@@ -126,6 +126,7 @@ internal static class CliLifecycleReplyHost
         public override Task<LaunchSpatialAnalyzerResponse> LaunchSpatialAnalyzer(LaunchSpatialAnalyzerRequest request,
             ServerCallContext context)
         {
+            reply.Arrivals.Enqueue(context.Method);
             Assert.Equal(LaunchSpatialAnalyzerRequest.InitialContentOneofCase.None, request.InitialContentCase);
             throw reply.ErrorFor(context.Method);
         }
@@ -133,6 +134,7 @@ internal static class CliLifecycleReplyHost
         public override Task<CloseOwnedSpatialAnalyzerResponse> CloseOwnedSpatialAnalyzer(CloseOwnedSpatialAnalyzerRequest request,
             ServerCallContext context)
         {
+            reply.Arrivals.Enqueue(context.Method);
             Assert.Equal(reply.Generation, request.ExpectedApplicationGeneration);
             throw reply.ErrorFor(context.Method);
         }
@@ -166,23 +168,40 @@ internal static class CliLifecycleReplyHost
         });
 
         public override Task<StartSpatialAnalyzerSdkResponse> StartSpatialAnalyzerSdk(StartSpatialAnalyzerSdkRequest request,
-            ServerCallContext context) => throw reply.ErrorFor(context.Method);
+            ServerCallContext context)
+        {
+            reply.Arrivals.Enqueue(context.Method);
+            throw reply.ErrorFor(context.Method);
+        }
 
         public override Task<ConnectToSpatialAnalyzerResponse> ConnectToSpatialAnalyzer(ConnectToSpatialAnalyzerRequest request,
-            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+            ServerCallContext context)
+        {
+            reply.Arrivals.Enqueue(context.Method);
+            throw ErrorFor(context, request.ExpectedSdkGeneration);
+        }
 
         public override Task<ReconnectToSpatialAnalyzerResponse> ReconnectToSpatialAnalyzer(ReconnectToSpatialAnalyzerRequest request,
-            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+            ServerCallContext context)
+        {
+            reply.Arrivals.Enqueue(context.Method);
+            throw ErrorFor(context, request.ExpectedSdkGeneration);
+        }
 
         public override Task<RecoverSpatialAnalyzerSdkResponse> RecoverSpatialAnalyzerSdk(RecoverSpatialAnalyzerSdkRequest request,
             ServerCallContext context)
         {
+            reply.Arrivals.Enqueue(context.Method);
             Assert.Equal(SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay, request.Mode);
             throw ErrorFor(context, request.ExpectedSdkGeneration);
         }
 
         public override Task<StopSpatialAnalyzerSdkResponse> StopSpatialAnalyzerSdk(StopSpatialAnalyzerSdkRequest request,
-            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+            ServerCallContext context)
+        {
+            reply.Arrivals.Enqueue(context.Method);
+            throw ErrorFor(context, request.ExpectedSdkGeneration);
+        }
 
         private RpcException ErrorFor(ServerCallContext context, int generation)
         {
@@ -195,12 +214,12 @@ internal static class CliLifecycleReplyHost
 internal sealed record CliLifecycleReply(string Method, int Generation, Status Status, Metadata Trailers,
     SpatialAnalyzerSdkLifecycleState? BeforeSdk = null)
 {
+    // Record each arrival at handler entry so a failed expectation cannot hide it from the test.
     public ConcurrentQueue<string> Arrivals { get; } = new();
 
     public RpcException ErrorFor(string method)
     {
         Assert.Equal(Method, method);
-        Arrivals.Enqueue(method);
         return new RpcException(Status, Trailers);
     }
 }
