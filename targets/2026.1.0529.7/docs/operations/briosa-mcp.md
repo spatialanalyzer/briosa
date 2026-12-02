@@ -8,8 +8,8 @@ the same server verification, strict input rules, caller restriction, single
 submission, outcome classification, result envelope, and result delivery. Only the
 transport differs.
 
-The six default tools are read-only. An explicit grant adds five SDK lifecycle
-tools. What works depends on what is running:
+The six default tools are read-only. The SDK grant adds five tools and the
+application grant adds two. What works depends on what is running:
 
 - **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. A
   tool call whose arguments fit the tool's schema and pass the session's own checks
@@ -89,9 +89,9 @@ cannot use is reported on standard error only, as one value-free line such as
 
 ## Operation and lifecycle access
 
-- **Operator-managed server and application.** It talks to a Briosa server that
-  the engineer started. The engineer also starts and closes SpatialAnalyzer
-  and manages version evidence. Enable SDK lifecycle changes separately.
+- **Operator-managed server.** It talks to a Briosa server that the engineer
+  started. The engineer manages version evidence. Enable SDK and application
+  lifecycle changes with separate grants.
 - **Fixed tools.** There is no tool per operation. An agent discovers operations
   with the discovery tools and reads an operation's request schema as data from
   `briosa_describe_operation`.
@@ -188,7 +188,7 @@ checks that standard output carries only JSON-RPC, that standard error carries o
 value-free lines listed [below](#standard-output-and-standard-error), and that neither,
 nor any notice, repeats a value from a request.
 
-The server's MCP instructions describe the active grant, the lifecycle read, and
+The server's MCP instructions describe the active grants, the lifecycle read, and
 the workflow from briosa_status to briosa_query. They explain how to inspect
 the working frame, active collection, and units. A result with mcp.do_not_retry
 set requires a state check before another request. Each tool description reminds
@@ -246,6 +246,45 @@ established by the server's evidence. `lifecycle_failed`,
 choosing a next action. A lost connection or deadline after hand-off can leave
 an unknown lifecycle outcome. If the host cancelled the call, it gets no tool response. See
 [cancellation and concurrency](#cancellation-and-concurrency) for the next steps.
+
+## Application lifecycle grant
+
+The two application tools work with Server 0.10.2 or later for SpatialAnalyzer
+`2026.1.0529.7`. Start the MCP process with `--allow application-lifecycle`.
+Supply `--allow sdk-lifecycle` separately to enable SDK changes as well.
+The application grant alone lists eight tools. Both grants list thirteen.
+A tool without its grant is omitted from `tools/list` and returns
+`Unknown tool.` before argument validation.
+
+| Tool | Arguments |
+| --- | --- |
+| `briosa_launch_spatial_analyzer` | `start_minimized` (optional Boolean) |
+| `briosa_close_owned_spatial_analyzer` | `expected_application_generation` (required positive integer) |
+
+Both tools advertise `readOnlyHint: false`, `idempotentHint: false`, and
+`openWorldHint: false`. Close advertises `destructiveHint: true`, and Launch
+advertises `destructiveHint: false`.
+
+Launch opens the configured licensed desktop application on this computer
+under the server's Windows account. It gives no particular job and no claim
+on the SDK ports. The duplicate check relies on eligible processes the server
+can observe. The server can miss an inaccessible process and skips scanning
+for others while it holds an application it launched. Use a station set aside
+for unattended launch and attachment, with one SpatialAnalyzer installation
+and nobody else's work open.
+
+Close attempts a normal close of a generation this server launched, whoever
+asked for Launch. The server requires the exact generation and a stopped SDK.
+Use an application generation shown by an earlier lifecycle result on the
+current attachment. SDK generations are tracked separately. After a continuing
+or unknown Close, read `briosa_lifecycle_status` and inspect the station. Do
+not send Close again on the strength of a state read alone.
+
+With default bounds, Launch and Close have 40 seconds for the changing RPC
+and up to 100 seconds of network requests per call, plus session queue and
+local processing time. An accepted Launch can keep starting after the server
+stops waiting. It may also have become ready or exited. The [CLI guide](briosa-cli.md#application-lifecycle-commands)
+describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 
 ## Results
 
@@ -336,8 +375,9 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
-The following table and notice rules cover the five original tools. See
-[SDK lifecycle grant](#sdk-lifecycle-grant) for lifecycle outcomes and notices.
+The following table and notice rules cover the five original tools. Lifecycle
+outcomes and notices are described under [SDK lifecycle grant](#sdk-lifecycle-grant)
+and [application lifecycle grant](#application-lifecycle-grant).
 Hosts and models commonly retry a tool call that reports an error. An MP call that may
 have run without a plain success must not be repeated without checking SpatialAnalyzer
 first, and repeating a successful call runs it again, so `isError` is `true` exactly
@@ -584,7 +624,8 @@ is invalid, not by habit.
 
 **Deadlines.** `briosa_query` waits for its MP reply until the server answers, the
 connection ends, or the host cancels it. Discovery RPCs have 15-second deadlines.
-Lifecycle tools use their [own deadlines](#sdk-lifecycle-grant).
+Lifecycle tools use the [SDK](#sdk-lifecycle-grant) and
+[application](#application-lifecycle-grant) deadlines.
 
 **Cancellation.** A host's `notifications/cancelled` for a tool call stops waiting for
 it, the same as the CLI's first `Ctrl+C`:
@@ -597,8 +638,8 @@ it, the same as the CLI's first `Ctrl+C`:
   still run the read. Discovery cancelled before the changing request leaves
   that request unsent. For `briosa_query`, cancelling discovery before the MP
   request gives `rejected_locally` with `client-cancelled-before-send`.
-- If the host cancels the changing RPC after hand-off, the SDK change may still
-  take effect for every client. Cancelling the refresh after a terminal
+- If the host cancels the changing RPC after hand-off, the SDK or application
+  change may still take effect for every client. Cancelling the refresh after a terminal
   lifecycle reply preserves the outcome in that reply. Any change the server
   completed still stands. The host gets no tool response. Cancellation before
   the HTTP/2 stream opens can leave the attachment usable. An abandoned stream

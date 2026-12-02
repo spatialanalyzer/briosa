@@ -74,6 +74,9 @@ $executionMembers = @("request_sent", "caller_restriction", "disposition", "disp
     "recovery_guidance", "replay_guidance", "replay_safety", "worker_generation", "mp_execution")
 $mcpTools = @("briosa_status", "briosa_list_categories", "briosa_search_operations", "briosa_describe_operation",
     "briosa_query", "briosa_lifecycle_status")
+$sdkLifecycleTools = @("briosa_start_spatial_analyzer_sdk", "briosa_connect_to_spatial_analyzer",
+    "briosa_reconnect_to_spatial_analyzer", "briosa_recover_spatial_analyzer_sdk", "briosa_stop_spatial_analyzer_sdk")
+$applicationLifecycleTools = @("briosa_launch_spatial_analyzer", "briosa_close_owned_spatial_analyzer")
 # The operations the scenarios use, by their reviewed tiers.
 $readOperation = "utility_operations.get_working_frame_properties"
 $readMethod = "/briosa.UtilityOperations/GetWorkingFrameProperties"
@@ -255,20 +258,9 @@ function Wait-ForListener {
             return $false
         }
 
-        $client = [Net.Sockets.TcpClient]::new()
-        $connected = $false
-        try {
-            $task = $client.ConnectAsync([Net.IPAddress]::Loopback, $Port)
-            $connected = $task.Wait(250) -and $client.Connected
-        }
-        catch {
-        }
-        finally {
-            $client.Dispose()
-        }
-
-        if ($connected) {
-            $listeners = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+        # Check ownership before the harness connects to this port.
+        $listeners = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+        if ($listeners.Count -gt 0) {
             if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $Process.Id) {
                 throw "The CLI scenario port does not belong to its packaged server."
             }
@@ -816,11 +808,14 @@ function Start-McpProcess {
 }
 
 function Start-Mcp {
-    param([string]$CliProfile = $defaultProfile, [switch]$AllowSdkLifecycle)
+    param([string]$CliProfile = $defaultProfile, [switch]$AllowSdkLifecycle, [switch]$AllowApplicationLifecycle)
 
     $arguments = @("mcp", "--endpoint", $endpoint)
     if ($AllowSdkLifecycle) {
         $arguments += @("--allow", "sdk-lifecycle")
+    }
+    if ($AllowApplicationLifecycle) {
+        $arguments += @("--allow", "application-lifecycle")
     }
 
     Start-McpProcess (New-CliProcessStartInfo -Arguments $arguments -CliProfile $CliProfile)
@@ -1400,7 +1395,8 @@ function Invoke-UnreachableScenarios {
 }
 
 $sdkLifecycleService = "/briosa.SpatialAnalyzerSdkLifecycle"
-$applicationLifecycleRead = "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState"
+$applicationLifecycleService = "/briosa.SpatialAnalyzerLifecycle"
+$applicationLifecycleRead = "$applicationLifecycleService/GetSpatialAnalyzerState"
 
 function Read-CliLifecycle {
     param([Parameter(Mandatory)][string]$Name)
@@ -1562,8 +1558,7 @@ function Invoke-SdkLifecycleMcp {
         Assert-Condition ($initialize.instructions.Contains("The sdk-lifecycle grant enables", [StringComparison]::Ordinal)) "The granted MCP session did not describe its permissions."
         Send-McpNotification $mcp "notifications/initialized"
         $tools = Invoke-Mcp $mcp 2 "tools/list" ([ordered]@{})
-        $expectedTools = $mcpTools + @("briosa_start_spatial_analyzer_sdk", "briosa_connect_to_spatial_analyzer",
-            "briosa_reconnect_to_spatial_analyzer", "briosa_recover_spatial_analyzer_sdk", "briosa_stop_spatial_analyzer_sdk")
+        $expectedTools = $mcpTools + $sdkLifecycleTools
         Assert-Condition (($tools.tools.name -join ',') -ceq ($expectedTools -join ',')) "The SDK tools differ from the granted surface."
         $before = Invoke-McpTool $mcp 3 "briosa_lifecycle_status" ([ordered]@{}) "succeeded" $false $false $applicationLifecycleRead "OK"
         Assert-Condition ($before.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK was not stopped."
@@ -1581,6 +1576,139 @@ function Invoke-SdkLifecycleMcp {
     finally {
         Stop-Mcp $mcp | Out-Null
     }
+}
+
+function Assert-OwnedFakeApplication {
+    param([Parameter(Mandatory)]$Reply)
+
+    $state = $Reply.data.spatial_analyzer_state
+    Assert-Condition ($Reply.data.request.request_sent -and $Reply.data.request.acceptance -ceq "accepted" -and
+        $Reply.data.request.completion -ceq "ended" -and $Reply.data.request.effect -ceq "reached" -and
+        $state.application_state -ceq "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING" -and
+        $state.ownership -ceq "SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED" -and $state.application_generation -gt 0) `
+        "The server did not report the launched fake application as its own."
+    $children = @(Get-ChildProcessRecord $serverProcess.Id $serverStartTime |
+        Where-Object { $_.ExecutablePath -ieq $fakeApplicationExecutable })
+    Assert-Condition ($children.Count -eq 1) "The packaged server did not start exactly one process from the fake executable."
+    return $state.application_generation
+}
+
+function Assert-ClosedFakeApplication {
+    param([Parameter(Mandatory)]$Reply)
+
+    $state = $Reply.data.spatial_analyzer_state
+    Assert-Condition ($Reply.data.request.request_sent -and $Reply.data.request.acceptance -ceq "accepted" -and
+        $Reply.data.request.completion -ceq "ended" -and $Reply.data.request.effect -ceq "reached" -and
+        $state.application_state -ceq "SPATIAL_ANALYZER_APPLICATION_STATE_NOT_RUNNING" -and
+        $state.ownership -ceq "SPATIAL_ANALYZER_OWNERSHIP_NONE" -and
+        $null -eq $state.PSObject.Properties["application_generation"]) "The server did not report a completed normal close."
+    $children = @(Get-ChildProcessRecord $serverProcess.Id $serverStartTime |
+        Where-Object { $_.ExecutablePath -ieq $fakeApplicationExecutable })
+    Assert-Condition ($children.Count -eq 0) "The fake application remained after Close."
+}
+
+function Assert-ApplicationArrivals {
+    param([Parameter(Mandatory)][int]$Launches)
+
+    $audit = Join-Path $scenarioRoot "server.stdout.log"
+    $arrivalPattern = '\bLifecycleAuditLogger\[1303\] LifecycleRpcStarted .*\bRpc=(LaunchSpatialAnalyzer|CloseOwnedSpatialAnalyzer)(?: |$)'
+    $terminalPattern = '\bLifecycleAuditLogger\[(1302|1304)\].*\bRpc=CloseOwnedSpatialAnalyzer(?: |$)'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $finished = @(Select-String -LiteralPath $audit -CaseSensitive -Pattern $terminalPattern).Count -gt 0
+        if (-not $finished) { Start-Sleep -Milliseconds 100 }
+    } until ($finished -or $clock.Elapsed.TotalSeconds -ge 5)
+    Assert-Condition $finished "The packaged server did not log the Close result."
+    $arrivals = @(Select-String -LiteralPath $audit -CaseSensitive -Pattern $arrivalPattern)
+    $launchCount = @($arrivals | Where-Object { $_.Matches[0].Groups[1].Value -ceq "LaunchSpatialAnalyzer" }).Count
+    $closeCount = @($arrivals | Where-Object { $_.Matches[0].Groups[1].Value -ceq "CloseOwnedSpatialAnalyzer" }).Count
+    Assert-Condition ($launchCount -eq $Launches -and $closeCount -eq 1) "The packaged application lifecycle RPC counts differed."
+}
+
+function Invoke-ApplicationLifecycleCli {
+    $before = Read-CliLifecycle "application-before-launch"
+    Assert-Condition ($before.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED" -and
+        $before.data.spatial_analyzer_state.application_state -ceq "SPATIAL_ANALYZER_APPLICATION_STATE_NOT_RUNNING") `
+        "The fake station did not start with a stopped SDK and an absent application."
+    $run = Invoke-Cli "launch-spatial-analyzer" @("lifecycle", "launch-spatial-analyzer", "--start-minimized",
+        "--allow", "application-lifecycle", "--endpoint", $endpoint)
+    $launched = Read-Envelope $run "lifecycle launch-spatial-analyzer" "succeeded" 0 "$applicationLifecycleService/LaunchSpatialAnalyzer" "OK"
+    $generation = Assert-OwnedFakeApplication $launched
+    $run = Invoke-Cli "close-owned-spatial-analyzer" @("lifecycle", "close-owned-spatial-analyzer",
+        "--expected-application-generation", [string]$generation, "--allow", "application-lifecycle", "--endpoint", $endpoint)
+    $closed = Read-Envelope $run "lifecycle close-owned-spatial-analyzer" "succeeded" 0 "$applicationLifecycleService/CloseOwnedSpatialAnalyzer" "OK"
+    Assert-ClosedFakeApplication $closed
+    Assert-ApplicationArrivals 1
+}
+
+function Invoke-ApplicationLifecycleMcp {
+    $mcp = Start-Mcp -AllowApplicationLifecycle
+    $initializeArguments = [ordered]@{
+        protocolVersion = "2025-11-25"
+        capabilities = [ordered]@{}
+        clientInfo = [ordered]@{ name = "briosa-cli-scenarios"; version = "1.0.0" }
+    }
+    try {
+        $initialize = Invoke-Mcp $mcp 1 "initialize" $initializeArguments
+        Assert-Condition ($initialize.instructions.Contains("The application-lifecycle grant enables", [StringComparison]::Ordinal)) `
+            "The MCP server did not describe the application grant."
+        Send-McpNotification $mcp "notifications/initialized"
+        $tools = Invoke-Mcp $mcp 2 "tools/list" ([ordered]@{})
+        Assert-Condition (($tools.tools.name -join ',') -ceq (($mcpTools + $applicationLifecycleTools) -join ',')) `
+            "The application grant enabled a different set of tools."
+        $launched = Invoke-McpTool $mcp 3 "briosa_launch_spatial_analyzer" ([ordered]@{ start_minimized = $true }) `
+            "succeeded" $false $false "$applicationLifecycleService/LaunchSpatialAnalyzer" "OK"
+        $generation = Assert-OwnedFakeApplication $launched
+        $closed = Invoke-McpTool $mcp 4 "briosa_close_owned_spatial_analyzer" `
+            ([ordered]@{ expected_application_generation = $generation }) "succeeded" $false $false `
+            "$applicationLifecycleService/CloseOwnedSpatialAnalyzer" "OK"
+        Assert-ClosedFakeApplication $closed
+        Assert-McpSession $mcp @("briosa-cli mcp: attached")
+    }
+    finally {
+        Stop-Mcp $mcp | Out-Null
+    }
+
+    $mcp = Start-Mcp -AllowSdkLifecycle -AllowApplicationLifecycle
+    try {
+        $null = Invoke-Mcp $mcp 1 "initialize" $initializeArguments
+        Send-McpNotification $mcp "notifications/initialized"
+        $tools = Invoke-Mcp $mcp 2 "tools/list" ([ordered]@{})
+        Assert-Condition (($tools.tools.name -join ',') -ceq (($mcpTools + $sdkLifecycleTools + $applicationLifecycleTools) -join ',')) `
+            "Both lifecycle grants did not enable the expected thirteen tools."
+        Assert-McpSession $mcp @()
+    }
+    finally {
+        Stop-Mcp $mcp | Out-Null
+    }
+
+    Assert-ApplicationArrivals 1
+}
+
+function Invoke-ExternalApplicationCloseRefusal {
+    $external = Read-CliLifecycle "external-application-before-close"
+    $state = $external.data.spatial_analyzer_state
+    Assert-Condition ($state.application_state -ceq "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING" -and
+        $state.ownership -ceq "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL") "The fake application did not appear as external."
+    $run = Invoke-Cli "close-external-fake-application" @("lifecycle", "close-owned-spatial-analyzer",
+        "--expected-application-generation", [string]$state.application_generation, "--allow", "application-lifecycle",
+        "--endpoint", $endpoint)
+    $refused = Read-Envelope $run "lifecycle close-owned-spatial-analyzer" "lifecycle_refused" 13 `
+        "$applicationLifecycleService/CloseOwnedSpatialAnalyzer" "FAILED_PRECONDITION" -StandardErrorCode "spatial-analyzer-not-owned"
+    Assert-Condition ($refused.failure.diagnostic_code -ceq "spatial-analyzer-not-owned" -and
+        $refused.data.request.acceptance -ceq "not_accepted" -and $refused.data.request.effect -ceq "not_reached") `
+        "Close did not report the expected ownership refusal."
+    $survivor = Get-Process -Id $fakeApplication.Id -ErrorAction Stop
+    try {
+        Assert-Condition (-not $fakeApplication.HasExited -and -not $survivor.HasExited -and
+            $survivor.StartTime -eq $fakeApplicationStartTime -and $survivor.Path -ieq $fakeApplicationExecutable) `
+            "The external fake application did not survive with the same process identity."
+    }
+    finally {
+        $survivor.Dispose()
+    }
+
+    Assert-ApplicationArrivals 0
 }
 
 function Invoke-RuntimeIdentityStatus {
@@ -2076,9 +2204,18 @@ try {
     foreach ($directory in @($scenarioRoot, $logRoot, $cliWorkingDirectory)) {
         [IO.Directory]::CreateDirectory($directory) | Out-Null
     }
-    # A free port nothing listens on.
-    $endpoint = "http://127.0.0.1:$(Get-AvailablePort)"
-    Invoke-UnreachableScenarios
+    # Reserve a port without listening so another process cannot claim it during the test.
+    $unreachableSocket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,
+        [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $unreachableSocket.ExclusiveAddressUse = $true
+        $unreachableSocket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+        $endpoint = "http://127.0.0.1:$($unreachableSocket.LocalEndPoint.Port)"
+        Invoke-UnreachableScenarios
+    }
+    finally {
+        $unreachableSocket.Dispose()
+    }
 
     foreach ($session in @(
             [pscustomobject]@{ Name = "runtime-verified-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus $targetVersion $true "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH" } },
@@ -2090,6 +2227,9 @@ try {
             [pscustomobject]@{ Name = "sdk-lifecycle-reconnect"; Worker = "disconnected"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "reconnect" } },
             [pscustomobject]@{ Name = "sdk-lifecycle-runtime-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "runtime-match" } },
             [pscustomobject]@{ Name = "sdk-lifecycle-runtime-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "runtime-mismatch" } },
+            [pscustomobject]@{ Name = "application-lifecycle-cli"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ApplicationLifecycleCli } },
+            [pscustomobject]@{ Name = "application-lifecycle-mcp"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ApplicationLifecycleMcp } },
+            [pscustomobject]@{ Name = "application-lifecycle-external"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ExternalApplicationCloseRefusal } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -2117,9 +2257,11 @@ try {
             Copy-Item -LiteralPath $smokeWorkerExe -Destination $fakeApplicationExecutable
             $port = Get-AvailablePort
             $endpoint = "http://127.0.0.1:$port"
-            $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
-                -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
-            $fakeApplicationStartTime = $fakeApplication.StartTime
+            if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp")) {
+                $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
+                    -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
+                $fakeApplicationStartTime = $fakeApplication.StartTime
+            }
             $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
             $workerExitSignalPath = if ($session.Name -ceq "sdk-lifecycle-exit") { Join-Path $scenarioRoot "worker-exit" }
             $workerStatePath = if ($session.Worker -ceq "hang-first-execute") { Join-Path $scenarioRoot "first-execute" }
@@ -2152,6 +2294,10 @@ try {
             if ($session.Name -clike "sdk-lifecycle-*") {
                 & $session.Run
                 Write-Host "Passed packaged SDK lifecycle session: $($session.Name)"
+            }
+            elseif ($session.Name -clike "application-lifecycle-*") {
+                & $session.Run
+                Write-Host "Passed packaged application lifecycle session: $($session.Name)"
             }
             else {
                 # Existing inspection and smoke sessions start with a prepared fake SDK.
@@ -2214,7 +2360,7 @@ try {
                 }
             }
 
-            if ($fakeApplication.HasExited) {
+            if ($null -ne $fakeApplication -and $fakeApplication.HasExited) {
                 throw "The CLI scenarios terminated the externally owned fake application in session '$($session.Name)'."
             }
         }

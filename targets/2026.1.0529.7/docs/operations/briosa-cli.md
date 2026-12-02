@@ -6,7 +6,8 @@ without writing a program. It writes one JSON document per command to standard
 output. `Briosa.Cli.exe mcp` runs the same engine as a local stdio MCP server for AI
 hosts; see [Briosa MCP server](briosa-mcp.md).
 
-The CLI runs read-only MP operations. The SDK lifecycle commands require a separate grant. What works depends on what is running:
+The CLI runs read-only MP operations. SDK and application lifecycle commands
+require separate grants. What works depends on what is running:
 
 - **Nothing else:** `version` and `help` work offline. A `status`, `ops` or `call` command
   that passes the checks the CLI makes before sending anything reports that the Briosa
@@ -34,10 +35,11 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 
 ## Operation and lifecycle access
 
-- **Operator-managed server and application.** The CLI talks to a Briosa server the
-  engineer started, for example with the Control Center. The engineer also starts
-  and closes SpatialAnalyzer and manages version evidence. An explicit
-  `sdk-lifecycle` grant enables SDK changes on the running server.
+- **Operator-managed server.** The CLI talks to a Briosa server the engineer
+  started, for example with the Control Center. The engineer manages version
+  evidence. The `sdk-lifecycle` grant enables SDK changes, and the
+  `application-lifecycle` grant enables launch and normal close of SpatialAnalyzer
+  through the running server.
 - **Local only.** The endpoint is `http://127.0.0.1:50051` unless `--endpoint`
   names another. It must be `http://`, an IP loopback address (`127.0.0.0/8` or
   `[::1]`), and an explicit port. Hostnames, including `localhost`, are rejected,
@@ -169,8 +171,8 @@ The server's lifecycle RPCs are available to other local clients.
 
 Each lifecycle command verifies the server with `GetServerInfo` and
 `ListCapabilities` on its connection. Connect and Reconnect then read the
-application state. Every changing command reads the SDK state immediately before
-submission.
+application state. Every changing SDK command reads the SDK state immediately
+before submission.
 
 - Connect and Reconnect are refused with `lifecycle-application-not-identified`
   if the server reports ambiguity or an unconfirmed external SpatialAnalyzer.
@@ -205,20 +207,57 @@ for that request.
 | Connect or Reconnect | 100 s | 215 s |
 | Recover | 65 s | 140 s |
 | Stop | 55 s | 130 s |
+| Launch or Close | 40 s | 100 s |
 
 The whole-command figures sum the request deadlines, including the refresh
 where applicable. Local startup adds time. `--deadline-seconds N` overrides
 only the changing request, from 1 to 86,400 seconds. In particular, a Stop
 deadline can expire before a long or interactive MP call finishes.
 
-### Lifecycle results
+## Application lifecycle commands
+
+Launch and Close require Server 0.10.2 or later for SpatialAnalyzer
+`2026.1.0529.7` and the `--allow application-lifecycle` grant. The SDK grant
+is separate. Each command verifies the server with `GetServerInfo` and
+`ListCapabilities` before sending its changing request. The server checks
+the application and SDK preconditions.
+
+| Command after `lifecycle` | Additional option | Effect on the station |
+| --- | --- | --- |
+| `launch-spatial-analyzer` | `--start-minimized` (optional) | Opens the configured licensed desktop application on this computer under the server's Windows account. The request sends neither a job file path nor an instrument name. Launch gives no particular job and no claim on the SDK ports. |
+| `close-owned-spatial-analyzer` | `--expected-application-generation N` (required, positive) | Attempts a normal close of the named application this server launched, whoever requested launch. The server requires a matching generation and a stopped SDK. It never forces the application closed. |
+
+Use a station set aside for unattended launch and attachment, with one
+SpatialAnalyzer installation and nobody else's work open. Launch's duplicate
+check refuses when the server observes an eligible process. The scan uses the
+configured executable path and can miss an inaccessible process. While the
+server holds an application it launched, it observes that process and skips
+scanning for a second one. A generation number can recur after a Briosa server
+restart. Other local clients can use the lifecycle RPCs directly.
+
+Read `lifecycle status` and take the application generation from the result
+before choosing Close. After an unknown or continuing Close, read lifecycle
+state and inspect the station before deciding what to do. A state read alone
+does not authorize sending Close again.
+
+| Server evidence | Application lifecycle result |
+| --- | --- |
+| A normal close attempt returned false. | Exit 14. The attempt ended without evidence that it reached the goal. |
+| The startup bound expired. | Exit 15 with `server_stopped_waiting`. The process can keep starting, become ready, or exit. |
+| The shutdown bound expired and the server observed `EXITED` for the named generation. | Exit 14 with `ended` and `reached`. |
+| The shutdown bound expired with any other state. | Exit 15 with `server_stopped_waiting` and `unknown` effect. The server's close request returned true and it did not observe exit of the named generation. |
+| A typed `application-lifecycle-request-withdrawn` arrives for Launch. | Exit 16. A fault while the caller cancels can produce this diagnostic after start. |
+| A typed `application-lifecycle-caller-stopped-waiting` arrives for Launch. | Exit 15 with `continuing`. The server finishes the accepted launch under its startup bound. |
+| The caller's own cancellation or deadline gives a bare status after hand-off. | Exit 16. Close has no separate acceptance point at the server. |
+
+## Lifecycle results
 
 The result uses envelope version 1. `execution` and `failure.kind` are null.
 `data` includes `lifecycle_version` (1), `allowed`, `sdk_state`,
 `spatial_analyzer_state`, `state_source`, `server_info`, `server_info_read`, and
 `request`. State snapshots use exact protobuf JSON field names. `state_source`
-reports `read`, `response`, or `lifecycle_error` for the SDK state when
-present. The application snapshot comes from the read. `server_info_read` is
+reports `read`, `response`, or `lifecycle_error` for state returned by a
+lifecycle read or the changing RPC. `server_info_read` is
 `before_request`, `after_request`, or null when server information was unavailable.
 `request` is null for `lifecycle status`.
 
@@ -229,8 +268,8 @@ with four independent facts.
 | --- | --- |
 | `request_sent` | Whether the CLI handed the changing request to the transport. |
 | `acceptance` | `not_accepted`, `accepted`, or `unknown`. Some refusals require a state revision equal to the one read immediately before dispatch. |
-| `completion` | `ended`, `continuing`, `unknown`, or null before acceptance. `server_stopped_waiting` is reserved for a delivered application request. |
-| `effect` | `reached`, `not_reached`, `unknown`, or null when no changing request was sent. State can show the requested effect even after a typed failure, for example a Stop timeout with SDK state `STOPPED`. |
+| `completion` | `ended`, `continuing`, `unknown`, or null before acceptance. `server_stopped_waiting` means the server stopped waiting at the application startup or shutdown bound. |
+| `effect` | `reached`, `not_reached`, `unknown`, or null when no changing request was sent. State can show the goal even after a typed failure. A Close goal is reached at `NOT_RUNNING` or `EXITED` for the exact named generation. |
 
 `evidence` records `response`, `lifecycle_error`, `cli`, or null.
 `failure_kind` and `recovery_guidance` carry the typed lifecycle values, when
@@ -252,7 +291,7 @@ handles identity corrections and any needed server restart.
 | ---: | --- | --- |
 | 13 | `lifecycle_refused` | A typed server refusal established that the change was unaccepted. |
 | 14 | `lifecycle_failed` | An accepted or attempted request ended and failed. |
-| 15 | `lifecycle_continuing` | The server reported that the accepted change is continuing. |
+| 15 | `lifecycle_continuing` | The accepted change can continue, including when the server stops waiting at an application bound. |
 | 16 | `lifecycle_outcome_unknown` | The request may have reached the server and its acceptance is unresolved. A bare gRPC status after hand-off has this outcome. |
 
 Treat `sdk-lifecycle-request-withdrawn` as an unknown outcome for every SDK change,
