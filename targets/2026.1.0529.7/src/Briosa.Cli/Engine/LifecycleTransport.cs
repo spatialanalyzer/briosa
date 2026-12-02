@@ -112,11 +112,20 @@ internal static class LifecycleStates
                 incident.TerminationKind != SpatialAnalyzerSdkTerminationKind.Unspecified && Enum.IsDefined(incident.TerminationKind) &&
                 (!incident.HasExecutionDisposition || Enum.IsDefined(incident.ExecutionDisposition))));
 
-    // Hosting can publish STOPPING before the first generation has started.
+    // Hosting can publish STOPPING from the initial snapshot before any worker has started.
     private static bool HasExpectedSdkGeneration(SpatialAnalyzerSdkLifecycleState state) =>
         state.HasSdkGeneration
             ? state.SdkGeneration > 0 && state.SdkState != SpatialAnalyzerSdkState.Stopped
-            : state.SdkState is SpatialAnalyzerSdkState.Stopped or SpatialAnalyzerSdkState.Stopping;
+            : state.SdkState == SpatialAnalyzerSdkState.Stopped || state is
+            {
+                SdkState: SpatialAnalyzerSdkState.Stopping,
+                ConnectionState: SpatialAnalyzerConnectionState.Disconnected,
+                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.Unverified,
+                ReadyForMp: false,
+                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired,
+                HasApplicationGeneration: false,
+                LastIncident: null
+            };
 
     public static bool Understood(SpatialAnalyzerLifecycleState state) =>
         state.StateRevision > 0 && state.ApplicationState != SpatialAnalyzerApplicationState.Unspecified &&

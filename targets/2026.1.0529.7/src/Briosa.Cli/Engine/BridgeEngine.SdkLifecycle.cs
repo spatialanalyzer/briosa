@@ -141,7 +141,8 @@ internal sealed partial class BridgeEngine
 
     private static bool FaultEvidenceUnderstood(SpatialAnalyzerSdkLifecycleState state) =>
         state.SdkState != SpatialAnalyzerSdkState.Faulted ||
-        CurrentIncident(state) is not { } incident || !string.IsNullOrWhiteSpace(incident.DiagnosticCode);
+        CurrentIncident(state) is not { } incident ||
+        NeedsOperator(state, incident) || !string.IsNullOrWhiteSpace(incident.DiagnosticCode);
 
     private static bool ApplyFaultRule(BridgeEnvelope envelope, SpatialAnalyzerSdkLifecycleState before)
     {

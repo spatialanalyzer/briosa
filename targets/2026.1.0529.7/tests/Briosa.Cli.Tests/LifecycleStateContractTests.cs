@@ -7,6 +7,114 @@ namespace Briosa.Cli.Tests;
 
 public sealed class LifecycleStateContractTests
 {
+    public static TheoryData<string, string> GenerationlessStoppingCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, string>();
+            foreach (var rpc in new[] { "Start", "Connect", "Reconnect", "Recover", "Stop" })
+            {
+                foreach (var shape in new[]
+                    { "coherent", "association", "associated-connection", "incident", "connection", "readiness", "mp-ready", "recovery" })
+                {
+                    cases.Add(rpc, shape);
+                }
+            }
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(GenerationlessStoppingCases))]
+    public async Task GenerationlessStoppingReadRequiresThePreStartupShape(string rpc, string field)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(SpatialAnalyzerSdkState.Stopping);
+        sdk.ClearSdkGeneration();
+        switch (field)
+        {
+            case "association": sdk.ApplicationGeneration = 2; break;
+            case "associated-connection":
+                sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+                sdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady;
+                sdk.ApplicationGeneration = 2;
+                break;
+            case "incident":
+                sdk.LastIncident = new SpatialAnalyzerSdkIncident
+                {
+                    SdkGeneration = 7,
+                    TerminationKind = SpatialAnalyzerSdkTerminationKind.WatchdogTerminated
+                };
+                break;
+            case "connection": sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected; break;
+            case "readiness": sdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady; break;
+            case "mp-ready": sdk.ReadyForMp = true; break;
+            case "recovery": sdk.RecoveryState = SpatialAnalyzerSdkRecoveryState.RecoveryAvailable; break;
+        }
+
+        server.Reply = call => call.Path switch
+        {
+            App => ApplicationRead(),
+            Read => SdkRead(sdk),
+            _ => FakeReply.Status(StatusCode.Unavailable)
+        };
+        var action = Enum.Parse<SdkLifecycleAction>(rpc);
+        var method = LifecycleTransport.ChangingMethod(action);
+        var run = await CliRun.RunAsync(Arguments(SdkLifecycleActions.Command(action)["lifecycle ".Length..], server,
+            action == SdkLifecycleAction.Start ? null : 7));
+        if (field == "coherent")
+        {
+            Assert.True(RequestSent(run));
+            Assert.Single(server.Calls, call => call.Path == method);
+        }
+        else
+        {
+            Assert.DoesNotContain(server.Calls, call => call.Path == method);
+            Assert.False(RequestSent(run));
+            Assert.Equal(3, run.ExitCode);
+            Assert.Equal("lifecycle-state-not-understood", run.DiagnosticCode);
+        }
+    }
+
+    [Theory]
+    [InlineData("recover-spatial-analyzer-sdk", "watchdog", null)]
+    [InlineData("stop-spatial-analyzer-sdk", "watchdog", null)]
+    [InlineData("recover-spatial-analyzer-sdk", "watchdog", "")]
+    [InlineData("stop-spatial-analyzer-sdk", "watchdog", "")]
+    [InlineData("recover-spatial-analyzer-sdk", "recovery", null)]
+    [InlineData("stop-spatial-analyzer-sdk", "recovery", null)]
+    [InlineData("recover-spatial-analyzer-sdk", "competing", null)]
+    [InlineData("stop-spatial-analyzer-sdk", "competing", null)]
+    [InlineData("recover-spatial-analyzer-sdk", "readiness", null)]
+    [InlineData("stop-spatial-analyzer-sdk", "readiness", null)]
+    public async Task KnownFaultHoldWinsOverMissingIncidentDiagnostic(string command, string signal, string? diagnostic)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(SpatialAnalyzerSdkState.Faulted);
+        sdk.LastIncident = new SpatialAnalyzerSdkIncident
+        {
+            SdkGeneration = 7,
+            TerminationKind = signal == "watchdog" ? SpatialAnalyzerSdkTerminationKind.WatchdogTerminated
+                : SpatialAnalyzerSdkTerminationKind.ControlChannelLost
+        };
+        if (diagnostic is not null) sdk.LastIncident.DiagnosticCode = diagnostic;
+        switch (signal)
+        {
+            case "recovery": sdk.RecoveryState = SpatialAnalyzerSdkRecoveryState.OperatorActionRequired; break;
+            case "competing": sdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.CompetingClientSuspected; break;
+            case "readiness": sdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.OperatorRecoveryRequired; break;
+        }
+        server.Reply = call => call.Path == Read ? SdkRead(sdk) : FakeReply.Status(StatusCode.Unavailable);
+
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("lifecycle-operator-action-required", run.DiagnosticCode);
+        Assert.Contains("Ask the operator to inspect SpatialAnalyzer and the SDK, then read lifecycle status.",
+            run.Envelope["guidance"]!.AsArray().Select(item => item!.GetValue<string>()));
+        Assert.False(RequestSent(run));
+        Assert.Equal([Read], LifecyclePaths(server));
+    }
+
     [Theory]
     [InlineData("connect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched)]
     [InlineData("reconnect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched)]
