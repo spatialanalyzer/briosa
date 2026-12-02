@@ -78,7 +78,7 @@ The smoke scenarios start the packaged server inert, drive public lifecycle RPCs
 
 ## Local licensed SpatialAnalyzer workflow
 
-The conventional source workflow is documented in [Local gRPC server development](docs/development/local-grpc-server.md). It requires a separately installed and licensed exact-target SpatialAnalyzer. The worker verifies the activated SDK from its process executable and reads the connected SpatialAnalyzer version with the readiness probe; operator attestation is needed only when runtime evidence is unavailable (for example, unrecognized probe text). The SA 2024 probe is **Provisional** and awaits licensed validation.
+The conventional source workflow is documented in [Local gRPC server development](docs/development/local-grpc-server.md). It requires a separately installed and licensed exact-target SpatialAnalyzer. The worker verifies the activated SDK from its process executable and reads the connected SpatialAnalyzer version with the readiness probe; operator attestation is needed only when runtime evidence is unavailable (for example, unrecognized probe text). The SA 2024 probe passed a [local licensed check](docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md) on a matching station on 2026-12-02 and stays **Provisional** until the vendor confirms the format.
 
 After starting exactly one eligible SpatialAnalyzer instance (and configuring any fallback attestation only if runtime evidence is unavailable):
 
