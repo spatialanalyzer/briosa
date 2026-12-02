@@ -28,7 +28,7 @@ internal sealed partial class BridgeEngine
 
         if (cancellationToken.IsCancellationRequested)
         {
-            return RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
+            return CancelLifecycleBeforeSend(envelope);
         }
 
         var method = LifecycleTransport.ChangingMethod(request.Action);
@@ -81,8 +81,7 @@ internal sealed partial class BridgeEngine
             {
                 if (cancellationToken.IsCancellationRequested)
                 {
-                    return RejectLifecycle(envelope, "client-cancelled",
-                        "The lifecycle request was cancelled before transport hand-off.");
+                    return CancelLifecycleBeforeSend(envelope);
                 }
 
                 return RejectLifecycle(envelope, "lifecycle-generation-not-read",
@@ -99,7 +98,7 @@ internal sealed partial class BridgeEngine
             facts["deadline_milliseconds"] = deadlineMilliseconds;
             if (cancellationToken.IsCancellationRequested)
             {
-                return RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
+                return CancelLifecycleBeforeSend(envelope);
             }
 
             // After hand-off an interrupted call may have reached the server, even
@@ -122,9 +121,12 @@ internal sealed partial class BridgeEngine
     private static bool ApplyLifecycleRules(BridgeEnvelope envelope, LifecycleRequest request,
         SpatialAnalyzerLifecycleState? application, SpatialAnalyzerSdkLifecycleState before)
     {
-        if (application is not null &&
-            (application.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
-                application.DiagnosticCode == ExternalUnconfirmed))
+        if (application is { ApplicationState: SpatialAnalyzerApplicationState.Ambiguous } or
+            {
+                ApplicationState: SpatialAnalyzerApplicationState.Running,
+                Ownership: SpatialAnalyzerOwnership.External,
+                DiagnosticCode: ExternalUnconfirmed
+            })
         {
             RejectLifecycle(envelope, "lifecycle-application-not-identified",
                 "Ask the operator to identify the target SpatialAnalyzer, then read lifecycle status.");
@@ -168,6 +170,9 @@ internal sealed partial class BridgeEngine
         envelope.Guidance.Add(guidance);
         return envelope;
     }
+
+    private static BridgeEnvelope CancelLifecycleBeforeSend(BridgeEnvelope envelope) =>
+        RejectLifecycle(envelope, "client-cancelled-before-send", "The lifecycle request was cancelled before transport hand-off.");
 
     private async Task SendLifecycleAsync(BridgeEnvelope envelope, JsonObject data, JsonObject facts,
         LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
@@ -241,7 +246,13 @@ internal sealed partial class BridgeEngine
         SdkLifecycleResult.ApplyError(envelope, facts, request, failure.StatusCode, error, before.StateRevision);
         var identityFailure = SdkLifecycleActions.IsAttach(request.Action) &&
             envelope.Outcome == BridgeOutcome.LifecycleFailed &&
-            error.DiagnosticCode == SdkLifecycleResult.IdentityNotReadyCode ? error.State : null;
+            failure.StatusCode == StatusCode.FailedPrecondition &&
+            error is
+            {
+                Kind: SpatialAnalyzerSdkLifecycleFailureKind.IdentityMismatch,
+                RecoveryGuidance: LifecycleRecoveryGuidance.CorrectEnvironment,
+                DiagnosticCode: SdkLifecycleResult.IdentityNotReadyCode
+            } && IsAttachmentHeldBack(error.State, request.ExpectedGeneration) ? error.State : null;
         if (identityFailure is not null)
         {
             envelope.Warn("connected-not-ready",
@@ -281,8 +292,8 @@ internal sealed partial class BridgeEngine
             {
                 data["server_info"] = ProtocolJson.ToNode(info);
                 data["server_info_read"] = "after_request";
-                if (identityFailure is not null && state.SdkGeneration == identityFailure.SdkGeneration &&
-                    state.StateRevision == identityFailure.StateRevision)
+                if (identityFailure is not null && state.StateRevision == identityFailure.StateRevision &&
+                    IsAttachmentHeldBack(state, identityFailure.SdkGeneration))
                 {
                     AddIdentityGuidance(envelope, info);
                 }
@@ -297,6 +308,16 @@ internal sealed partial class BridgeEngine
         envelope.Warn("lifecycle-refresh-failed",
             "The lifecycle refresh did not finish. Read lifecycle status for current state.");
     }
+
+    private static bool IsAttachmentHeldBack(SpatialAnalyzerSdkLifecycleState state, int generation) =>
+        state.SdkGeneration == generation && generation > 0 && state is
+        {
+            SdkState: SpatialAnalyzerSdkState.Running,
+            ConnectionState: SpatialAnalyzerConnectionState.Connected,
+            ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.Unverified,
+            ReadyForMp: false,
+            RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+        };
 
     private static void AddIdentityGuidance(BridgeEnvelope envelope, GetServerInfoResponse info)
     {

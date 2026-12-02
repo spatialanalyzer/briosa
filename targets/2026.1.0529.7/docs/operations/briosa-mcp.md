@@ -110,9 +110,9 @@ cannot use is reported on standard error only, as one value-free line such as
 ## The tools
 
 The six default tools are annotated `readOnlyHint: true`, `destructiveHint: false`, and
-`openWorldHint: false`. The read-only hint describes the effect on SpatialAnalyzer:
-each is read-only toward SpatialAnalyzer, the job, and the Briosa server. Each
-talks to one Briosa server on a loopback address. Two tools have one local effect
+`openWorldHint: false`. The read-only hint describes the effect on SpatialAnalyzer
+and its job. Each tool talks to one Briosa server on a loopback address.
+Two tools have one local effect
 each, which their descriptions state in plain words:
 
 - `briosa_query` can write one new private result file on this computer, when the
@@ -123,10 +123,12 @@ each, which their descriptions state in plain words:
   with a newly verified one, when the server that answers is verified in full; see
   [reattaching](#reattaching).
 
-`idempotentHint` is `true` for the five observation tools, whose repetition has no
-further effect even though live state can change their answers, and `false` for
-`briosa_query`, because repeating it runs the MP in SpatialAnalyzer again and can write
-another result file.
+`idempotentHint` is `true` for the five observation tools and refers to their
+effect on SpatialAnalyzer. Repeated `briosa_lifecycle_status` calls refresh the
+server's application observation. Consecutive unconfirmed observations can
+change the reported state to `EXITED` while SpatialAnalyzer itself is unchanged.
+`briosa_query` has `idempotentHint: false` because repeating it runs the MP in
+SpatialAnalyzer again and can write another result file.
 
 | Tool | Runs | Arguments |
 | --- | --- | --- |
@@ -243,6 +245,9 @@ established by the server's evidence. `lifecycle_failed`,
 `mcp.do_not_retry: true` and `isError: false`. Read lifecycle state before
 choosing a next action. If the host abandons a sent request, the attachment
 becomes invalid and must be reattached with `briosa_status` before the next read.
+A lost connection or deadline after hand-off can leave an unknown lifecycle
+outcome. If the host cancelled the call, it gets no tool response. See
+[cancellation and concurrency](#cancellation-and-concurrency) for the next steps.
 
 ## Results
 
@@ -333,7 +338,9 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
-Hosts and models commonly retry a tool call that reports an error. A call that may
+The following table and notice rules cover the five original tools. See
+[SDK lifecycle grant](#sdk-lifecycle-grant) for lifecycle outcomes and notices.
+Hosts and models commonly retry a tool call that reports an error. An MP call that may
 have run without a plain success must not be repeated without checking SpatialAnalyzer
 first, and repeating a successful call runs it again, so `isError` is `true` exactly
 when Briosa established that nothing ran:
@@ -502,11 +509,13 @@ One server process is one session, and a session has at most one attachment:
   [above](#results). The first call after a loss may instead find the connection gone
   while it uses it; it then reports `server_unreachable` with
   `server-connection-replaced`, opens no other connection, and leaves the session
-  invalid. Its notice says `Nothing was sent: this session's verified connection to the
+  invalid. For the five original tools, its notice says `Nothing was sent: this session's verified connection to the
   Briosa server had ended, and Briosa does not open another.`, or, when a discovery
   request of the call had already been answered before the loss, `No operation was
   submitted, and only discovery requests were sent: the connection to the Briosa server
-  ended during the call, and Briosa does not open another.`
+  ended during the call, and Briosa does not open another.` Lifecycle tools use their
+  own notices. A change that may have been sent with no trustworthy outcome is
+  reported as `lifecycle_outcome_unknown` if the host receives a result.
 - **Invalid after an abandoned call.** A request that Briosa began sending and then
   abandoned before its response was read to the end makes the session `invalid` in the same way,
   for the reason under [cancellation](#cancellation-and-concurrency): a cancelled call,
@@ -523,13 +532,13 @@ One server process is one session, and a session has at most one attachment:
   connection. Reattach with briosa_status and reattach_attachment_id "…" before the
   next call.` When the connection ended as well, an attached session gives that as the
   reason instead, and the result has neither. A later call is refused with
-  `session-invalid`; its notice then names the reason, for an abandoned request `this
+  `session-invalid`. For the original tools, its notice then names the reason, for an abandoned request `this
   session is invalid because a request that Briosa began sending on its verified
   connection was abandoned before a complete response was read, and the Briosa server
   may not answer another call on that connection.` Before a server was verified in full, an
   abandoned request leaves the session as it was: `unattached` on a first attachment,
   and `invalid` with the same ID on a reattachment. When the abandoned request was a
-  discovery read, the notice says so on every one of these paths; see
+  discovery read for an original tool, the notice says so on every one of these paths. See
   [what a notice says was sent](#errors-and-retries).
 - **A verified first attachment is never lost.** Once a server was verified in full on
   the session's first connection, no later failure leaves the session `unattached`:
@@ -609,11 +618,11 @@ ends. A new connection avoids it. Any other way a request is abandoned after it 
 sent makes the session invalid for the same reason; see
 [session and attachment](#session-and-attachment).
 
-This was chosen over letting a cancelled call finish and discarding its result, which
-would avoid the unknown outcome for a read but hold the session, and every call behind
-it, for as long as the read takes. Every tool in this release reads, so a cancelled
-read leaves SpatialAnalyzer's job unchanged. Controlled long-running handling, with a
-handle to wait on, belongs with the mutating tier.
+A cancelled read leaves SpatialAnalyzer's job unchanged. If the host cancels a
+changing request after hand-off, MCP sends no tool response. The SDK change may
+still take effect for every client. Reattach with `briosa_status` using the
+invalid attachment ID, then call `briosa_lifecycle_status` before deciding what
+to do.
 
 When standard input closes, the server cancels a call still in flight in the same way,
 and then ends.

@@ -154,13 +154,28 @@ public sealed class LifecycleEvidenceTests
     [Theory]
     [InlineData("correlated")]
     [InlineData("changed")]
+    [InlineData("revision-changed")]
+    [InlineData("refresh-disconnected")]
+    [InlineData("connection-failed")]
+    [InlineData("connection-failed-connected")]
+    [InlineData("identity-disconnected")]
+    [InlineData("identity-wrong-generation")]
     [InlineData("info-failed")]
     [InlineData("state-failed")]
     public async Task IdentityGuidanceRequiresThePostRequestEvidence(string mode)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var rejected = State(revision: 18);
-        rejected.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+        if (mode is not ("connection-failed" or "identity-disconnected"))
+        {
+            rejected.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+        }
+        if (mode == "identity-wrong-generation")
+        {
+            rejected.SdkGeneration = 8;
+        }
+
+        var connectionFailure = mode is "connection-failed" or "connection-failed-connected";
         server.ServerInfo.Version.BriosaVersion = "0.10.2+hostile-version";
         var infoReads = 0;
         server.ServerInfoReply = () =>
@@ -188,21 +203,32 @@ public sealed class LifecycleEvidenceTests
             };
             return FakeReply.Ok(info);
         };
+        var refreshed = rejected.Clone();
+        switch (mode)
+        {
+            case "changed": refreshed.SdkGeneration++; break;
+            case "revision-changed": refreshed.StateRevision++; break;
+            case "refresh-disconnected": refreshed.ConnectionState = SpatialAnalyzerConnectionState.Disconnected; break;
+        }
+
         var read = 0;
         server.Reply = call => call.Path switch
         {
             App => ApplicationRead(),
             Read when ++read == 1 => SdkRead(State()),
             Read when mode == "state-failed" => FakeReply.Status(StatusCode.Unavailable),
-            Read => SdkRead(mode == "changed" ? State(revision: 20, generation: 8) : rejected),
-            Connect => FakeReply.WithTrailers(StatusCode.FailedPrecondition, (SdkLifecycleResult.ErrorTrailer,
+            Read => SdkRead(refreshed),
+            Connect => FakeReply.WithTrailers(connectionFailure ? StatusCode.Unavailable : StatusCode.FailedPrecondition,
+                (SdkLifecycleResult.ErrorTrailer,
                 Convert.ToBase64String(new SpatialAnalyzerSdkLifecycleError
                 {
                     Rpc = "ConnectToSpatialAnalyzer",
-                    Kind = SpatialAnalyzerSdkLifecycleFailureKind.IdentityMismatch,
+                    Kind = connectionFailure ? SpatialAnalyzerSdkLifecycleFailureKind.SdkConnectionFailed :
+                        SpatialAnalyzerSdkLifecycleFailureKind.IdentityMismatch,
                     State = rejected,
                     DiagnosticCode = "runtime-identity-not-ready",
-                    RecoveryGuidance = LifecycleRecoveryGuidance.CorrectEnvironment
+                    RecoveryGuidance = connectionFailure ? LifecycleRecoveryGuidance.RetryAfterStateChange :
+                        LifecycleRecoveryGuidance.CorrectEnvironment
                 }.ToByteArray()))),
             _ => throw new InvalidOperationException("Unexpected method.")
         };
@@ -212,7 +238,8 @@ public sealed class LifecycleEvidenceTests
         Assert.True(RequestSent(run));
         Assert.Equal(Connect, run.Envelope["transport"]!["method"]!.GetValue<string>());
         Assert.Contains("runtime-identity-not-ready", run.StandardError, StringComparison.Ordinal);
-        Assert.Contains("connected-not-ready", CallOutcomeTests.Warnings(run));
+        Assert.Equal(!connectionFailure && mode is not ("identity-disconnected" or "identity-wrong-generation"),
+            CallOutcomeTests.Warnings(run).Contains("connected-not-ready"));
         Assert.Equal(mode is "info-failed" or "state-failed", CallOutcomeTests.Warnings(run).Contains("lifecycle-refresh-failed"));
         var guidance = run.Envelope["guidance"]!.ToJsonString();
         Assert.Equal(mode == "correlated", guidance.Contains("only SpatialAnalyzer running", StringComparison.Ordinal));

@@ -144,6 +144,35 @@ public sealed class SdkLifecycleCommandTests
         Assert.Equal(changing ? [Read, Start] : new[] { Read }, LifecyclePaths(server));
     }
 
+    [Theory]
+    [InlineData("entry")]
+    [InlineData("generation-wait")]
+    [InlineData("before-dispatch")]
+    public async Task LocalCancellationUsesTheEstablishedPreSendDiagnostic(string point)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
+        var engine = new BridgeEngine(endpoint!, BridgeEnvironment.Default);
+        server.Reply = call => call.Path == Read ? SdkRead(State()) : FakeReply.Status(StatusCode.Unavailable);
+        using var cancellation = new CancellationTokenSource();
+        if (point == "entry")
+        {
+            await cancellation.CancelAsync();
+        }
+
+        var request = new LifecycleRequest(SdkLifecycleAction.Stop, 7, ["sdk-lifecycle"],
+            GenerationShown: async (_, _) =>
+            {
+                await cancellation.CancelAsync();
+                return point == "before-dispatch";
+            });
+        var result = await engine.ChangeLifecycleAsync(request, cancellation.Token);
+        Assert.Equal(BridgeOutcome.RejectedLocally, result.Outcome);
+        Assert.Equal("client-cancelled-before-send", result.Failure!["diagnostic_code"]!.GetValue<string>());
+        Assert.False(result.Data!["request"]!["request_sent"]!.GetValue<bool>());
+        Assert.Equal(point == "entry" ? [] : new[] { Read }, LifecyclePaths(server));
+    }
+
     [Fact]
     public async Task ChangingDeadlineUsesOneRequestAndBareStatusLeavesItsOutcomeUnknown()
     {
