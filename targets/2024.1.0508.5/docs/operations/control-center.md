@@ -30,8 +30,11 @@ Briosa reads the activated SDK process version at runtime. Once the SDK version
 matches, the readiness probe during **Connect** reads the connected
 SpatialAnalyzer version and verifies that the SDK can run commands. When both
 versions are verified and the probe succeeds, Control Center shows **Ready for
-commands** with both **Connection setup** groups empty. The SA 2024 readiness
-probe is **Provisional** and awaits licensed validation.
+commands** with both **Connection setup** groups empty. In a
+[2026-12-02 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md),
+a locally built package reached **Ready for commands** with nothing saved in
+**Connection setup**. The SA 2024 readiness probe stays **Provisional** until
+the vendor confirms the version text it reads.
 
 **Connection setup** has two independent optional fallbacks. Use the activated
 SDK fields if Briosa cannot read the activated process version. Use the

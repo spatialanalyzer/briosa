@@ -137,9 +137,24 @@ start order and returned release.
 The 2024 readiness probe uses the same strict parser and keeps vendor zero
 padding. It runs once per attachment after the activated-SDK claim matches and
 admits MP work with a matching runtime version, or with a matching operator
-attestation when a successful probe retrieves unrecognized text. The 2024 probe
-is **Provisional**. Its zero-attestation readiness and optional fallback paths
-still await licensed validation on SA `2024.1.0508.5`.
+attestation when a successful probe retrieves unrecognized text.
+
+A licensed check of a packaged build of this target on a matching station on
+2026-12-02 ([#483](https://github.com/spatialanalyzer/briosa/issues/483))
+covered zero-attestation readiness and runtime precedence. With no attestation
+configured, the packaged server verified the activated SDK and the connected
+application as `2024.1.0508.5` at runtime, reported readiness for MP work, and
+completed the six read-only smoke operations. With matching attestation
+configured for both versions, it reported runtime verification for both once
+the probe had finished. The packaged Control Center reached **Ready for
+commands** with nothing saved in **Connection setup**. See the
+[packaged matching-station record](../testing/evidence/connected-sa-version-packaged-match-2026-12-02.md).
+
+The check used one installation and a locally built, unsigned package. The
+check exercised neither a mismatch nor the fallback for unrecognized probe
+text. The fallback has portable test coverage only. The
+2024 probe stays **Provisional** until the vendor confirms the format and its
+meaning.
 
 Ordinary CI and release matrices explicitly include this target. The separate
 `licensed-sa-2024.yml` workflow accepts manual dispatch from trusted `main` only,

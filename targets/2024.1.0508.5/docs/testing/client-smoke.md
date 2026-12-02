@@ -43,8 +43,9 @@ after the readiness probe. `TheConformanceFakeWorkerScenariosWorkEndToEnd` and
 the packaged `Test-ClientScenarios.ps1` suite exercise both modes. The fake exits
 with code 3 and sends no reply if asked to verify before its first Connect. It
 keeps its verification decision for the attachment and refuses `Execute`
-unless armed. The production SA 2024 probe remains **Provisional** pending
-licensed validation.
+unless armed. The production SA 2024 probe passed a local licensed check on a
+matching station on 2026-12-02. It stays **Provisional** pending vendor
+confirmation of the version format and its meaning.
 
 Each scenario stops only the processes it started: the server with its child
 worker, and the fake application. It never selects processes by name, so runs in

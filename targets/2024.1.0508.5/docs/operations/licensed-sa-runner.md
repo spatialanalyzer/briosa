@@ -59,7 +59,7 @@ The runner requires outbound access to GitHub Actions and artifact endpoints. Br
 
 The hosted job rejects a single connected SpatialAnalyzer input before building the exact-target package and self-contained clients. The protected job verifies the payload SHA-256 before executing it and runs the lifecycle and smoke client executables directly. With the connected inputs omitted, the smoke script requires both clients to report `RUNTIME_VERIFICATION` for the connected SpatialAnalyzer identity. A runtime-verified mismatch overrides any attestation and blocks readiness. GitHub may retain dispatch inputs in run metadata. Enter only non-sensitive references.
 
-The current runner procedure is a fail-honest deployment gate, not proof of a vendor-supported runtime query. The SA 2024 readiness probe is **Provisional** and awaits licensed validation. Issue [#70](https://github.com/spatialanalyzer/briosa/issues/70) remains open for Hexagon guidance and protected matching plus deliberately detectable mismatch evidence.
+The current runner procedure is a fail-honest deployment gate, not proof of a vendor-supported runtime query. The SA 2024 readiness probe passed a [local licensed check](../testing/evidence/connected-sa-version-packaged-match-2026-12-02.md) on a matching station on 2026-12-02, outside this protected workflow, and stays **Provisional**. Issue [#70](https://github.com/spatialanalyzer/briosa/issues/70) remains open for Hexagon guidance and protected matching plus deliberately detectable mismatch evidence.
 
 ## State checks and diagnostics
 

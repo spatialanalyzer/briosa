@@ -65,7 +65,9 @@ readiness probe once the activated-SDK claim matches. The protected workflows
 and licensed smoke scripts require an activated-SDK version and evidence
 reference. Leave both connected-SA inputs blank to require runtime verification,
 or supply both to allow an independently verified fallback. The SA 2024 probe
-is **Provisional** and awaits licensed validation.
+passed a local licensed check on a matching station on 2026-12-02
+([record](../../targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md))
+and stays **Provisional** until the vendor confirms the format.
 
 The standard licensed workflow is read-only and success-path only. Failure, hang,
 crash, malformed-result, competing-client, and mutation injection remain portable
