@@ -179,15 +179,24 @@ internal static class SdkLifecycleResult
         };
 
     private static bool IsRunning(SpatialAnalyzerSdkLifecycleState state) =>
-        state.SdkGeneration > 0 && (IsMpReady(state) ||
-            (state is
-            {
-                SdkState: SpatialAnalyzerSdkState.Running,
-                ConnectionState: SpatialAnalyzerConnectionState.Disconnected or SpatialAnalyzerConnectionState.Connected,
-                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.Unverified,
-                ReadyForMp: false,
-                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
-            } && (!state.HasApplicationGeneration || state.ConnectionState == SpatialAnalyzerConnectionState.Connected)));
+        state.SdkGeneration > 0 && (IsMpReady(state) || IsRunningWithoutAdmission(state));
+
+    // A rejected ConnectEx can leave the worker running with a faulted connection.
+    // A verified connection can also be published before its admission queue opens.
+    private static bool IsRunningWithoutAdmission(SpatialAnalyzerSdkLifecycleState state) =>
+        state is
+        {
+            SdkState: SpatialAnalyzerSdkState.Running,
+            ReadyForMp: false,
+            RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+        } && (state.ConnectionState, state.ExecutionReadinessState) switch
+        {
+            (SpatialAnalyzerConnectionState.Disconnected or SpatialAnalyzerConnectionState.Faulted,
+                SpatialAnalyzerExecutionReadinessState.Unverified) => !state.HasApplicationGeneration,
+            (SpatialAnalyzerConnectionState.Connected,
+                SpatialAnalyzerExecutionReadinessState.Unverified or SpatialAnalyzerExecutionReadinessState.ExecutionReady) => true,
+            _ => false
+        };
 
     private static bool IsMpReady(SpatialAnalyzerSdkLifecycleState state) => state is
     {

@@ -5,6 +5,7 @@ using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
+using Microsoft.Extensions.Logging;
 using Action = Briosa.Cli.Engine.SdkLifecycleAction;
 
 namespace Briosa.Server.Tests;
@@ -345,6 +346,153 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(ready ? SpatialAnalyzerSdkState.Ready : SpatialAnalyzerSdkState.Running, recovered.SdkState);
         Assert.True(SdkLifecycleResult.Reached(new LifecycleRequest(Action.Recover, generation, []), recovered));
         Assert.NotEqual(generation, recovered.SdkGeneration);
+    }
+
+    [Theory]
+    [InlineData("disconnected", SpatialAnalyzerSdkState.Running, SpatialAnalyzerConnectionState.Disconnected, SpatialAnalyzerExecutionReadinessState.Unverified)]
+    [InlineData("identity-held", SpatialAnalyzerSdkState.Running, SpatialAnalyzerConnectionState.Connected, SpatialAnalyzerExecutionReadinessState.Unverified)]
+    [InlineData("admission-closed", SpatialAnalyzerSdkState.Running, SpatialAnalyzerConnectionState.Connected, SpatialAnalyzerExecutionReadinessState.ExecutionReady)]
+    [InlineData("ready", SpatialAnalyzerSdkState.Ready, SpatialAnalyzerConnectionState.Connected, SpatialAnalyzerExecutionReadinessState.ExecutionReady)]
+    [InlineData("connect-refused", SpatialAnalyzerSdkState.Running, SpatialAnalyzerConnectionState.Faulted, SpatialAnalyzerExecutionReadinessState.Unverified)]
+    public async Task StartRefusalAndAllGoalsUsePublishedWorkerState(string scenario, SpatialAnalyzerSdkState sdkState,
+        SpatialAnalyzerConnectionState connectionState, SpatialAnalyzerExecutionReadinessState readinessState)
+    {
+        var holdAdmission = scenario == "admission-closed";
+        using var logger = new HoldAfterPublication("worker-execution-ready");
+        await using var first = new ScriptedWorkerProcess(connectedAtReady: false);
+        await using var worker = new ScriptedWorkerProcess(connectedAtReady: scenario is not ("disconnected" or "connect-refused"))
+        {
+            TransformReply = reply => scenario == "connect-refused" && reply.Kind == WorkerControlMessageKind.ConnectionResult
+                ? WorkerControlMessage.ConnectionResult(reply.CorrelationId, reply.Connection! with
+                {
+                    State = WorkerConnectionState.Faulted,
+                    StatusCode = -1,
+                    DiagnosticCode = "connect-ex-unavailable"
+                })
+                : reply
+        };
+        await using var supervisor = new WorkerProcessSupervisor(
+            new ScriptedWorkerProcessFactory(generation => generation == 1 ? first : worker),
+            Policy(), new WorkerExecutionPolicy(TimeSpan.FromSeconds(3), 4),
+            logger: holdAdmission ? logger : null,
+            identityPolicy: ExactTargetIdentityPolicy.CreateForTesting(SpatialAnalyzerApi.TargetVersion,
+                SpatialAnalyzerApi.TargetVersion, scenario == "identity-held" ? null : SpatialAnalyzerApi.TargetVersion));
+        await using var coordinator = Coordinator(supervisor);
+        var firstStart = await coordinator.StartAsync(CancellationToken.None);
+        var stopped = await coordinator.StopAsync(firstStart.SdkGeneration, CancellationToken.None);
+        AssertGoals(stopped, running: false, ready: false, stopped: true);
+        await using var host = await GrpcTestHost.StartSdkLifecycleAsync(coordinator);
+        var starting = Task.Run(() => coordinator.StartAsync(CancellationToken.None));
+        try
+        {
+            if (holdAdmission)
+            {
+                await logger.Published.WaitAsync(Bound);
+            }
+            else
+            {
+                await starting.WaitAsync(Bound);
+            }
+
+            if (scenario == "connect-refused")
+            {
+                var (_, connectError) = await ReceiveFailureAsync(host, Action.Connect, 2);
+                Assert.Equal("connect-ex-unavailable", connectError.DiagnosticCode);
+            }
+
+            var before = coordinator.Current;
+            var (status, error) = await ReceiveFailureAsync(host, Action.Start, 0);
+            Assert.Equal(holdAdmission ? "sdk-lifecycle-transition-in-progress" : "sdk-already-active",
+                error.DiagnosticCode);
+            Assert.Equal(before, error.State);
+            Assert.Equal(2, error.State.SdkGeneration);
+            Assert.Equal(sdkState, error.State.SdkState);
+            Assert.Equal(connectionState, error.State.ConnectionState);
+            Assert.Equal(readinessState, error.State.ExecutionReadinessState);
+            var mpReady = sdkState == SpatialAnalyzerSdkState.Ready;
+            Assert.Equal(mpReady, error.State.ReadyForMp);
+            AssertResult(Action.Start, 0, status, error, before.StateRevision, Refused, 13,
+                "not_accepted", completion: null, effect: "reached");
+            AssertGoals(error.State, running: true, ready: mpReady, stopped: false);
+        }
+        finally
+        {
+            logger.Release();
+            await starting.WaitAsync(Bound);
+        }
+
+        if (holdAdmission)
+        {
+            AssertGoals(await starting, running: true, ready: true, stopped: false);
+        }
+    }
+
+    private static void AssertGoals(SpatialAnalyzerSdkLifecycleState snapshot, bool running, bool ready, bool stopped)
+    {
+        Assert.Equal(running, SdkLifecycleResult.Reached(new LifecycleRequest(Action.Start, 0, []), snapshot));
+        Assert.Equal(running, SdkLifecycleResult.Reached(new LifecycleRequest(Action.Recover, 1, []), snapshot));
+        Assert.False(SdkLifecycleResult.Reached(new LifecycleRequest(Action.Recover, 2, []), snapshot));
+        foreach (var attach in new[] { Action.Connect, Action.Reconnect })
+        {
+            Assert.Equal(ready, SdkLifecycleResult.Reached(new LifecycleRequest(attach, 2, []), snapshot));
+            Assert.False(SdkLifecycleResult.Reached(new LifecycleRequest(attach, 1, []), snapshot));
+        }
+        Assert.Equal(stopped, SdkLifecycleResult.Reached(new LifecycleRequest(Action.Stop, 2, []), snapshot));
+    }
+
+    [Fact]
+    public async Task HostedShutdownBeforeFirstStartPublishesStoppingWithoutAGeneration()
+    {
+        using var logger = new HoldAfterPublication("worker-stopping");
+        await using var supervisor = new WorkerProcessSupervisor(
+            new ScriptedWorkerProcessFactory(_ => throw new InvalidOperationException("No launch expected.")),
+            Policy(), logger: logger);
+        await using var coordinator = Coordinator(supervisor);
+        await using var host = await GrpcTestHost.StartSdkLifecycleAsync(coordinator);
+        var stopping = Task.Run(() => supervisor.StopAsync(CancellationToken.None));
+        try
+        {
+            await logger.Published.WaitAsync(Bound);
+            var client = new SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient(host.Channel);
+            using var read = client.GetSpatialAnalyzerSdkStateAsync(new GetSpatialAnalyzerSdkStateRequest());
+            var state = (await read.ResponseAsync.WaitAsync(Bound)).State;
+            Assert.Equal(SpatialAnalyzerSdkState.Stopping, state.SdkState);
+            Assert.False(state.HasSdkGeneration);
+            Assert.True(LifecycleStates.Understood(state));
+            AssertGoals(state, running: false, ready: false, stopped: false);
+        }
+        finally
+        {
+            logger.Release();
+            await stopping.WaitAsync(Bound);
+        }
+
+        AssertGoals(coordinator.Current, running: false, ready: false, stopped: true);
+    }
+
+    private sealed class HoldAfterPublication(string diagnosticCode) : ILogger<WorkerProcessSupervisor>, IDisposable
+    {
+        private readonly TaskCompletionSource _published = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _release = new();
+        public Task Published => _published.Task;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            // The snapshot is already public when this event is emitted.
+            if (eventId.Id == 1201 && state is IReadOnlyList<KeyValuePair<string, object?>> fields &&
+                fields.Any(field => field.Key == "DiagnosticCode" && Equals(field.Value, diagnosticCode)) &&
+                _published.TrySetResult())
+            {
+                _release.Wait(TimeSpan.FromSeconds(15));
+            }
+        }
+
+        public void Release() => _release.Set();
+        public void Dispose() => _release.Dispose();
     }
 
     [Theory]
