@@ -32,6 +32,21 @@ The following inventory is an implementation guide, not a blanket classification
 
 Reference evidence may suggest a likely scope, but the operation pull request is where the execution scope and classification row become reviewed, tested, machine-enforced metadata.
 
+## SDK lifecycle changes on a shared station
+
+For SpatialAnalyzer `2026.1.0529.7`, `Briosa.Cli.exe` reads lifecycle state on
+Server 0.10.0 or later. The `sdk-lifecycle` grant enables SDK changes on Server
+0.10.2 or later. Every program on the station shares the resulting readiness
+and SDK attachment. Stop waits behind dispatched work, then ends readiness for
+all callers. Recover replaces the shared worker and cannot establish the result
+of an interrupted call.
+
+A generation guards a request within a server run. The number can recur after
+restart. MCP requires an earlier lifecycle result from its current attachment
+before accepting a generation. These checks bind `Briosa.Cli.exe` only. They
+provide neither caller ownership nor exclusive multi-call workflow access. See
+[SDK lifecycle commands](briosa-cli.md#sdk-lifecycle-commands).
+
 ## Worker replacement and future leases
 
 The current release issues no workflow token and holds no cross-RPC ownership state. A worker can therefore never resume an owned workflow after replacement. A future lease protocol must bind every token to both the target and worker generation; exit, quarantine, connection loss, or replacement must revoke it. That future design must also define bounded lifetime, renewal, disconnect cleanup, fairness, operator revocation, authentication, audit events, and denial for callers without the lease before `lease_isolated` can be reported.

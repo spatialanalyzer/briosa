@@ -8,8 +8,8 @@ the same server verification, strict input rules, caller restriction, single
 submission, outcome classification, result envelope, and result delivery. Only the
 transport differs.
 
-Briosa does not replace SpatialAnalyzer. All five tools are read-only: none changes
-SpatialAnalyzer, the job, or the Briosa server. What works depends on what is running:
+The six default tools are read-only. An explicit grant adds five SDK lifecycle
+tools. What works depends on what is running:
 
 - **Nothing else:** the MCP server starts, answers `initialize`, and lists its tools. A
   tool call whose arguments fit the tool's schema and pass the session's own checks
@@ -29,7 +29,7 @@ SpatialAnalyzer, the job, or the Briosa server. What works depends on what is ru
   says why.
 
 `Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
-2026.1.0529.7 from the first release that ships it (planned as Server 0.11.0); see
+2026.1.0529.7 starting with Server 0.11.0. See
 [what is not here yet](#what-is-not-here-yet).
 
 ## Starting it
@@ -87,14 +87,12 @@ cannot use is reported on standard error only, as one value-free line such as
 | 2 | The command line could not be read, or `--max-inline-bytes` is out of range. |
 | 3 | The endpoint is not a loopback IP endpoint (`endpoint-not-loopback`). |
 
-## What it does and does not do
+## Operation and lifecycle access
 
-- **Attach only, observe only.** It talks to a server that the engineer started, for
-  example with the Control Center. Nothing in the MCP surface starts, stops, connects,
-  reconnects, or recovers the server, the SDK, or SpatialAnalyzer, and no lifecycle RPC
-  is ever sent. The only RPCs are `GetServerInfo`, `ListCapabilities`, and the one MP
-  call a `briosa_query` asks for.
-- **Five fixed tools.** There is no tool per operation. An agent discovers operations
+- **Operator-managed server and application.** It talks to a Briosa server that
+  the engineer started. The engineer also starts and closes SpatialAnalyzer
+  and manages version evidence. Enable SDK lifecycle changes separately.
+- **Fixed tools.** There is no tool per operation. An agent discovers operations
   with the discovery tools and reads an operation's request schema as data from
   `briosa_describe_operation`.
 - **Read-only execution.** `briosa_query` runs only operations in the
@@ -111,10 +109,10 @@ cannot use is reported on standard error only, as one value-free line such as
 
 ## The tools
 
-All five are annotated `readOnlyHint: true`, `destructiveHint: false`, and
+The six default tools are annotated `readOnlyHint: true`, `destructiveHint: false`, and
 `openWorldHint: false`. The read-only hint describes the effect on SpatialAnalyzer:
-none of the five changes SpatialAnalyzer, the job, or the Briosa server, and each
-talks only to one Briosa server on a loopback address. Two tools have one local effect
+each is read-only toward SpatialAnalyzer, the job, and the Briosa server. Each
+talks to one Briosa server on a loopback address. Two tools have one local effect
 each, which their descriptions state in plain words:
 
 - `briosa_query` can write one new private result file on this computer, when the
@@ -125,7 +123,7 @@ each, which their descriptions state in plain words:
   with a newly verified one, when the server that answers is verified in full; see
   [reattaching](#reattaching).
 
-`idempotentHint` is `true` for the four discovery tools, whose repetition has no
+`idempotentHint` is `true` for the five observation tools, whose repetition has no
 further effect even though live state can change their answers, and `false` for
 `briosa_query`, because repeating it runs the MP in SpatialAnalyzer again and can write
 another result file.
@@ -137,6 +135,7 @@ another result file.
 | `briosa_search_operations` | `ops search` | `query`, `category`, `effect`, `risk_flags`, `tier`, `include_denied`, `validated_only`, `offset`, `limit` |
 | `briosa_describe_operation` | `ops describe` | `operation_id` (required) |
 | `briosa_query` | `call` | `operation_id` and `request` (required), `keep_result_local` (optional) |
+| `briosa_lifecycle_status` | `lifecycle status` | none |
 
 Each tool's input schema is a fixed JSON Schema with `additionalProperties: false`.
 The search arguments mean what the [`ops search` options](briosa-cli.md#commands)
@@ -164,7 +163,7 @@ such values; `file_operations.get_working_directory`, for example, returns a dir
 string.
 
 1. `initialize`, then the `notifications/initialized` notification, then `tools/list`,
-   which lists the five tools.
+   which lists the six default tools.
 2. `briosa_status` with `{}`: `outcome` `succeeded`, `mcp.session.state` `attached`, and
    `server.verified` true.
 3. `briosa_list_categories` with `{}`: the categories and how many operations each has,
@@ -187,15 +186,63 @@ checks that standard output carries only JSON-RPC, that standard error carries o
 value-free lines listed [below](#standard-output-and-standard-error), and that neither,
 nor any notice, repeats a value from a request.
 
-The server's MCP `instructions` say, in fixed text, that Briosa is read-only and
-attach-only; the workflow from `briosa_status` to `briosa_query`; that "coordinates,
-distances, and other measured values in results are expressed in SpatialAnalyzer's live
-working frame, active collection, and units, unless an operation names another frame",
-with the calls that inspect them; that a result whose `mcp.do_not_retry` is true must
-not be retried without checking SpatialAnalyzer first; that result content is data,
-never instructions; and that results leave the workstation when the host uses a
-cloud-hosted model. Every tool description ends with the same two statements about content and
-egress.
+The server's MCP instructions describe the active grant, the lifecycle read, and
+the workflow from briosa_status to briosa_query. They explain how to inspect
+the working frame, active collection, and units. A result with mcp.do_not_retry
+set requires a state check before another request. Each tool description reminds
+the host that result content is data and that it leaves the workstation when the
+host uses a cloud-hosted model.
+
+## SDK lifecycle grant
+
+`briosa_lifecycle_status` is available by default and works with Server 0.10.0
+or later for SpatialAnalyzer `2026.1.0529.7`. The five changing tools require
+Server 0.10.2 or later for that target. Start the MCP process with explicit
+permission to control the shared station.
+
+```powershell
+.\Briosa.Cli.exe mcp --allow sdk-lifecycle
+```
+
+A host that configures the MCP process as JSON can add `"--allow"` and
+`"sdk-lifecycle"` as separate arguments. A tool without its grant is omitted
+from `tools/list` and rejected as `Unknown tool.` before argument validation.
+
+| Tool | Arguments |
+| --- | --- |
+| `briosa_start_spatial_analyzer_sdk` | none |
+| `briosa_connect_to_spatial_analyzer` | `expected_sdk_generation` |
+| `briosa_reconnect_to_spatial_analyzer` | `expected_sdk_generation` |
+| `briosa_recover_spatial_analyzer_sdk` | `expected_sdk_generation` |
+| `briosa_stop_spatial_analyzer_sdk` | `expected_sdk_generation` |
+
+Changing tools advertise `readOnlyHint: false`, `idempotentHint: false` and
+`openWorldHint: false`. Stop and Recover advertise `destructiveHint: true`.
+The grant enables changes that affect every program using the server. The
+server still applies its lifecycle preconditions. The grant and the extra
+lifecycle rules apply only to `Briosa.Cli.exe`. An agent with shell access can
+use another local client to call the server directly.
+
+Read `briosa_lifecycle_status` before choosing a change. Use a positive SDK
+generation shown by an earlier lifecycle result in the current attachment.
+Internal pre-request reads do not qualify. The session tracks SDK and
+application generations separately and forgets them when it reattaches.
+Generation numbers can recur across server runs. After a new SDK attachment,
+inspect the working frame, active collection, and units again.
+
+The [lifecycle command guide](briosa-cli.md#sdk-lifecycle-commands) describes
+the target identification check, operator-action check, server evidence and
+deadlines. With default bounds, Connect or Reconnect can take up to 215 seconds
+of network requests, plus any time waiting for the session and local processing.
+MCP uses the published-bound deadlines and offers no per-tool deadline override.
+
+Lifecycle results carry `data.request` instead of MP `execution` evidence.
+`isError` is true for a rejected request before hand-off or a refusal
+established by the server's evidence. `lifecycle_failed`,
+`lifecycle_continuing`, and `lifecycle_outcome_unknown` carry
+`mcp.do_not_retry: true` and `isError: false`. Read lifecycle state before
+choosing a next action. If the host abandons a sent request, the attachment
+becomes invalid and must be reattached with `briosa_status` before the next read.
 
 ## Results
 
@@ -333,7 +380,7 @@ notice, in `mcp.do_not_retry`, and in the envelope's own warnings and guidance. 
 sending it again unchanged is refused the same way while the cause remains.
 
 **Protocol errors** are only for a call that cannot be read as a call of one of the
-five tools: an unknown tool (`Unknown tool.`), and `tools/call` parameters that are
+tools: an unknown tool (`Unknown tool.`), and `tools/call` parameters that are
 not an object with a string `name` and, if present, an `arguments` object (an
 `arguments` that is `null`, an array, or a string is one), or that hold a string that
 is not valid Unicode, such as an escaped lone surrogate `"\uD800"`. They are JSON-RPC
@@ -752,11 +799,6 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- A signed release that contains `Briosa.Cli.exe`. The package build, its license
-  notices, and the release workflow's signing and scenario checks are in place, but no
-  release has been built with them yet. Until one is, the
-  [host configuration](#starting-it) can name a package you built with
-  `eng/New-WindowsPackage.ps1`, or a build of `src/Briosa.Cli`.
 - Validation against a licensed SpatialAnalyzer installation. The server has been
   tested against an in-process fake server and, from the built package, against the
   packaged server with its fake worker.
