@@ -201,9 +201,10 @@ field contents and dialog visibility in later replies.
   an application of another release.
 - The connected process listing contained no executable paths for the
   Control Center processes and did not record their command lines. The
-  server's discovery reply identified the build. The maintainer confirmed the
-  headline, the empty **Connection setup** groups, and the absence of a
-  dialog after the flow, in reply to the operator's questions. The
+  server's discovery reply identified the build. The maintainer reported
+  **Ready for commands** while connected. In later replies, they confirmed
+  that both **Connection setup** groups were empty when Control Center opened
+  and that no dialog appeared during **Start SDK** or **Connect**. The
   package-specific file checks establish that no setup was saved.
 - Dialogs were not asked about for the scripted and captured runs.
 - The raw probe text is discarded inside the worker by design, so only the
