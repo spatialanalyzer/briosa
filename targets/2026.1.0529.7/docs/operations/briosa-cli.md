@@ -65,15 +65,17 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 
 ## Server versions
 
-This CLI works with Briosa Server 0.10.0 or later for SpatialAnalyzer
-`2026.1.0529.7`. The table gives the supported server versions for each command.
-The CLI checks the server with `GetServerInfo` before sending further requests.
+The table covers server-facing commands for SpatialAnalyzer `2026.1.0529.7`.
+Later Briosa Server releases are supported while they still work with this CLI.
+The CLI checks the server with `GetServerInfo` first. If the server version or
+target is unsupported, the CLI exits with code 5 after that discovery read and
+sends no further request.
 
-| Server | `status` and `ops` | `call` |
-| --- | --- | --- |
-| 0.10.2 and later | Full detail, including `mp_step` | Yes |
-| 0.10.1 | Works; no `mp_step`, so searches cannot match MP command names | Refused |
-| 0.10.0 | Works; also no request options, typed denial detail, lifecycle bounds, or configured interaction mode | Refused |
+| Server | `status` and `ops` | `call` | `lifecycle status` | Lifecycle changes |
+| --- | --- | --- | --- | --- |
+| 0.10.2 and later | Full detail, including `mp_step` | Yes | Yes | Yes |
+| 0.10.1 | Works, but lack of `mp_step` means searches cannot match MP command names | Refused | Yes | Refused |
+| 0.10.0 | Works with no request options, typed denial detail, lifecycle bounds, or configured interaction mode | Refused | Yes | Refused |
 
 `call` needs Server 0.10.2 or later because older servers ignore the caller
 restriction header. The CLI never sends a call to a server that would ignore its

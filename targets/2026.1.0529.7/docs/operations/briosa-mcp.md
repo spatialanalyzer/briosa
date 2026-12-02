@@ -535,8 +535,11 @@ One server process is one session, and a session has at most one attachment:
 - **One connection.** Once a server has verified, every later tool call uses that one
   connection, and the session never opens another: a server that replaces the
   verified one on the same port, which could be older and ignore the caller
-  restriction, receives nothing. Each tool call still asks `GetServerInfo` and
-  `ListCapabilities` on that connection, as the CLI command does.
+  restriction, receives nothing. A call that reaches server discovery starts with
+  `GetServerInfo` on that connection. For example, `briosa_query` against Server
+  0.10.0 or 0.10.1 finishes there because queries require Server 0.10.2 or later.
+  A query that passes this check asks `ListCapabilities` before it can send an
+  operation.
 - **Kept open.** The Briosa server closes an HTTP/2 connection that has carried no frame
   for its keep-alive timeout (Kestrel's default is 130 seconds), which would end the
   attachment after any pause. So the session never closes the connection for
