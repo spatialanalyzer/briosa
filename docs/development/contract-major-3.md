@@ -189,7 +189,7 @@ attestation remains a fallback when the probe succeeds but returns
 unrecognized version text. [Epic #476](https://github.com/spatialanalyzer/briosa/issues/476)
 
 Reading the release this way is **Provisional** until the vendor confirms the
-string's format and meaning. The licensed evidence so far is limited to two
+string's format and meaning. The licensed evidence is four local
 observations. SpatialAnalyzer 2024.1.0508.5 returned `SA 2024.1.0508.5 ( x64 )`
 for the step
 ([record](../../targets/2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md)).
@@ -198,11 +198,21 @@ On a station running both releases, the 2026.1.0529.7 server's probe recognized
 not report the SDK's release; that the SDK was attached to the 2024.1.0508.5
 application is inferred, not observed
 ([record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
-Two licensed checks are still to be recorded: the packaged matching-station
-check on SpatialAnalyzer 2026.1.0529.7
-([#482](https://github.com/spatialanalyzer/briosa/issues/482)), and the first
-run of the 2024.1.0508.5 target's own probe against a licensed SpatialAnalyzer
-([#483](https://github.com/spatialanalyzer/briosa/issues/483)).
+On a matching SpatialAnalyzer 2026.1.0529.7 station, a packaged 2026.1.0529.7
+build verified both versions at runtime with no attestation, and reported
+runtime verification for both when matching attestation was also configured
+([record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-01.md),
+[#482](https://github.com/spatialanalyzer/briosa/issues/482)).
+A packaged 2024.1.0508.5 build gave the same two results on a matching
+SpatialAnalyzer 2024.1.0508.5 station
+([record](../../targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md),
+[#483](https://github.com/spatialanalyzer/briosa/issues/483)).
+
+Both packaged checks used an unsigned local build on one installation, and
+neither is protected licensed validation. Every probe in them returned a
+recognized version on a matching pair. The one mismatch observed is the
+mixed-release check above, with the 2026.1.0529.7 server. The fallback for
+unrecognized text has portable test coverage only.
 
 This is an additive behavioral revision. The major stays 3, and the public
 protobuf fields, enum values, and diagnostic codes are unchanged. The published
