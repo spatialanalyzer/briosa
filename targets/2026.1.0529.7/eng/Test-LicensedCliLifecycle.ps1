@@ -13,7 +13,7 @@ if (-not $ConfirmLicensedSpatialAnalyzerTest) {
     throw 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest only after the maintainer authorizes this exact run.'
 }
 
-function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit) {
+function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit, [string]$ScriptRoot) {
     if ($ScriptCommit -cnotmatch '\A[0-9a-f]{40}\z') {
         throw 'Not started. Provide the full reviewed SHA in -ScriptCommit.'
     }
@@ -22,13 +22,13 @@ function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit) {
     $PSNativeCommandUseErrorActionPreference = $false
     $files = @('Test-LicensedCliLifecycle.ps1', 'Invoke-CliLifecycle.ps1', 'Invoke-CliSmoke.ps1')
     $objects = @('HEAD') + @($files | ForEach-Object { "HEAD:./$_" })
-    $reviewed = @(& $git.Source -C $PSScriptRoot rev-parse @objects 2>$null)
+    $reviewed = @(& $git.Source -C $ScriptRoot rev-parse @objects 2>$null)
     if ($LASTEXITCODE -ne 0 -or $reviewed.Count -ne $objects.Count -or
         -not [string]::Equals($reviewed[0], $ScriptCommit, [StringComparison]::Ordinal)) {
         throw 'Not started. Checkout HEAD must equal the reviewed -ScriptCommit and contain the lifecycle scripts.'
     }
     # Git normalizes checkout line endings and hashes even assume-unchanged files.
-    $working = @(& $git.Source -C $PSScriptRoot hash-object -- @files 2>$null)
+    $working = @(& $git.Source -C $ScriptRoot hash-object -- @files 2>$null)
     if ($LASTEXITCODE -ne 0 -or $working.Count -ne $files.Count) {
         throw 'Not started. The lifecycle scripts must match the reviewed commit.'
     }
@@ -47,7 +47,7 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
 if ($Run -cnotin @('A', 'B') -or -not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory) {
     throw 'Not started. Provide -Run A or B, -PackageDirectory, -ServerAddress and -EvidenceDirectory.'
 }
-Assert-CliLifecycleReviewedCheckout $ScriptCommit
+Assert-CliLifecycleReviewedCheckout $ScriptCommit $PSScriptRoot
 if (-not $ConfirmStationPreconditions) {
     throw 'Not started. Review the four station preconditions in the procedure before passing -ConfirmStationPreconditions.'
 }
@@ -120,35 +120,18 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         foreach ($file in @('Test-LicensedCliLifecycle.ps1', 'Invoke-CliLifecycle.ps1', 'Invoke-CliSmoke.ps1')) {
             $evidence.script_sha256[$file] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file) -Algorithm SHA256).Hash
         }
-        $checksumFile = Get-Item -LiteralPath (Join-Path $packageRoot 'files.sha256') -Force
-        if ($checksumFile -isnot [IO.FileInfo] -or ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'The package checksum file is unavailable.'
-        }
-        $checksums = [IO.File]::ReadAllLines($checksumFile.FullName)
-        foreach ($file in @('Briosa.Cli.exe', 'Briosa.Server.exe', 'manifest.json')) {
-            $path = Join-Path $packageRoot $file
-            $item = Get-Item -LiteralPath $path -Force
-            if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'Package file is unavailable.'
-            }
-            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-            $published = @($checksums | Where-Object { $_ -cmatch "^[0-9a-fA-F]{64}  $([regex]::Escape($file))$" })
-            if ($published.Count -ne 1 -or -not [string]::Equals($published[0], "$hash  $file", [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Package file checksum did not match.'
-            }
-            $evidence.package_files[$file] = [ordered]@{ sha256 = $hash }
-        }
         $package = Read-CliLifecyclePackage $packageRoot
-        $version = $package.briosa_version -split '[-+]', 2
+        $version = $package.identity.briosa_version -split '[-+]', 2
         if ([version]$version[0] -lt [version]'0.12.0') { throw 'Package predates the connected version probe.' }
-        $evidence.package = $package
+        $evidence.package_files = $package.files
+        $evidence.package = $package.identity
         $wire.exe = Join-Path $packageRoot 'Briosa.Cli.exe'
         $check = 'disposable_profile'
         $profile = New-CliSmokeProfile (Join-Path $temp "$baseName-profile")
         Assert-CliLifecycleProfile $profile.LocalAppData
         $wire.local_app_data = $profile.LocalAppData
         $scenario = @{
-            Run = $Run; Endpoint = $Endpoint; Package = $package; Evidence = $evidence; Progress = $progress
+            Run = $Run; Endpoint = $Endpoint; Package = $package.identity; Evidence = $evidence; Progress = $progress
             Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
         }
         $check = 'response'
@@ -166,7 +149,10 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
     }
     catch {
         if (-not $evidence.failed_check) { $evidence.failed_check = $check }
-        $failure = "CLI lifecycle check failed at '$($evidence.failed_check)'."
+        $failure = if ($evidence.failed_step) {
+            "CLI lifecycle check failed at step $($evidence.failed_step), '$($evidence.failed_check)'."
+        }
+        else { "CLI lifecycle check failed at '$($evidence.failed_check)'." }
     }
     finally {
         if ($wire.mcp) {
@@ -181,7 +167,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             if (-not $profileRemoved) { $evidence.secondary_cleanup_diagnostic_codes.Add('disposable_profile_removed') }
         }
         if ($evidence.secondary_cleanup_diagnostic_codes.Count -gt 0) {
-            Write-Warning ('CLI lifecycle cleanup reported ' + ($evidence.secondary_cleanup_diagnostic_codes -join ', ') + '.')
+            Write-Warning ('CLI lifecycle cleanup reported ' + ($evidence.secondary_cleanup_diagnostic_codes -join ', ') + '.') -WarningAction Continue
             if (-not $failure) {
                 $evidence.failed_check = $evidence.secondary_cleanup_diagnostic_codes[0]
                 $failure = "CLI lifecycle cleanup failed at '$($evidence.failed_check)'."
@@ -210,7 +196,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             }
         }
         if ($evidenceIoFailed) {
-            Write-Warning "Could not publish CLI lifecycle evidence. Use $baseName.progress.jsonl and the console. The temporary record is unpublished."
+            Write-Warning "Could not publish CLI lifecycle evidence. Use $baseName.progress.jsonl and the console. The temporary record is unpublished." -WarningAction Continue
             if (-not $failure) { $failure = 'Could not publish CLI lifecycle evidence.' }
         }
     }

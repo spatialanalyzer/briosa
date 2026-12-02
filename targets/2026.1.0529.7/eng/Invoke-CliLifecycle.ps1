@@ -1,8 +1,25 @@
 # The scenario runner takes a transport and a progress sink. Only the reviewed
 # licensed entry point creates a licensed record. Fake fixtures use memory.
 function Read-CliLifecyclePackage([string]$PackageRoot) {
-    $manifestName = Join-Path $PackageRoot 'manifest.json'
-    $manifest = ConvertFrom-CliSmokeJson ([IO.File]::ReadAllText($manifestName))
+    $checksumFile = Get-Item -LiteralPath (Join-Path $PackageRoot 'files.sha256') -Force
+    if ($checksumFile -isnot [IO.FileInfo] -or ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The package checksum file is unavailable.'
+    }
+    $checksums = [IO.File]::ReadAllLines($checksumFile.FullName)
+    $files = [ordered]@{}
+    foreach ($file in @('Briosa.Cli.exe', 'Briosa.Server.exe', 'manifest.json')) {
+        $item = Get-Item -LiteralPath (Join-Path $PackageRoot $file) -Force
+        if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'A required package file is unavailable.'
+        }
+        $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+        $published = @($checksums | Where-Object { $_ -cmatch "^[0-9a-fA-F]{64}  $([regex]::Escape($file))$" })
+        if ($published.Count -ne 1 -or -not [string]::Equals($published[0], "$hash  $file", [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Package file checksum did not match.'
+        }
+        $files[$file] = [ordered]@{ sha256 = $hash }
+    }
+    $manifest = ConvertFrom-CliSmokeJson ([IO.File]::ReadAllText((Join-Path $PackageRoot 'manifest.json')))
     if (-not (Test-CliSmokeEqual $manifest.spatialAnalyzerTarget '2026.1.0529.7') -or
         -not (Test-CliSmokeEqual $manifest.runtimeIdentifier 'win-x64') -or
         -not (Test-CliSmokeEqual $manifest.protocolPackage 'briosa') -or
@@ -11,11 +28,14 @@ function Read-CliLifecyclePackage([string]$PackageRoot) {
         -not (Test-CliSmokeText $manifest.interopFingerprint '\Asha256:[0-9A-Fa-f]{64}\z')) {
         throw 'The package manifest is invalid.'
     }
-    [ordered]@{
-        briosa_version = $manifest.briosaVersion
-        source_revision = $manifest.sourceRevision
-        interop_fingerprint = $manifest.interopFingerprint
-        spatial_analyzer_target = '2026.1.0529.7'
+    @{
+        files = $files
+        identity = [ordered]@{
+            briosa_version = $manifest.briosaVersion
+            source_revision = $manifest.sourceRevision
+            interop_fingerprint = $manifest.interopFingerprint
+            spatial_analyzer_target = '2026.1.0529.7'
+        }
     }
 }
 
@@ -108,6 +128,7 @@ function Invoke-CliLifecycleScenario {
     $stop = @{ command = 'lifecycle stop-spatial-analyzer-sdk'; tool = 'briosa_stop_spatial_analyzer_sdk'; rpc = 'StopSpatialAnalyzerSdk'; method = "$sdkService/StopSpatialAnalyzerSdk" }
     $launch = @{ command = 'lifecycle launch-spatial-analyzer'; rpc = 'LaunchSpatialAnalyzer'; method = "$appService/LaunchSpatialAnalyzer" }
     $close = @{ command = 'lifecycle close-owned-spatial-analyzer'; rpc = 'CloseOwnedSpatialAnalyzer'; method = "$appService/CloseOwnedSpatialAnalyzer" }
+    $describe = @{ command = 'ops describe'; tool = 'briosa_describe_operation'; method = '/briosa.DiscoveryService/ListCapabilities'; operation_id = $operation }
     $call = @{ command = 'call'; tool = 'briosa_query'; method = '/briosa.AnalysisOperations/GetNumberOfCollections'; operation_id = $operation }
     $state = @{ check = 'response'; uncertain = $false; sent = @{}; attachment = $null; cleanup = $false }
     $sdkPin = $null
@@ -150,7 +171,7 @@ function Invoke-CliLifecycleScenario {
             spatial_analyzer_state = $null
             server_info = $null
             mp_code = $null
-            disposition = $null
+            disposition = if ($Spec.command -ceq 'call') { 'outcome-unknown' }
         }
         if ($Spec.rpc -and $state.sent.ContainsKey($Spec.rpc)) {
             throw 'The changing command was already issued in this phase.'
@@ -158,7 +179,7 @@ function Invoke-CliLifecycleScenario {
         $Evidence.calls.Add($row)
         & $Progress $row
         if ($Spec.rpc) { $state.sent[$Spec.rpc] = $true }
-        if ($Spec.rpc -or $Spec.operation_id) { $state.uncertain = $true }
+        if ($Spec.rpc -or $Spec.command -ceq 'call') { $state.uncertain = $true }
         $state.check = 'response'
         $timer = [Diagnostics.Stopwatch]::StartNew()
         try { $result = & $Transport $OnSurface $Spec $Arguments $row.step }
@@ -209,8 +230,10 @@ function Invoke-CliLifecycleScenario {
         $mp = $envelope.execution.mp_execution
         $code = $mp.mp_result_code
         if ((Test-CliSmokeInteger $code) -and $code -ge [int]::MinValue -and $code -le [int]::MaxValue) { $row.mp_code = $code }
-        $row.disposition = Get-CliSmokeToken $envelope.execution.disposition @(
-            'EXECUTION_DISPOSITION_NOT_STARTED','EXECUTION_DISPOSITION_COMPLETED','EXECUTION_DISPOSITION_STARTED_OUTCOME_UNKNOWN')
+        if ($Spec.command -ceq 'call') {
+            if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED') { $row.disposition = 'not-started' }
+            if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_COMPLETED') { $row.disposition = 'completed' }
+        }
         if (Test-ServerIdentity $envelope) { $Evidence.server = $Package }
 
         # Write only projected values, including for failures and malformed replies.
@@ -253,17 +276,17 @@ function Invoke-CliLifecycleScenario {
                 $state.uncertain = $false
             }
         }
-        elseif ($Spec.operation_id) {
+        elseif ($Spec.command -ceq 'call') {
             $successful = $successful -and
                 (Test-CliSmokeEqual $envelope.data.operation.operation_id $Spec.operation_id) -and
                 [object]::Equals($envelope.execution.request_sent, $true) -and
-                $row.disposition -ceq 'EXECUTION_DISPOSITION_COMPLETED' -and $row.mp_code -eq 2 -and
+                $row.disposition -ceq 'completed' -and $row.mp_code -eq 2 -and
                 (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_SUCCEEDED')
-            if ($successful -or $row.disposition -cin @('EXECUTION_DISPOSITION_COMPLETED', 'EXECUTION_DISPOSITION_NOT_STARTED')) {
+            if ($successful -or $row.disposition -cin @('completed', 'not-started')) {
                 $state.uncertain = $false
             }
         }
-        else {
+        elseif ($Spec.command -ceq 'lifecycle status') {
             $successful = $successful -and (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and
                 $envelope.data.lifecycle_version -eq 1 -and $null -eq $facts -and $null -eq $envelope.execution -and
                 $null -ne $row.sdk_state.state_revision -and $null -ne $row.spatial_analyzer_state.state_revision
@@ -330,6 +353,12 @@ function Invoke-CliLifecycleScenario {
             -not (Test-CliSmokeEqual $before.server_info.connected_spatial_analyzer_identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION'))
         if ($Run -ceq 'A') {
             Assert-LifecycleCheck 'external_spatial_analyzer_required' (Test-AppRunning $before.spatial_analyzer_state 'EXTERNAL')
+            $description = Invoke-LifecycleStep $describe
+            Assert-LifecycleCheck 'read_only_operation_admitted' (
+                (Test-CliSmokeEqual $description.operation.operation_id $operation) -and
+                (Test-CliSmokeEqual $description.operation.tier 'read_only') -and
+                (Test-CliSmokeEqual $description.operation.admission 'OPERATION_ADMISSION_ADMITTED') -and
+                [object]::Equals($description.operation.served_by_call, $true))
         }
         else {
             Assert-LifecycleCheck 'owned_scenario_requires_no_spatial_analyzer' (Test-AppAbsent $before.spatial_analyzer_state)
@@ -432,7 +461,7 @@ function Assert-CliLifecycleProfile([string]$LocalAppData) {
         [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
     try {
         $result = Invoke-CliLifecycleProcess $probe 10
-        if ($result.exit_code -ne 0 -or -not (Test-CliSmokeEqual $result.text.Trim() $LocalAppData)) {
+        if ($result.exit_code -ne 0 -or -not [string]::Equals($result.text.Trim(), $LocalAppData, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Windows did not resolve Local AppData to the disposable CLI profile.'
         }
     }
@@ -462,12 +491,14 @@ function Invoke-CliLifecycleMcpMessage($Wire, [string]$Method, $Parameters, [int
 
 function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [int]$Id) {
     if ($Surface -ceq 'MCP') {
-        if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id; request = @{} } }
+        if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id } }
+        if ($Spec.command -ceq 'call') { $Arguments.request = @{} }
         $result = Invoke-CliLifecycleMcpMessage $Wire 'tools/call' @{ name = $Spec.tool; arguments = $Arguments } $Id
         return @{ envelope = $result.structuredContent; is_error = $result.isError; exit_code = $null }
     }
     $cliArguments = @($Spec.command.Split(' ')) + @('--endpoint', $Wire.endpoint)
-    if ($Spec.operation_id) { $cliArguments += @($Spec.operation_id, '--json', '{}') }
+    if ($Spec.operation_id) { $cliArguments += $Spec.operation_id }
+    if ($Spec.command -ceq 'call') { $cliArguments += @('--json', '{}') }
     if ($Spec.rpc) {
         $cliArguments += @('--allow', 'sdk-lifecycle')
         if ($Wire.run -ceq 'B') { $cliArguments += @('--allow', 'application-lifecycle') }

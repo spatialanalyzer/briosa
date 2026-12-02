@@ -6,7 +6,7 @@ The check is pending licensed validation. The intended station is Windows x64 wi
 
 Obtain separate maintainer authorization for each run and use the shared desktop for only one licensed run at a time. Coordinate with #482. These runs do not fulfill its licensed gates.
 
-Review the launch configuration and package provenance. Start the packaged server in manual SDK startup mode and use the loopback HTTP address with its explicit port. Verify that the SDK is stopped. For run B, verify the server's launch configuration selects the exact licensed SpatialAnalyzer installation and can open it without a job or instrument. For run A, use an idle job and a policy that allows Get Number of Collections.
+Review the launch configuration and package provenance. Start the packaged server in manual SDK startup mode and use the loopback HTTP address with its explicit port. Verify that the SDK is stopped. For run B, verify the server's launch configuration selects the exact licensed SpatialAnalyzer installation and can open it without a job or instrument. For run A, use an idle job and a policy that allows Get Number of Collections. See the [Windows package guide](../operations/windows-package.md).
 
 `-ConfirmStationPreconditions` attests all four of the following for this run.
 
@@ -19,7 +19,7 @@ Use Git on PATH and provide the full reviewed `-ScriptCommit`. The check compare
 
 ## Run A
 
-Open exactly one SpatialAnalyzer instance and verify it owns the SDK communication ports. Leave it open for both parts. The check reads lifecycle state, starts the SDK, connects, verifies execution readiness and runtime version evidence, calls Get Number of Collections once, stops the SDK, and reads the stopped state. It does this through the CLI first and then through one local stdio MCP session with the SDK grant.
+Open exactly one SpatialAnalyzer instance and verify it owns the SDK communication ports. Leave it open for both parts. The check reads lifecycle state and confirms admission for Get Number of Collections with a discovery read. It starts the SDK, connects, verifies execution readiness and runtime version evidence, calls Get Number of Collections once, stops the SDK, and reads the stopped state. It does this through the CLI first and then through one local stdio MCP session with the SDK grant.
 
 Run from the target directory. Set the three variables to the reviewed package directory, its loopback server address, and the authorized evidence destination.
 
@@ -51,7 +51,7 @@ The record and progress log use the prefix `briosa-cli-lifecycle-licensed-`. A p
 
 An unknown or continuing result leaves the station to the operator after a state read. A failed run can attempt a single cleanup Stop for an SDK generation it started and a single normal Close for the application generation it launched, when fresh checked state supports those actions. The script retains the original failure and records any cleanup failure. Read the last completed and started steps before taking over. Check any dialog and the current SDK and application state at the station. A read alone cannot establish that an interrupted change can be repeated. Run A leaves the externally opened application alone. Run B can leave a residual application or SDK for operator inspection.
 
-The script checks server and package identity fields. The reviewed provenance and your station confirmations establish which package was started and that the server stays in place. A restart between a read and change remains an at-risk gap. Discovery can omit configured attestation while the SDK is stopped. The check looks for available attestation before the first change, and requires the disconnected SDK's connected-SpatialAnalyzer identity to be unavailable before Connect.
+The script checks server and package identity fields and compares the executables and manifest with the package checksum list. The reviewed provenance and your station confirmations establish which package was started and that the server stays in place. A restart between a read and change remains an at-risk gap. Discovery can omit configured attestation while the SDK is stopped. The check looks for available attestation before the first change, and requires the disconnected SDK's connected-SpatialAnalyzer identity to be unavailable before Connect.
 
 ## Offline verification
 

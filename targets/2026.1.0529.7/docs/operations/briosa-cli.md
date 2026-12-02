@@ -968,4 +968,5 @@ and servers older than the one used for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
+- Licensed validation of the CLI's MP smoke sequence.
 - The `2024.1.0508.5` target.

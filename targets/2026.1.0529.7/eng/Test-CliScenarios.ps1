@@ -1464,7 +1464,7 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMism
     }
     $evidence = New-CliLifecycleEvidence
     $scenario = @{
-        Run = $Run; Endpoint = $endpoint; Package = Read-CliLifecyclePackage $packageRoot; Evidence = $evidence
+        Run = $Run; Endpoint = $endpoint; Package = (Read-CliLifecyclePackage $packageRoot).identity; Evidence = $evidence
         Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
         AfterStart = { Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe }
     }
@@ -1496,7 +1496,7 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMism
             throw $scenarioFailure
         }
         $expectedCommands = if ($Run -ceq 'A') {
-            'lifecycle status,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,call,lifecycle stop-spatial-analyzer-sdk,lifecycle status,mcp,initialize,notifications/initialized,briosa_lifecycle_status,briosa_start_spatial_analyzer_sdk,briosa_connect_to_spatial_analyzer,briosa_query,briosa_stop_spatial_analyzer_sdk,briosa_lifecycle_status'
+            'lifecycle status,ops describe,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,call,lifecycle stop-spatial-analyzer-sdk,lifecycle status,mcp,initialize,notifications/initialized,briosa_lifecycle_status,briosa_describe_operation,briosa_start_spatial_analyzer_sdk,briosa_connect_to_spatial_analyzer,briosa_query,briosa_stop_spatial_analyzer_sdk,briosa_lifecycle_status'
         } else {
             'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle stop-spatial-analyzer-sdk,lifecycle close-owned-spatial-analyzer,lifecycle status'
         }

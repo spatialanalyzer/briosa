@@ -29,9 +29,9 @@ $guard = $ast.Find({ param($Node) $Node -is [Management.Automation.Language.Func
 . ([scriptblock]::Create($guard.Extent.Text))
 $headCommit = git -C $PSScriptRoot rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or -not $headCommit) { throw 'Could not read fixture HEAD.' }
-Assert-Rejected { Assert-CliLifecycleReviewedCheckout ('0' * 40) } 'Not started. Checkout HEAD must equal'
+Assert-Rejected { Assert-CliLifecycleReviewedCheckout ('0' * 40) $PSScriptRoot } 'Not started. Checkout HEAD must equal'
 $count++
-Assert-CliLifecycleReviewedCheckout $headCommit
+Assert-CliLifecycleReviewedCheckout $headCommit $PSScriptRoot
 $count++
 
 $endpoint = 'http://127.0.0.1:1'
@@ -123,6 +123,12 @@ $transport = {
             }
         }
     }
+    if ($Spec.command -ceq 'ops describe') {
+        $envelope.data.operation = @{
+            operation_id = $Spec.operation_id; tier = 'read_only'; served_by_call = $true
+            admission = if ($fixture.denyOperation) { 'OPERATION_ADMISSION_DENIED_PROFILE' } else { 'OPERATION_ADMISSION_ADMITTED' }
+        }
+    }
     if ($fixture.missingReply -and $rpc -ceq $fixture.uncertainRpc) { return }
     @{ envelope = $envelope; exit_code = $exitCode }
 }
@@ -143,8 +149,9 @@ function Test-Scenario($Case) {
     catch { if (-not $evidence.failed_check) { throw } }
     $record = $evidence | ConvertTo-Json -Depth 10 -Compress
     $last = $evidence.calls[$evidence.calls.Count - 1]
+    $lastCommand = if ($Case.lastCommand) { $Case.lastCommand } else { 'lifecycle status' }
     if ($evidence.failed_check -cne $Case.check -or ($fixture.changes -join ',') -cne $Case.changes -or
-        $last.command -cne 'lifecycle status' -or $journal.Count -ne (2 * $evidence.calls.Count) -or
+        $last.command -cne $lastCommand -or $journal.Count -ne (2 * $evidence.calls.Count) -or
         ($evidence.secondary_cleanup_diagnostic_codes -join ',') -cne $Case.secondary -or
         ($record + ($journal -join '')) -clike "*$unsafe*") {
         throw "Offline case '$($Case.name)' differed. Commands: $($fixture.changes -join ','). Failure: $($evidence.failed_check). Cleanup: $($evidence.secondary_cleanup_diagnostic_codes -join ',')."
@@ -162,7 +169,9 @@ $preflights = @(
     @{ name = 'external application'; run = 'B'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL' }; check = 'owned_scenario_requires_no_spatial_analyzer' },
     @{ name = 'malformed state revision'; run = 'B'; setup = @{ invalidRevision = $true }; check = 'command_outcome' },
     @{ name = 'different server'; run = 'B'; setup = @{ otherServer = $true }; check = 'server_identity' },
-    @{ name = 'attestation visible before Start'; run = 'A'; setup = @{ attested = $true }; check = 'connected_spatial_analyzer_attestation_not_absent' }
+    @{ name = 'attestation visible before Start'; run = 'A'; setup = @{ attested = $true }; check = 'connected_spatial_analyzer_attestation_not_absent' },
+    @{ name = 'read denied'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; denyOperation = $true };
+        check = 'read_only_operation_admitted'; lastCommand = 'ops describe' }
 )
 foreach ($case in $preflights) {
     $case.changes = ''; $case.secondary = ''
