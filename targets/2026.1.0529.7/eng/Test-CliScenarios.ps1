@@ -1474,6 +1474,20 @@ function Invoke-SdkLifecycleCli {
             $reconnect.data.sdk_state.sdk_generation -eq $generation -and
             $reconnect.data.request.failure_kind -ceq "SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_SDK_CONNECTION_FAILED") -Message "Reconnect did not report the typed failure on the same live generation."
         Stop-CliSdk $generation
+
+        # The console sink queues records in order. Wait for the subsequent Stop
+        # arrival before counting the Reconnect events in this isolated server.
+        $audit = Join-Path $scenarioRoot "server.stdout.log"
+        $arrivalPattern = '\bLifecycleAuditLogger\[1303\] LifecycleRpcStarted .*\bRpc=(ReconnectToSpatialAnalyzer|StopSpatialAnalyzerSdk)(?: |$)'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $arrivals = @(Select-String -LiteralPath $audit -CaseSensitive -Pattern $arrivalPattern)
+            $stopSeen = @($arrivals | Where-Object { $_.Matches[0].Groups[1].Value -ceq "StopSpatialAnalyzerSdk" }).Count -eq 1
+            if (-not $stopSeen) { Start-Sleep -Milliseconds 100 }
+        } until ($stopSeen -or $clock.Elapsed.TotalSeconds -ge 5)
+        Assert-Condition $stopSeen "The packaged server did not record the Stop after Reconnect."
+        $reconnectCount = @($arrivals | Where-Object { $_.Matches[0].Groups[1].Value -ceq "ReconnectToSpatialAnalyzer" }).Count
+        Assert-Condition ($reconnectCount -eq 1) "Expected one $sdkLifecycleService/ReconnectToSpatialAnalyzer arrival, found $reconnectCount."
         return
     }
 

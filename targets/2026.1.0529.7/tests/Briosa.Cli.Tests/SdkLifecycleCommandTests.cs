@@ -11,6 +11,7 @@ public sealed class SdkLifecycleCommandTests
     internal const string Read = Sdk + "GetSpatialAnalyzerSdkState";
     internal const string Start = Sdk + "StartSpatialAnalyzerSdk";
     internal const string Connect = Sdk + "ConnectToSpatialAnalyzer";
+    internal const string Reconnect = Sdk + "ReconnectToSpatialAnalyzer";
     internal const string Stop = Sdk + "StopSpatialAnalyzerSdk";
 
     [Theory]
@@ -231,20 +232,60 @@ public sealed class SdkLifecycleCommandTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task TargetNotIdentifiedRefusesAfterReads(bool ambiguous)
+    [InlineData("connect-to-spatial-analyzer", true)]
+    [InlineData("connect-to-spatial-analyzer", false)]
+    [InlineData("reconnect-to-spatial-analyzer", true)]
+    [InlineData("reconnect-to-spatial-analyzer", false)]
+    public async Task TargetNotIdentifiedRefusesAfterReads(string command, bool ambiguous)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         server.Reply = call => call.Path == App
             ? ApplicationRead(ambiguous ? SpatialAnalyzerApplicationState.Ambiguous : SpatialAnalyzerApplicationState.Running,
                 ambiguous ? null : "external-spatial-analyzer-unconfirmed")
             : SdkRead(State());
-        var run = await CliRun.RunAsync(Arguments("connect-to-spatial-analyzer", server, 7));
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
         Assert.Equal(3, run.ExitCode);
         Assert.Equal("lifecycle-application-not-identified", run.DiagnosticCode);
         Assert.False(RequestSent(run));
         Assert.Equal([App, Read], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("connect-to-spatial-analyzer", Connect)]
+    [InlineData("reconnect-to-spatial-analyzer", Reconnect)]
+    public async Task AttachmentIsSubmittedOnceAndWarnsIfTheApplicationWasNotAssociated(string command, string method)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State();
+        server.Reply = call =>
+        {
+            if (call.Path == App)
+            {
+                return ApplicationRead();
+            }
+            if (call.Path == Read)
+            {
+                return SdkRead(sdk);
+            }
+
+            Assert.Equal(method, call.Path);
+            sdk = State(SpatialAnalyzerSdkState.Ready, revision: 18);
+            if (method == Reconnect)
+            {
+                Assert.Equal(7, ReconnectToSpatialAnalyzerRequest.Parser.ParseFrom(call.Payload).ExpectedSdkGeneration);
+                return FakeReply.Ok(new ReconnectToSpatialAnalyzerResponse { State = sdk });
+            }
+
+            Assert.Equal(7, ConnectToSpatialAnalyzerRequest.Parser.ParseFrom(call.Payload).ExpectedSdkGeneration);
+            return FakeReply.Ok(new ConnectToSpatialAnalyzerResponse { State = sdk });
+        };
+
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
+        Assert.Equal(0, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Contains("application-not-associated", CallOutcomeTests.Warnings(run));
+        Assert.Single(server.Calls, call => call.Path == method);
+        Assert.Equal([App, Read, method, Read], LifecyclePaths(server));
     }
 
     internal static string[] Arguments(string action, FakeBriosaServer server, int? generation = null) =>
