@@ -110,7 +110,7 @@ internal sealed partial class BridgeEngine
             data["spatial_analyzer_state"] = ProtocolJson.Optional(state);
             data["state_source"] = "response";
             if (state is null || !LifecycleStates.ApplicationEvidenceUnderstood(state) ||
-                !ApplicationLifecycleResult.Reached(request, state) ||
+                !ApplicationLifecycleResult.ResponseReached(request, state) ||
                 response.Trailers.Any(entry => string.Equals(entry.Key, ApplicationLifecycleResult.ErrorTrailer,
                     StringComparison.OrdinalIgnoreCase)))
             {

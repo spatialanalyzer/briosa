@@ -123,6 +123,16 @@ internal static class ApplicationLifecycleResult
             _ => throw new ArgumentOutOfRangeException(nameof(request))
         };
 
+    public static bool ResponseReached(ApplicationLifecycleRequest request, SpatialAnalyzerLifecycleState state) =>
+        Reached(request, state) && (state.ApplicationState switch
+        {
+            SpatialAnalyzerApplicationState.Running => state.DiagnosticCode == "spatial-analyzer-running",
+            SpatialAnalyzerApplicationState.NotRunning => state.DiagnosticCode == "spatial-analyzer-not-running",
+            SpatialAnalyzerApplicationState.Exited => state.DiagnosticCode is "owned-spatial-analyzer-exited" or
+                "external-spatial-analyzer-exited" or "spatial-analyzer-exited-during-startup",
+            _ => false
+        });
+
     public static void ApplyError(BridgeEnvelope envelope, JsonObject facts, ApplicationLifecycleRequest request,
         StatusCode status, SpatialAnalyzerLifecycleError error)
     {

@@ -161,4 +161,47 @@ public sealed class McpApplicationLifecycleTests
         Assert.False(result.IsError);
         Assert.Single(server.Calls, call => call.Path == Launch);
     }
+
+    [Fact]
+    public async Task CancellingAnOpenedCloseStreamRequiresReadingAgainAfterReattachment()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.Reply = call =>
+        {
+            switch (call.Path)
+            {
+                case Read:
+                    return SdkRead(State(SpatialAnalyzerSdkState.Stopped));
+                case App:
+                    return FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = Running() });
+                case Close:
+                    dispatched.TrySetResult();
+                    return FakeReply.Hang();
+                default:
+                    throw new InvalidOperationException("Unexpected method.");
+            }
+        };
+        await using var run = McpRun.Start(server.Endpoint, allowed: [Grant]);
+        await run.InitializeAsync();
+        var read = await run.ToolAsync(2, StatusTool, "{}");
+        Assert.Equal("succeeded", read.Outcome);
+
+        await run.SendAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"briosa_close_owned_spatial_analyzer","arguments":{"expected_application_generation":7}}}""");
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.SendAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}""");
+        await run.UntilStandardErrorContainsAsync("session invalid: a request was abandoned", TimeSpan.FromSeconds(5));
+        var invalid = await run.ToolAsync(4, StatusTool, "{}");
+        Assert.Equal("session-invalid", invalid.DiagnosticCode);
+
+        var reattached = await run.ToolAsync(5, "briosa_status",
+            $$"""{"reattach_attachment_id":"{{read.AttachmentId}}"}""");
+        Assert.Equal("attached", reattached.SessionState);
+        Assert.NotEqual(read.AttachmentId, reattached.AttachmentId);
+        var refused = await run.ToolAsync(6, CloseTool, Expected);
+        Assert.Equal("lifecycle-generation-not-read", refused.DiagnosticCode);
+        var current = await run.ToolAsync(7, StatusTool, "{}");
+        Assert.Equal("succeeded", current.Outcome);
+        Assert.Single(server.Calls, call => call.Path == Close);
+    }
 }

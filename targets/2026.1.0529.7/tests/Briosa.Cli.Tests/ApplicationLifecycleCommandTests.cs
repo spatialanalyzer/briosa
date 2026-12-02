@@ -107,18 +107,20 @@ public sealed class ApplicationLifecycleCommandTests
     [InlineData("external")]
     [InlineData("no-generation")]
     [InlineData("no-diagnostic")]
+    [InlineData("wrong-diagnostic")]
     [InlineData("ownership")]
     [InlineData("generation")]
     public async Task ContradictoryOkEvidenceIsUnknown(string scenario)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        var launch = scenario is "absent" or "external" or "no-generation" or "no-diagnostic";
+        var launch = scenario is "absent" or "external" or "no-generation" or "no-diagnostic" or "wrong-diagnostic";
         var state = launch ? Running() : NotRunning();
         switch (scenario)
         {
             case "external": state.Ownership = SpatialAnalyzerOwnership.External; break;
             case "no-generation": state.ClearApplicationGeneration(); break;
             case "no-diagnostic": state.ClearDiagnosticCode(); break;
+            case "wrong-diagnostic": state.DiagnosticCode = "external-spatial-analyzer-running"; break;
             case "ownership": state.Ownership = SpatialAnalyzerOwnership.ServerLaunched; break;
             case "generation":
                 state.ApplicationState = SpatialAnalyzerApplicationState.Exited;
@@ -169,6 +171,62 @@ public sealed class ApplicationLifecycleCommandTests
         Assert.Null(run.Envelope["execution"]);
         Assert.Single(server.Calls, call => call.Path == Close);
         Assert.DoesNotContain("private-value", run.StandardOutput + run.StandardError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CancellationBeforeHandOffSendsNoCloseRequest()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
+        var engine = new BridgeEngine(endpoint!, BridgeEnvironment.Default);
+        using var cancellation = new CancellationTokenSource();
+        var request = new ApplicationLifecycleRequest(ApplicationLifecycleAction.Close, 7, [Grant],
+            GenerationShown: async (_, _) =>
+            {
+                await cancellation.CancelAsync();
+                return true;
+            });
+
+        var result = await engine.ChangeApplicationLifecycleAsync(request, cancellation.Token);
+        Assert.Equal(BridgeOutcome.RejectedLocally, result.Outcome);
+        Assert.Equal("client-cancelled-before-send", result.Failure!["diagnostic_code"]!.GetValue<string>());
+        Assert.False(result.Data!["request"]!["request_sent"]!.GetValue<bool>());
+        Assert.Empty(LifecyclePaths(server));
+    }
+
+    [Fact]
+    public async Task DeadlineAfterDispatchAllowsNoRetry()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.Hang();
+        var run = await CliRun.RunAsync(Arguments(CloseCommand, server, "--expected-application-generation", "7",
+            "--deadline-seconds", "2"));
+
+        Assert.Equal(16, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Equal("DEADLINE_EXCEEDED", run.Envelope["transport"]!["status"]!.GetValue<string>());
+        Assert.Equal("transport-deadline-exceeded", run.DiagnosticCode);
+        Assert.Single(server.Calls, call => call.Path == Close);
+        Assert.Contains(run.Envelope["guidance"]!.AsArray(),
+            element => element!.GetValue<string>().Contains("state read alone", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FailedRefreshPreservesApplicationSuccess()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = call => call.Path == Launch
+            ? FakeReply.Ok(new LaunchSpatialAnalyzerResponse { State = Running() })
+            : FakeReply.Status(StatusCode.Unavailable);
+
+        var run = await CliRun.RunAsync(Arguments(LaunchCommand, server));
+        Assert.Equal(0, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Equal("reached", Fact(run, "effect"));
+        Assert.Equal("before_request", run.Data["server_info_read"]!.GetValue<string>());
+        Assert.Contains(run.Envelope["warnings"]!.AsArray(),
+            warning => warning!["code"]!.GetValue<string>() == "lifecycle-refresh-failed");
+        Assert.Single(server.Calls, call => call.Path == Launch);
     }
 
     internal static string[] Arguments(string command, FakeBriosaServer server, params string[] options) =>
