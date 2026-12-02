@@ -73,7 +73,10 @@ connected SA version. Both identities can be verified with **Connection setup**
 empty. The runtime observation of the connected SA version is unavailable until
 the probe. Before then, discovery can already show a configured attestation.
 A version recognized by the probe supersedes that attestation. The SA 2024
-readiness probe is **Provisional** and awaits licensed validation. A retryable
+readiness probe passed a
+[local licensed check](../testing/evidence/connected-sa-version-packaged-match-2026-12-02.md)
+on a matching station on 2026-12-02 and stays **Provisional** until the vendor
+confirms the format. A retryable
 attachment fault leaves **Reconnect** available when the activated SDK matches
 and the application can accept a connection. An attached generation rejected
 by identity checks needs to be stopped before another attempt.

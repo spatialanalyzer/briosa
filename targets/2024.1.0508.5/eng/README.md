@@ -88,7 +88,8 @@ It starts or uses only the explicitly authorized exact-target environment, exerc
 
 `Test-LocalLicensedLifecycle.ps1` is an opt-in lifecycle suite for
 `OwnedApplication`, `ExternalApplication`, and `SdkLossRecovery`. The SA 2024 readiness
-probe is **Provisional** and awaits licensed validation. See the
+probe passed a local licensed check on a matching station on 2026-12-02 and
+stays **Provisional** until the vendor confirms the format. See the
 [validation record](../docs/development/sa2024-compatibility.md).
 The [instrument scenarios](../docs/operations/legacy-instruments.md) are separately
 opt-in and require approved hardware fixtures.
