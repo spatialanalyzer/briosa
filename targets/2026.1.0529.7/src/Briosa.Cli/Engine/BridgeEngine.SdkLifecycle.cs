@@ -152,7 +152,7 @@ internal sealed partial class BridgeEngine
         return false;
     }
 
-    private static bool NeedsOperator(SpatialAnalyzerSdkLifecycleState state, SpatialAnalyzerSdkIncident? incident) =>
+    internal static bool NeedsOperator(SpatialAnalyzerSdkLifecycleState state, SpatialAnalyzerSdkIncident? incident) =>
         state.RecoveryState != SpatialAnalyzerSdkRecoveryState.RecoveryAvailable ||
         state.ExecutionReadinessState is SpatialAnalyzerExecutionReadinessState.CompetingClientSuspected or
             SpatialAnalyzerExecutionReadinessState.OperatorRecoveryRequired ||
