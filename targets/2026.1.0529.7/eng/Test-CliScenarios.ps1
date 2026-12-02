@@ -1454,6 +1454,60 @@ function Stop-CliSdk {
     Assert-Condition ($stopped.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK did not stop."
 }
 
+function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMismatch) {
+    . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
+    . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
+    $wire = @{
+        run = $Run; endpoint = $endpoint; exe = $cliExecutable
+        local_app_data = Join-Path $defaultProfile 'AppData\Local'
+        mcp = $null; mcp_exit_code = $null
+    }
+    $evidence = New-CliLifecycleEvidence
+    $scenario = @{
+        Run = $Run; Endpoint = $endpoint; Package = Read-CliLifecyclePackage $packageRoot; Evidence = $evidence
+        Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
+        AfterStart = { Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe }
+    }
+    $scenarioFailure = $null
+    try {
+        Invoke-CliLifecycleScenario @scenario -Surface CLI
+        if ($Run -ceq 'A') {
+            Start-CliLifecycleMcp $wire $evidence {}
+            Invoke-CliLifecycleScenario @scenario -Surface MCP
+        }
+    }
+    catch { $scenarioFailure = $_ }
+    finally {
+        if ($wire.mcp) {
+            try { Stop-CliLifecycleMcp $wire }
+            catch { if (-not $scenarioFailure) { $scenarioFailure = $_ } }
+        }
+    }
+    if ($RuntimeMismatch) {
+        Assert-Condition ($null -ne $scenarioFailure -and $evidence.failed_check -ceq 'command_outcome' -and
+            $evidence.calls[3].outcome -ceq 'lifecycle_failed' -and $evidence.calls[3].diagnostic_code -ceq 'runtime-identity-not-ready' -and
+            $evidence.secondary_cleanup_diagnostic_codes.Count -eq 0) 'Expected the original Connect failure with successful pinned cleanup.'
+        $expectedCommands = 'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle status,lifecycle stop-spatial-analyzer-sdk,lifecycle status,lifecycle close-owned-spatial-analyzer,lifecycle status'
+    }
+    else {
+        if ($scenarioFailure) {
+            # The fixture keeps its projected rows only in memory.
+            Write-Host ($evidence.calls | ConvertTo-Json -Depth 10 -Compress)
+            throw $scenarioFailure
+        }
+        $expectedCommands = if ($Run -ceq 'A') {
+            'lifecycle status,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,call,lifecycle stop-spatial-analyzer-sdk,lifecycle status,mcp,initialize,notifications/initialized,briosa_lifecycle_status,briosa_start_spatial_analyzer_sdk,briosa_connect_to_spatial_analyzer,briosa_query,briosa_stop_spatial_analyzer_sdk,briosa_lifecycle_status'
+        } else {
+            'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle stop-spatial-analyzer-sdk,lifecycle close-owned-spatial-analyzer,lifecycle status'
+        }
+    }
+    Assert-Condition (($evidence.calls.command -join ',') -ceq $expectedCommands -and
+        @($evidence.calls | Where-Object { $null -eq $_.duration_ms }).Count -eq 0) 'The lifecycle sequence or whole-command timings differed.'
+    if ($Run -ceq 'B') {
+        Assert-ApplicationArrivals 1
+    }
+}
+
 function Invoke-SdkLifecycleCli {
     param([ValidateSet("ready", "exit", "watchdog", "reconnect", "runtime-match", "runtime-mismatch")]
         [string]$Case = "ready")
@@ -2275,6 +2329,9 @@ try {
             [pscustomobject]@{ Name = "application-lifecycle-mcp"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ApplicationLifecycleMcp } },
             [pscustomobject]@{ Name = "application-lifecycle-sdk-association"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-CloseAfterSdkAssociation } },
             [pscustomobject]@{ Name = "application-lifecycle-external"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ExternalApplicationCloseRefusal } },
+            [pscustomobject]@{ Name = "licensed-lifecycle-fake-a"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario A } },
+            [pscustomobject]@{ Name = "licensed-lifecycle-fake-b"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B } },
+            [pscustomobject]@{ Name = "licensed-lifecycle-fake-cleanup"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B -RuntimeMismatch } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -2302,7 +2359,8 @@ try {
             Copy-Item -LiteralPath $smokeWorkerExe -Destination $fakeApplicationExecutable
             $port = Get-AvailablePort
             $endpoint = "http://127.0.0.1:$port"
-            if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp", "application-lifecycle-sdk-association")) {
+            if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp",
+                    "application-lifecycle-sdk-association", "licensed-lifecycle-fake-b", "licensed-lifecycle-fake-cleanup")) {
                 $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
                     -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
                 $fakeApplicationStartTime = $fakeApplication.StartTime
@@ -2321,7 +2379,7 @@ try {
                 WorkerProofPath = $workerProofPath
                 WorkerStatePath = $workerStatePath
                 WorkerExitSignalPath = $workerExitSignalPath
-                OmitConnectedAttestation = $session.Name -clike "sdk-lifecycle-runtime-*"
+                OmitConnectedAttestation = $session.Name -clike "sdk-lifecycle-runtime-*" -or $session.Name -clike "licensed-lifecycle-fake-*"
                 SettingsRoot = $settingsRoot
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
@@ -2343,6 +2401,10 @@ try {
             elseif ($session.Name -clike "application-lifecycle-*") {
                 & $session.Run
                 Write-Host "Passed packaged application lifecycle session: $($session.Name)"
+            }
+            elseif ($session.Name -clike "licensed-lifecycle-fake-*") {
+                & $session.Run
+                Write-Host "Passed packaged fake lifecycle procedure session: $($session.Name)"
             }
             else {
                 # Existing inspection and smoke sessions start with a prepared fake SDK.
