@@ -43,7 +43,10 @@ internal static class McpCommand
             await using (input.ConfigureAwait(false))
             {
                 return await McpServerHost.RunAsync(input, host.StandardOutput, host.StandardError,
-                    new McpServerSettings(endpoint!, host.Environment, maximumInline, ConnectionOptions.Attachment),
+                    new McpServerSettings(endpoint!, host.Environment, maximumInline, ConnectionOptions.Attachment)
+                    {
+                        Allowed = command.Values(BridgeGrants.Option)
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
         }

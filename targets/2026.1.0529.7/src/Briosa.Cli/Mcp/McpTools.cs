@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
+using Briosa.Cli.Engine;
 
 namespace Briosa.Cli.Mcp;
 
@@ -11,7 +12,12 @@ internal enum McpTool
     SearchOperations,
     DescribeOperation,
     Query,
-    LifecycleStatus
+    LifecycleStatus,
+    StartSdk,
+    ConnectSdk,
+    ReconnectSdk,
+    RecoverSdk,
+    StopSdk
 }
 
 /// <summary>
@@ -67,10 +73,19 @@ internal static class McpTools
         "the inline cap or keep_result_local is true, and such files are kept until someone deletes them. It never " +
         "changes SpatialAnalyzer or the Briosa server.";
 
+    private const string ObservationScope =
+        "It is read-only and attach-only: it never starts, stops, connects, or recovers the server, the SDK, or SpatialAnalyzer.";
+
+    private const string GrantedScope =
+        "The sdk-lifecycle grant enables SDK lifecycle changes on Server 0.10.2 or later for SA 2026.1.0529.7. " +
+        "Every program using this Briosa server shares the SDK and its SpatialAnalyzer attachment. Read " +
+        "briosa_lifecycle_status first and use a generation shown by an earlier lifecycle result in this attachment. " +
+        "When a lifecycle result says mcp.do_not_retry, read briosa_lifecycle_status before deciding what to do. " +
+        "The operator starts and stops the Briosa server and manages the SpatialAnalyzer application.";
+
     public const string Instructions =
         "Briosa inspects a live SpatialAnalyzer session through a Briosa server that is already running on this " +
-        "computer. It is read-only and attach-only: it never starts, stops, connects, or recovers the server, the " +
-        "SDK, or SpatialAnalyzer.\n\n" +
+        "computer. " + ObservationScope + "\n\n" +
         "Start with briosa_status. Use briosa_lifecycle_status to read the SDK and SpatialAnalyzer lifecycle states. Find an operation with briosa_search_operations or briosa_list_categories, read " +
         "its request schema with briosa_describe_operation, and run it with briosa_query. briosa_query runs only " +
         "operations in the read_only tier, and the server enforces that for every call.\n\n" +
@@ -94,6 +109,13 @@ internal static class McpTools
             McpTool.LifecycleStatus];
 
     private static readonly IReadOnlyList<Tool> Definitions = All.Select(Define).ToArray();
+    private static readonly IReadOnlyList<Tool> GrantedDefinitions =
+        [.. Definitions, .. McpLifecycleTools.Changes.Select(Define)];
+
+    public static string InstructionsFor(IReadOnlyList<string> allowed) =>
+        allowed.Contains(BridgeGrants.SdkLifecycle)
+            ? Instructions.Replace(ObservationScope, GrantedScope, StringComparison.Ordinal)
+            : Instructions;
 
     public static string Name(McpTool tool) => tool switch
     {
@@ -103,7 +125,7 @@ internal static class McpTools
         McpTool.DescribeOperation => DescribeOperationName,
         McpTool.Query => QueryName,
         McpTool.LifecycleStatus => LifecycleStatusName,
-        _ => throw new ArgumentOutOfRangeException(nameof(tool))
+        _ => McpLifecycleTools.Name(tool)
     };
 
     /// <summary>The engine command, and envelope <c>command</c>, each tool runs.</summary>
@@ -115,12 +137,13 @@ internal static class McpTools
         McpTool.DescribeOperation => "ops describe",
         McpTool.Query => "call",
         McpTool.LifecycleStatus => "lifecycle status",
-        _ => throw new ArgumentOutOfRangeException(nameof(tool))
+        _ => SdkLifecycleActions.Command(McpLifecycleTools.Action(tool) ?? throw new ArgumentOutOfRangeException(nameof(tool)))
     };
 
-    public static bool TryFind(string? name, out McpTool tool)
+    public static bool TryFind(string? name, out McpTool tool, IReadOnlyList<string>? allowed = null)
     {
-        foreach (var candidate in All)
+        var tools = allowed?.Contains(BridgeGrants.SdkLifecycle) == true ? All.Concat(McpLifecycleTools.Changes) : All;
+        foreach (var candidate in tools)
         {
             if (string.Equals(Name(candidate), name, StringComparison.Ordinal))
             {
@@ -134,10 +157,31 @@ internal static class McpTools
     }
 
     /// <summary>The definitions <c>tools/list</c> returns, always in this order.</summary>
-    public static IList<Tool> List() => Definitions.ToList();
+    public static IList<Tool> List(IReadOnlyList<string>? allowed = null) =>
+        (allowed?.Contains(BridgeGrants.SdkLifecycle) == true ? GrantedDefinitions : Definitions).ToList();
 
     private static Tool Define(McpTool tool)
     {
+        if (McpLifecycleTools.Action(tool) is { } change)
+        {
+            var (changeTitle, changeDescription) = McpLifecycleTools.Describe(change);
+            return new Tool
+            {
+                Name = Name(tool),
+                Title = changeTitle,
+                Description = changeDescription + ContentStatement,
+                InputSchema = Parse(change == SdkLifecycleAction.Start ? EmptySchema : McpLifecycleTools.GenerationSchema),
+                Annotations = new ToolAnnotations
+                {
+                    Title = changeTitle,
+                    ReadOnlyHint = false,
+                    DestructiveHint = SdkLifecycleActions.CanClearFault(change),
+                    IdempotentHint = false,
+                    OpenWorldHint = false
+                }
+            };
+        }
+
         var (title, description, schema, idempotent) = tool switch
         {
             McpTool.Status => ("Briosa status",

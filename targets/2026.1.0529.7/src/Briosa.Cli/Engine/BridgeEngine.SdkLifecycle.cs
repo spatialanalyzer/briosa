@@ -76,7 +76,20 @@ internal sealed partial class BridgeEngine
 
             data["sdk_state"] = ProtocolJson.ToNode(before);
             data["state_source"] = "read";
-            if (ApplyLifecycleRules(envelope, request, application, before, cancellationToken))
+            if (request.GenerationShown is { } shown &&
+                !await shown(request.ExpectedGeneration, cancellationToken).ConfigureAwait(false))
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return RejectLifecycle(envelope, "client-cancelled",
+                        "The lifecycle request was cancelled before transport hand-off.");
+                }
+
+                return RejectLifecycle(envelope, "lifecycle-generation-not-read",
+                    "Read briosa_lifecycle_status and use the SDK generation shown in this attachment.");
+            }
+
+            if (ApplyLifecycleRules(envelope, request, application, before))
             {
                 return envelope;
             }
@@ -107,22 +120,8 @@ internal sealed partial class BridgeEngine
     }
 
     private static bool ApplyLifecycleRules(BridgeEnvelope envelope, LifecycleRequest request,
-        SpatialAnalyzerLifecycleState? application, SpatialAnalyzerSdkLifecycleState before,
-        CancellationToken cancellationToken)
+        SpatialAnalyzerLifecycleState? application, SpatialAnalyzerSdkLifecycleState before)
     {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
-            return true;
-        }
-
-        if (request.GenerationShown?.Invoke(request.ExpectedGeneration) == false)
-        {
-            RejectLifecycle(envelope, "lifecycle-generation-not-read",
-                "Read briosa_lifecycle_status and use the SDK generation shown in this attachment.");
-            return true;
-        }
-
         if (application is not null &&
             (application.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
                 application.DiagnosticCode == ExternalUnconfirmed))

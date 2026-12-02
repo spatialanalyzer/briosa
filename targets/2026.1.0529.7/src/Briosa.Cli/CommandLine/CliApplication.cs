@@ -33,7 +33,7 @@ internal static class CliApplication
             "  ops describe OPERATION_ID [--endpoint URL]",
             "  call OPERATION_ID (--json TEXT | --input FILE) [--output FILE] [--max-inline-bytes N]",
             "       [--deadline-seconds N] [--endpoint URL]",
-            "  mcp [--max-inline-bytes N] [--endpoint URL]",
+            "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle]",
             "  lifecycle start-spatial-analyzer-sdk --allow sdk-lifecycle [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle connect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle reconnect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",

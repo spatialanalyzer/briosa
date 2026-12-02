@@ -40,17 +40,19 @@ internal static class McpResults
     {
         BridgeOutcome.UsageError or BridgeOutcome.RejectedLocally or BridgeOutcome.ServerUnreachable or
             BridgeOutcome.ServerIncompatible or BridgeOutcome.NotStarted or BridgeOutcome.InvalidRequest or
-            BridgeOutcome.InternalError => true,
+            BridgeOutcome.InternalError or BridgeOutcome.LifecycleRefused => true,
         BridgeOutcome.Succeeded or BridgeOutcome.MpFailed or BridgeOutcome.PartialSuccess or
             BridgeOutcome.OutputsIncomplete or BridgeOutcome.CompletionEvidenceUnavailable or
-            BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed => false,
+            BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed or BridgeOutcome.LifecycleFailed or
+            BridgeOutcome.LifecycleContinuing or BridgeOutcome.LifecycleOutcomeUnknown => false,
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };
 
     /// <summary>Whether the operation may have run, or ran without a plain success.</summary>
     public static bool DoNotRetry(BridgeOutcome outcome) => outcome is BridgeOutcome.MpFailed or
         BridgeOutcome.PartialSuccess or BridgeOutcome.OutputsIncomplete or BridgeOutcome.CompletionEvidenceUnavailable or
-        BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed;
+        BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed or BridgeOutcome.LifecycleFailed or
+        BridgeOutcome.LifecycleContinuing or BridgeOutcome.LifecycleOutcomeUnknown;
 
     /// <summary>The diagnostic code of a call whose arguments break the tool's input schema.</summary>
     public const string ArgumentsInvalidCode = "tool-arguments-invalid";
@@ -60,13 +62,14 @@ internal static class McpResults
     /// MCP form of the CLI's usage error, a command line that could not be used: nothing
     /// was sent, and for <c>briosa_query</c> the execution says so.
     /// </summary>
-    public static BridgeEnvelope ArgumentsRefused(McpTool tool, string endpoint)
+    public static BridgeEnvelope ArgumentsRefused(McpTool tool, string endpoint, IReadOnlyList<string>? allowed = null)
     {
         var envelope = new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.UsageError)
         {
             Endpoint = endpoint,
             Failure = BridgeEngine.Failure("cli", ArgumentsInvalidCode),
-            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
+            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null,
+            Data = LifecycleData(tool, allowed)
         };
         envelope.Guidance.Add("The arguments do not fit the tool's input schema, so nothing was sent. " +
             "mcp.argument_error names the rule they broke and, when the schema defines it, the argument. Correct the " +
@@ -108,19 +111,22 @@ internal static class McpResults
     /// The envelope when something failed after the call's MP request may have been sent:
     /// sent, outcome unknown, do not retry.
     /// </summary>
-    public static BridgeEnvelope FaultAfterSend(McpTool tool, string endpoint) =>
-        MpOutcome.FaultAfterSend(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.CompletionEvidenceUnavailable)
+    public static BridgeEnvelope FaultAfterSend(McpTool tool, string endpoint, IReadOnlyList<string>? allowed = null) =>
+        McpLifecycleTools.Action(tool) is { } action
+            ? LifecycleFaultAfterSend(action, endpoint, allowed, MpOutcome.FaultAfterSendCode)
+            : MpOutcome.FaultAfterSend(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.CompletionEvidenceUnavailable)
         {
             Endpoint = endpoint
         }, BridgeContract.ReadOnlyCallerRestriction, method: null);
 
     /// <summary>The envelope when the server failed before it sent anything.</summary>
-    public static BridgeEnvelope InternalError(McpTool tool, string endpoint) =>
+    public static BridgeEnvelope InternalError(McpTool tool, string endpoint, IReadOnlyList<string>? allowed = null) =>
         new(McpTools.Command(tool), BridgeOutcome.InternalError)
         {
             Endpoint = endpoint,
             Failure = BridgeEngine.Failure("cli", "client-internal-error"),
-            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
+            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null,
+            Data = LifecycleData(tool, allowed)
         };
 
     /// <summary>
@@ -134,9 +140,23 @@ internal static class McpResults
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "The fallback result must be returned whatever else failed.")]
-    public static CallToolResult Unreportable(McpTool tool, SessionOutcome outcome, bool sent)
+    public static CallToolResult Unreportable(McpTool tool, SessionOutcome outcome, bool sent,
+        IReadOnlyList<string>? allowed = null)
     {
         ArgumentNullException.ThrowIfNull(outcome);
+        if (McpLifecycleTools.IsLifecycle(tool))
+        {
+            var originalOutcome = outcome.Envelope.Outcome;
+            var mayHaveSent = sent || originalOutcome is BridgeOutcome.LifecycleFailed or
+                BridgeOutcome.LifecycleRefused or BridgeOutcome.LifecycleContinuing or BridgeOutcome.LifecycleOutcomeUnknown
+                or BridgeOutcome.Succeeded;
+            var fallback = McpLifecycleTools.Action(tool) is { } action && mayHaveSent
+                ? LifecycleFaultAfterSend(action, outcome.Session.Endpoint, allowed, "result-report-failed")
+                : InternalError(tool, outcome.Session.Endpoint, allowed);
+            fallback.Failure = BridgeEngine.Failure("cli", "result-report-failed");
+            return Build(tool, outcome with { Envelope = fallback });
+        }
+
         var original = outcome.Envelope.Outcome;
         var reported = original is BridgeOutcome.Succeeded or BridgeOutcome.PartialSuccess or
             BridgeOutcome.OutputsIncomplete ? BridgeOutcome.OutputWriteFailed : original;
@@ -197,6 +217,27 @@ internal static class McpResults
         };
     }
 
+    private static JsonObject? LifecycleData(McpTool tool, IReadOnlyList<string>? allowed) =>
+        McpLifecycleTools.IsLifecycle(tool)
+            ? BridgeEngine.CreateLifecycleData(allowed ?? [], McpLifecycleTools.Action(tool))
+            : null;
+
+    private static BridgeEnvelope LifecycleFaultAfterSend(SdkLifecycleAction action, string endpoint,
+        IReadOnlyList<string>? allowed, string code)
+    {
+        var data = BridgeEngine.CreateLifecycleData(allowed ?? [], action);
+        var envelope = new BridgeEnvelope(SdkLifecycleActions.Command(action), BridgeOutcome.LifecycleOutcomeUnknown)
+        {
+            Endpoint = endpoint,
+            Transport = LifecycleTransport.Describe(LifecycleTransport.ChangingMethod(action), Grpc.Core.StatusCode.Unknown),
+            Data = data
+        };
+        var facts = data["request"]!.AsObject();
+        facts["request_sent"] = true;
+        SdkLifecycleResult.Unknown(envelope, facts, "cli", code);
+        return envelope;
+    }
+
     // A JSON string of fixed ASCII text: the tool and command names, outcome names, the
     // normalized loopback endpoint, attachment IDs, and fixed notices.
     private static string Quote(string text) => JsonSerializer.Serialize(text);
@@ -224,13 +265,28 @@ internal static class McpResults
 
         // A discovery request that Briosa began sending and abandoned is reported as such
         // whatever the session did: it stays unattached, stays invalid, or became invalid now.
-        var first = IsError(outcome.Envelope.Outcome) && DiscoveryRpc(outcome.AbandonedRequest) is { } rpc
-            ? DiscoveryAbandonedNotice(rpc)
-            : FirstSentence(tool, outcome);
+        var first = McpLifecycleTools.IsLifecycle(tool)
+            ? LifecycleSentence(tool, outcome.Envelope)
+            : IsError(outcome.Envelope.Outcome) && DiscoveryRpc(outcome.AbandonedRequest) is { } rpc
+                ? DiscoveryAbandonedNotice(rpc)
+                : FirstSentence(tool, outcome);
         return outcome.AbandonedNow
             ? first + " " + AbandonedNotice(outcome.Session) + " " + DataStatement
             : first + " " + DataStatement;
     }
+
+    private static string LifecycleSentence(McpTool tool, BridgeEnvelope envelope) => envelope.Outcome switch
+    {
+        BridgeOutcome.Succeeded => tool == McpTool.LifecycleStatus ? "Lifecycle state read." : "The lifecycle change reached its requested state.",
+        BridgeOutcome.LifecycleRefused => "The server refused the lifecycle change. Read briosa_lifecycle_status before choosing another request.",
+        BridgeOutcome.LifecycleFailed => "DO NOT RETRY. The lifecycle request ended with a failure. Read briosa_lifecycle_status before deciding what to do.",
+        BridgeOutcome.LifecycleContinuing => "DO NOT RETRY. The server is still working on the lifecycle change. Read briosa_lifecycle_status.",
+        BridgeOutcome.LifecycleOutcomeUnknown => "DO NOT RETRY. The lifecycle request may have been sent. Read briosa_lifecycle_status before deciding what to do.",
+        _ when Code(envelope, "cli") == "result-report-failed" => "Briosa could not report the lifecycle result in full.",
+        _ => tool == McpTool.LifecycleStatus
+            ? "Briosa could not read lifecycle state. See failure.diagnostic_code and mcp.session."
+            : "No lifecycle change was sent. See failure.diagnostic_code and mcp.session."
+    };
 
     private static string FirstSentence(McpTool tool, SessionOutcome outcome)
     {

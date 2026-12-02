@@ -73,5 +73,5 @@ internal sealed record LifecycleRequest(
     int ExpectedGeneration,
     IReadOnlyList<string> Allowed,
     TimeSpan? Deadline = null,
-    Func<int, bool>? GenerationShown = null,
+    Func<int, CancellationToken, ValueTask<bool>>? GenerationShown = null,
     Action? Sending = null);

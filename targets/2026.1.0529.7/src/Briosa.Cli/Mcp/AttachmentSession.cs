@@ -168,6 +168,11 @@ internal sealed class AttachmentSession : IDisposable
     private readonly McpTestHooks _hooks;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Lock _stateLock = new();
+    private readonly HashSet<int> _sdkGenerations = [];
+    private readonly HashSet<int> _applicationGenerations = [];
+    private GenerationPublication? _publishing;
+
+    public IReadOnlyList<string> Allowed { get; init; } = [];
     private BriosaConnection? _connection;
     private string? _attachmentId;
     private AttachmentState _state = AttachmentState.Unattached;
@@ -210,6 +215,84 @@ internal sealed class AttachmentSession : IDisposable
 
                 return new SessionSnapshot(_state, _attachmentId, _endpoint.Text, null) { Reason = _reason };
             }
+        }
+    }
+
+    private sealed record GenerationPublication(IReadOnlyList<ShownLifecycleGenerations> Generations)
+    {
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    // Stdout serializes flushes. A request that immediately follows an emitted line
+    // can wait for that flush to commit, but never uses a result that failed to write.
+    public Action<bool> BeginGenerationPublication(IReadOnlyList<ShownLifecycleGenerations> generations)
+    {
+        var publication = new GenerationPublication(generations);
+        lock (_stateLock)
+        {
+            _publishing = publication;
+        }
+
+        return written =>
+        {
+            lock (_stateLock)
+            {
+                _publishing = null;
+                if (written && _state == AttachmentState.Attached)
+                {
+                    foreach (var shown in generations.Where(shown => shown.AttachmentId == _attachmentId))
+                    {
+                        if (shown.Sdk is { } sdk)
+                        {
+                            _sdkGenerations.Add(sdk);
+                        }
+
+                        if (shown.Application is { } application)
+                        {
+                            _applicationGenerations.Add(application);
+                        }
+                    }
+                }
+
+                publication.Finished.TrySetResult();
+            }
+        };
+    }
+
+    public async ValueTask<bool> SdkGenerationShownAsync(int generation, CancellationToken cancellationToken)
+    {
+        Task pending;
+        string? attachmentId;
+        lock (_stateLock)
+        {
+            if (_state != AttachmentState.Attached || _sdkGenerations.Contains(generation))
+            {
+                return _state == AttachmentState.Attached;
+            }
+
+            attachmentId = _attachmentId;
+            if (_publishing is not { } publication ||
+                !publication.Generations.Any(shown => shown.AttachmentId == attachmentId && shown.Sdk == generation))
+            {
+                return false;
+            }
+
+            pending = publication.Finished.Task;
+        }
+
+        try
+        {
+            await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        lock (_stateLock)
+        {
+            return _state == AttachmentState.Attached && _attachmentId == attachmentId &&
+                _sdkGenerations.Contains(generation);
         }
     }
 
@@ -452,6 +535,8 @@ internal sealed class AttachmentSession : IDisposable
             lost = _connection;
             _connection = connection;
             _attachmentId = attachmentId;
+            _sdkGenerations.Clear();
+            _applicationGenerations.Clear();
             _state = invalid is null ? AttachmentState.Attached : AttachmentState.Invalid;
             if (invalid is { } reason)
             {
@@ -575,7 +660,10 @@ internal sealed class AttachmentSession : IDisposable
         {
             Endpoint = _endpoint.Text,
             Failure = BridgeEngine.Failure("cli", code),
-            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null
+            Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null,
+            Data = McpLifecycleTools.IsLifecycle(tool)
+                ? BridgeEngine.CreateLifecycleData(Allowed, McpLifecycleTools.Action(tool))
+                : null
         };
         if (guidance is not null)
         {
