@@ -161,15 +161,42 @@ internal static class SdkLifecycleResult
         request.Action switch
         {
             Action.Start => IsRunning(state),
-            Action.Recover => IsRunning(state) && state.SdkGeneration != request.ExpectedGeneration,
-            Action.Connect or Action.Reconnect => state.ReadyForMp && state.HasSdkGeneration &&
-                state.SdkGeneration == request.ExpectedGeneration,
-            Action.Stop => state.SdkState == SpatialAnalyzerSdkState.Stopped,
+            Action.Recover => request.ExpectedGeneration > 0 && IsRunning(state) &&
+                state.SdkGeneration > request.ExpectedGeneration,
+            Action.Connect or Action.Reconnect => request.ExpectedGeneration > 0 &&
+                state.SdkGeneration == request.ExpectedGeneration && IsMpReady(state),
+            Action.Stop => state is
+            {
+                SdkState: SpatialAnalyzerSdkState.Stopped,
+                HasSdkGeneration: false,
+                HasApplicationGeneration: false,
+                ConnectionState: SpatialAnalyzerConnectionState.Disconnected,
+                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.Unverified,
+                ReadyForMp: false,
+                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+            },
             _ => throw new ArgumentOutOfRangeException(nameof(request))
         };
 
     private static bool IsRunning(SpatialAnalyzerSdkLifecycleState state) =>
-        state.HasSdkGeneration && state.SdkState is SpatialAnalyzerSdkState.Running or SpatialAnalyzerSdkState.Ready;
+        state.SdkGeneration > 0 && (IsMpReady(state) ||
+            (state is
+            {
+                SdkState: SpatialAnalyzerSdkState.Running,
+                ConnectionState: SpatialAnalyzerConnectionState.Disconnected or SpatialAnalyzerConnectionState.Connected,
+                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.Unverified,
+                ReadyForMp: false,
+                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+            } && (!state.HasApplicationGeneration || state.ConnectionState == SpatialAnalyzerConnectionState.Connected)));
+
+    private static bool IsMpReady(SpatialAnalyzerSdkLifecycleState state) => state is
+    {
+        SdkState: SpatialAnalyzerSdkState.Ready,
+        ConnectionState: SpatialAnalyzerConnectionState.Connected,
+        ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.ExecutionReady,
+        ReadyForMp: true,
+        RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+    };
 
     public static void ApplyError(BridgeEnvelope envelope, JsonObject facts, LifecycleRequest request,
         StatusCode status, SpatialAnalyzerSdkLifecycleError error, ulong beforeRevision)

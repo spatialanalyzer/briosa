@@ -100,16 +100,23 @@ internal static class LifecycleStates
 {
     public static bool Understood(SpatialAnalyzerSdkLifecycleState state) =>
         state.StateRevision > 0 && state.SdkState != SpatialAnalyzerSdkState.Unspecified &&
-        Enum.IsDefined(state.SdkState) && Enum.IsDefined(state.ConnectionState) &&
-        Enum.IsDefined(state.ExecutionReadinessState) && Enum.IsDefined(state.RecoveryState) &&
-        (!state.HasSdkGeneration || state.SdkGeneration > 0) &&
+        Enum.IsDefined(state.SdkState) &&
+        state.ConnectionState != SpatialAnalyzerConnectionState.Unspecified && Enum.IsDefined(state.ConnectionState) &&
+        state.ExecutionReadinessState != SpatialAnalyzerExecutionReadinessState.Unspecified &&
+        Enum.IsDefined(state.ExecutionReadinessState) &&
+        state.RecoveryState != SpatialAnalyzerSdkRecoveryState.Unspecified && Enum.IsDefined(state.RecoveryState) &&
+        (state.SdkState == SpatialAnalyzerSdkState.Stopped ? !state.HasSdkGeneration : state.SdkGeneration > 0) &&
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0) &&
         (state.LastIncident is not { } incident ||
-            (incident.SdkGeneration > 0 && Enum.IsDefined(incident.TerminationKind) &&
+            (incident.SdkGeneration > 0 && (!state.HasSdkGeneration || incident.SdkGeneration <= state.SdkGeneration) &&
+                incident.TerminationKind != SpatialAnalyzerSdkTerminationKind.Unspecified && Enum.IsDefined(incident.TerminationKind) &&
                 (!incident.HasExecutionDisposition || Enum.IsDefined(incident.ExecutionDisposition))));
 
     public static bool Understood(SpatialAnalyzerLifecycleState state) =>
         state.StateRevision > 0 && state.ApplicationState != SpatialAnalyzerApplicationState.Unspecified &&
-        Enum.IsDefined(state.ApplicationState) && Enum.IsDefined(state.Ownership) &&
+        Enum.IsDefined(state.ApplicationState) &&
+        state.Ownership != SpatialAnalyzerOwnership.Unspecified && Enum.IsDefined(state.Ownership) &&
+        (state.ApplicationState is not (SpatialAnalyzerApplicationState.Starting or SpatialAnalyzerApplicationState.Running
+            or SpatialAnalyzerApplicationState.Closing or SpatialAnalyzerApplicationState.Exited) || state.HasApplicationGeneration) &&
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0);
 }

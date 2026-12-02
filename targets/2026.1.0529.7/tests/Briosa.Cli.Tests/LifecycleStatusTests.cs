@@ -56,7 +56,10 @@ public sealed class LifecycleStatusTests
                     StateRevision = 12,
                     SdkState = SpatialAnalyzerSdkState.Ready,
                     SdkGeneration = 3,
-                    ConnectionState = SpatialAnalyzerConnectionState.Connected
+                    ConnectionState = SpatialAnalyzerConnectionState.Connected,
+                    ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady,
+                    RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired,
+                    ReadyForMp = true
                 }
             }),
             ApplicationRead => FakeReply.Ok(new GetSpatialAnalyzerStateResponse

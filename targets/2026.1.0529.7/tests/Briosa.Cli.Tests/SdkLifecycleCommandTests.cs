@@ -236,6 +236,8 @@ public sealed class SdkLifecycleCommandTests
             SdkState = state,
             ConnectionState = state == SpatialAnalyzerSdkState.Ready ? SpatialAnalyzerConnectionState.Connected
                 : SpatialAnalyzerConnectionState.Disconnected,
+            ExecutionReadinessState = state == SpatialAnalyzerSdkState.Ready
+                ? SpatialAnalyzerExecutionReadinessState.ExecutionReady : SpatialAnalyzerExecutionReadinessState.Unverified,
             RecoveryState = state == SpatialAnalyzerSdkState.Faulted ? SpatialAnalyzerSdkRecoveryState.RecoveryAvailable
                 : SpatialAnalyzerSdkRecoveryState.NotRequired,
             ReadyForMp = state == SpatialAnalyzerSdkState.Ready

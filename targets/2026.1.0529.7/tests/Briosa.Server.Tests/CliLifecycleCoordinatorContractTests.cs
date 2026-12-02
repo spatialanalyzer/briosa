@@ -30,6 +30,7 @@ public sealed class CliLifecycleCoordinatorContractTests
     [InlineData("reconnect", "faulted", "sdk-recovery-required")]
     [InlineData("connect", "stale", "sdk-generation-stale")]
     [InlineData("reconnect", "stale", "sdk-generation-stale")]
+    [InlineData("recover", "stale", "sdk-generation-stale")]
     [InlineData("stop", "stale", "sdk-generation-stale")]
     [InlineData("connect", "connected", "sdk-already-connected")]
     [InlineData("reconnect", "connected-exact", "sdk-already-connected")]
