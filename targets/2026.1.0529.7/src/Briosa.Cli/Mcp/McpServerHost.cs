@@ -275,7 +275,7 @@ internal static class McpServerHost
     }
 }
 
-/// <summary>Whether the MP request of one call may have been handed to the transport.</summary>
+/// <summary>Whether a tool handed its changing request or MP request to the transport.</summary>
 internal sealed class SendSignal
 {
     private int _sent;
@@ -287,7 +287,7 @@ internal sealed class SendSignal
 
 /// <summary>
 /// Runs each tool call through the session and the shared engine. Once a call may have
-/// sent its MP request, nothing here reports it as unsent: a failure after that point
+/// sent its MP or lifecycle request, nothing here reports it as unsent: a failure after that point
 /// can at most make its outcome unknown.
 /// </summary>
 internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSettings settings, McpDiagnostics diagnostics,
@@ -373,7 +373,8 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             {
                 diagnostics.Write(McpTools.Name(tool) + ": " + BridgeOutcomes.Name(outcome.Envelope.Outcome) +
                     (DiagnosticVocabulary.Printable(outcome.Envelope.Failure?["source"]?.GetValue<string>(),
-                        outcome.Envelope.Failure?["diagnostic_code"]?.GetValue<string>()) is { } code
+                        outcome.Envelope.Failure?["diagnostic_code"]?.GetValue<string>(),
+                        lifecycle: McpLifecycleTools.IsLifecycle(tool)) is { } code
                         ? " (" + code + ")"
                         : string.Empty));
             }

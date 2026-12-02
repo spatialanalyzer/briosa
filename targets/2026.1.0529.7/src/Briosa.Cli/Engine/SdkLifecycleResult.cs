@@ -50,10 +50,13 @@ internal static class SdkLifecycleResult
                     Evidence.Continuing, "sdk-lifecycle-caller-stopped-waiting");
             }
 
+            Add(rpc, StatusCode.Aborted, Kind.StateConflict, Guidance.RefreshState, Evidence.Unknown,
+                "sdk-lifecycle-state-changed");
+            Add(rpc, StatusCode.Unavailable, Kind.SdkNotRunning, Guidance.RetryAfterStateChange, Evidence.Unknown,
+                "worker-supervisor-stopping");
             if (rpc != Action.Start)
             {
-                Add(rpc, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal,
-                    "sdk-generation-required");
+                Add(rpc, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal);
                 Add(rpc, StatusCode.Aborted, Kind.StateConflict, Guidance.RefreshState, Evidence.RefusalWithRevision,
                     "sdk-generation-stale");
             }
@@ -94,8 +97,6 @@ internal static class SdkLifecycleResult
         Add(Action.Reconnect, StatusCode.FailedPrecondition, Kind.IdentityMismatch, Guidance.StopSdkFirst,
             Evidence.RefusalWithRevision, IdentityNotReadyCode);
 
-        Add(Action.Recover, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal,
-            "sdk-recovery-mode-invalid");
         Add(Action.Recover, StatusCode.FailedPrecondition, Kind.RecoveryNotRequired, Guidance.None,
             Evidence.RefusalWithRevision);
         Add(Action.Recover, StatusCode.Unavailable, Kind.SdkRecoveryFailed, Guidance.CorrectEnvironment, Evidence.Ended);

@@ -173,11 +173,11 @@ internal sealed partial class BridgeEngine
         LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
         SpatialAnalyzerSdkLifecycleState before, string method, DateTime deadline, CancellationToken cancellationToken)
     {
-        SpatialAnalyzerSdkLifecycleState? state = null;
+        LifecycleResponse? response = null;
         RpcException? failure = null;
         try
         {
-            state = await lifecycle.ChangeAsync(request, deadline, cancellationToken).ConfigureAwait(false);
+            response = await lifecycle.ChangeAsync(request, deadline, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException exception)
         {
@@ -188,7 +188,10 @@ internal sealed partial class BridgeEngine
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
-            if (state is null || !LifecycleStates.Understood(state) || !SdkLifecycleResult.Reached(request, state))
+            var state = response!.State;
+            if (state is null || !LifecycleStates.Understood(state) || !SdkLifecycleResult.Reached(request, state) ||
+                response.Trailers.Any(entry => string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer,
+                    StringComparison.OrdinalIgnoreCase)))
             {
                 if (state is not null)
                 {
@@ -197,6 +200,8 @@ internal sealed partial class BridgeEngine
                 }
 
                 SdkLifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
+                await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure: null, cancellationToken)
+                    .ConfigureAwait(false);
                 return;
             }
 

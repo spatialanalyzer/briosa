@@ -30,8 +30,32 @@ internal static class DiagnosticVocabulary
         "worker-watchdog-timeout", "sa-modal-dialog-open"
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    private static readonly FrozenSet<string> LifecycleCodes = new[]
+    {
+        "activated-sdk-version-mismatch", SdkLifecycleResult.IdentityNotReadyCode,
+        "sdk-already-active", "sdk-already-connected", "sdk-generation-required", "sdk-generation-stale",
+        SdkLifecycleResult.RequestWithdrawnCode, "sdk-lifecycle-caller-stopped-waiting",
+        "sdk-lifecycle-state-changed", "sdk-lifecycle-transition-in-progress", "sdk-not-running",
+        "sdk-reconnect-not-required", "sdk-recovery-mode-invalid", "sdk-recovery-not-required",
+        "sdk-recovery-required", "spatial-analyzer-application-not-found", "worker-supervisor-stopping",
+        "sdk-client-activation-failed", "sdk-connection-control-failed", "sdk-connection-failed",
+        "sdk-connection-not-ready", "sdk-operator-action-required", "sdk-process-exited",
+        "sdk-process-liveness-unavailable", "connect-ex-failed", "connect-ex-timeout", "connect-ex-unavailable",
+        "execution-readiness-control-failed", "execution-readiness-probe-failed",
+        "execution-readiness-probe-mp-failed", "execution-readiness-probe-output-invalid",
+        "execution-readiness-probe-rejected", "execution-readiness-probe-timeout",
+        "execution-readiness-worker-exited", "interaction-mode-apply-timeout", "interaction-mode-not-applied",
+        "worker-already-exited", "worker-control-failed", "worker-execution-consumer-failed",
+        "worker-execution-control-failed", "worker-exited", "worker-exited-during-connect",
+        "worker-heartbeat-monitor-failed", "worker-heartbeat-timeout", "worker-invalid-heartbeat",
+        "worker-ready-identity-not-ready", "worker-resources-unreleased", "worker-startup-failed",
+        "worker-startup-timeout", "worker-stop-ack-failed", "worker-stop-ack-timeout",
+        "worker-stop-exit-failed", "worker-stop-exit-timeout", "worker-stop-send-failed",
+        "worker-stop-send-timeout", "worker-termination-unconfirmed"
+    }.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>The code to show on standard error for a failure, or null for none.</summary>
-    public static string? Printable(string? source, string? code)
+    public static string? Printable(string? source, string? code, bool lifecycle = false)
     {
         if (string.IsNullOrEmpty(code))
         {
@@ -39,7 +63,9 @@ internal static class DiagnosticVocabulary
         }
 
         var local = source is "cli" or "transport";
-        return (local && IsWellFormed(code)) || (!local && ServerCodes.Contains(code)) ? code : ServerFallback;
+        var reviewed = local ? IsWellFormed(code) : ServerCodes.Contains(code) ||
+            (lifecycle && LifecycleCodes.Contains(code));
+        return reviewed ? code : ServerFallback;
     }
 
     private static bool IsWellFormed(string code) =>

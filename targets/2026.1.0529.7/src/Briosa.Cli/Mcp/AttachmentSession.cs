@@ -117,7 +117,7 @@ internal sealed record McpTestHooks(Action<string>? Fault = null, Action? Waitin
 /// the command has returned its envelope, that envelope is what the call reports: a
 /// failure in the bookkeeping that follows cannot replace it.</item>
 /// </list>
-/// The session never starts, stops, connects, or recovers anything.
+/// Each tool invokes the shared engine on this session's verified connection.
 /// </summary>
 internal sealed class AttachmentSession : IDisposable
 {

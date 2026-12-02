@@ -43,7 +43,7 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
                 _ => throw new ArgumentOutOfRangeException(nameof(request))
             };
 
-    public Task<SpatialAnalyzerSdkLifecycleState?> ChangeAsync(LifecycleRequest request, DateTime deadline,
+    public Task<LifecycleResponse> ChangeAsync(LifecycleRequest request, DateTime deadline,
         CancellationToken cancellationToken)
     {
         var generation = request.ExpectedGeneration;
@@ -71,12 +71,13 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
         };
     }
 
-    private static async Task<SpatialAnalyzerSdkLifecycleState?> ReadAsync<T>(AsyncUnaryCall<T> call,
+    private static async Task<LifecycleResponse> ReadAsync<T>(AsyncUnaryCall<T> call,
         Func<T, SpatialAnalyzerSdkLifecycleState?> state)
     {
         using (call)
         {
-            return state(await call.ResponseAsync.ConfigureAwait(false));
+            var response = await call.ResponseAsync.ConfigureAwait(false);
+            return new LifecycleResponse(state(response), call.GetTrailers());
         }
     }
 
@@ -92,6 +93,8 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
         ["status"] = ProtocolJson.StatusName(status)
     };
 }
+
+internal sealed record LifecycleResponse(SpatialAnalyzerSdkLifecycleState? State, Metadata Trailers);
 
 internal static class LifecycleStates
 {

@@ -57,10 +57,9 @@ internal sealed record CallRequest(
 
 /// <summary>
 /// The shared engine behind the JSON CLI and the stdio MCP server. It attaches to an
-/// existing loopback server, verifies it, and observes: it never starts, stops,
-/// connects, or recovers the server, the SDK, or SpatialAnalyzer, and the only RPCs
-/// it sends are two discovery reads and the one MP call a <c>call</c> asks for. Every
-/// method returns one envelope and never throws for an outcome. A CLI command opens
+/// existing loopback server and verifies it before reading state, submitting a
+/// read-only MP call, or performing an explicitly granted SDK lifecycle change.
+/// Every method returns one envelope and never throws for an outcome. A CLI command opens
 /// its own connection; the MCP server passes the connection of its attachment, which
 /// every command then uses and none closes.
 /// </summary>
