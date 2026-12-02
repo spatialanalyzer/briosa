@@ -65,10 +65,9 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 
 ## Server versions
 
-Every command that talks to the server first calls `GetServerInfo` and checks
-that the server serves SpatialAnalyzer `2026.1.0529.7` with the `briosa`
-protocol package and reports compatibility major 3 in `compatibility.major`.
-Any other server is refused before anything else is sent (`server_incompatible`).
+This CLI works with Briosa Server 0.10.0 or later for SpatialAnalyzer
+`2026.1.0529.7`. The table gives the supported server versions for each command.
+The CLI checks the server with `GetServerInfo` before sending further requests.
 
 | Server | `status` and `ops` | `call` |
 | --- | --- | --- |
@@ -236,7 +235,10 @@ scanning for a second one. A generation number can recur after a Briosa server
 restart. Other local clients can use the lifecycle RPCs directly.
 
 Read `lifecycle status` and take the application generation from the result
-before choosing Close. After an unknown or continuing Close, read lifecycle
+before choosing Close. The generation check guards against addressing a
+different application generation. Observations can become stale within a
+generation, and Close takes no expected state revision. After an unknown or
+continuing Close, read lifecycle
 state and inspect the station before deciding what to do. A state read alone
 does not authorize sending Close again.
 
@@ -609,7 +611,7 @@ outputs, or whole result, the server could not deliver, for example
 | 2 | `usage_error` | The command line could not be read. Nothing was sent. |
 | 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
 | 4 | `server_unreachable` | The server could not be reached, or discovery failed with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, or `UNKNOWN`. No operation was sent. |
-| 5 | `server_incompatible` | The server answered but is not one this command can use: the wrong target, package, or compatibility major; older than Server 0.10.2, for `call`; an inconsistent listing (`capabilities-inconsistent`: a duplicate operation ID or method, a row whose method is not its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)); a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`); or another discovery status, including a `RESOURCE_EXHAUSTED` status without that evidence (`transport-resource-exhausted`). No operation was sent. |
+| 5 | `server_incompatible` | The server answered but the CLI could not use it for this command. Causes include an [unsupported server version or target](#server-versions), an incompatible server reply, an inconsistent listing (`capabilities-inconsistent` indicates a duplicate operation ID or method, a row whose method differs from its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)), a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`), or another discovery status such as `RESOURCE_EXHAUSTED` without that evidence (`transport-resource-exhausted`). No operation was sent. |
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
 | 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance names the field when the server named one, says that it named none when the path is empty, and otherwise only says to correct the request. When the server rejected the restriction header the CLI sent (`caller-restriction-invalid`), the guidance instead says that this is a defect in the CLI, not in the request, and not to retry. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |

@@ -1685,6 +1685,50 @@ function Invoke-ApplicationLifecycleMcp {
     Assert-ApplicationArrivals 1
 }
 
+function Invoke-CloseAfterSdkAssociation {
+    $run = Invoke-Cli "launch-for-sdk-association" @("lifecycle", "launch-spatial-analyzer",
+        "--allow", "application-lifecycle", "--endpoint", $endpoint)
+    $launched = Read-Envelope $run "lifecycle launch-spatial-analyzer" "succeeded" 0 "$applicationLifecycleService/LaunchSpatialAnalyzer" "OK"
+    $applicationGeneration = Assert-OwnedFakeApplication $launched
+
+    $first = Start-CliSdk
+    Stop-CliSdk $first.data.sdk_state.sdk_generation
+    $second = Start-CliSdk
+    $sdkGeneration = $second.data.sdk_state.sdk_generation
+    $null = Invoke-CliLifecycleChange "connect-to-spatial-analyzer" "ConnectToSpatialAnalyzer" -Generation $sdkGeneration
+    Assert-Condition ($sdkGeneration -ne $applicationGeneration) "The SDK and application test generations must differ."
+
+    $mcp = Start-Mcp -AllowSdkLifecycle -AllowApplicationLifecycle
+    try {
+        $null = Invoke-Mcp $mcp 1 "initialize" ([ordered]@{
+            protocolVersion = "2025-11-25"
+            capabilities = [ordered]@{}
+            clientInfo = [ordered]@{ name = "briosa-cli-scenarios"; version = "1.0.0" }
+        })
+        Send-McpNotification $mcp "notifications/initialized"
+        $started = Invoke-McpTool $mcp 2 "briosa_start_spatial_analyzer_sdk" ([ordered]@{}) "lifecycle_refused" $true $false `
+            "$sdkLifecycleService/StartSpatialAnalyzerSdk" "FAILED_PRECONDITION"
+        $shown = $started.data.sdk_state
+        Assert-Condition ($started.failure.diagnostic_code -ceq "sdk-already-active" -and
+            $null -eq $started.data.spatial_analyzer_state -and $shown.sdk_generation -eq $sdkGeneration -and
+            $shown.application_generation -eq $applicationGeneration) "The SDK tool did not show the associated application generation."
+
+        $null = Invoke-McpTool $mcp 3 "briosa_stop_spatial_analyzer_sdk" ([ordered]@{ expected_sdk_generation = $shown.sdk_generation }) `
+            "succeeded" $false $false "$sdkLifecycleService/StopSpatialAnalyzerSdk" "OK"
+        $closed = Invoke-McpTool $mcp 4 "briosa_close_owned_spatial_analyzer" `
+            ([ordered]@{ expected_application_generation = $shown.application_generation }) "succeeded" $false $false `
+            "$applicationLifecycleService/CloseOwnedSpatialAnalyzer" "OK"
+        Assert-ClosedFakeApplication $closed
+        Assert-McpSession $mcp @("briosa-cli mcp: attached",
+            "briosa-cli mcp: briosa_start_spatial_analyzer_sdk: lifecycle_refused (sdk-already-active)")
+    }
+    finally {
+        Stop-Mcp $mcp | Out-Null
+    }
+
+    Assert-ApplicationArrivals 1
+}
+
 function Invoke-ExternalApplicationCloseRefusal {
     $external = Read-CliLifecycle "external-application-before-close"
     $state = $external.data.spatial_analyzer_state
@@ -2229,6 +2273,7 @@ try {
             [pscustomobject]@{ Name = "sdk-lifecycle-runtime-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "runtime-mismatch" } },
             [pscustomobject]@{ Name = "application-lifecycle-cli"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ApplicationLifecycleCli } },
             [pscustomobject]@{ Name = "application-lifecycle-mcp"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ApplicationLifecycleMcp } },
+            [pscustomobject]@{ Name = "application-lifecycle-sdk-association"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-CloseAfterSdkAssociation } },
             [pscustomobject]@{ Name = "application-lifecycle-external"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ExternalApplicationCloseRefusal } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
@@ -2257,7 +2302,7 @@ try {
             Copy-Item -LiteralPath $smokeWorkerExe -Destination $fakeApplicationExecutable
             $port = Get-AvailablePort
             $endpoint = "http://127.0.0.1:$port"
-            if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp")) {
+            if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp", "application-lifecycle-sdk-association")) {
                 $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
                     -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
                 $fakeApplicationStartTime = $fakeApplication.StartTime

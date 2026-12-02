@@ -123,8 +123,11 @@ internal static class McpLifecycleTools
     }
 }
 
-internal readonly record struct ShownLifecycleGenerations(string AttachmentId, int? Sdk, int? Application)
+internal readonly record struct ShownLifecycleGenerations(
+    string AttachmentId, int? Sdk, int? Application, int? SdkApplication)
 {
+    public bool ShowsApplication(int generation) => Application == generation || SdkApplication == generation;
+
     // Only bridge-authored result members are read. Server text inside data cannot
     // create another member in the JSON-RPC message.
     public static ShownLifecycleGenerations? Read(JsonElement result)
@@ -141,9 +144,16 @@ internal readonly record struct ShownLifecycleGenerations(string AttachmentId, i
             return null;
         }
 
-        var sdk = Generation(data, "sdk_state", "sdk_generation");
-        var application = ApplicationGeneration(data);
-        return sdk is null && application is null ? null : new(attachment.GetString()!, sdk, application);
+        var sdk = ReadState<SpatialAnalyzerSdkLifecycleState>(data, "sdk_state");
+        var application = ReadState<SpatialAnalyzerLifecycleState>(data, "spatial_analyzer_state");
+        var sdkUnderstood = sdk is not null && LifecycleStates.Understood(sdk);
+        int? sdkGeneration = sdkUnderstood && sdk!.HasSdkGeneration ? sdk.SdkGeneration : null;
+        int? associatedGeneration = sdkGeneration.HasValue && sdk!.HasApplicationGeneration &&
+            sdk.ConnectionState == SpatialAnalyzerConnectionState.Connected ? sdk.ApplicationGeneration : null;
+        int? applicationGeneration = application is { HasApplicationGeneration: true } &&
+            LifecycleStates.ApplicationEvidenceUnderstood(application) ? application.ApplicationGeneration : null;
+        return sdkGeneration is null && applicationGeneration is null && associatedGeneration is null ? null :
+            new(attachment.GetString()!, sdkGeneration, applicationGeneration, associatedGeneration);
     }
 
     private static bool ObjectMember(JsonElement parent, string name, out JsonElement member)
@@ -153,26 +163,18 @@ internal readonly record struct ShownLifecycleGenerations(string AttachmentId, i
             member.ValueKind == JsonValueKind.Object;
     }
 
-    private static int? Generation(JsonElement data, string stateName, string generationName) =>
-        ObjectMember(data, stateName, out var state) && state.TryGetProperty(generationName, out var generation) &&
-        generation.ValueKind == JsonValueKind.Number && generation.TryGetInt32(out var value) && value > 0
-            ? value
-            : null;
-
-    private static int? ApplicationGeneration(JsonElement data)
+    private static T? ReadState<T>(JsonElement data, string name) where T : class, IMessage<T>, new()
     {
-        if (Generation(data, "spatial_analyzer_state", "application_generation") is not { } generation)
+        if (!ObjectMember(data, name, out var state))
         {
             return null;
         }
 
         try
         {
-            var state = JsonParser.Default.Parse<SpatialAnalyzerLifecycleState>(
-                data.GetProperty("spatial_analyzer_state").GetRawText());
-            return LifecycleStates.ApplicationEvidenceUnderstood(state) ? generation : null;
+            return JsonParser.Default.Parse<T>(state.GetRawText());
         }
-        catch (InvalidProtocolBufferException)
+        catch (Exception exception) when (exception is InvalidProtocolBufferException or InvalidJsonException)
         {
             return null;
         }

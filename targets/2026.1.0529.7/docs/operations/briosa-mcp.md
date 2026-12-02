@@ -276,7 +276,11 @@ and nobody else's work open.
 Close attempts a normal close of a generation this server launched, whoever
 asked for Launch. The server requires the exact generation and a stopped SDK.
 Use an application generation shown by an earlier lifecycle result on the
-current attachment. SDK generations are tracked separately. After a continuing
+current attachment. The result can show it in the application state or as the
+SDK's associated application. SDK generations are tracked separately. The
+generation check guards against addressing a different application generation.
+Observations can become stale within a generation, and Close takes no
+expected state revision. After a continuing
 or unknown Close, read `briosa_lifecycle_status` and inspect the station. Do
 not send Close again on the strength of a state read alone.
 
@@ -523,12 +527,11 @@ One server process is one session, and a session has at most one attachment:
   servers when they start, often before the Briosa server runs, so the first call
   attaches rather than the process start. That call opens one TCP connection and
   verifies the server on it, as the CLI does. The session attaches only when the server
-  was verified in full: its identity, target, and compatibility from `GetServerInfo`,
-  and its listing from `ListCapabilities`, with the connection still open. If it
-  cannot verify a server (it is not running, it is the wrong target or compatibility
-  major, it is too old to list its capabilities for a call, or the listing fails), the
-  session stays `unattached`, the connection is closed, and the next tool call tries
-  again.
+  passes identity and version checks from `GetServerInfo` and its listing from
+  `ListCapabilities` is verified on the open connection. If the server is
+  unavailable, its [version or target is unsupported](briosa-cli.md#server-versions),
+  or either check fails, the session stays `unattached`. The connection closes
+  and the next tool call tries again.
 - **One connection.** Once a server has verified, every later tool call uses that one
   connection, and the session never opens another: a server that replaces the
   verified one on the same port, which could be older and ignore the caller
@@ -723,7 +726,7 @@ segment and no character a field name cannot have. In the envelope, in both copi
 
 | Member | From | In the result |
 | --- | --- | --- |
-| `server.briosa_version`, `source_revision`, `protocol_package`, `spatial_analyzer_target`, `interop_fingerprint` | `GetServerInfo` | null; `verified`, `verification_problems`, and the expected target and major stay |
+| `server.briosa_version`, `source_revision`, `protocol_package`, `spatial_analyzer_target`, `interop_fingerprint` | `GetServerInfo` | null. `verified`, `verification_problems`, and the expected server values stay. |
 | `data.operation.mp_step` | the operation's `ListCapabilities` row | null |
 | `failure.request_validation.field_path` | the server's validation failure | kept when every segment resolves, in order, in the request message; otherwise null. `constraint`, an enum, stays |
 | `execution.mp_execution.output_retrievals[].field_name` | the server's output rows | kept when it names a field of the result message, as the CLI reads output rows (a field, a dotted path into one, or the bare name of a field nested in one); otherwise null. `state` stays |

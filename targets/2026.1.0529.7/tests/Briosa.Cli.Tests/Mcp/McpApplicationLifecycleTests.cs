@@ -94,6 +94,44 @@ public sealed class McpApplicationLifecycleTests
         Assert.Equal([Launch, Read, Close, Read], LifecyclePaths(server));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BothApplicationGenerationsAreRememberedAndSeparateFromTheSdk(bool showCurrent)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(generation: 19);
+        sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+        sdk.ApplicationGeneration = 7;
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(sdk),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = Running(8) }),
+            Start => FakeReply.Ok(new StartSpatialAnalyzerSdkResponse { State = sdk }),
+            Stop => FakeReply.Ok(new StopSpatialAnalyzerSdkResponse { State = sdk = State(SpatialAnalyzerSdkState.Stopped) }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant,
+            "--allow", "sdk-lifecycle"]);
+        await run.InitializeAsync();
+
+        var shown = await run.ToolAsync(2, showCurrent ? StatusTool : "briosa_start_spatial_analyzer_sdk", "{}");
+        Assert.Equal("succeeded", shown.Outcome);
+        Assert.Equal(7, shown.Data["sdk_state"]!["application_generation"]!.GetValue<int>());
+        Assert.Equal(showCurrent ? 8 : (int?)null,
+            shown.Data["spatial_analyzer_state"]?["application_generation"]?.GetValue<int>());
+        var stopped = await run.ToolAsync(3, "briosa_stop_spatial_analyzer_sdk", """{"expected_sdk_generation":19}""");
+        Assert.Equal("succeeded", stopped.Outcome);
+        var sdkOnly = await run.ToolAsync(4, CloseTool, """{"expected_application_generation":19}""");
+        Assert.Equal("lifecycle-generation-not-read", sdkOnly.DiagnosticCode);
+        Assert.Equal("succeeded", (await run.ToolAsync(5, CloseTool, Expected)).Outcome);
+        var other = await run.ToolAsync(6, CloseTool, """{"expected_application_generation":8}""");
+        Assert.Equal(showCurrent ? "succeeded" : "rejected_locally", other.Outcome);
+        Assert.Equal(showCurrent ? 2 : 1, server.Calls.Count(call => call.Path == Close));
+        Assert.Equal(showCurrent ? 1 : 0, server.Calls.Count(call => call.Path == App));
+    }
+
     [Fact]
     public async Task OnlyEarlierUnderstoodApplicationEvidenceAuthorizesClose()
     {

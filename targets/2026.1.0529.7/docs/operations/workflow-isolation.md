@@ -50,8 +50,9 @@ provide neither caller ownership nor exclusive multi-call workflow access. See
 The `application-lifecycle` grant enables launch and normal close on Server
 0.10.2 or later for the same target. Any client can be affected when the
 server closes the application it launched, regardless of who requested the
-launch. The application generation guards a request against stale state
-within a server run. The application transition gate serializes changes for
+launch. The generation check guards against addressing a different application
+generation. Observations can become stale within a generation, and Close takes
+no expected state revision. The application transition gate serializes changes for
 all clients. Each separate RPC can still interleave with another client's work.
 
 The server can miss an eligible application it cannot inspect. It skips the

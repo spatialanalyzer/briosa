@@ -251,6 +251,11 @@ internal sealed class AttachmentSession : IDisposable
                         {
                             _applicationGenerations.Add(application);
                         }
+
+                        if (shown.SdkApplication is { } associated)
+                        {
+                            _applicationGenerations.Add(associated);
+                        }
                     }
                 }
 
@@ -280,7 +285,7 @@ internal sealed class AttachmentSession : IDisposable
             attachmentId = _attachmentId;
             if (_publishing is not { } publication ||
                 !publication.Generations.Any(shown => shown.AttachmentId == attachmentId &&
-                    (application ? shown.Application : shown.Sdk) == generation))
+                    (application ? shown.ShowsApplication(generation) : shown.Sdk == generation)))
             {
                 return false;
             }
