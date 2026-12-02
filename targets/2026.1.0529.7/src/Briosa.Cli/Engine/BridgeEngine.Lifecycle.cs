@@ -32,7 +32,10 @@ internal sealed partial class BridgeEngine
         data["state_source"] = "read";
 
         var application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
-            () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.Understood).ConfigureAwait(false);
+            () => lifecycle.ReadApplicationAsync(info, cancellationToken),
+            allowed.Contains(BridgeGrants.ApplicationLifecycle)
+                ? LifecycleStates.ApplicationEvidenceUnderstood
+                : LifecycleStates.Understood).ConfigureAwait(false);
         if (application is not null)
         {
             data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
@@ -47,12 +50,11 @@ internal sealed partial class BridgeEngine
         return envelope;
     }
 
-    internal static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed,
-        SdkLifecycleAction? action = null) => new()
+    internal static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed, string? rpc = null) => new()
     {
         ["lifecycle_version"] = 1,
         ["allowed"] = new JsonArray(allowed.Select(value => (JsonNode)value).ToArray()),
-        ["request"] = action is { } change ? SdkLifecycleResult.CreateRequest(change) : null,
+        ["request"] = rpc is null ? null : LifecycleResult.CreateRequest(rpc),
         ["sdk_state"] = null,
         ["spatial_analyzer_state"] = null,
         ["state_source"] = null,

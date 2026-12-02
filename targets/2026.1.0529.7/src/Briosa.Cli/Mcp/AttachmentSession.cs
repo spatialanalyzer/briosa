@@ -259,20 +259,28 @@ internal sealed class AttachmentSession : IDisposable
         };
     }
 
-    public async ValueTask<bool> SdkGenerationShownAsync(int generation, CancellationToken cancellationToken)
+    public ValueTask<bool> SdkGenerationShownAsync(int generation, CancellationToken cancellationToken) =>
+        GenerationShownAsync(generation, application: false, cancellationToken);
+
+    public ValueTask<bool> ApplicationGenerationShownAsync(int generation, CancellationToken cancellationToken) =>
+        GenerationShownAsync(generation, application: true, cancellationToken);
+
+    private async ValueTask<bool> GenerationShownAsync(int generation, bool application, CancellationToken cancellationToken)
     {
+        var shownGenerations = application ? _applicationGenerations : _sdkGenerations;
         Task pending;
         string? attachmentId;
         lock (_stateLock)
         {
-            if (_state != AttachmentState.Attached || _sdkGenerations.Contains(generation))
+            if (_state != AttachmentState.Attached || shownGenerations.Contains(generation))
             {
                 return _state == AttachmentState.Attached;
             }
 
             attachmentId = _attachmentId;
             if (_publishing is not { } publication ||
-                !publication.Generations.Any(shown => shown.AttachmentId == attachmentId && shown.Sdk == generation))
+                !publication.Generations.Any(shown => shown.AttachmentId == attachmentId &&
+                    (application ? shown.Application : shown.Sdk) == generation))
             {
                 return false;
             }
@@ -292,7 +300,7 @@ internal sealed class AttachmentSession : IDisposable
         lock (_stateLock)
         {
             return _state == AttachmentState.Attached && _attachmentId == attachmentId &&
-                _sdkGenerations.Contains(generation);
+                shownGenerations.Contains(generation);
         }
     }
 
@@ -662,7 +670,7 @@ internal sealed class AttachmentSession : IDisposable
             Failure = BridgeEngine.Failure("cli", code),
             Execution = tool == McpTool.Query ? MpOutcome.NotSent() : null,
             Data = McpLifecycleTools.IsLifecycle(tool)
-                ? BridgeEngine.CreateLifecycleData(Allowed, McpLifecycleTools.Action(tool))
+                ? BridgeEngine.CreateLifecycleData(Allowed, McpLifecycleTools.Rpc(tool))
                 : null
         };
         if (guidance is not null)

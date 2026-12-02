@@ -51,7 +51,17 @@ internal static class DiagnosticVocabulary
         "worker-ready-identity-not-ready", "worker-resources-unreleased", "worker-startup-failed",
         "worker-startup-timeout", "worker-stop-ack-failed", "worker-stop-ack-timeout",
         "worker-stop-exit-failed", "worker-stop-exit-timeout", "worker-stop-send-failed",
-        "worker-stop-send-timeout", "worker-termination-unconfirmed"
+        "worker-stop-send-timeout", "worker-termination-unconfirmed",
+        "application-generation-required", "application-generation-stale",
+        "application-lifecycle-caller-stopped-waiting", "application-lifecycle-request-withdrawn",
+        "application-lifecycle-transition-in-progress", "sdk-must-be-stopped-first",
+        "sdk-state-prevents-spatial-analyzer-launch", "spatial-analyzer-already-running",
+        "spatial-analyzer-close-not-accepted", "spatial-analyzer-executable-invalid",
+        "spatial-analyzer-exited-during-startup", "spatial-analyzer-file-version-mismatch",
+        "spatial-analyzer-installation-ambiguous", "spatial-analyzer-installation-not-found",
+        "spatial-analyzer-instrument-name-invalid", "spatial-analyzer-job-file-invalid",
+        "spatial-analyzer-job-file-not-found", "spatial-analyzer-launch-failed", "spatial-analyzer-not-owned",
+        "spatial-analyzer-shutdown-timeout", "spatial-analyzer-startup-timeout"
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The code to show on standard error for a failure, or null for none.</summary>

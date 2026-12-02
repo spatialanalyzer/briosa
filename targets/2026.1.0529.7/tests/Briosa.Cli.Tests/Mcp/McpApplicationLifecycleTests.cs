@@ -1,0 +1,164 @@
+using Briosa.Cli.Engine;
+using Briosa.Cli.Mcp;
+using static Briosa.Cli.Tests.ApplicationLifecycleCommandTests;
+using static Briosa.Cli.Tests.SdkLifecycleCommandTests;
+
+namespace Briosa.Cli.Tests.Mcp;
+
+public sealed class McpApplicationLifecycleTests
+{
+    private const string LaunchTool = "briosa_launch_spatial_analyzer";
+    private const string CloseTool = "briosa_close_owned_spatial_analyzer";
+    private const string StatusTool = "briosa_lifecycle_status";
+    private const string Expected = """{"expected_application_generation":7}""";
+
+    [Theory]
+    [InlineData(false, false, 6)]
+    [InlineData(true, false, 11)]
+    [InlineData(false, true, 8)]
+    [InlineData(true, true, 13)]
+    public async Task ToolVisibilityFollowsTheTwoIndependentGrants(bool sdk, bool application, int count)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var allowed = new List<string>();
+        if (sdk)
+        {
+            allowed.Add("sdk-lifecycle");
+        }
+
+        if (application)
+        {
+            allowed.Add(Grant);
+        }
+
+        await using var run = McpRun.Start(server.Endpoint, allowed: [.. allowed]);
+        await run.InitializeAsync();
+        var listing = await run.RequestAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
+        var tools = listing["result"]!["tools"]!.AsArray();
+        var names = tools.Select(tool => tool!["name"]!.GetValue<string>()).ToArray();
+        Assert.Equal(count, names.Length);
+        Assert.Equal(new[] { "briosa_status", "briosa_list_categories", "briosa_search_operations",
+            "briosa_describe_operation", "briosa_query", StatusTool }, names[..6]);
+        Assert.Equal(sdk, names.Contains("briosa_stop_spatial_analyzer_sdk", StringComparer.Ordinal));
+        Assert.Equal(application, names.Contains(LaunchTool, StringComparer.Ordinal));
+        Assert.Equal(application, names.Contains(CloseTool, StringComparer.Ordinal));
+        if (application)
+        {
+            foreach (var tool in tools.TakeLast(2))
+            {
+                var hints = tool!["annotations"]!;
+                Assert.False(hints["readOnlyHint"]!.GetValue<bool>());
+                Assert.False(hints["idempotentHint"]!.GetValue<bool>());
+                Assert.False(hints["openWorldHint"]!.GetValue<bool>());
+                Assert.Equal(tool["name"]!.GetValue<string>() == CloseTool, hints["destructiveHint"]!.GetValue<bool>());
+                Assert.Single(tool["inputSchema"]!["properties"]!.AsObject());
+            }
+        }
+        else
+        {
+            var launch = await run.CallAsync(3, LaunchTool, "null");
+            var close = await run.CallAsync(4, CloseTool, "null");
+            Assert.Equal("Unknown tool.", launch["error"]!["message"]!.GetValue<string>());
+            Assert.Equal("Unknown tool.", close["error"]!["message"]!.GetValue<string>());
+        }
+
+        Assert.Empty(server.Calls);
+    }
+
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"start_minimized":true}""", true)]
+    public async Task LaunchAsFirstCallAttachesAndShowsTheApplicationGeneration(string arguments, bool minimized)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State(SpatialAnalyzerSdkState.Stopped)),
+            Launch => FakeReply.Ok(new LaunchSpatialAnalyzerResponse { State = Running() }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+        await using var run = McpRun.Start(server.Endpoint, allowed: [Grant]);
+        await run.InitializeAsync();
+
+        var started = await run.ToolAsync(2, LaunchTool, arguments);
+        Assert.Equal("succeeded", started.Outcome);
+        Assert.Equal("attached", started.SessionState);
+        var stopped = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("succeeded", stopped.Outcome);
+        Assert.False(stopped.IsError);
+        Assert.Equal(started.AttachmentId, stopped.AttachmentId);
+        AssertLaunchPayload(Assert.Single(server.Calls, call => call.Path == Launch), minimized);
+        Assert.Equal(7, CloseOwnedSpatialAnalyzerRequest.Parser.ParseFrom(
+            Assert.Single(server.Calls, call => call.Path == Close).Payload).ExpectedApplicationGeneration);
+        Assert.Equal([Launch, Read, Close, Read], LifecyclePaths(server));
+    }
+
+    [Fact]
+    public async Task OnlyEarlierUnderstoodApplicationEvidenceAuthorizesClose()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var application = Running();
+        application.ClearDiagnosticCode();
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State()),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = application }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+        await using var run = McpRun.Start(server.Endpoint, allowed: [Grant]);
+        await run.InitializeAsync();
+
+        var missing = await run.ToolAsync(2, CloseTool, "{}");
+        Assert.Equal("usage_error", missing.Outcome);
+        Assert.Empty(server.Calls);
+
+        var refused = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("lifecycle-generation-not-read", refused.DiagnosticCode);
+        Assert.Empty(LifecyclePaths(server));
+        var incomplete = await run.ToolAsync(4, StatusTool, "{}");
+        Assert.Equal("lifecycle-state-not-understood", incomplete.DiagnosticCode);
+        Assert.Equal(7, incomplete.Data["sdk_state"]!["sdk_generation"]!.GetValue<int>());
+        var stillRefused = await run.ToolAsync(5, CloseTool, Expected);
+        Assert.Equal("lifecycle-generation-not-read", stillRefused.DiagnosticCode);
+        Assert.Equal([Read, App], LifecyclePaths(server));
+
+        application = Running();
+        Assert.Equal("succeeded", (await run.ToolAsync(6, StatusTool, "{}")).Outcome);
+        Assert.Equal("succeeded", (await run.ToolAsync(7, CloseTool, Expected)).Outcome);
+        Assert.Single(server.Calls, call => call.Path == Close);
+    }
+
+    [Theory]
+    [InlineData("build-result", "result-report-failed")]
+    [InlineData("after-send", "client-fault-after-send")]
+    public async Task PostDispatchFaultsPreserveTheApplicationRequest(string fault, string diagnostic)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = call => call.Path == Launch
+            ? FakeReply.Ok(new LaunchSpatialAnalyzerResponse { State = Running() })
+            : SdkRead(State(SpatialAnalyzerSdkState.Stopped));
+        var environment = BridgeEnvironment.Default with
+        {
+            AfterSend = fault == "after-send" ? () => throw new InvalidOperationException("private-value") : null
+        };
+        var hooks = new McpTestHooks(Fault: point =>
+        {
+            if (point == fault)
+            {
+                throw new InvalidOperationException("private-value");
+            }
+        });
+        await using var run = McpRun.Start(server.Endpoint, environment, hooks: hooks, allowed: [Grant]);
+        await run.InitializeAsync();
+
+        var result = await run.ToolAsync(2, LaunchTool, "{}");
+        Assert.Equal("lifecycle_outcome_unknown", result.Outcome);
+        Assert.Equal(diagnostic, result.DiagnosticCode);
+        Assert.True(result.Data["request"]!["request_sent"]!.GetValue<bool>());
+        Assert.True(result.Mcp["do_not_retry"]!.GetValue<bool>());
+        Assert.False(result.IsError);
+        Assert.Single(server.Calls, call => call.Path == Launch);
+    }
+}

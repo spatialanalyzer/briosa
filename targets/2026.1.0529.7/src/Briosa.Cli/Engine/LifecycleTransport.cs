@@ -6,8 +6,9 @@ namespace Briosa.Cli.Engine;
 internal sealed class LifecycleTransport(BriosaConnection connection)
 {
     private const string SdkService = "/briosa.SpatialAnalyzerSdkLifecycle/";
+    private const string ApplicationService = "/briosa.SpatialAnalyzerLifecycle/";
     public const string SdkStateMethod = SdkService + "GetSpatialAnalyzerSdkState";
-    public const string ApplicationStateMethod = "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState";
+    public const string ApplicationStateMethod = ApplicationService + "GetSpatialAnalyzerState";
 
     private readonly SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient _sdk = new(connection.Invoker);
     private readonly SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient _application = new(connection.Invoker);
@@ -30,6 +31,19 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
 
     public static string ChangingMethod(SdkLifecycleAction action) => SdkService + SdkLifecycleActions.Rpc(action);
 
+    public static string ChangingMethod(ApplicationLifecycleAction action) =>
+        ApplicationService + ApplicationLifecycleActions.Rpc(action);
+
+    public static long DeadlineMilliseconds(ApplicationLifecycleRequest request, LifecycleBounds? bounds) =>
+        request.Deadline is { } deadline
+            ? checked((long)deadline.TotalMilliseconds)
+            : UseBound(request.Action switch
+            {
+                ApplicationLifecycleAction.Launch => bounds?.LaunchSpatialAnalyzerMilliseconds,
+                ApplicationLifecycleAction.Close => bounds?.CloseOwnedSpatialAnalyzerMilliseconds,
+                _ => throw new ArgumentOutOfRangeException(nameof(request))
+            }, 30_000) + 10_000L;
+
     public static long DeadlineMilliseconds(LifecycleRequest request, LifecycleBounds? bounds) =>
         request.Deadline is { } deadline
             ? checked((long)deadline.TotalMilliseconds)
@@ -43,7 +57,7 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
                 _ => throw new ArgumentOutOfRangeException(nameof(request))
             };
 
-    public Task<LifecycleResponse> ChangeAsync(LifecycleRequest request, DateTime deadline,
+    public Task<LifecycleResponse<SpatialAnalyzerSdkLifecycleState>> ChangeAsync(LifecycleRequest request, DateTime deadline,
         CancellationToken cancellationToken)
     {
         var generation = request.ExpectedGeneration;
@@ -71,13 +85,25 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
         };
     }
 
-    private static async Task<LifecycleResponse> ReadAsync<T>(AsyncUnaryCall<T> call,
-        Func<T, SpatialAnalyzerSdkLifecycleState?> state)
+    public Task<LifecycleResponse<SpatialAnalyzerLifecycleState>> ChangeAsync(ApplicationLifecycleRequest request,
+        DateTime deadline, CancellationToken cancellationToken) => request.Action switch
+    {
+        ApplicationLifecycleAction.Launch => ReadAsync(_application.LaunchSpatialAnalyzerAsync(
+            new LaunchSpatialAnalyzerRequest { StartMinimized = request.StartMinimized },
+            deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+        ApplicationLifecycleAction.Close => ReadAsync(_application.CloseOwnedSpatialAnalyzerAsync(
+            new CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = request.ExpectedGeneration },
+            deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+        _ => throw new ArgumentOutOfRangeException(nameof(request))
+    };
+
+    private static async Task<LifecycleResponse<TState>> ReadAsync<T, TState>(AsyncUnaryCall<T> call,
+        Func<T, TState?> state) where TState : class
     {
         using (call)
         {
             var response = await call.ResponseAsync.ConfigureAwait(false);
-            return new LifecycleResponse(state(response), call.GetTrailers());
+            return new LifecycleResponse<TState>(state(response), call.GetTrailers());
         }
     }
 
@@ -94,7 +120,7 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
     };
 }
 
-internal sealed record LifecycleResponse(SpatialAnalyzerSdkLifecycleState? State, Metadata Trailers);
+internal sealed record LifecycleResponse<TState>(TState? State, Metadata Trailers);
 
 internal static class LifecycleStates
 {
@@ -134,4 +160,20 @@ internal static class LifecycleStates
         (state.ApplicationState is not (SpatialAnalyzerApplicationState.Starting or SpatialAnalyzerApplicationState.Running
             or SpatialAnalyzerApplicationState.Closing or SpatialAnalyzerApplicationState.Exited) || state.HasApplicationGeneration) &&
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0);
+
+    public static bool ApplicationEvidenceUnderstood(SpatialAnalyzerLifecycleState state) =>
+        Understood(state) && !string.IsNullOrWhiteSpace(state.DiagnosticCode) &&
+        (state.ApplicationState switch
+        {
+            SpatialAnalyzerApplicationState.NotRunning or SpatialAnalyzerApplicationState.Ambiguous or
+                SpatialAnalyzerApplicationState.Faulted =>
+                state.Ownership == SpatialAnalyzerOwnership.None && !state.HasApplicationGeneration,
+            SpatialAnalyzerApplicationState.Starting =>
+                state.Ownership is SpatialAnalyzerOwnership.None or SpatialAnalyzerOwnership.ServerLaunched,
+            SpatialAnalyzerApplicationState.Running =>
+                state.Ownership is SpatialAnalyzerOwnership.External or SpatialAnalyzerOwnership.ServerLaunched,
+            SpatialAnalyzerApplicationState.Closing => state.Ownership == SpatialAnalyzerOwnership.ServerLaunched,
+            SpatialAnalyzerApplicationState.Exited => state.Ownership == SpatialAnalyzerOwnership.None,
+            _ => false
+        });
 }

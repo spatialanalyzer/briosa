@@ -18,7 +18,7 @@ internal sealed partial class BridgeEngine
         {
             Endpoint = _endpoint.Text
         };
-        var data = CreateLifecycleData(request.Allowed, request.Action);
+        var data = CreateLifecycleData(request.Allowed, SdkLifecycleActions.Rpc(request.Action));
         envelope.Data = data;
         var facts = data["request"]!.AsObject();
         if (!request.Allowed.Contains(BridgeGrants.SdkLifecycle))
@@ -123,7 +123,7 @@ internal sealed partial class BridgeEngine
         catch (Exception) when (sent)
         {
             envelope.Transport = LifecycleTransport.Describe(method, StatusCode.Unknown);
-            SdkLifecycleResult.Unknown(envelope, facts, "cli", MpOutcome.FaultAfterSendCode);
+            LifecycleResult.Unknown(envelope, facts, "cli", MpOutcome.FaultAfterSendCode);
             return envelope;
         }
     }
@@ -190,7 +190,7 @@ internal sealed partial class BridgeEngine
         LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
         SpatialAnalyzerSdkLifecycleState before, string method, DateTime deadline, CancellationToken cancellationToken)
     {
-        LifecycleResponse? response = null;
+        LifecycleResponse<SpatialAnalyzerSdkLifecycleState>? response = null;
         RpcException? failure = null;
         try
         {
@@ -216,7 +216,7 @@ internal sealed partial class BridgeEngine
                     data["state_source"] = "response";
                 }
 
-                SdkLifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
+                LifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
                 await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure: null, cancellationToken)
                     .ConfigureAwait(false);
                 return;
@@ -248,7 +248,7 @@ internal sealed partial class BridgeEngine
         if (error is null)
         {
             var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
-            SdkLifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
+            LifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
                 malformed ? "lifecycle-evidence-conflict" : code);
             return;
         }

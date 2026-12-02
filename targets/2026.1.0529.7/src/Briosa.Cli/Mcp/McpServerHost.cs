@@ -397,6 +397,11 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
                 arguments.RequestJson, InputFile: null, OutputPath: null,
                 arguments.KeepResultLocal ? 0 : settings.MaximumInlineBytes, Deadline: null, Sending: sent.Mark,
                 KeepServerTextLocal: arguments.KeepResultLocal), token),
+            _ when McpLifecycleTools.ApplicationAction(tool) is { } action => (engine, token) =>
+                engine.ChangeApplicationLifecycleAsync(new ApplicationLifecycleRequest(action, arguments.ExpectedGeneration,
+                    settings.Allowed, arguments.StartMinimized,
+                    GenerationShown: action == ApplicationLifecycleAction.Close ? session.ApplicationGenerationShownAsync : null,
+                    Sending: sent.Mark), token),
             _ when McpLifecycleTools.Action(tool) is { } action => (engine, token) =>
                 engine.ChangeLifecycleAsync(new LifecycleRequest(action, arguments.ExpectedGeneration, settings.Allowed,
                     GenerationShown: action == SdkLifecycleAction.Start ? null : session.SdkGenerationShownAsync,

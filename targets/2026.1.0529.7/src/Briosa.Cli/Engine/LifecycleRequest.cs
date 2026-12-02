@@ -4,11 +4,12 @@ internal static class BridgeGrants
 {
     public const string Option = "--allow";
     public const string SdkLifecycle = "sdk-lifecycle";
+    public const string ApplicationLifecycle = "application-lifecycle";
 
     public static bool AreValid(IReadOnlyList<string> values)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        return values.All(value => value is SdkLifecycle && seen.Add(value));
+        return values.All(value => (value is SdkLifecycle or ApplicationLifecycle) && seen.Add(value));
     }
 }
 

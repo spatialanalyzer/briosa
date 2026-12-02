@@ -112,8 +112,8 @@ internal static class McpResults
     /// sent, outcome unknown, do not retry.
     /// </summary>
     public static BridgeEnvelope FaultAfterSend(McpTool tool, string endpoint, IReadOnlyList<string>? allowed = null) =>
-        McpLifecycleTools.Action(tool) is { } action
-            ? LifecycleFaultAfterSend(action, endpoint, allowed, MpOutcome.FaultAfterSendCode)
+        McpLifecycleTools.ChangingMethod(tool) is { } method
+            ? LifecycleFaultAfterSend(tool, method, endpoint, allowed, MpOutcome.FaultAfterSendCode)
             : MpOutcome.FaultAfterSend(new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.CompletionEvidenceUnavailable)
         {
             Endpoint = endpoint
@@ -150,8 +150,8 @@ internal static class McpResults
             var mayHaveSent = sent || originalOutcome is BridgeOutcome.LifecycleFailed or
                 BridgeOutcome.LifecycleRefused or BridgeOutcome.LifecycleContinuing or BridgeOutcome.LifecycleOutcomeUnknown
                 or BridgeOutcome.Succeeded;
-            var fallback = McpLifecycleTools.Action(tool) is { } action && mayHaveSent
-                ? LifecycleFaultAfterSend(action, outcome.Session.Endpoint, allowed, "result-report-failed")
+            var fallback = McpLifecycleTools.ChangingMethod(tool) is { } method && mayHaveSent
+                ? LifecycleFaultAfterSend(tool, method, outcome.Session.Endpoint, allowed, "result-report-failed")
                 : InternalError(tool, outcome.Session.Endpoint, allowed);
             fallback.Failure = BridgeEngine.Failure("cli", "result-report-failed");
             return Build(tool, outcome with { Envelope = fallback });
@@ -219,22 +219,29 @@ internal static class McpResults
 
     private static JsonObject? LifecycleData(McpTool tool, IReadOnlyList<string>? allowed) =>
         McpLifecycleTools.IsLifecycle(tool)
-            ? BridgeEngine.CreateLifecycleData(allowed ?? [], McpLifecycleTools.Action(tool))
+            ? BridgeEngine.CreateLifecycleData(allowed ?? [], McpLifecycleTools.Rpc(tool))
             : null;
 
-    private static BridgeEnvelope LifecycleFaultAfterSend(SdkLifecycleAction action, string endpoint,
+    private static BridgeEnvelope LifecycleFaultAfterSend(McpTool tool, string method, string endpoint,
         IReadOnlyList<string>? allowed, string code)
     {
-        var data = BridgeEngine.CreateLifecycleData(allowed ?? [], action);
-        var envelope = new BridgeEnvelope(SdkLifecycleActions.Command(action), BridgeOutcome.LifecycleOutcomeUnknown)
+        var data = BridgeEngine.CreateLifecycleData(allowed ?? [], McpLifecycleTools.Rpc(tool));
+        var envelope = new BridgeEnvelope(McpTools.Command(tool), BridgeOutcome.LifecycleOutcomeUnknown)
         {
             Endpoint = endpoint,
-            Transport = LifecycleTransport.Describe(LifecycleTransport.ChangingMethod(action), Grpc.Core.StatusCode.Unknown),
+            Transport = LifecycleTransport.Describe(method, Grpc.Core.StatusCode.Unknown),
             Data = data
         };
         var facts = data["request"]!.AsObject();
         facts["request_sent"] = true;
-        SdkLifecycleResult.Unknown(envelope, facts, "cli", code);
+        if (McpLifecycleTools.ApplicationAction(tool) is { } action)
+        {
+            BridgeEngine.UnknownApplicationResult(envelope, facts, action, "cli", code);
+        }
+        else
+        {
+            LifecycleResult.Unknown(envelope, facts, "cli", code);
+        }
         return envelope;
     }
 
@@ -280,6 +287,8 @@ internal static class McpResults
         BridgeOutcome.Succeeded => tool == McpTool.LifecycleStatus ? "Lifecycle state read." : "The lifecycle change reached its requested state.",
         BridgeOutcome.LifecycleRefused => "The server refused the lifecycle change. Read briosa_lifecycle_status before choosing another request.",
         BridgeOutcome.LifecycleFailed => "DO NOT RETRY. The lifecycle request ended with a failure. Read briosa_lifecycle_status before deciding what to do.",
+        BridgeOutcome.LifecycleContinuing when envelope.Data?["request"]?["completion"]?.GetValue<string>() == "server_stopped_waiting" =>
+            "DO NOT RETRY. The server stopped waiting for the lifecycle change. Read briosa_lifecycle_status.",
         BridgeOutcome.LifecycleContinuing => "DO NOT RETRY. The server is still working on the lifecycle change. Read briosa_lifecycle_status.",
         BridgeOutcome.LifecycleOutcomeUnknown => "DO NOT RETRY. The lifecycle request may have been sent. Read briosa_lifecycle_status before deciding what to do.",
         _ when Code(envelope, "cli") == "result-report-failed" => "Briosa could not report the lifecycle result in full.",

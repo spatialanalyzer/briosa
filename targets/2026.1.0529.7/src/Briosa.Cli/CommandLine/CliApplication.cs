@@ -122,6 +122,11 @@ internal static class CliApplication
         }
 
         var engine = new BridgeEngine(endpoint!, environment);
+        if (ApplicationLifecycleActions.Parse(command.Name) is { } applicationAction)
+        {
+            return await ChangeApplicationAsync(engine, command, applicationAction, cancellationToken).ConfigureAwait(false);
+        }
+
         if (SdkLifecycleActions.Parse(command.Name) is { } lifecycle)
         {
             var allowed = command.Values(BridgeGrants.Option);
@@ -265,6 +270,27 @@ internal static class CliApplication
             value >= minimum && value <= maximum && text.Length <= 10;
     }
 
+    private static Task<BridgeEnvelope> ChangeApplicationAsync(BridgeEngine engine, ParsedCommand command,
+        ApplicationLifecycleAction action, CancellationToken cancellationToken)
+    {
+        var allowed = command.Values(BridgeGrants.Option);
+        if (!allowed.Contains(BridgeGrants.ApplicationLifecycle))
+        {
+            return engine.ChangeApplicationLifecycleAsync(new ApplicationLifecycleRequest(action, 0, allowed), cancellationToken);
+        }
+
+        if (!TryReadInteger(command.Option(ApplicationLifecycleActions.GenerationOption), 1, int.MaxValue, 0, out var generation) ||
+            (action == ApplicationLifecycleAction.Close && generation == 0) ||
+            !TryReadInteger(command.Option(SdkLifecycleActions.DeadlineOption), 1, 86_400, 0, out var seconds))
+        {
+            return Task.FromResult(UsageError(command.Name, "usage-invalid-value", allowed));
+        }
+
+        return engine.ChangeApplicationLifecycleAsync(new ApplicationLifecycleRequest(action, generation, allowed,
+            command.Switches.Contains(ApplicationLifecycleActions.StartMinimizedOption),
+            seconds == 0 ? null : TimeSpan.FromSeconds(seconds)), cancellationToken);
+    }
+
     private static bool IsCategory(string text) =>
         text.Length is > 0 and <= 64 && text[0] is >= 'a' and <= 'z' &&
         text.All(character => character is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
@@ -283,10 +309,15 @@ internal static class CliApplication
 
     private static JsonObject? LifecycleDataFor(string? command, IReadOnlyList<string> allowed)
     {
-        var action = SdkLifecycleActions.Parse(command);
-        return action is not null || command == "lifecycle status"
-            ? BridgeEngine.CreateLifecycleData(allowed, action)
-            : null;
+        return command switch
+        {
+            "lifecycle status" => BridgeEngine.CreateLifecycleData(allowed),
+            _ when SdkLifecycleActions.Parse(command) is { } sdk =>
+                BridgeEngine.CreateLifecycleData(allowed, SdkLifecycleActions.Rpc(sdk)),
+            _ when ApplicationLifecycleActions.Parse(command) is { } application =>
+                BridgeEngine.CreateLifecycleData(allowed, ApplicationLifecycleActions.Rpc(application)),
+            _ => null
+        };
     }
 
     // A call refused before any RPC reports, like every local rejection of a call,
