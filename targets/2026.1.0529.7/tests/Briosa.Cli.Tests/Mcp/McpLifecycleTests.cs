@@ -228,6 +228,21 @@ public sealed class McpLifecycleTests
     }
 
     [Fact]
+    public async Task CancellationGuideReadsStateBeforeConditionalReattachment()
+    {
+        var content = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Guides", "briosa-mcp.md"));
+        var guide = string.Join(" ", content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Cancellation before the HTTP/2 stream opens can leave the attachment usable. " +
+            "An abandoned stream or a lost connection invalidates it.", guide, StringComparison.Ordinal);
+        Assert.Contains("After a cancelled changing call, read `briosa_lifecycle_status` first. " +
+            "If it reports `session-invalid`, reattach with `briosa_status` using the reported attachment ID, " +
+            "then read `briosa_lifecycle_status` again.", guide, StringComparison.Ordinal);
+        Assert.DoesNotContain("The host gets no tool response and the attachment becomes invalid.", guide, StringComparison.Ordinal);
+        Assert.DoesNotContain("If the host abandons a sent request, the attachment becomes invalid and must be reattached",
+            guide, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task CancellingRefreshDropsTheToolResponseAndLeavesTheCompletedChange()
     {
         await using var server = await FakeBriosaServer.StartAsync();

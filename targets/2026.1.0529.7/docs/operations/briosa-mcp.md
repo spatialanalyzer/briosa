@@ -243,10 +243,8 @@ Lifecycle results carry `data.request` instead of MP `execution` evidence.
 established by the server's evidence. `lifecycle_failed`,
 `lifecycle_continuing`, and `lifecycle_outcome_unknown` carry
 `mcp.do_not_retry: true` and `isError: false`. Read lifecycle state before
-choosing a next action. If the host abandons a sent request, the attachment
-becomes invalid and must be reattached with `briosa_status` before the next read.
-A lost connection or deadline after hand-off can leave an unknown lifecycle
-outcome. If the host cancelled the call, it gets no tool response. See
+choosing a next action. A lost connection or deadline after hand-off can leave
+an unknown lifecycle outcome. If the host cancelled the call, it gets no tool response. See
 [cancellation and concurrency](#cancellation-and-concurrency) for the next steps.
 
 ## Results
@@ -602,10 +600,12 @@ it, the same as the CLI's first `Ctrl+C`:
 - If the host cancels the changing RPC after hand-off, the SDK change may still
   take effect for every client. Cancelling the refresh after a terminal
   lifecycle reply preserves the outcome in that reply. Any change the server
-  completed still stands.
-  The host gets no tool response and the attachment becomes invalid. Reattach
-  with `briosa_status` using the invalid attachment ID, then call
-  `briosa_lifecycle_status` before deciding what to do.
+  completed still stands. The host gets no tool response. Cancellation before
+  the HTTP/2 stream opens can leave the attachment usable. An abandoned stream
+  or a lost connection invalidates it. After a cancelled changing call, read
+  `briosa_lifecycle_status` first. If it reports `session-invalid`, reattach
+  with `briosa_status` using the reported attachment ID, then read
+  `briosa_lifecycle_status` again.
 - An abandoned request invalidates a fully verified attachment and records
   `session invalid: a request was abandoned after Briosa began sending it` on
   standard error. A cancelled tool call gets no response. A first attachment
