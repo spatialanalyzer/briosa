@@ -117,21 +117,31 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
 
         $check = 'package_identity'
         $packageRoot = Resolve-CliSmokeDirectory $PackageDirectory
-        $package = Read-CliLifecyclePackage $packageRoot
-        $version = $package.briosa_version -split '[-+]', 2
-        if ([version]$version[0] -lt [version]'0.12.0') { throw 'Package predates the connected version probe.' }
-        $evidence.package = $package
         foreach ($file in @('Test-LicensedCliLifecycle.ps1', 'Invoke-CliLifecycle.ps1', 'Invoke-CliSmoke.ps1')) {
             $evidence.script_sha256[$file] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file) -Algorithm SHA256).Hash
         }
+        $checksumFile = Get-Item -LiteralPath (Join-Path $packageRoot 'files.sha256') -Force
+        if ($checksumFile -isnot [IO.FileInfo] -or ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The package checksum file is unavailable.'
+        }
+        $checksums = [IO.File]::ReadAllLines($checksumFile.FullName)
         foreach ($file in @('Briosa.Cli.exe', 'Briosa.Server.exe', 'manifest.json')) {
             $path = Join-Path $packageRoot $file
             $item = Get-Item -LiteralPath $path -Force
             if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Package file is unavailable.'
             }
-            $evidence.package_files[$file] = [ordered]@{ sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            $published = @($checksums | Where-Object { $_ -cmatch "^[0-9a-fA-F]{64}  $([regex]::Escape($file))$" })
+            if ($published.Count -ne 1 -or -not [string]::Equals($published[0], "$hash  $file", [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Package file checksum did not match.'
+            }
+            $evidence.package_files[$file] = [ordered]@{ sha256 = $hash }
         }
+        $package = Read-CliLifecyclePackage $packageRoot
+        $version = $package.briosa_version -split '[-+]', 2
+        if ([version]$version[0] -lt [version]'0.12.0') { throw 'Package predates the connected version probe.' }
+        $evidence.package = $package
         $wire.exe = Join-Path $packageRoot 'Briosa.Cli.exe'
         $check = 'disposable_profile'
         $profile = New-CliSmokeProfile (Join-Path $temp "$baseName-profile")

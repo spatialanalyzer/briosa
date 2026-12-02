@@ -304,6 +304,15 @@ local processing time. An accepted Launch can keep starting after the server
 stops waiting. It may also have become ready or exited. The [CLI guide](briosa-cli.md#application-lifecycle-commands)
 describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 
+## Lifecycle validation
+
+The SDK and application lifecycle tools have been exercised against fakes in
+process and through the packaged server. The
+[licensed check](../testing/licensed-cli-lifecycle.md) is pending both
+authorized runs. Its SDK run includes MCP. The
+[recorded at-risk gaps](briosa-cli.md#lifecycle-validation) include Launch and
+Close over MCP.
+
 ## Results
 
 A tool result has three parts:

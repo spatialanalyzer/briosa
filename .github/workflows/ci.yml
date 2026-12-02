@@ -205,6 +205,11 @@ jobs:
         shell: pwsh
         run: ./eng/Test-HarnessServerConfiguration.ps1
 
+      - name: Test CLI lifecycle check offline
+        if: matrix.target.sa_version == '2026.1.0529.7'
+        shell: pwsh
+        run: ./eng/Test-CliLifecycleOffline.ps1
+
       - name: Verify Control Center layout and state controls
         shell: pwsh
         run: dotnet run --project tests/Briosa.ControlCenter.Smoke -c Release --no-restore -- artifacts/control-center-ui

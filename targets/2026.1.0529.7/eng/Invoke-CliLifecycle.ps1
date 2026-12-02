@@ -169,7 +169,8 @@ function Invoke-CliLifecycleScenario {
         $info = $envelope.data.server_info
         $row.outcome = Get-CliSmokeToken $envelope.outcome @('succeeded', 'rejected_locally', 'usage_error', 'server_unreachable',
             'server_incompatible', 'lifecycle_refused', 'lifecycle_failed', 'lifecycle_continuing', 'lifecycle_outcome_unknown',
-            'not_started', 'invalid_request', 'started_outcome_unknown', 'completion_evidence_unavailable')
+            'not_started', 'invalid_request', 'started_outcome_unknown', 'completion_evidence_unavailable',
+            'mp_failed', 'partial_success', 'outputs_incomplete', 'output_write_failed', 'internal_error')
         if (-not $row.outcome) { $row.outcome = 'response_unavailable' }
         $row.exit_code = if ((Test-CliSmokeInteger $result.exit_code) -and $result.exit_code -ge 0 -and $result.exit_code -le [int]::MaxValue) {
             $result.exit_code
@@ -218,7 +219,8 @@ function Invoke-CliLifecycleScenario {
         Assert-LifecycleCheck 'response' ($envelope -is [Collections.IDictionary] -and
             (Test-CliSmokeInteger $envelope.envelope_version) -and $envelope.envelope_version -eq 1 -and
             (Test-CliSmokeEqual $envelope.command $Spec.command) -and
-            (Test-CliSmokeInteger $envelope.exit_code) -and $row.exit_code -eq $envelope.exit_code)
+            $(if ($OnSurface -ceq 'MCP') { -not $envelope.Contains('exit_code') }
+                else { (Test-CliSmokeInteger $envelope.exit_code) -and $row.exit_code -eq $envelope.exit_code }))
         Assert-LifecycleCheck 'server_identity' (Test-ServerIdentity $envelope)
         if ($OnSurface -ceq 'MCP') {
             $attachment = $envelope.mcp.session.attachment_id
@@ -228,8 +230,12 @@ function Invoke-CliLifecycleScenario {
                 ($null -eq $state.attachment -or (Test-CliSmokeEqual $state.attachment $attachment)))
             $state.attachment = $attachment
         }
-        $successful = $row.exit_code -eq 0 -and $row.outcome -ceq 'succeeded' -and
+        $successful = ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 0) -and $row.outcome -ceq 'succeeded' -and
             $row.transport.method -ceq $Spec.method -and $row.transport.status -ceq 'OK' -and $null -eq $envelope.failure
+        if ($OnSurface -ceq 'MCP') {
+            $successful = $successful -and [object]::Equals($result.is_error, $false) -and
+                [object]::Equals($envelope.mcp.is_error, $false) -and [object]::Equals($envelope.mcp.do_not_retry, $false)
+        }
         if ($Spec.rpc) {
             $identified = (Test-CliSmokeEqual $facts.rpc $Spec.rpc) -and
                 (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and $envelope.data.lifecycle_version -eq 1 -and
@@ -237,12 +243,12 @@ function Invoke-CliLifecycleScenario {
             $ended = $identified -and $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
                 $row.request.acceptance -ceq 'accepted' -and $row.request.completion -ceq 'ended'
             $successful = $successful -and $ended -and $row.request.effect -ceq 'reached' -and $row.request.evidence -ceq 'response'
-            $refused = $identified -and $row.exit_code -eq 13 -and $row.outcome -ceq 'lifecycle_refused' -and
+            $refused = $identified -and ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 13) -and $row.outcome -ceq 'lifecycle_refused' -and
                 $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
                 $row.request.acceptance -ceq 'not_accepted' -and $row.request.evidence -ceq 'lifecycle_error'
             $notSent = $identified -and -not $facts.request_sent -and $row.request.acceptance -ceq 'not_accepted' -and
                 $row.outcome -cin @('rejected_locally', 'server_unreachable')
-            $failed = $ended -and $row.exit_code -eq 14 -and $row.outcome -ceq 'lifecycle_failed'
+            $failed = $ended -and ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 14) -and $row.outcome -ceq 'lifecycle_failed'
             if ($row.exit_code -cnotin @(15, 16) -and ($successful -or $refused -or $notSent -or $failed)) {
                 $state.uncertain = $false
             }
@@ -299,9 +305,9 @@ function Invoke-CliLifecycleScenario {
                 if ($state.uncertain) { return }
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' (Test-SdkStopped $observed.sdk_state)
             }
-            if ($appPin -and -not (Test-AppAbsent $observed.spatial_analyzer_state)) {
+            if ($Run -ceq 'B' -and -not (Test-AppAbsent $observed.spatial_analyzer_state)) {
                 $app = $observed.spatial_analyzer_state
-                $canClose = (Test-AppRunning $app 'SERVER_LAUNCHED') -and
+                $canClose = $appPin -and (Test-AppRunning $app 'SERVER_LAUNCHED') -and
                     (Get-CliLifecycleGeneration $app.application_generation) -eq $appPin -and
                     -not $state.sent.ContainsKey($close.rpc)
                 Assert-LifecycleCheck 'owned_cleanup_application_generation_required' $canClose
@@ -378,6 +384,7 @@ function Invoke-CliLifecycleScenario {
     }
     catch {
         $Evidence.failed_check = $state.check
+        $Evidence.failed_step = $Evidence.calls.Count
         if ($state.sent.Count -gt 0) { Invoke-LifecycleCleanup }
         throw "CLI lifecycle check failed at '$($Evidence.failed_check)'."
     }
@@ -457,7 +464,7 @@ function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [in
     if ($Surface -ceq 'MCP') {
         if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id; request = @{} } }
         $result = Invoke-CliLifecycleMcpMessage $Wire 'tools/call' @{ name = $Spec.tool; arguments = $Arguments } $Id
-        return @{ envelope = $result.structuredContent; exit_code = $result.structuredContent.exit_code }
+        return @{ envelope = $result.structuredContent; is_error = $result.isError; exit_code = $null }
     }
     $cliArguments = @($Spec.command.Split(' ')) + @('--endpoint', $Wire.endpoint)
     if ($Spec.operation_id) { $cliArguments += @($Spec.operation_id, '--json', '{}') }
@@ -544,6 +551,7 @@ function New-CliLifecycleEvidence {
         secondary_cleanup_diagnostic_codes = [Collections.Generic.List[string]]::new()
         mcp_process_exit_code = $null
         failed_check = $null
+        failed_step = $null
         passed = $false
     }
 }
