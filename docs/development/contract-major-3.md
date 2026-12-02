@@ -189,8 +189,8 @@ attestation remains a fallback when the probe succeeds but returns
 unrecognized version text. [Epic #476](https://github.com/spatialanalyzer/briosa/issues/476)
 
 Reading the release this way is **Provisional** until the vendor confirms the
-string's format and meaning. The licensed evidence is four local
-observations. SpatialAnalyzer 2024.1.0508.5 returned `SA 2024.1.0508.5 ( x64 )`
+string's format and meaning. Four local licensed evidence records support
+this declaration. SpatialAnalyzer 2024.1.0508.5 returned `SA 2024.1.0508.5 ( x64 )`
 for the step
 ([record](../../targets/2024.1.0508.5/docs/testing/evidence/sa-version-system-string-2026-11-29.md)).
 On a station running both releases, the 2026.1.0529.7 server's probe recognized
