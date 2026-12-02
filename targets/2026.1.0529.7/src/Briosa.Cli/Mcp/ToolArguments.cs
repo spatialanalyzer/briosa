@@ -106,7 +106,7 @@ internal sealed record ToolArguments(
         var arguments = tool switch
         {
             McpTool.Status => new ToolArguments(reader.AttachmentId("reattach_attachment_id"), null, null, null, false),
-            McpTool.ListCategories => new ToolArguments(null, null, null, null, false),
+            McpTool.ListCategories or McpTool.LifecycleStatus => new ToolArguments(null, null, null, null, false),
             McpTool.SearchOperations => new ToolArguments(null, ReadQuery(reader), null, null, false),
             McpTool.DescribeOperation => new ToolArguments(null, null, reader.OperationId("operation_id"), null, false),
             McpTool.Query => new ToolArguments(null, null, reader.OperationId("operation_id"), reader.Object("request"),
@@ -147,7 +147,7 @@ internal sealed record ToolArguments(
     private static string[] Properties(McpTool tool) => tool switch
     {
         McpTool.Status => ["reattach_attachment_id"],
-        McpTool.ListCategories => [],
+        McpTool.ListCategories or McpTool.LifecycleStatus => [],
         McpTool.SearchOperations =>
             ["query", "category", "effect", "risk_flags", "tier", "include_denied", "validated_only", "offset", "limit"],
         McpTool.DescribeOperation => ["operation_id"],

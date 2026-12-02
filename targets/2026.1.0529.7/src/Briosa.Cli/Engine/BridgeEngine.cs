@@ -150,8 +150,8 @@ internal sealed partial class BridgeEngine
         if (!info.ReadyForMp)
         {
             envelope.Warn("not-ready-for-mp",
-                "The server reports that it is not ready for MP requests. This CLI never connects or starts " +
-                "anything; use the Control Center or the application that owns the server.");
+                "The server reports that it is not ready for MP requests. Read lifecycle status for the SDK and " +
+                "SpatialAnalyzer states.");
         }
 
         envelope.Guidance.Add(MetrologyGuidance);

@@ -73,7 +73,7 @@ $mcpMembers = @("tool", "is_error", "do_not_retry", "notice", "argument_error", 
 $executionMembers = @("request_sent", "caller_restriction", "disposition", "disposition_source", "completion_evidence",
     "recovery_guidance", "replay_guidance", "replay_safety", "worker_generation", "mp_execution")
 $mcpTools = @("briosa_status", "briosa_list_categories", "briosa_search_operations", "briosa_describe_operation",
-    "briosa_query")
+    "briosa_query", "briosa_lifecycle_status")
 # The operations the scenarios use, by their reviewed tiers.
 $readOperation = "utility_operations.get_working_frame_properties"
 $readMethod = "/briosa.UtilityOperations/GetWorkingFrameProperties"
@@ -1515,7 +1515,7 @@ function Invoke-InspectionCli {
 }
 
 function Invoke-InspectionMcp {
-    # initialize; tools/list; all five tools, in the inspection workflow
+    # initialize; tools/list; the original tools, in the inspection workflow
     # docs/operations/briosa-mcp.md describes; a query the restriction denies, one refused for its tier, one the server's
     # validation rejects; and arguments outside a tool's schema.
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
@@ -1537,7 +1537,7 @@ function Invoke-InspectionMcp {
         Assert-Condition `
             -Condition (($names -join ',') -ceq ($mcpTools -join ',') -and
                 @($tools.tools | Where-Object { $_.annotations.readOnlyHint -ne $true -or $_.annotations.destructiveHint -ne $false }).Count -eq 0) `
-            -Message "The MCP server did not list exactly its five read-only tools, in order."
+            -Message "The MCP server did not list exactly its six read-only tools, in order."
 
         $status = Invoke-McpTool $mcp 3 "briosa_status" ([ordered]@{}) "succeeded" $false $false $discoveryMethod "OK"
         Assert-Condition -Condition ($status.data.call_available -eq $true -and $status.mcp.notice.StartsWith("Succeeded.", [StringComparison]::Ordinal)) `

@@ -3,18 +3,19 @@ using ModelContextProtocol.Protocol;
 
 namespace Briosa.Cli.Mcp;
 
-/// <summary>The five tools, each mapped to the engine command the CLI runs for it.</summary>
+/// <summary>The tools, each mapped to the engine command the CLI runs for it.</summary>
 internal enum McpTool
 {
     Status,
     ListCategories,
     SearchOperations,
     DescribeOperation,
-    Query
+    Query,
+    LifecycleStatus
 }
 
 /// <summary>
-/// The fixed MCP surface: five tools with literal names, descriptions, input schemas,
+/// The fixed MCP surface: tools with literal names, descriptions, input schemas,
 /// and annotations, and the server instructions. Nothing here is derived from the
 /// operation registry, the server, or SpatialAnalyzer, and no text from a result is
 /// ever added to it: there is no tool per operation, and an operation's request schema
@@ -27,6 +28,7 @@ internal static class McpTools
     public const string SearchOperationsName = "briosa_search_operations";
     public const string DescribeOperationName = "briosa_describe_operation";
     public const string QueryName = "briosa_query";
+    public const string LifecycleStatusName = "briosa_lifecycle_status";
 
     /// <summary>The largest page <c>briosa_search_operations</c> returns.</summary>
     public const int MaximumSearchLimit = 25;
@@ -69,7 +71,7 @@ internal static class McpTools
         "Briosa inspects a live SpatialAnalyzer session through a Briosa server that is already running on this " +
         "computer. It is read-only and attach-only: it never starts, stops, connects, or recovers the server, the " +
         "SDK, or SpatialAnalyzer.\n\n" +
-        "Start with briosa_status. Find an operation with briosa_search_operations or briosa_list_categories, read " +
+        "Start with briosa_status. Use briosa_lifecycle_status to read the SDK and SpatialAnalyzer lifecycle states. Find an operation with briosa_search_operations or briosa_list_categories, read " +
         "its request schema with briosa_describe_operation, and run it with briosa_query. briosa_query runs only " +
         "operations in the read_only tier, and the server enforces that for every call.\n\n" +
         "Metrology context: coordinates, distances, and other measured values in results are expressed in " +
@@ -88,7 +90,8 @@ internal static class McpTools
         "briosa_query to keep a result's data, and the text the server supplied, in a private local file.";
 
     public static IReadOnlyList<McpTool> All { get; } =
-        [McpTool.Status, McpTool.ListCategories, McpTool.SearchOperations, McpTool.DescribeOperation, McpTool.Query];
+        [McpTool.Status, McpTool.ListCategories, McpTool.SearchOperations, McpTool.DescribeOperation, McpTool.Query,
+            McpTool.LifecycleStatus];
 
     private static readonly IReadOnlyList<Tool> Definitions = All.Select(Define).ToArray();
 
@@ -99,6 +102,7 @@ internal static class McpTools
         McpTool.SearchOperations => SearchOperationsName,
         McpTool.DescribeOperation => DescribeOperationName,
         McpTool.Query => QueryName,
+        McpTool.LifecycleStatus => LifecycleStatusName,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
 
@@ -110,6 +114,7 @@ internal static class McpTools
         McpTool.SearchOperations => "ops search",
         McpTool.DescribeOperation => "ops describe",
         McpTool.Query => "call",
+        McpTool.LifecycleStatus => "lifecycle status",
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
 
@@ -167,6 +172,10 @@ internal static class McpTools
                 "failure.request_validation gives the constraint the request broke and, when the server named it " +
                 "and the result returns it, the first invalid field." + ContentStatement,
                 DescribeSchema, true),
+            McpTool.LifecycleStatus => ("Read Briosa lifecycle state",
+                "Reads the SDK and SpatialAnalyzer lifecycle states, their generations and revisions, identity " +
+                "evidence, readiness, and lifecycle bounds. Works with Server 0.10.0 or later for SA 2026.1.0529.7." +
+                ContentStatement, EmptySchema, true),
             McpTool.Query => ("Run a read-only Briosa operation",
                 "Runs one operation of the read_only tier in SpatialAnalyzer, once, and returns its outcome and " +
                 "result. Every call asks the server to enforce the read-only profile with operator UI denied, so it " +
@@ -194,8 +203,8 @@ internal static class McpTools
             Annotations = new ToolAnnotations
             {
                 Title = title,
-                // The hint describes the effect on SpatialAnalyzer: none of the five
-                // changes SpatialAnalyzer, the job, or the server. Two have one local
+                // The hint describes the effect on SpatialAnalyzer: none of these tools
+                // change SpatialAnalyzer, the job, or the server. Two have one local
                 // effect, which their descriptions state: briosa_query can write a private
                 // result file, and briosa_status with reattach_attachment_id replaces the
                 // session's connection.

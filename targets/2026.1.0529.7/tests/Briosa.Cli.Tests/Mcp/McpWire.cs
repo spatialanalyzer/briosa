@@ -10,7 +10,8 @@ internal static class McpWire
     public const int DefaultInlineCap = 16_384;
 
     public static readonly string[] ToolNames =
-        ["briosa_status", "briosa_list_categories", "briosa_search_operations", "briosa_describe_operation", "briosa_query"];
+        ["briosa_status", "briosa_list_categories", "briosa_search_operations", "briosa_describe_operation", "briosa_query",
+            "briosa_lifecycle_status"];
 
     private const string OperationId =
         """{"type":"string","maxLength":128,"pattern":"^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$","description":"An operation ID, for example file_operations.get_working_directory."}""";
@@ -25,6 +26,7 @@ internal static class McpWire
             """{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":200,"description":"A case-insensitive substring of the operation ID, MP step, RPC, or gRPC service."},"category":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,63}$","description":"The first part of an operation ID, for example file_operations."},"effect":{"type":"string","enum":["read_only","mutating","unknown"]},"risk_flags":{"type":"array","items":{"type":"string","enum":["filesystem_metadata","filesystem_read","filesystem_write","filesystem_delete","destructive","code_execution","physical_motion","device_session","device_config","interactive_ui","external_io"]},"uniqueItems":true,"description":"Every listed flag must be on the operation."},"tier":{"type":"string","enum":["read_only","read_only_restricted","mutating","excluded"]},"include_denied":{"type":"boolean","default":false,"description":"Also list the operations the server denies, with their typed denial detail."},"validated_only":{"type":"boolean","default":false,"description":"Only operations whose validation_status is NO_RECORDED_GAP. Validation status never affects admission."},"offset":{"type":"integer","minimum":0,"maximum":2147483647,"default":0},"limit":{"type":"integer","minimum":1,"maximum":25,"default":10}},"additionalProperties":false}""",
         ["briosa_describe_operation"] =
             """{"type":"object","properties":{"operation_id":""" + OperationId + """},"required":["operation_id"],"additionalProperties":false}""",
+        ["briosa_lifecycle_status"] = """{"type":"object","properties":{},"additionalProperties":false}""",
         ["briosa_query"] =
             """{"type":"object","properties":{"operation_id":""" + OperationId + ""","request":{"type":"object","description":"The request message as a JSON object with the exact protobuf field names, as briosa_describe_operation describes it. Use {} for a request without fields."},"keep_result_local":{"type":"boolean","default":false,"description":"Write the full result only to a new private local file and return only its summary and path, never the data, whatever its size. Text that the server or SpatialAnalyzer supplied goes into that file too, and is returned only when Briosa can verify it: a name against the operation's schema, a caller value against what this session sent, or a diagnostic code against the reviewed list."}},"required":["operation_id","request"],"additionalProperties":false}"""
     };
@@ -40,6 +42,8 @@ internal static class McpWire
             """{"title":"Search Briosa operations","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}""",
         ["briosa_describe_operation"] =
             """{"title":"Describe a Briosa operation","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}""",
+        ["briosa_lifecycle_status"] =
+            """{"title":"Read Briosa lifecycle state","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}""",
         ["briosa_query"] =
             """{"title":"Run a read-only Briosa operation","readOnlyHint":true,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}"""
     };

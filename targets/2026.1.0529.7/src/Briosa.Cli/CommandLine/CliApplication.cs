@@ -25,6 +25,7 @@ internal static class CliApplication
         [
             "Briosa.Cli <command> [options]",
             "  status [--endpoint URL]",
+            "  lifecycle status [--endpoint URL] (Server 0.10.0 or later for SA 2026.1.0529.7)",
             "  ops categories [--endpoint URL]",
             "  ops search [--query TEXT] [--category NAME] [--effect read_only|mutating|unknown]",
             "             [--risk-flag FLAG]... [--tier read_only|read_only_restricted|mutating|excluded]",
@@ -116,6 +117,8 @@ internal static class CliApplication
         var engine = new BridgeEngine(endpoint!, environment);
         switch (command.Name)
         {
+            case "lifecycle status":
+                return await engine.LifecycleStatusAsync([], cancellationToken).ConfigureAwait(false);
             case "status":
                 return await engine.StatusAsync(cancellationToken).ConfigureAwait(false);
             case "ops categories":

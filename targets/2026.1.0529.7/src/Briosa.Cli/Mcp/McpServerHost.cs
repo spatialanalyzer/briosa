@@ -373,6 +373,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         tool switch
         {
             McpTool.Status => (engine, token) => engine.StatusAsync(token),
+            McpTool.LifecycleStatus => (engine, token) => engine.LifecycleStatusAsync([], token),
             McpTool.ListCategories => (engine, token) => engine.CategoriesAsync(token),
             McpTool.SearchOperations => (engine, token) => engine.SearchAsync(arguments.Query!, token),
             McpTool.DescribeOperation => (engine, token) => engine.DescribeAsync(arguments.OperationId!, token),

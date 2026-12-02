@@ -34,6 +34,7 @@ internal static class CommandParser
             ["help"] = new(0, [], [], []),
             ["version"] = new(0, [], [], []),
             ["status"] = new(0, [EndpointOption], [], []),
+            ["lifecycle status"] = new(0, [EndpointOption], [], []),
             ["ops categories"] = new(0, [EndpointOption], [], []),
             ["ops search"] = new(0,
                 [EndpointOption, "--query", "--category", "--effect", "--tier", "--offset", "--limit"],
@@ -68,14 +69,14 @@ internal static class CommandParser
 
         var consumed = 1;
         var name = arguments[0];
-        if (string.Equals(name, "ops", StringComparison.Ordinal))
+        if (name is "ops" or "lifecycle")
         {
             if (arguments.Count < 2)
             {
                 return Fail("usage-missing-command", out errorCode);
             }
 
-            name = "ops " + arguments[1];
+            name += " " + arguments[1];
             consumed = 2;
         }
 
