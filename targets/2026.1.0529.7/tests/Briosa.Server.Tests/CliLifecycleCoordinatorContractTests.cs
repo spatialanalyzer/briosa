@@ -526,6 +526,30 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(SpatialAnalyzerSdkState.Stopped, error.State.SdkState);
         AssertResult(Action.Stop, started.SdkGeneration, status, error, started.StateRevision, Failed, 14,
             "accepted", "ended", "reached");
+
+        const string method = "/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk";
+        var reply = new CliLifecycleReply(method, started.SdkGeneration, new Status(status, diagnostic),
+            new Metadata { { SdkLifecycleResult.ErrorTrailer, Google.Protobuf.MessageExtensions.ToByteArray(error) } }, started);
+        await using var replay = await CliLifecycleReplyHost.StartAsync(reply);
+        var cli = await CliLifecycleReplyHost.CliAsync(replay.Endpoint, "sdk-lifecycle", "stop-spatial-analyzer-sdk",
+            "--expected-sdk-generation", started.SdkGeneration);
+        Assert.Equal(14, cli.ExitCode);
+        Assert.Equal(method, Assert.Single(reply.Arrivals));
+        var mcp = await CliLifecycleReplyHost.McpAsync(replay.Endpoint, "sdk-lifecycle", "briosa_stop_spatial_analyzer_sdk",
+            "expected_sdk_generation", started.SdkGeneration);
+        Assert.Equal(new[] { method, method }, reply.Arrivals.ToArray());
+        Assert.False(mcp.IsError);
+        Assert.True(mcp.Result["mcp"]!["do_not_retry"]!.GetValue<bool>());
+        foreach (var envelope in new[] { cli.Result, mcp.Result })
+        {
+            Assert.Equal(Failed, envelope["outcome"]!.GetValue<string>());
+            Assert.Null(envelope["execution"]);
+            var facts = envelope["data"]!["request"]!;
+            Assert.True(facts["request_sent"]!.GetValue<bool>());
+            Assert.Equal("accepted", facts["acceptance"]!.GetValue<string>());
+            Assert.Equal("ended", facts["completion"]!.GetValue<string>());
+            Assert.Equal("reached", facts["effect"]!.GetValue<string>());
+        }
     }
 
     private static string Effect(Action action, string scenario) =>
@@ -608,16 +632,13 @@ public sealed class CliLifecycleCoordinatorContractTests
     {
         var envelope = new BridgeEnvelope(SdkLifecycleActions.Command(action), BridgeOutcome.Succeeded);
         var facts = SdkLifecycleResult.CreateRequest(action);
-        facts["request_sent"] = true;
         SdkLifecycleResult.ApplyError(envelope, facts, new LifecycleRequest(action, generation, []),
             status, error, previousRevision);
         Assert.Equal(outcome, BridgeOutcomes.Name(envelope.Outcome));
         Assert.Equal(exitCode, ExitCodes.For(envelope.Outcome));
-        Assert.True(facts["request_sent"]!.GetValue<bool>());
         Assert.Equal(acceptance, facts["acceptance"]!.GetValue<string>());
         Assert.Equal(completion, facts["completion"]?.GetValue<string>());
         Assert.Equal(effect, facts["effect"]!.GetValue<string>());
-        Assert.Null(envelope.Execution);
         Assert.Null(envelope.Failure!["kind"]);
     }
 

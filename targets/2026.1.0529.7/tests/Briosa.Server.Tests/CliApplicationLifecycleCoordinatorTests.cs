@@ -1,7 +1,7 @@
-using Briosa.Cli.CommandLine;
+using System.Text.Json.Nodes;
 using Briosa.Cli.Engine;
-using Briosa.Cli.Mcp;
 using Briosa.Server.Services;
+using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.AspNetCore.Builder;
 using Action = Briosa.Cli.Engine.ApplicationLifecycleAction;
@@ -67,15 +67,41 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
 
         var rpc = await ApplicationFailureAsync(client.LaunchSpatialAnalyzerAsync(request));
         var error = AssertApplicationError(Action.Launch, rpc, status, kind, guidance, code);
-        var result = AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, error, attempted ? 14 : 13,
-            attempted ? "accepted" : "not_accepted", attempted ? "ended" : null, "not_reached");
+        var contradictoryInput = request.InitialContentCase != LaunchSpatialAnalyzerRequest.InitialContentOneofCase.None;
+        var result = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, error,
+            contradictoryInput ? 16 : attempted ? 14 : 13,
+            contradictoryInput ? "unknown" : attempted ? "accepted" : "not_accepted",
+            contradictoryInput ? "unknown" : attempted ? "ended" : null, "not_reached");
         Assert.Equal(attempted ? 1 : 0, platform.Starts);
-        Assert.EndsWith($" ({code})", result.Diagnostic(), StringComparison.Ordinal);
+        Assert.Contains($" ({(contradictoryInput ? "lifecycle-evidence-conflict" : code)})", result.CliError, StringComparison.Ordinal);
 
         var modified = error.Clone();
         modified.DiagnosticCode = "unlisted-refusal-code";
-        var unknown = AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, modified, 16, "unknown", "unknown", "not_reached");
-        Assert.EndsWith(" (server-diagnostic)", unknown.Diagnostic(), StringComparison.Ordinal);
+        var unknown = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, modified, 16, "unknown", "unknown", "not_reached");
+        Assert.Contains(" (server-diagnostic)", unknown.CliError, StringComparison.Ordinal);
+        Assert.Contains(" (server-diagnostic)", unknown.McpError, StringComparison.Ordinal);
+
+        if (!contradictoryInput)
+        {
+            var conflicting = error.Clone();
+            conflicting.State = scenario switch
+            {
+                "running" or "ambiguous" => WithoutApplication(),
+                "sdk" => new SpatialAnalyzerLifecycleState
+                {
+                    ApplicationState = SpatialAnalyzerApplicationState.Starting,
+                    Ownership = SpatialAnalyzerOwnership.None,
+                    ApplicationGeneration = 1,
+                    StateRevision = 2,
+                    DiagnosticCode = "spatial-analyzer-starting"
+                },
+                _ => WithOwnedApplication(1)
+            };
+            var effect = conflicting.State.Ownership == SpatialAnalyzerOwnership.ServerLaunched ? "reached" : "not_reached";
+            var conflict = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, conflicting,
+                16, "unknown", "unknown", effect);
+            AssertConflictWithObservation(conflict.Result, conflicting.State);
+        }
     }
 
     [Theory]
@@ -129,20 +155,39 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
             new CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = expected }));
         var error = AssertApplicationError(Action.Close, rpc, status, kind, guidance, code);
         var attempted = scenario == "close-attempt";
-        var envelope = AssertApplicationResult(Action.Close, expected, rpc.StatusCode, error, attempted ? 14 : 13,
-            attempted ? "accepted" : "not_accepted", attempted ? "ended" : null, effect);
+        var required = scenario == "required";
+        var publicGeneration = int.Max(1, expected);
+        var envelope = await AssertApplicationResultAsync(Action.Close, publicGeneration, rpc.StatusCode, error,
+            required ? 16 : attempted ? 14 : 13, required ? "unknown" : attempted ? "accepted" : "not_accepted",
+            required ? "unknown" : attempted ? "ended" : null, effect);
         Assert.Equal(attempted, process?.CloseRequested ?? false);
         Assert.Equal(0, process?.CloseDeliveries ?? 0);
         if (attempted)
         {
-            Assert.Contains("The server's normal close attempt failed.", envelope.Guidance);
+            Assert.Contains("The server's normal close attempt failed.", Guide(envelope.Result));
         }
 
         var otherGuidance = error.Clone();
         otherGuidance.RecoveryGuidance = guidance == Guidance.None ? Guidance.RefreshState : Guidance.None;
-        var unknown = AssertApplicationResult(Action.Close, expected, rpc.StatusCode, otherGuidance, 16, "unknown", "unknown", effect);
-        Assert.DoesNotContain("The server's normal close attempt failed.", unknown.Guidance);
-        AssertApplicationResult(Action.Close, expected, StatusCode.Internal, error, 16, "unknown", "unknown", effect);
+        var unknown = await AssertApplicationResultAsync(Action.Close, publicGeneration, rpc.StatusCode, otherGuidance,
+            16, "unknown", "unknown", effect);
+        Assert.DoesNotContain("The server's normal close attempt failed.", Guide(unknown.Result));
+        await AssertApplicationResultAsync(Action.Close, publicGeneration, StatusCode.Internal, error, 16, "unknown", "unknown", effect);
+
+        var conflicting = error.Clone();
+        conflicting.State = scenario is "sdk" or "close-attempt" ? WithoutApplication() : WithOwnedApplication(publicGeneration);
+        var conflict = await AssertApplicationResultAsync(Action.Close, publicGeneration, rpc.StatusCode, conflicting,
+            16, "unknown", "unknown", scenario is "sdk" or "close-attempt" ? "reached" : "not_reached");
+        AssertConflictWithObservation(conflict.Result, conflicting.State);
+        if (scenario == "stale")
+        {
+            foreach (var trailer in new[] { SdkLifecycleResult.ErrorTrailer, BridgeContract.OperationErrorTrailer })
+            {
+                var foreign = await AssertApplicationResultAsync(Action.Close, expected, rpc.StatusCode, error,
+                    16, "unknown", "unknown", effect, foreignTrailer: trailer);
+                AssertConflictWithObservation(foreign.Result, error.State);
+            }
+        }
     }
 
     [Fact]
@@ -169,7 +214,7 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
                 var error = AssertApplicationError(action, rpc, StatusCode.Aborted, Kind.StateConflict,
                     Guidance.RefreshState, "application-lifecycle-transition-in-progress");
                 Assert.Equal(SpatialAnalyzerApplicationState.Closing, error.State.ApplicationState);
-                AssertApplicationResult(action, expected, rpc.StatusCode, error, 13, "not_accepted", null, "not_reached");
+                await AssertApplicationResultAsync(action, expected, rpc.StatusCode, error, 13, "not_accepted", null, "not_reached");
             }
 
             Assert.Equal(1, platform.Starts);
@@ -208,13 +253,26 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
         Assert.Equal(state, error.State.ApplicationState);
         Assert.Equal(expected, error.State.ApplicationGeneration);
         Assert.Equal(1, process.CloseDeliveries);
-        var envelope = AssertApplicationResult(Action.Close, expected, rpc.StatusCode, error, exited ? 14 : 15,
+        var envelope = await AssertApplicationResultAsync(Action.Close, expected, rpc.StatusCode, error, exited ? 14 : 15,
             "accepted", exited ? "ended" : "server_stopped_waiting", exited ? "reached" : "unknown");
         const string noExit = "The server's close request returned true. The server stopped waiting without observing exit.";
-        Assert.Equal(!exited, envelope.Guidance.Contains(noExit, StringComparer.Ordinal));
-        var other = AssertApplicationResult(Action.Close, expected + 1, rpc.StatusCode, error, 15,
+        Assert.Equal(!exited, Guide(envelope.Result).Contains(noExit, StringComparer.Ordinal));
+        var other = await AssertApplicationResultAsync(Action.Close, expected + 1, rpc.StatusCode, error, 15,
             "accepted", "server_stopped_waiting", "unknown");
-        Assert.DoesNotContain(noExit, other.Guidance);
+        Assert.Contains(noExit, Guide(other.Result));
+        var absent = error.Clone();
+        absent.State = WithoutApplication();
+        var absentResult = await AssertApplicationResultAsync(Action.Close, expected, rpc.StatusCode, absent, 15,
+            "accepted", "server_stopped_waiting", "unknown");
+        Assert.Contains(noExit, Guide(absentResult.Result));
+
+        var future = error.Clone();
+        future.DiagnosticCode = "future-bound";
+        var futureResult = await AssertApplicationResultAsync(Action.Close, expected, rpc.StatusCode, future, exited ? 14 : 15,
+            "accepted", exited ? "ended" : "server_stopped_waiting", exited ? "reached" : "unknown");
+        Assert.Contains(" (server-diagnostic)", futureResult.CliError, StringComparison.Ordinal);
+        Assert.Contains(" (server-diagnostic)", futureResult.McpError, StringComparison.Ordinal);
+        Assert.Equal(!exited, Guide(futureResult.Result).Contains(noExit, StringComparer.Ordinal));
     }
 
     [Fact]
@@ -233,9 +291,20 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
         var error = AssertApplicationError(Action.Launch, rpc, StatusCode.DeadlineExceeded, Kind.Timeout,
             Guidance.RefreshState, "spatial-analyzer-startup-timeout");
         Assert.Equal(SpatialAnalyzerApplicationState.Starting, error.State.ApplicationState);
-        var envelope = AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, error, 15, "accepted",
+        var envelope = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, error, 15, "accepted",
             "server_stopped_waiting", "not_reached");
-        Assert.Contains(envelope.Guidance, line => line.Contains("or it may already be ready or have exited", StringComparison.Ordinal));
+        Assert.Contains(Guide(envelope.Result), line => line.Contains("or it may already be ready or have exited", StringComparison.Ordinal));
+        var future = error.Clone();
+        future.DiagnosticCode = "future-bound";
+        var futureResult = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, future, 15,
+            "accepted", "server_stopped_waiting", "not_reached");
+        Assert.Contains(" (server-diagnostic)", futureResult.CliError, StringComparison.Ordinal);
+        Assert.Contains(" (server-diagnostic)", futureResult.McpError, StringComparison.Ordinal);
+        var conflict = error.Clone();
+        conflict.State = WithOwnedApplication(error.State.ApplicationGeneration);
+        var conflictResult = await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, conflict, 16,
+            "unknown", "unknown", "reached");
+        AssertConflictWithObservation(conflictResult.Result, conflict.State);
         var process = Assert.IsType<FakeOwnedProcess>(platform.StartedProcess);
         Assert.Equal(1, platform.Starts);
         process.WindowReady = true;
@@ -292,7 +361,7 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
             Assert.True(error.State.ApplicationGeneration > 0);
         }
 
-        AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, error, detached ? 15 : 16,
+        await AssertApplicationResultAsync(Action.Launch, 0, rpc.StatusCode, error, detached ? 15 : 16,
             detached ? "accepted" : "unknown", detached ? "continuing" : "unknown", "not_reached");
         if (detached)
         {
@@ -412,25 +481,84 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
         return error;
     }
 
-    private static BridgeEnvelope AssertApplicationResult(Action action, int generation, StatusCode status,
-        SpatialAnalyzerLifecycleError error, int exitCode, string acceptance, string? completion, string effect)
+    private static async Task<(JsonObject Result, string CliError, string McpError)> AssertApplicationResultAsync(Action action,
+        int generation, StatusCode status, SpatialAnalyzerLifecycleError error, int exitCode, string acceptance,
+        string? completion, string effect, string? foreignTrailer = null)
     {
-        var envelope = new BridgeEnvelope(ApplicationLifecycleActions.Command(action), BridgeOutcome.Succeeded);
-        var facts = LifecycleResult.CreateRequest(ApplicationLifecycleActions.Rpc(action));
-        facts["request_sent"] = true;
-        ApplicationLifecycleResult.ApplyError(envelope, facts, new ApplicationLifecycleRequest(action, generation, []),
-            status, error);
-        Assert.Equal(exitCode, ExitCodes.For(envelope.Outcome));
-        Assert.Equal(exitCode == 13, McpResults.IsError(envelope.Outcome));
-        Assert.Equal(exitCode is >= 14 and <= 16, McpResults.DoNotRetry(envelope.Outcome));
-        Assert.True(facts["request_sent"]!.GetValue<bool>());
-        Assert.Equal(acceptance, facts["acceptance"]!.GetValue<string>());
-        Assert.Equal(completion, facts["completion"]?.GetValue<string>());
-        Assert.Equal(effect, facts["effect"]!.GetValue<string>());
-        Assert.Null(envelope.Execution);
-        Assert.Null(envelope.Failure!["kind"]);
-        return envelope;
+        var close = action == Action.Close;
+        var method = close ? CloseMethod : LaunchMethod;
+        var trailers = new Metadata { { ApplicationLifecycleResult.ErrorTrailer, error.ToByteArray() } };
+        if (foreignTrailer is not null)
+        {
+            trailers.Add(foreignTrailer, [255]);
+        }
+        var reply = new CliLifecycleReply(method, generation, new Status(status, error.DiagnosticCode), trailers);
+        await using var host = await CliLifecycleReplyHost.StartAsync(reply);
+        var cli = await CliLifecycleReplyHost.CliAsync(host.Endpoint, "application-lifecycle",
+            close ? "close-owned-spatial-analyzer" : "launch-spatial-analyzer",
+            close ? "--expected-application-generation" : null, generation);
+        Assert.Equal(exitCode, cli.ExitCode);
+        Assert.Equal(method, Assert.Single(reply.Arrivals));
+        AssertEmittedFacts(cli.Result);
+
+        var mcp = await CliLifecycleReplyHost.McpAsync(host.Endpoint, "application-lifecycle",
+            close ? "briosa_close_owned_spatial_analyzer" : "briosa_launch_spatial_analyzer",
+            close ? "expected_application_generation" : null, generation);
+        Assert.Equal(new[] { method, method }, reply.Arrivals.ToArray());
+        Assert.Equal(exitCode == 13, mcp.IsError);
+        Assert.Equal(exitCode is >= 14 and <= 16, mcp.Result["mcp"]!["do_not_retry"]!.GetValue<bool>());
+        AssertEmittedFacts(mcp.Result);
+        Assert.Equal(Guide(cli.Result), Guide(mcp.Result));
+        return (cli.Result, cli.Error, mcp.Error);
+
+        void AssertEmittedFacts(JsonObject envelope)
+        {
+            var outcome = exitCode switch
+            {
+                13 => "lifecycle_refused",
+                14 => "lifecycle_failed",
+                15 => "lifecycle_continuing",
+                16 => "lifecycle_outcome_unknown",
+                _ => throw new ArgumentOutOfRangeException(nameof(exitCode))
+            };
+            Assert.Equal(outcome, envelope["outcome"]!.GetValue<string>());
+            Assert.Equal(method, envelope["transport"]!["method"]!.GetValue<string>());
+            var facts = envelope["data"]!["request"]!.AsObject();
+            Assert.True(facts["request_sent"]!.GetValue<bool>());
+            Assert.Equal(acceptance, facts["acceptance"]!.GetValue<string>());
+            Assert.Equal(completion, facts["completion"]?.GetValue<string>());
+            Assert.Equal(effect, facts["effect"]!.GetValue<string>());
+            Assert.Null(envelope["execution"]);
+            Assert.Null(envelope["failure"]!["kind"]);
+        }
     }
+
+    private static string[] Guide(JsonObject result) =>
+        result["guidance"]!.AsArray().Select(line => line!.GetValue<string>()).ToArray();
+
+    private static void AssertConflictWithObservation(JsonObject result, SpatialAnalyzerLifecycleState state)
+    {
+        Assert.Equal("lifecycle-evidence-conflict", result["failure"]!["diagnostic_code"]!.GetValue<string>());
+        Assert.Equal(state.StateRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            result["data"]!["spatial_analyzer_state"]!["state_revision"]!.GetValue<string>());
+    }
+
+    private static SpatialAnalyzerLifecycleState WithoutApplication() => new()
+    {
+        ApplicationState = SpatialAnalyzerApplicationState.NotRunning,
+        Ownership = SpatialAnalyzerOwnership.None,
+        StateRevision = 2,
+        DiagnosticCode = "spatial-analyzer-not-running"
+    };
+
+    private static SpatialAnalyzerLifecycleState WithOwnedApplication(int generation) => new()
+    {
+        ApplicationState = SpatialAnalyzerApplicationState.Running,
+        Ownership = SpatialAnalyzerOwnership.ServerLaunched,
+        ApplicationGeneration = generation,
+        StateRevision = 2,
+        DiagnosticCode = "spatial-analyzer-running"
+    };
 
     private sealed class ApplicationWithdrawalClock(CancellationTokenSource caller) : TimeProvider
     {

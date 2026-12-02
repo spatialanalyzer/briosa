@@ -132,8 +132,8 @@ internal sealed partial class BridgeEngine
     // A snapshot that could clear the hold needs complete evidence.
     private static bool AttachmentTargetUnderstood(SpatialAnalyzerLifecycleState state) =>
         state.DiagnosticCode == ExternalUnconfirmed ||
-        (LifecycleStates.Understood(state) && (state.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
-            !string.IsNullOrWhiteSpace(state.DiagnosticCode)));
+        (state.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous && LifecycleStates.Understood(state)) ||
+        LifecycleStates.ApplicationEvidenceUnderstood(state);
 
     private static SpatialAnalyzerSdkIncident? CurrentIncident(SpatialAnalyzerSdkLifecycleState state) =>
         state.HasSdkGeneration && state.LastIncident is { } incident && incident.SdkGeneration == state.SdkGeneration

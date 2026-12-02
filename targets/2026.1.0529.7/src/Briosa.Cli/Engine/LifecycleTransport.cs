@@ -132,7 +132,8 @@ internal static class LifecycleStates
         Enum.IsDefined(state.ExecutionReadinessState) &&
         state.RecoveryState != SpatialAnalyzerSdkRecoveryState.Unspecified && Enum.IsDefined(state.RecoveryState) &&
         HasExpectedSdkGeneration(state) &&
-        (!state.HasApplicationGeneration || state.ApplicationGeneration > 0) &&
+        (!state.HasApplicationGeneration || state.ApplicationGeneration > 0 && state.HasSdkGeneration &&
+            state.ConnectionState == SpatialAnalyzerConnectionState.Connected) &&
         (state.LastIncident is not { } incident ||
             (incident.SdkGeneration > 0 && (!state.HasSdkGeneration || incident.SdkGeneration <= state.SdkGeneration) &&
                 incident.TerminationKind != SpatialAnalyzerSdkTerminationKind.Unspecified && Enum.IsDefined(incident.TerminationKind) &&
@@ -162,18 +163,22 @@ internal static class LifecycleStates
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0);
 
     public static bool ApplicationEvidenceUnderstood(SpatialAnalyzerLifecycleState state) =>
-        Understood(state) && !string.IsNullOrWhiteSpace(state.DiagnosticCode) &&
-        (state.ApplicationState switch
+        Understood(state) && ((state.ApplicationState, state.Ownership, state.DiagnosticCode) switch
         {
-            SpatialAnalyzerApplicationState.NotRunning or SpatialAnalyzerApplicationState.Ambiguous or
-                SpatialAnalyzerApplicationState.Faulted =>
-                state.Ownership == SpatialAnalyzerOwnership.None && !state.HasApplicationGeneration,
-            SpatialAnalyzerApplicationState.Starting =>
-                state.Ownership is SpatialAnalyzerOwnership.None or SpatialAnalyzerOwnership.ServerLaunched,
-            SpatialAnalyzerApplicationState.Running =>
-                state.Ownership is SpatialAnalyzerOwnership.External or SpatialAnalyzerOwnership.ServerLaunched,
-            SpatialAnalyzerApplicationState.Closing => state.Ownership == SpatialAnalyzerOwnership.ServerLaunched,
-            SpatialAnalyzerApplicationState.Exited => state.Ownership == SpatialAnalyzerOwnership.None,
+            (SpatialAnalyzerApplicationState.NotRunning, SpatialAnalyzerOwnership.None, "spatial-analyzer-not-running")
+                or (SpatialAnalyzerApplicationState.Ambiguous, SpatialAnalyzerOwnership.None, "spatial-analyzer-selection-ambiguous")
+                or (SpatialAnalyzerApplicationState.Faulted, SpatialAnalyzerOwnership.None, "spatial-analyzer-launch-failed") =>
+                !state.HasApplicationGeneration,
+            (SpatialAnalyzerApplicationState.Starting, SpatialAnalyzerOwnership.None or SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-starting") => true,
+            (SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.External,
+                "external-spatial-analyzer-running" or "external-spatial-analyzer-unconfirmed") => true,
+            (SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-running" or ApplicationLifecycleResult.CloseAttemptFailed) => true,
+            (SpatialAnalyzerApplicationState.Closing, SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-closing") => true,
+            (SpatialAnalyzerApplicationState.Exited, SpatialAnalyzerOwnership.None, "owned-spatial-analyzer-exited" or
+                "external-spatial-analyzer-exited" or "spatial-analyzer-exited-during-startup") => true,
             _ => false
         });
 }

@@ -169,6 +169,109 @@ public sealed class McpApplicationLifecycleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AContradictoryLaunchSnapshotCannotAuthorizeClose(bool contradictory)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var state = Running();
+        state.DiagnosticCode = "external-spatial-analyzer-running";
+        if (!contradictory)
+        {
+            state.Ownership = SpatialAnalyzerOwnership.External;
+        }
+
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State(SpatialAnalyzerSdkState.Stopped)),
+            Launch => FakeReply.Ok(new LaunchSpatialAnalyzerResponse { State = state }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant]);
+        await run.InitializeAsync();
+        var launch = await run.ToolAsync(2, LaunchTool, "{}");
+        Assert.Equal("lifecycle-evidence-conflict", launch.DiagnosticCode);
+        var close = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal(contradictory ? "lifecycle-generation-not-read" : null, close.DiagnosticCode);
+        Assert.Equal(contradictory ? 0 : 1, server.Calls.Count(call => call.Path == Close));
+        Assert.Equal(contradictory, launch.Data["spatial_analyzer_state"] is null);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("spatial-analyzer-running", false)]
+    [InlineData("spatial-analyzer-running", true)]
+    [InlineData("external-spatial-analyzer-running", false)]
+    [InlineData("external-spatial-analyzer-running", true)]
+    public async Task StatusUsesTheSameApplicationEvidenceRulesWithOrWithoutTheGrant(string? code, bool granted)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var state = Running();
+        if (code is null)
+        {
+            state.ClearDiagnosticCode();
+        }
+        else
+        {
+            state.DiagnosticCode = code;
+            if (code == "spatial-analyzer-running")
+            {
+                state.Ownership = SpatialAnalyzerOwnership.None;
+            }
+        }
+        server.Reply = call => call.Path == App
+            ? FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = state })
+            : SdkRead(State());
+        await using var run = McpRun.StartCommand(granted
+            ? ["mcp", "--endpoint", server.Endpoint, "--allow", Grant]
+            : ["mcp", "--endpoint", server.Endpoint]);
+        await run.InitializeAsync();
+        var result = await run.ToolAsync(2, StatusTool, "{}");
+        Assert.Equal("lifecycle-state-not-understood", result.DiagnosticCode);
+        Assert.Null(result.Data["spatial_analyzer_state"]);
+        if (granted)
+        {
+            var close = await run.ToolAsync(3, CloseTool, Expected);
+            Assert.Equal("lifecycle-generation-not-read", close.DiagnosticCode);
+            Assert.DoesNotContain(server.Calls, call => call.Path == Close);
+        }
+    }
+
+    [Theory]
+    [InlineData(SdkLifecycleResult.ErrorTrailer)]
+    [InlineData(BridgeContract.OperationErrorTrailer)]
+    public async Task ForeignErrorTrailerContradictsAnOtherwiseSuccessfulClose(string trailer)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State(SpatialAnalyzerSdkState.Stopped)),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = Running() }),
+            Close => FakeReply.OkWithTrailers(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }, (trailer, "/w==")),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+
+        var cli = await CliRun.RunAsync(ApplicationLifecycleCommandTests.Arguments(CloseCommand, server,
+            "--expected-application-generation", "7"));
+        Assert.Equal(16, cli.ExitCode);
+        Assert.Equal("lifecycle-evidence-conflict", cli.DiagnosticCode);
+        Assert.Equal("reached", cli.Data["request"]!["effect"]!.GetValue<string>());
+        Assert.NotNull(cli.Data["spatial_analyzer_state"]);
+
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant]);
+        await run.InitializeAsync();
+        Assert.Equal("succeeded", (await run.ToolAsync(2, StatusTool, "{}")).Outcome);
+        var close = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("lifecycle_outcome_unknown", close.Outcome);
+        Assert.Equal("lifecycle-evidence-conflict", close.DiagnosticCode);
+        Assert.Equal("reached", close.Data["request"]!["effect"]!.GetValue<string>());
+        Assert.NotNull(close.Data["spatial_analyzer_state"]);
+        Assert.Equal(2, server.Calls.Count(call => call.Path == Close));
+    }
+
+    [Theory]
     [InlineData("build-result", "result-report-failed")]
     [InlineData("after-send", "client-fault-after-send")]
     public async Task PostDispatchFaultsPreserveTheApplicationRequest(string fault, string diagnostic)

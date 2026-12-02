@@ -18,10 +18,12 @@ internal sealed class GrpcTestHost : IAsyncDisposable
     private GrpcTestHost(WebApplication app)
     {
         this.app = app;
-        Channel = GrpcChannel.ForAddress(Assert.Single(app.Urls));
+        Endpoint = Assert.Single(app.Urls);
+        Channel = GrpcChannel.ForAddress(Endpoint);
     }
 
     public GrpcChannel Channel { get; }
+    public string Endpoint { get; }
 
     public static async Task<GrpcTestHost> StartAsync<TService>(IWorkerCommandExecutor worker)
         where TService : class
@@ -59,7 +61,7 @@ internal sealed class GrpcTestHost : IAsyncDisposable
         => await StartAsync(services => services.AddSingleton(discovery),
             app => app.MapGrpcService<ServerDiscoveryService>()).ConfigureAwait(true);
 
-    private static async Task<GrpcTestHost> StartAsync(
+    internal static async Task<GrpcTestHost> StartAsync(
         Action<IServiceCollection> configureServices,
         Action<WebApplication> mapServices)
     {

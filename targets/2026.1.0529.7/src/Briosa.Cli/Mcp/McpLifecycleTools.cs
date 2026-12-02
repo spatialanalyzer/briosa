@@ -148,8 +148,7 @@ internal readonly record struct ShownLifecycleGenerations(
         var application = ReadState<SpatialAnalyzerLifecycleState>(data, "spatial_analyzer_state");
         var sdkUnderstood = sdk is not null && LifecycleStates.Understood(sdk);
         int? sdkGeneration = sdkUnderstood && sdk!.HasSdkGeneration ? sdk.SdkGeneration : null;
-        int? associatedGeneration = sdkGeneration.HasValue && sdk!.HasApplicationGeneration &&
-            sdk.ConnectionState == SpatialAnalyzerConnectionState.Connected ? sdk.ApplicationGeneration : null;
+        int? associatedGeneration = sdkUnderstood && sdk!.HasApplicationGeneration ? sdk.ApplicationGeneration : null;
         int? applicationGeneration = application is { HasApplicationGeneration: true } &&
             LifecycleStates.ApplicationEvidenceUnderstood(application) ? application.ApplicationGeneration : null;
         return sdkGeneration is null && applicationGeneration is null && associatedGeneration is null ? null :

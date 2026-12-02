@@ -106,38 +106,29 @@ internal sealed partial class BridgeEngine
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
-            var state = response!.State;
-            data["spatial_analyzer_state"] = ProtocolJson.Optional(state);
-            data["state_source"] = "response";
-            if (state is null || !LifecycleStates.ApplicationEvidenceUnderstood(state) ||
-                !ApplicationLifecycleResult.ResponseReached(request, state) ||
-                response.Trailers.Any(entry => string.Equals(entry.Key, ApplicationLifecycleResult.ErrorTrailer,
-                    StringComparison.OrdinalIgnoreCase)))
-            {
-                UnknownApplicationResult(envelope, facts, request.Action, "cli", "lifecycle-evidence-conflict", "response");
-            }
-            else
-            {
-                facts["acceptance"] = "accepted";
-                facts["completion"] = "ended";
-                facts["effect"] = "reached";
-                facts["evidence"] = "response";
-            }
+            ApplyApplicationOk(envelope, data, facts, request, response!);
         }
         else
         {
             var (error, malformed) = ApplicationLifecycleResult.ReadError(failure.Trailers, request.Action);
+            var foreign = ApplicationLifecycleResult.HasForeignError(failure.Trailers);
             if (error is null)
             {
                 var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
-                UnknownApplicationResult(envelope, facts, request.Action, malformed ? "cli" : "transport",
-                    malformed ? "lifecycle-evidence-conflict" : code);
+                if (malformed || foreign)
+                {
+                    ApplicationLifecycleResult.Conflict(envelope, facts, request, state: null, "lifecycle_error");
+                }
+                else
+                {
+                    UnknownApplicationResult(envelope, facts, request.Action, "transport", code);
+                }
                 return;
             }
 
             data["spatial_analyzer_state"] = ProtocolJson.ToNode(error.State);
             data["state_source"] = "lifecycle_error";
-            ApplicationLifecycleResult.ApplyError(envelope, facts, request, failure.StatusCode, error);
+            ApplicationLifecycleResult.ApplyError(envelope, facts, request, failure.StatusCode, error, foreign);
         }
 
         if (envelope.Outcome != BridgeOutcome.LifecycleContinuing)
@@ -145,6 +136,31 @@ internal sealed partial class BridgeEngine
             await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure: null, cancellationToken)
                 .ConfigureAwait(false);
         }
+    }
+
+    private static void ApplyApplicationOk(BridgeEnvelope envelope, JsonObject data, JsonObject facts,
+        ApplicationLifecycleRequest request, LifecycleResponse<SpatialAnalyzerLifecycleState> response)
+    {
+        data["state_source"] = "response";
+        if (response.State is not { } state || !LifecycleStates.ApplicationEvidenceUnderstood(state))
+        {
+            ApplicationLifecycleResult.Conflict(envelope, facts, request, state: null, "response");
+            return;
+        }
+
+        data["spatial_analyzer_state"] = ProtocolJson.ToNode(state);
+        if (!ApplicationLifecycleResult.ResponseReached(request, state) ||
+            ApplicationLifecycleResult.HasApplicationError(response.Trailers) ||
+            ApplicationLifecycleResult.HasForeignError(response.Trailers))
+        {
+            ApplicationLifecycleResult.Conflict(envelope, facts, request, state, "response");
+            return;
+        }
+
+        facts["acceptance"] = "accepted";
+        facts["completion"] = "ended";
+        facts["effect"] = "reached";
+        facts["evidence"] = "response";
     }
 
     internal static void UnknownApplicationResult(BridgeEnvelope envelope, JsonObject facts,
