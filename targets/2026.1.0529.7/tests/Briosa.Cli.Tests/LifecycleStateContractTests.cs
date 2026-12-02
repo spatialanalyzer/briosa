@@ -8,6 +8,122 @@ namespace Briosa.Cli.Tests;
 public sealed class LifecycleStateContractTests
 {
     [Theory]
+    [InlineData("connect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched)]
+    [InlineData("reconnect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched)]
+    [InlineData("connect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Exited, SpatialAnalyzerOwnership.None)]
+    [InlineData("reconnect-to-spatial-analyzer", SpatialAnalyzerApplicationState.Unspecified, SpatialAnalyzerOwnership.Unspecified)]
+    public async Task ExplicitUnconfirmedTargetHoldsRegardlessOfOtherApplicationFields(
+        string command, SpatialAnalyzerApplicationState state, SpatialAnalyzerOwnership ownership)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var application = new SpatialAnalyzerLifecycleState
+        {
+            StateRevision = 2,
+            ApplicationState = state,
+            Ownership = ownership,
+            DiagnosticCode = "external-spatial-analyzer-unconfirmed"
+        };
+        if (state != SpatialAnalyzerApplicationState.Unspecified) application.ApplicationGeneration = 1;
+        server.Reply = call => call.Path switch
+        {
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = application }),
+            Read => SdkRead(State()),
+            _ => FakeReply.Status(StatusCode.Unavailable)
+        };
+
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("lifecycle-application-not-identified", run.DiagnosticCode);
+        Assert.False(RequestSent(run));
+        Assert.Equal([App, Read], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("recover-spatial-analyzer-sdk", null)]
+    [InlineData("recover-spatial-analyzer-sdk", "")]
+    [InlineData("stop-spatial-analyzer-sdk", null)]
+    [InlineData("stop-spatial-analyzer-sdk", "")]
+    public async Task CurrentFaultIncidentNeedsItsOwnDiagnostic(string command, string? diagnostic)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(SpatialAnalyzerSdkState.Faulted);
+        sdk.DiagnosticCode = "worker-execution-consumer-failed";
+        sdk.LastIncident = new SpatialAnalyzerSdkIncident
+        {
+            SdkGeneration = 7,
+            TerminationKind = SpatialAnalyzerSdkTerminationKind.ControlChannelLost,
+            ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown
+        };
+        if (diagnostic is not null) sdk.LastIncident.DiagnosticCode = diagnostic;
+        server.Reply = call => call.Path == Read ? SdkRead(sdk) : FakeReply.Status(StatusCode.Unavailable);
+
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("lifecycle-state-not-understood", run.DiagnosticCode);
+        Assert.False(RequestSent(run));
+        Assert.Equal([Read], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("Recover", false)]
+    [InlineData("Recover", true)]
+    [InlineData("Stop", false)]
+    [InlineData("Stop", true)]
+    public async Task MissingOrHistoricalIncidentDoesNotBlockClearingFault(string rpc, bool historical)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var action = Enum.Parse<SdkLifecycleAction>(rpc);
+        var method = LifecycleTransport.ChangingMethod(action);
+        var sdk = State(SpatialAnalyzerSdkState.Faulted);
+        if (historical)
+        {
+            sdk.LastIncident = new SpatialAnalyzerSdkIncident
+            {
+                SdkGeneration = 6,
+                TerminationKind = SpatialAnalyzerSdkTerminationKind.WatchdogTerminated
+            };
+        }
+        var after = action == SdkLifecycleAction.Stop
+            ? State(SpatialAnalyzerSdkState.Stopped, revision: 18) : State(revision: 18, generation: 8);
+        server.Reply = call => call.Path == Read ? SdkRead(sdk) : Ok(action, after);
+
+        var run = await CliRun.RunAsync(Arguments(SdkLifecycleActions.Command(action)["lifecycle ".Length..], server, 7));
+        Assert.Equal(0, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Equal([Read, method, Read], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("connect-to-spatial-analyzer", null)]
+    [InlineData("connect-to-spatial-analyzer", "")]
+    [InlineData("reconnect-to-spatial-analyzer", null)]
+    [InlineData("reconnect-to-spatial-analyzer", "")]
+    public async Task AttachmentNeedsTheApplicationDiagnostic(string command, string? diagnostic)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var application = new SpatialAnalyzerLifecycleState
+        {
+            StateRevision = 2,
+            ApplicationState = SpatialAnalyzerApplicationState.Running,
+            Ownership = SpatialAnalyzerOwnership.External,
+            ApplicationGeneration = 1
+        };
+        if (diagnostic is not null) application.DiagnosticCode = diagnostic;
+        server.Reply = call => call.Path switch
+        {
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = application }),
+            Read => SdkRead(State()),
+            _ => FakeReply.Status(StatusCode.Unavailable)
+        };
+
+        var run = await CliRun.RunAsync(Arguments(command, server, 7));
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("lifecycle-state-not-understood", run.DiagnosticCode);
+        Assert.False(RequestSent(run));
+        Assert.Equal([App], LifecyclePaths(server));
+    }
+
+    [Theory]
     [InlineData("recover-spatial-analyzer-sdk", "missing-generation")]
     [InlineData("stop-spatial-analyzer-sdk", "missing-generation")]
     [InlineData("recover-spatial-analyzer-sdk", "zero-generation")]

@@ -329,12 +329,13 @@ public sealed class SdkLifecycleCommandTests
         {
             StateRevision = 2,
             ApplicationState = state,
-            Ownership = SpatialAnalyzerOwnership.External,
-            ApplicationGeneration = 1
+            Ownership = state == SpatialAnalyzerApplicationState.Running ? SpatialAnalyzerOwnership.External : SpatialAnalyzerOwnership.None,
+            DiagnosticCode = diagnostic ?? (state == SpatialAnalyzerApplicationState.Ambiguous
+                ? "spatial-analyzer-selection-ambiguous" : "external-spatial-analyzer-running")
         };
-        if (diagnostic is not null)
+        if (state == SpatialAnalyzerApplicationState.Running)
         {
-            application.DiagnosticCode = diagnostic;
+            application.ApplicationGeneration = 1;
         }
 
         return FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = application });

@@ -79,16 +79,12 @@ public sealed class LifecycleEvidenceTests
         sdk.LastIncident = new SpatialAnalyzerSdkIncident
         {
             SdkGeneration = sameGeneration ? 7 : 6,
-            TerminationKind = kind
+            TerminationKind = kind,
+            DiagnosticCode = code ?? "worker-control-failed"
         };
         if (disposition != ExecutionDisposition.Unspecified)
         {
             sdk.LastIncident.ExecutionDisposition = disposition;
-        }
-
-        if (code is not null)
-        {
-            sdk.LastIncident.DiagnosticCode = code;
         }
 
         var rpc = recover ? Sdk + "RecoverSpatialAnalyzerSdk" : Stop;

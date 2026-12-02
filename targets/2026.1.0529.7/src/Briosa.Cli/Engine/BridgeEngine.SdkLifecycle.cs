@@ -56,7 +56,7 @@ internal sealed partial class BridgeEngine
             if (SdkLifecycleActions.IsAttach(request.Action))
             {
                 application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
-                    () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.Understood)
+                    () => lifecycle.ReadApplicationAsync(info, cancellationToken), AttachmentTargetUnderstood)
                     .ConfigureAwait(false);
                 if (application is null)
                 {
@@ -67,8 +67,11 @@ internal sealed partial class BridgeEngine
                 data["state_source"] = "read";
             }
 
+            var canClearFault = SdkLifecycleActions.CanClearFault(request.Action);
             var before = await ReadLifecycleStateAsync(envelope, LifecycleTransport.SdkStateMethod,
-                () => lifecycle.ReadSdkAsync(cancellationToken), LifecycleStates.Understood).ConfigureAwait(false);
+                () => lifecycle.ReadSdkAsync(cancellationToken),
+                state => LifecycleStates.Understood(state) && (!canClearFault || FaultEvidenceUnderstood(state)))
+                .ConfigureAwait(false);
             if (before is null)
             {
                 return envelope;
@@ -76,6 +79,13 @@ internal sealed partial class BridgeEngine
 
             data["sdk_state"] = ProtocolJson.ToNode(before);
             data["state_source"] = "read";
+            if (application is { ApplicationState: SpatialAnalyzerApplicationState.Ambiguous } or
+                { DiagnosticCode: ExternalUnconfirmed })
+            {
+                return RejectLifecycle(envelope, "lifecycle-application-not-identified",
+                    "Ask the operator to identify the target SpatialAnalyzer, then read lifecycle status.");
+            }
+
             if (request.GenerationShown is { } shown &&
                 !await shown(request.ExpectedGeneration, cancellationToken).ConfigureAwait(false))
             {
@@ -88,7 +98,7 @@ internal sealed partial class BridgeEngine
                     "Read briosa_lifecycle_status and use the SDK generation shown in this attachment.");
             }
 
-            if (ApplyLifecycleRules(envelope, request, application, before))
+            if (canClearFault && ApplyFaultRule(envelope, before))
             {
                 return envelope;
             }
@@ -118,25 +128,26 @@ internal sealed partial class BridgeEngine
         }
     }
 
-    private static bool ApplyLifecycleRules(BridgeEnvelope envelope, LifecycleRequest request,
-        SpatialAnalyzerLifecycleState? application, SpatialAnalyzerSdkLifecycleState before)
-    {
-        if (application is { ApplicationState: SpatialAnalyzerApplicationState.Ambiguous } or
-            {
-                ApplicationState: SpatialAnalyzerApplicationState.Running,
-                Ownership: SpatialAnalyzerOwnership.External,
-                DiagnosticCode: ExternalUnconfirmed
-            })
-        {
-            RejectLifecycle(envelope, "lifecycle-application-not-identified",
-                "Ask the operator to identify the target SpatialAnalyzer, then read lifecycle status.");
-            return true;
-        }
+    // An explicit unconfirmed observation is sufficient to hold the request.
+    // A snapshot that could clear the hold needs complete evidence.
+    private static bool AttachmentTargetUnderstood(SpatialAnalyzerLifecycleState state) =>
+        state.DiagnosticCode == ExternalUnconfirmed ||
+        (LifecycleStates.Understood(state) && (state.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
+            !string.IsNullOrWhiteSpace(state.DiagnosticCode)));
 
-        if (SdkLifecycleActions.CanClearFault(request.Action) && before.SdkState == SpatialAnalyzerSdkState.Faulted)
+    private static SpatialAnalyzerSdkIncident? CurrentIncident(SpatialAnalyzerSdkLifecycleState state) =>
+        state.HasSdkGeneration && state.LastIncident is { } incident && incident.SdkGeneration == state.SdkGeneration
+            ? incident : null;
+
+    private static bool FaultEvidenceUnderstood(SpatialAnalyzerSdkLifecycleState state) =>
+        state.SdkState != SpatialAnalyzerSdkState.Faulted ||
+        CurrentIncident(state) is not { } incident || !string.IsNullOrWhiteSpace(incident.DiagnosticCode);
+
+    private static bool ApplyFaultRule(BridgeEnvelope envelope, SpatialAnalyzerSdkLifecycleState before)
+    {
+        if (before.SdkState == SpatialAnalyzerSdkState.Faulted)
         {
-            var incident = before.LastIncident is { } last && before.HasSdkGeneration &&
-                last.SdkGeneration == before.SdkGeneration ? last : null;
+            var incident = CurrentIncident(before);
             if (NeedsOperator(before, incident))
             {
                 RejectLifecycle(envelope, "lifecycle-operator-action-required",
