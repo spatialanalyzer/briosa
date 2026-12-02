@@ -322,7 +322,7 @@ An unknown outcome, shortened:
   "notice":"DO NOT RETRY. The server reports that the operation may have started and that its outcome is unknown. Briosa never resends a call. Check SpatialAnalyzer's state with explicit read-only calls before you decide on a new call. Treat every value …"}}
 ```
 
-A call refused because the session is invalid, shortened:
+An original tool's refusal because the session is invalid, shortened:
 
 ```json
 {"command":"call","outcome":"rejected_locally","failure":{"source":"cli","diagnostic_code":"session-invalid"},
@@ -504,12 +504,12 @@ One server process is one session, and a session has at most one attachment:
   answer a PING within 20 seconds is treated as gone.
 - **Invalid.** When the connection ends, because the server stopped, restarted, closed
   it, or stopped answering, the session is `invalid`, and standard error says so once.
-  Every tool call is then refused without sending anything, with the outcome
-  `rejected_locally`, the code `session-invalid`, and the notice shown
-  [above](#results). The first call after a loss may instead find the connection gone
-  while it uses it; it then reports `server_unreachable` with
-  `server-connection-replaced`, opens no other connection, and leaves the session
-  invalid. For the five original tools, its notice says `Nothing was sent: this session's verified connection to the
+  An ordinary tool call on an invalid attachment sends nothing and returns
+  `rejected_locally` with `session-invalid`. The original tools use the notice shown
+  [above](#results). The first original tool call to discover a lost connection can
+  report `server_unreachable` with `server-connection-replaced`. It opens no other
+  connection and leaves the session invalid. Its notice says
+  `Nothing was sent: this session's verified connection to the
   Briosa server had ended, and Briosa does not open another.`, or, when a discovery
   request of the call had already been answered before the loss, `No operation was
   submitted, and only discovery requests were sent: the connection to the Briosa server
@@ -522,9 +522,9 @@ One server process is one session, and a session has at most one attachment:
   a deadline that passed, a response larger than the receive limit or one that cannot
   be read, a stream the server reset, or a write that failed after the request's opening
   frame was counted. The connection itself records it, for every request on it, so no
-  tool can miss it; it counts a request from that frame, so it cannot tell whether any of
-  the request's bytes reached the server. The call's own outcome is reported as before.
-  Its result shows the session `invalid` with its `attachment_id`. When the session
+  tool can miss it. The opening frame alone leaves delivery uncertain. If the host
+  receives a result, it shows the call's outcome and the `invalid` session with
+  its `attachment_id`. When the session
   gives the abandoned request as the reason, the result carries the warning
   `session-invalidated`, and its notice ends, before the data statement, with: `This
   session is now invalid: a request this call began sending was abandoned before a
@@ -551,8 +551,9 @@ One server process is one session, and a session has at most one attachment:
   of returning its result makes the session `invalid` (`session invalid: a call failed
   inside Briosa`), and so does a failure in the session's own bookkeeping after a command
   returned its result (`session invalid: the session could not be updated after a call
-  returned its result`). That result, and its outcome, stand. The refusals that follow
-  say `this session is invalid because an earlier call on it failed inside Briosa.` and
+  returned its result`). That result, and its outcome, stand. The original tools'
+  refusals give the reason in the notice, either
+  `this session is invalid because an earlier call on it failed inside Briosa.` or
   `this session is invalid because Briosa could not update it after an earlier call
   returned its result.`
 
@@ -583,9 +584,9 @@ is invalid, not by habit.
 
 ## Cancellation and concurrency
 
-**No time limit.** `briosa_query` sets no deadline on its MP call: it waits until the
-server answers, the connection ends, or the host cancels it. The discovery RPCs have
-15-second deadlines.
+**Deadlines.** `briosa_query` waits for its MP reply until the server answers, the
+connection ends, or the host cancels it. Discovery RPCs have 15-second deadlines.
+Lifecycle tools use their [own deadlines](#sdk-lifecycle-grant).
 
 **Cancellation.** A host's `notifications/cancelled` for a tool call stops waiting for
 it, the same as the CLI's first `Ctrl+C`:
@@ -595,19 +596,23 @@ it, the same as the CLI's first `Ctrl+C`:
 - A request that Briosa has begun sending, whose response has not been read in full, has
   its gRPC call cancelled. When it is the MP request of a `briosa_query`, the outcome is then
   unknown (`completion_evidence_unavailable`, `client-cancelled`): SpatialAnalyzer may
-  still run the read. When it is a discovery request, no operation was submitted
-  (`rejected_locally`, `client-cancelled-before-send`). Briosa never sends it again.
-  Once a server was verified in full, standard error records `session invalid: a request
-  was abandoned after Briosa began sending it`, then the outcome in one value-free line; before
-  that, only the outcome line.
-- As MCP asks, a cancelled request gets no response. Once a server was verified in
-  full, the session is now `invalid`: the next call is refused with `session-invalid`
-  and sends nothing, and only the explicit [reattachment](#reattaching), on a new
-  connection, continues. A first attachment whose discovery request was cancelled
-  stays `unattached`.
-- A cancellation that arrives after the response was read in full finds nothing to
-  abandon: the call keeps its own outcome, nothing is resent, and the session stays as
-  it was.
+  still run the read. Discovery cancelled before the changing request leaves
+  that request unsent. For `briosa_query`, cancelling discovery before the MP
+  request gives `rejected_locally` with `client-cancelled-before-send`.
+- If the host cancels the changing RPC after hand-off, the SDK change may still
+  take effect for every client. Cancelling the refresh after a terminal
+  lifecycle reply preserves the outcome in that reply. Any change the server
+  completed still stands.
+  The host gets no tool response and the attachment becomes invalid. Reattach
+  with `briosa_status` using the invalid attachment ID, then call
+  `briosa_lifecycle_status` before deciding what to do.
+- An abandoned request invalidates a fully verified attachment and records
+  `session invalid: a request was abandoned after Briosa began sending it` on
+  standard error. A cancelled tool call gets no response. A first attachment
+  whose discovery was cancelled before verification stays `unattached`.
+- Cancellation after all RPC responses have been read, including any refresh,
+  leaves no request to abandon. The session and the known outcome stand.
+  Briosa sends each request once.
 
 The reason is observed behaviour of the server's runtime, not a guarantee in either
 direction: in ASP.NET Core 10.0.15, which the Briosa server ships, the next response on
@@ -617,12 +622,6 @@ call, which has no deadline, would then wait until it is cancelled or the connec
 ends. A new connection avoids it. Any other way a request is abandoned after it was
 sent makes the session invalid for the same reason; see
 [session and attachment](#session-and-attachment).
-
-A cancelled read leaves SpatialAnalyzer's job unchanged. If the host cancels a
-changing request after hand-off, MCP sends no tool response. The SDK change may
-still take effect for every client. Reattach with `briosa_status` using the
-invalid attachment ID, then call `briosa_lifecycle_status` before deciding what
-to do.
 
 When standard input closes, the server cancels a call still in flight in the same way,
 and then ends.

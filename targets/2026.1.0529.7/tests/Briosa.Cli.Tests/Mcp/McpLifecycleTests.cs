@@ -226,4 +226,55 @@ public sealed class McpLifecycleTests
         Assert.Equal("invalid", next.Mcp["session"]!["state"]!.GetValue<string>());
         Assert.Single(server.Calls, call => call.Path == Start);
     }
+
+    [Fact]
+    public async Task CancellingRefreshDropsTheToolResponseAndLeavesTheCompletedChange()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(SpatialAnalyzerSdkState.Stopped);
+        var refresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var infoReads = 0;
+        server.ServerInfoReply = () =>
+        {
+            if (Interlocked.Increment(ref infoReads) == 2)
+            {
+                refresh.TrySetResult();
+                return FakeReply.Hang();
+            }
+
+            return FakeReply.Ok(server.ServerInfo);
+        };
+        server.Reply = call => call.Path switch
+        {
+            Start => FakeReply.Ok(new StartSpatialAnalyzerSdkResponse { State = sdk = State(revision: 18) }),
+            Read => SdkRead(sdk),
+            App => ApplicationRead(),
+            _ => throw new InvalidOperationException("Unexpected RPC.")
+        };
+
+        await using var run = McpRun.Start(server.Endpoint, allowed: ["sdk-lifecycle"]);
+        await run.InitializeAsync();
+        var cancelledResponse = run.Expect("2");
+        await run.SendAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"briosa_start_spatial_analyzer_sdk","arguments":{}}}""");
+        await refresh.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.SendAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}""");
+        await run.UntilStandardErrorContainsAsync("session invalid: a request was abandoned", TimeSpan.FromSeconds(5));
+
+        var blocked = await run.ToolAsync(3, StatusTool, "{}");
+        Assert.Equal("session-invalid", blocked.DiagnosticCode);
+        Assert.StartsWith("Briosa could not read lifecycle state.", blocked.Notice, StringComparison.Ordinal);
+        Assert.Equal("invalid", blocked.Mcp["session"]!["state"]!.GetValue<string>());
+        Assert.Equal([Read, Start], LifecyclePaths(server));
+
+        var attachment = blocked.Mcp["session"]!["attachment_id"]!.GetValue<string>();
+        var reattached = await run.ToolAsync(4, "briosa_status", $$"""{"reattach_attachment_id":"{{attachment}}"}""");
+        Assert.Equal("succeeded", reattached.Outcome);
+        var status = await run.ToolAsync(5, StatusTool, "{}");
+        Assert.Equal("succeeded", status.Outcome);
+        Assert.Equal(7, status.Data["sdk_state"]!["sdk_generation"]!.GetValue<int>());
+        Assert.Equal("SPATIAL_ANALYZER_SDK_STATE_RUNNING", status.Data["sdk_state"]!["sdk_state"]!.GetValue<string>());
+        Assert.False(cancelledResponse.IsCompleted);
+        Assert.Equal([Read, Start, Read, App], LifecyclePaths(server));
+        Assert.Single(server.Calls, call => call.Path == Start);
+    }
 }

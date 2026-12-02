@@ -239,7 +239,10 @@ CLI performs supplementary reads. A prerequisite read failure names that read.
 
 After a terminal typed reply the CLI refreshes `GetServerInfo` and then SDK
 state. A failed refresh adds `lifecycle-refresh-failed` and preserves the
-request's outcome. Guidance on identity evidence uses the refreshed information
+request's outcome. Interrupting the refresh preserves the outcome established by
+the terminal reply. If `Ctrl+C` interrupts the changing request after hand-off
+and no trustworthy reply arrives, read lifecycle state before choosing a next action.
+Guidance on identity evidence uses the refreshed information
 only when the last state read matches the generation and revision in the reply.
 On Server releases containing the runtime version probe, recognized connected
 SpatialAnalyzer evidence takes precedence over configured evidence. An operator
@@ -578,8 +581,9 @@ outputs, or whole result, the server could not deliver, for example
 
 After exit codes 10 and 11, check SpatialAnalyzer's state before trying again.
 The CLI never retries, and running the call again is a new call, not a recovery.
-A `Ctrl+C` while a call is waiting stops the wait; the call itself may still run
-to completion on the server, so it ends with exit code 10.
+For `call`, pressing `Ctrl+C` while waiting for an MP reply stops the wait.
+If the CLI has no trustworthy reply, it exits with code 10. The operation
+may still run to completion on the server.
 
 ## Result size and spill files
 
