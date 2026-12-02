@@ -254,16 +254,24 @@ function Wait-ForListener {
         }
 
         $client = [Net.Sockets.TcpClient]::new()
+        $connected = $false
         try {
             $task = $client.ConnectAsync([Net.IPAddress]::Loopback, $Port)
-            if ($task.Wait(250) -and $client.Connected) {
-                return $true
-            }
+            $connected = $task.Wait(250) -and $client.Connected
         }
         catch {
         }
         finally {
             $client.Dispose()
+        }
+
+        if ($connected) {
+            $listeners = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+            if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $Process.Id) {
+                throw "The CLI scenario port does not belong to its packaged server."
+            }
+
+            return $true
         }
 
         Start-Sleep -Milliseconds 100
@@ -356,23 +364,29 @@ function Start-ScenarioServer {
         [Parameter(Mandatory)][string]$WorkerProofPath,
         [Parameter(Mandatory)][string]$SettingsRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
+        [string]$WorkerStatePath,
+        [string]$WorkerExitSignalPath,
+        [switch]$OmitConnectedAttestation,
         [switch]$AllowInteractiveUi
     )
 
-    $useAttestation = $WorkerScenario -ne "runtime-verified-match"
+    $useAttestation = $WorkerScenario -cnotin @("runtime-verified-match", "runtime-verified-mismatch")
+    $useConnectedAttestation = -not $OmitConnectedAttestation -and $WorkerScenario -cne "runtime-verified-match"
     $environmentValues = [ordered]@{
 
 
         "BRIOSA_TEST_WORKER_SCENARIO" = $WorkerScenario
         "BRIOSA_TEST_WORKER_PROOF_PATH" = $WorkerProofPath
-        "BRIOSA_TEST_WORKER_STATE_PATH" = $null
+        "BRIOSA_TEST_WORKER_STATE_PATH" = $(if ($WorkerStatePath) { $WorkerStatePath })
+        "BRIOSA_TEST_WORKER_EXIT_SIGNAL_PATH" = $(if ($WorkerExitSignalPath) { $WorkerExitSignalPath })
+        "Briosa__Worker__ExecutionWatchdogTimeout" = $(if ($WorkerScenario -ceq "hang-first-execute") { "00:00:05" })
         # A server whose own configuration admits operator UI: the CLI's read-only
         # restriction must still deny a request that opens it (caller-restriction scenario).
         "Briosa__Security__Operations__Flags__interactive_ui" = $(if ($AllowInteractiveUi) { "allow" } else { $null })
         "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
         "Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useAttestation) { $targetVersion })
-        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useAttestation) { "portable-fake-worker" })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useConnectedAttestation) { $targetVersion })
+        "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useConnectedAttestation) { "portable-fake-worker" })
         "Briosa__Logging__File__Directory" = $LogDirectory
     }
     $processArguments = @{
@@ -639,6 +653,7 @@ function Read-Envelope {
         [Parameter(Mandatory)][int]$ExitCode,
         [Parameter(Mandatory)][string]$Method,
         [Parameter(Mandatory)][string]$Status,
+        [string]$StandardErrorCode,
         # No server answered: the envelope has no server, only this run's endpoint.
         [switch]$Unreachable
     )
@@ -674,7 +689,8 @@ function Read-Envelope {
         ""
     }
     elseif ($null -ne $envelope.failure) {
-        "briosa-cli: $Outcome ($($envelope.failure.diagnostic_code))"
+        $printedCode = if ($StandardErrorCode) { $StandardErrorCode } else { $envelope.failure.diagnostic_code }
+        "briosa-cli: $Outcome ($printedCode)"
     }
     else {
         "briosa-cli: $Outcome"
@@ -798,9 +814,14 @@ function Start-McpProcess {
 }
 
 function Start-Mcp {
-    param([string]$CliProfile = $defaultProfile)
+    param([string]$CliProfile = $defaultProfile, [switch]$AllowSdkLifecycle)
 
-    Start-McpProcess (New-CliProcessStartInfo -Arguments @("mcp", "--endpoint", $endpoint) -CliProfile $CliProfile)
+    $arguments = @("mcp", "--endpoint", $endpoint)
+    if ($AllowSdkLifecycle) {
+        $arguments += @("--allow", "sdk-lifecycle")
+    }
+
+    Start-McpProcess (New-CliProcessStartInfo -Arguments $arguments -CliProfile $CliProfile)
 }
 
 function Assert-StrictJson {
@@ -1376,6 +1397,176 @@ function Invoke-UnreachableScenarios {
     Write-Host "Passed CLI and MCP scenarios without a Briosa server: status unreachable; MCP initialize, tools/list"
 }
 
+$sdkLifecycleService = "/briosa.SpatialAnalyzerSdkLifecycle"
+$applicationLifecycleRead = "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState"
+
+function Read-CliLifecycle {
+    param([Parameter(Mandatory)][string]$Name)
+
+    $run = Invoke-Cli $Name @("lifecycle", "status", "--endpoint", $endpoint)
+    $state = Read-Envelope $run "lifecycle status" "succeeded" 0 $applicationLifecycleRead "OK"
+    Assert-Condition ($null -eq $state.execution -and $null -eq $state.data.request -and
+        $state.data.lifecycle_version -eq 1) "The lifecycle read did not return its state snapshots."
+    return $state
+}
+
+function Invoke-CliLifecycleChange {
+    param(
+        [Parameter(Mandatory)][string]$Action,
+        [Parameter(Mandatory)][string]$Rpc,
+        [int]$Generation,
+        [string]$Outcome = "succeeded",
+        [int]$ExitCode = 0,
+        [string]$Status = "OK",
+        [string]$Diagnostic
+    )
+
+    $cliArgs = @("lifecycle", $Action, "--allow", "sdk-lifecycle", "--endpoint", $endpoint)
+    if ($PSBoundParameters.ContainsKey("Generation")) {
+        $cliArgs += @("--expected-sdk-generation", [string]$Generation)
+    }
+
+    $run = Invoke-Cli $Action $cliArgs
+    $sent = $Outcome -ne "rejected_locally"
+    $method = if ($sent) { "$sdkLifecycleService/$Rpc" } else { "$sdkLifecycleService/GetSpatialAnalyzerSdkState" }
+    $change = Read-Envelope $run "lifecycle $Action" $Outcome $ExitCode $method $Status
+    Assert-Condition ($null -eq $change.execution -and ($null -eq $change.failure -or $null -eq $change.failure.kind) -and
+        $change.data.request.rpc -ceq $Rpc -and [object]::Equals($change.data.request.request_sent, $sent) -and
+        ($change.data.allowed -join ',') -ceq "sdk-lifecycle") "The SDK lifecycle request facts differ for $Rpc."
+    if ($Diagnostic) {
+        Assert-Condition ($change.failure.diagnostic_code -ceq $Diagnostic) "The SDK lifecycle diagnostic differs for $Rpc."
+    }
+
+    return $change
+}
+
+function Start-CliSdk {
+    $before = Read-CliLifecycle "sdk-before-start"
+    Assert-Condition ($before.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED" -and
+        $before.data.spatial_analyzer_state.application_state -ceq "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING") -Message "The fake station did not start with an observed application and a stopped SDK."
+    $started = Invoke-CliLifecycleChange "start-spatial-analyzer-sdk" "StartSpatialAnalyzerSdk"
+    Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
+    return $started
+}
+
+function Stop-CliSdk {
+    param([Parameter(Mandatory)][int]$Generation)
+
+    $stopped = Invoke-CliLifecycleChange "stop-spatial-analyzer-sdk" "StopSpatialAnalyzerSdk" -Generation $Generation
+    Assert-Condition ($stopped.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK did not stop."
+}
+
+function Invoke-SdkLifecycleCli {
+    param([ValidateSet("ready", "exit", "watchdog", "reconnect", "runtime-match", "runtime-mismatch")]
+        [string]$Case = "ready")
+
+    $started = Start-CliSdk
+    $generation = $started.data.sdk_state.sdk_generation
+    if ($Case -cin @("runtime-match", "runtime-mismatch")) {
+        Assert-Condition ($started.data.server_info.connected_spatial_analyzer_identity.source -ceq
+            "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE") "Connected SpatialAnalyzer evidence was present before the probe."
+    }
+
+    if ($Case -ceq "reconnect") {
+        $connect = Invoke-CliLifecycleChange "connect-to-spatial-analyzer" "ConnectToSpatialAnalyzer" -Generation $generation -Outcome "lifecycle_failed" -ExitCode 14 -Status "UNAVAILABLE" -Diagnostic "sdk-connection-not-ready"
+        $reconnect = Invoke-CliLifecycleChange "reconnect-to-spatial-analyzer" "ReconnectToSpatialAnalyzer" -Generation $generation -Outcome "lifecycle_failed" -ExitCode 14 -Status "UNAVAILABLE" -Diagnostic "sdk-connection-not-ready"
+        Assert-Condition ($connect.data.sdk_state.sdk_generation -eq $generation -and
+            $reconnect.data.sdk_state.sdk_generation -eq $generation -and
+            $reconnect.data.request.failure_kind -ceq "SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_SDK_CONNECTION_FAILED") -Message "Reconnect did not report the typed failure on the same live generation."
+        Stop-CliSdk $generation
+        return
+    }
+
+    if ($Case -ceq "runtime-mismatch") {
+        $connect = Invoke-CliLifecycleChange "connect-to-spatial-analyzer" "ConnectToSpatialAnalyzer" -Generation $generation -Outcome "lifecycle_failed" -ExitCode 14 -Status "FAILED_PRECONDITION" -Diagnostic "runtime-identity-not-ready"
+        Assert-Condition ($connect.data.request.acceptance -ceq "accepted" -and
+            $connect.data.server_info.connected_spatial_analyzer_identity.source -ceq "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION" -and
+            $connect.data.server_info.connected_spatial_analyzer_identity.match_state -ceq "RUNTIME_IDENTITY_MATCH_STATE_MISMATCH" -and
+            [object]::Equals($connect.data.server_info.ready_for_mp, $false)) "The runtime mismatch did not hold back readiness."
+        Stop-CliSdk $generation
+        return
+    }
+
+    $connected = Invoke-CliLifecycleChange "connect-to-spatial-analyzer" "ConnectToSpatialAnalyzer" -Generation $generation
+    Assert-Condition ([object]::Equals($connected.data.sdk_state.ready_for_mp, $true)) "Connect did not reach readiness."
+    if ($Case -ceq "runtime-match") {
+        Invoke-RuntimeIdentityStatus $targetVersion $true "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+    }
+
+    if ($Case -ceq "exit") {
+        [IO.File]::WriteAllText($workerExitSignalPath, "exit")
+        $deadline = [DateTimeOffset]::UtcNow.AddSeconds(30)
+        do {
+            $state = Read-CliLifecycle "after-worker-exit"
+            if ($state.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_FAULTED") {
+                break
+            }
+
+            Start-Sleep -Milliseconds 250
+        } while ([DateTimeOffset]::UtcNow -lt $deadline)
+        Assert-Condition ($null -ne $state.data.sdk_state.PSObject.Properties["last_incident"] -and
+            $state.data.sdk_state.last_incident.termination_kind -ceq
+            "SPATIAL_ANALYZER_SDK_TERMINATION_KIND_WORKER_PROCESS_EXITED") "The fake worker exit was not observed."
+        [IO.File]::Delete($workerExitSignalPath)
+        $replacement = Invoke-CliLifecycleChange "recover-spatial-analyzer-sdk" "RecoverSpatialAnalyzerSdk" -Generation $generation
+        Assert-Condition ($replacement.data.sdk_state.sdk_generation -gt $generation) "Recover did not replace the generation."
+        Stop-CliSdk $replacement.data.sdk_state.sdk_generation
+        return
+    }
+
+    $call = Invoke-Cli "call-after-lifecycle-connect" @("call", $readOperation, "--json", "{}", "--endpoint", $endpoint)
+    if ($Case -ceq "watchdog") {
+        $fault = Read-Envelope $call "call" "started_outcome_unknown" 11 $readMethod "UNAVAILABLE" -StandardErrorCode "server-diagnostic"
+        Assert-Condition ($fault.failure.kind -ceq "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT") "The watchdog did not terminate dispatch."
+        $recover = Invoke-CliLifecycleChange "recover-spatial-analyzer-sdk" "RecoverSpatialAnalyzerSdk" -Generation $generation -Outcome "rejected_locally" -ExitCode 3 -Diagnostic "lifecycle-operator-action-required"
+        Assert-Condition ($recover.data.sdk_state.last_incident.termination_kind -ceq
+            "SPATIAL_ANALYZER_SDK_TERMINATION_KIND_WATCHDOG_TERMINATED") "Recover did not observe the watchdog incident."
+        return
+    }
+
+    $result = Read-Envelope $call "call" "succeeded" 0 $readMethod "OK"
+    Assert-Frame $result.data.result "CLI after SDK lifecycle Connect"
+    if ($Case -ceq "ready") {
+        $stale = Invoke-CliLifecycleChange "stop-spatial-analyzer-sdk" "StopSpatialAnalyzerSdk" -Generation ($generation + 1) -Outcome "lifecycle_refused" -ExitCode 13 -Status "ABORTED" -Diagnostic "sdk-generation-stale"
+        Assert-Condition ($stale.data.request.acceptance -ceq "not_accepted" -and
+            $stale.data.sdk_state.sdk_generation -eq $generation) "The stale Stop did not preserve its refusal evidence."
+    }
+
+    Stop-CliSdk $generation
+}
+
+function Invoke-SdkLifecycleMcp {
+    $mcp = Start-Mcp -AllowSdkLifecycle
+    try {
+        $initialize = Invoke-Mcp $mcp 1 "initialize" ([ordered]@{
+            protocolVersion = "2025-11-25"
+            capabilities = [ordered]@{}
+            clientInfo = [ordered]@{ name = "briosa-cli-scenarios"; version = "1.0.0" }
+        })
+        Assert-Condition ($initialize.instructions.Contains("The sdk-lifecycle grant enables", [StringComparison]::Ordinal)) "The granted MCP session did not describe its permissions."
+        Send-McpNotification $mcp "notifications/initialized"
+        $tools = Invoke-Mcp $mcp 2 "tools/list" ([ordered]@{})
+        $expectedTools = $mcpTools + @("briosa_start_spatial_analyzer_sdk", "briosa_connect_to_spatial_analyzer",
+            "briosa_reconnect_to_spatial_analyzer", "briosa_recover_spatial_analyzer_sdk", "briosa_stop_spatial_analyzer_sdk")
+        Assert-Condition (($tools.tools.name -join ',') -ceq ($expectedTools -join ',')) "The SDK tools differ from the granted surface."
+        $before = Invoke-McpTool $mcp 3 "briosa_lifecycle_status" ([ordered]@{}) "succeeded" $false $false $applicationLifecycleRead "OK"
+        Assert-Condition ($before.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK was not stopped."
+        $start = Invoke-McpTool $mcp 4 "briosa_start_spatial_analyzer_sdk" ([ordered]@{}) "succeeded" $false $false "$sdkLifecycleService/StartSpatialAnalyzerSdk" "OK"
+        Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
+        $pin = [ordered]@{ expected_sdk_generation = $start.data.sdk_state.sdk_generation }
+        $connect = Invoke-McpTool $mcp 5 "briosa_connect_to_spatial_analyzer" $pin "succeeded" $false $false "$sdkLifecycleService/ConnectToSpatialAnalyzer" "OK"
+        Assert-Condition ([object]::Equals($connect.data.sdk_state.ready_for_mp, $true)) "The MCP Connect did not reach readiness."
+        $query = Invoke-McpTool $mcp 6 "briosa_query" ([ordered]@{ operation_id = $readOperation; request = [ordered]@{} }) "succeeded" $false $false $readMethod "OK"
+        Assert-Frame $query.data.result "MCP after SDK lifecycle Connect"
+        $stop = Invoke-McpTool $mcp 7 "briosa_stop_spatial_analyzer_sdk" $pin "succeeded" $false $false "$sdkLifecycleService/StopSpatialAnalyzerSdk" "OK"
+        Assert-Condition ($stop.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The MCP Stop did not stop the SDK."
+        Assert-McpSession $mcp @("briosa-cli mcp: attached")
+    }
+    finally {
+        Stop-Mcp $mcp | Out-Null
+    }
+}
+
 function Invoke-RuntimeIdentityStatus {
     param(
         [Parameter(Mandatory)][string]$ExpectedVersion,
@@ -1876,6 +2067,13 @@ try {
     foreach ($session in @(
             [pscustomobject]@{ Name = "runtime-verified-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus $targetVersion $true "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH" } },
             [pscustomobject]@{ Name = "runtime-verified-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-RuntimeIdentityStatus "2024.1.0508.5" $false "RUNTIME_IDENTITY_MATCH_STATE_MISMATCH" } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-cli"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-mcp"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleMcp } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-exit"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "exit" } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-watchdog"; Worker = "hang-first-execute"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "watchdog" } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-reconnect"; Worker = "disconnected"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "reconnect" } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-runtime-match"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "runtime-match" } },
+            [pscustomobject]@{ Name = "sdk-lifecycle-runtime-mismatch"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-SdkLifecycleCli "runtime-mismatch" } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -1907,6 +2105,8 @@ try {
                 -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
             $fakeApplicationStartTime = $fakeApplication.StartTime
             $workerProofPath = Join-Path $scenarioRoot "worker-image.sha256"
+            $workerExitSignalPath = if ($session.Name -ceq "sdk-lifecycle-exit") { Join-Path $scenarioRoot "worker-exit" }
+            $workerStatePath = if ($session.Worker -ceq "hang-first-execute") { Join-Path $scenarioRoot "first-execute" }
             $serverArguments = @{
                 ServerExecutable = $serverExecutable
                 WorkingDirectory = $packageRoot
@@ -1916,6 +2116,9 @@ try {
                 StandardError = Join-Path $scenarioRoot "server.stderr.log"
                 SpatialAnalyzerExecutable = $fakeApplicationExecutable
                 WorkerProofPath = $workerProofPath
+                WorkerStatePath = $workerStatePath
+                WorkerExitSignalPath = $workerExitSignalPath
+                OmitConnectedAttestation = $session.Name -clike "sdk-lifecycle-runtime-*"
                 SettingsRoot = $settingsRoot
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi
@@ -1930,25 +2133,31 @@ try {
                 & $session.Disconnected
             }
 
-            # The CLI attaches only; a lifecycle client starts and connects the fake SDK first.
-            $lifecycleScenario = if ($session.Worker -eq "runtime-verified-mismatch") {
-                "external-identity-mismatch"
-            } else {
-                "external-connect"
+            if ($session.Name -clike "sdk-lifecycle-*") {
+                & $session.Run
+                Write-Host "Passed packaged SDK lifecycle session: $($session.Name)"
             }
-            $identityArguments = @(if ($session.Worker -eq "runtime-verified-match") {
-                "--require-no-connected-sa-attestation"
-            })
-            $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario $lifecycleScenario `
-                    --timeout-seconds $lifecycleTimeoutSeconds @identityArguments 2>&1 | ForEach-Object { [string]$_ })
-            $lifecycleExitCode = $LASTEXITCODE
-            Set-Content -LiteralPath (Join-Path $logRoot "lifecycle-client.log") -Value $lifecycleOutput -Encoding utf8
-            if ($lifecycleExitCode -ne 0) {
-                throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
-            }
+            else {
+                # Existing inspection and smoke sessions start with a prepared fake SDK.
+                $lifecycleScenario = if ($session.Worker -eq "runtime-verified-mismatch") {
+                    "external-identity-mismatch"
+                } else {
+                    "external-connect"
+                }
+                $identityArguments = @(if ($session.Worker -eq "runtime-verified-match") {
+                    "--require-no-connected-sa-attestation"
+                })
+                $lifecycleOutput = @(& dotnet $lifecycleClientDll --address $endpoint --scenario $lifecycleScenario `
+                        --timeout-seconds $lifecycleTimeoutSeconds @identityArguments 2>&1 | ForEach-Object { [string]$_ })
+                $lifecycleExitCode = $LASTEXITCODE
+                Set-Content -LiteralPath (Join-Path $logRoot "lifecycle-client.log") -Value $lifecycleOutput -Encoding utf8
+                if ($lifecycleExitCode -ne 0) {
+                    throw "Lifecycle setup failed for CLI scenario session '$($session.Name)'."
+                }
 
-            Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
-            if ($null -ne $session.Run) { & $session.Run }
+                Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe
+                if ($null -ne $session.Run) { & $session.Run }
+            }
 
             if ($session.Name -cin @('fixed-smoke-caller-restriction', 'fixed-smoke-server-policy')) {
                 # Use the same fixed requests as the licensed smoke check. Only this
