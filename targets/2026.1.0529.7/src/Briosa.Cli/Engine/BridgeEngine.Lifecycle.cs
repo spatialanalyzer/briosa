@@ -47,11 +47,12 @@ internal sealed partial class BridgeEngine
         return envelope;
     }
 
-    private static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed) => new()
+    internal static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed,
+        SdkLifecycleAction? action = null) => new()
     {
         ["lifecycle_version"] = 1,
         ["allowed"] = new JsonArray(allowed.Select(value => (JsonNode)value).ToArray()),
-        ["request"] = null,
+        ["request"] = action is { } change ? SdkLifecycleResult.CreateRequest(change) : null,
         ["sdk_state"] = null,
         ["spatial_analyzer_state"] = null,
         ["state_source"] = null,
@@ -62,14 +63,16 @@ internal sealed partial class BridgeEngine
     private static async Task<GetServerInfoResponse?> VerifyLifecycleServerAsync(BridgeEnvelope envelope, JsonObject data,
         BriosaConnection connection, CancellationToken cancellationToken)
     {
-        var assessment = await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false);
+        var assessment = await AttachAsync(envelope, connection, cancellationToken, info =>
+        {
+            data["server_info"] = ProtocolJson.ToNode(info);
+            data["server_info_read"] = "before_request";
+        }).ConfigureAwait(false);
         if (assessment is null)
         {
             return null;
         }
 
-        data["server_info"] = ProtocolJson.ToNode(assessment.Info);
-        data["server_info_read"] = "before_request";
         return await ListAsync(envelope, connection, includeDenied: false, cancellationToken).ConfigureAwait(false) is null
             ? null
             : assessment.Info;

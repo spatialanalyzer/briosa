@@ -603,7 +603,7 @@ internal sealed partial class BridgeEngine
     }
 
     private static async Task<ServerAssessment?> AttachAsync(BridgeEnvelope envelope, BriosaConnection connection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<GetServerInfoResponse>? observeInfo = null)
     {
         envelope.Endpoint = connection.Endpoint.Text;
         GetServerInfoResponse info;
@@ -623,6 +623,7 @@ internal sealed partial class BridgeEngine
             ["method"] = "/briosa.DiscoveryService/GetServerInfo",
             ["status"] = "OK"
         };
+        observeInfo?.Invoke(info);
         var assessment = ServerAssessment.Assess(info);
         envelope.Server = assessment.ToJson();
         if (!assessment.Verified)

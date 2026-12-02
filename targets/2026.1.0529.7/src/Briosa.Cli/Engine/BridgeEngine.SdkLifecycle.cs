@@ -1,0 +1,306 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Nodes;
+using Grpc.Core;
+
+namespace Briosa.Cli.Engine;
+
+internal sealed partial class BridgeEngine
+{
+    private const string ConsumerFailed = "worker-execution-consumer-failed";
+    private const string ModalDialog = "sa-modal-dialog-open";
+    private const string ExternalUnconfirmed = "external-spatial-analyzer-unconfirmed";
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Every fault after transport hand-off preserves the fact that the request may have been sent.")]
+    public async Task<BridgeEnvelope> ChangeLifecycleAsync(LifecycleRequest request, CancellationToken cancellationToken)
+    {
+        var envelope = new BridgeEnvelope(SdkLifecycleActions.Command(request.Action), BridgeOutcome.Succeeded)
+        {
+            Endpoint = _endpoint.Text
+        };
+        var data = CreateLifecycleData(request.Allowed, request.Action);
+        envelope.Data = data;
+        var facts = data["request"]!.AsObject();
+        if (!request.Allowed.Contains(BridgeGrants.SdkLifecycle))
+        {
+            return RejectLifecycle(envelope, "lifecycle-not-allowed", "Grant sdk-lifecycle explicitly to make SDK changes.");
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
+        }
+
+        var method = LifecycleTransport.ChangingMethod(request.Action);
+        var sent = false;
+        try
+        {
+            using var lease = Connect();
+            var connection = lease.Connection;
+            var info = await VerifyLifecycleServerAsync(envelope, data, connection, cancellationToken).ConfigureAwait(false);
+            if (info is null)
+            {
+                return envelope;
+            }
+
+            if (info.Compatibility!.Revision < BridgeContract.MinimumExecutionRevision)
+            {
+                envelope.Outcome = BridgeOutcome.ServerIncompatible;
+                envelope.Failure = Failure("cli", "lifecycle-server-too-old");
+                envelope.Guidance.Add("SDK lifecycle changes require Server 0.10.2 or later for SA 2026.1.0529.7.");
+                return envelope;
+            }
+
+            var lifecycle = new LifecycleTransport(connection);
+            SpatialAnalyzerLifecycleState? application = null;
+            if (SdkLifecycleActions.IsAttach(request.Action))
+            {
+                application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
+                    () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.Understood)
+                    .ConfigureAwait(false);
+                if (application is null)
+                {
+                    return envelope;
+                }
+
+                data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
+                data["state_source"] = "read";
+            }
+
+            var before = await ReadLifecycleStateAsync(envelope, LifecycleTransport.SdkStateMethod,
+                () => lifecycle.ReadSdkAsync(cancellationToken), LifecycleStates.Understood).ConfigureAwait(false);
+            if (before is null)
+            {
+                return envelope;
+            }
+
+            data["sdk_state"] = ProtocolJson.ToNode(before);
+            data["state_source"] = "read";
+            if (ApplyLifecycleRules(envelope, request, application, before, cancellationToken))
+            {
+                return envelope;
+            }
+
+            var deadlineMilliseconds = LifecycleTransport.DeadlineMilliseconds(request, info.LifecycleBounds);
+            var deadline = DateTime.UtcNow.AddMilliseconds(deadlineMilliseconds);
+            facts["deadline_milliseconds"] = deadlineMilliseconds;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
+            }
+
+            // After hand-off an interrupted call may have reached the server, even
+            // if transport reports a deadline or cannot deliver a response.
+            facts["request_sent"] = true;
+            sent = true;
+            request.Sending?.Invoke();
+            await SendLifecycleAsync(envelope, data, facts, lifecycle, connection, request, before, method, deadline,
+                cancellationToken).ConfigureAwait(false);
+            return envelope;
+        }
+        catch (Exception) when (sent)
+        {
+            envelope.Transport = LifecycleTransport.Describe(method, StatusCode.Unknown);
+            SdkLifecycleResult.Unknown(envelope, facts, "cli", MpOutcome.FaultAfterSendCode);
+            return envelope;
+        }
+    }
+
+    private static bool ApplyLifecycleRules(BridgeEnvelope envelope, LifecycleRequest request,
+        SpatialAnalyzerLifecycleState? application, SpatialAnalyzerSdkLifecycleState before,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            RejectLifecycle(envelope, "client-cancelled", "The lifecycle request was cancelled before transport hand-off.");
+            return true;
+        }
+
+        if (request.GenerationShown?.Invoke(request.ExpectedGeneration) == false)
+        {
+            RejectLifecycle(envelope, "lifecycle-generation-not-read",
+                "Read briosa_lifecycle_status and use the SDK generation shown in this attachment.");
+            return true;
+        }
+
+        if (application is not null &&
+            (application.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
+                application.DiagnosticCode == ExternalUnconfirmed))
+        {
+            RejectLifecycle(envelope, "lifecycle-application-not-identified",
+                "Ask the operator to identify the target SpatialAnalyzer, then read lifecycle status.");
+            return true;
+        }
+
+        if (SdkLifecycleActions.CanClearFault(request.Action) && before.SdkState == SpatialAnalyzerSdkState.Faulted)
+        {
+            var incident = before.LastIncident is { } last && before.HasSdkGeneration &&
+                last.SdkGeneration == before.SdkGeneration ? last : null;
+            if (NeedsOperator(before, incident))
+            {
+                RejectLifecycle(envelope, "lifecycle-operator-action-required",
+                    "Ask the operator to inspect SpatialAnalyzer and the SDK, then read lifecycle status.");
+                return true;
+            }
+
+            if (incident is { ExecutionDisposition: ExecutionDisposition.StartedOutcomeUnknown })
+            {
+                envelope.Warn("earlier-command-may-have-run",
+                    "An earlier command may have run. Inspect SpatialAnalyzer before doing more work.");
+            }
+        }
+
+        return false;
+    }
+
+    private static bool NeedsOperator(SpatialAnalyzerSdkLifecycleState state, SpatialAnalyzerSdkIncident? incident) =>
+        state.RecoveryState != SpatialAnalyzerSdkRecoveryState.RecoveryAvailable ||
+        state.ExecutionReadinessState is SpatialAnalyzerExecutionReadinessState.CompetingClientSuspected or
+            SpatialAnalyzerExecutionReadinessState.OperatorRecoveryRequired ||
+        incident is { TerminationKind: SpatialAnalyzerSdkTerminationKind.WatchdogTerminated } ||
+        incident?.DiagnosticCode == ModalDialog ||
+        incident is { DiagnosticCode: ConsumerFailed } &&
+            incident.ExecutionDisposition != ExecutionDisposition.NotStarted;
+
+    private static BridgeEnvelope RejectLifecycle(BridgeEnvelope envelope, string code, string guidance)
+    {
+        envelope.Outcome = BridgeOutcome.RejectedLocally;
+        envelope.Failure = Failure("cli", code);
+        envelope.Guidance.Add(guidance);
+        return envelope;
+    }
+
+    private async Task SendLifecycleAsync(BridgeEnvelope envelope, JsonObject data, JsonObject facts,
+        LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
+        SpatialAnalyzerSdkLifecycleState before, string method, DateTime deadline, CancellationToken cancellationToken)
+    {
+        SpatialAnalyzerSdkLifecycleState? state = null;
+        RpcException? failure = null;
+        try
+        {
+            state = await lifecycle.ChangeAsync(request, deadline, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException exception)
+        {
+            failure = exception;
+        }
+
+        _afterSend?.Invoke();
+        envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
+        if (failure is null)
+        {
+            if (state is null || !LifecycleStates.Understood(state) || !SdkLifecycleResult.Reached(request, state))
+            {
+                if (state is not null)
+                {
+                    data["sdk_state"] = ProtocolJson.ToNode(state);
+                    data["state_source"] = "response";
+                }
+
+                SdkLifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
+                return;
+            }
+
+            facts["acceptance"] = "accepted";
+            facts["completion"] = "ended";
+            facts["effect"] = "reached";
+            facts["evidence"] = "response";
+            data["sdk_state"] = ProtocolJson.ToNode(state);
+            data["state_source"] = "response";
+            if (SdkLifecycleActions.IsAttach(request.Action))
+            {
+                if (!state.HasApplicationGeneration)
+                {
+                    envelope.Warn("application-not-associated",
+                        "The server did not associate this attachment with an observed SpatialAnalyzer generation.");
+                }
+
+                envelope.Guidance.Add("Inspect the working frame, active collection, and units after a new attachment.");
+            }
+
+            await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure: null, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var (error, malformed) = SdkLifecycleResult.ReadError(failure.Trailers, request.Action);
+        if (error is null)
+        {
+            var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
+            SdkLifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
+                malformed ? "lifecycle-evidence-conflict" : code);
+            return;
+        }
+
+        data["sdk_state"] = ProtocolJson.ToNode(error.State);
+        data["state_source"] = "lifecycle_error";
+        SdkLifecycleResult.ApplyError(envelope, facts, request, failure.StatusCode, error, before.StateRevision);
+        var identityFailure = SdkLifecycleActions.IsAttach(request.Action) &&
+            envelope.Outcome == BridgeOutcome.LifecycleFailed &&
+            error.DiagnosticCode == SdkLifecycleResult.IdentityNotReadyCode ? error.State : null;
+        if (identityFailure is not null)
+        {
+            envelope.Warn("connected-not-ready",
+                "The server established a connection but held back MP readiness. Read the lifecycle state.");
+        }
+
+        if (envelope.Outcome != BridgeOutcome.LifecycleContinuing)
+        {
+            await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Supplementary reads do not replace the known result of the changing request.")]
+    private static async Task RefreshLifecycleAsync(BridgeEnvelope envelope, JsonObject data,
+        LifecycleTransport lifecycle, BriosaConnection connection, SpatialAnalyzerSdkLifecycleState? identityFailure,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var info = await connection.GetServerInfoAsync(cancellationToken).ConfigureAwait(false);
+            var state = await lifecycle.ReadSdkAsync(cancellationToken).ConfigureAwait(false);
+            if (state is not null && LifecycleStates.Understood(state) && ServerAssessment.Assess(info).Verified)
+            {
+                data["server_info"] = ProtocolJson.ToNode(info);
+                data["server_info_read"] = "after_request";
+                if (identityFailure is not null && state.SdkGeneration == identityFailure.SdkGeneration &&
+                    state.StateRevision == identityFailure.StateRevision)
+                {
+                    AddIdentityGuidance(envelope, info);
+                }
+
+                return;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        envelope.Warn("lifecycle-refresh-failed",
+            "The lifecycle refresh did not finish. Read lifecycle status for current state.");
+    }
+
+    private static void AddIdentityGuidance(BridgeEnvelope envelope, GetServerInfoResponse info)
+    {
+        var guidance = (info.ActivatedSdkIdentity, info.ConnectedSpatialAnalyzerIdentity) switch
+        {
+            ({ MatchState: RuntimeIdentityMatchState.Unavailable }, _) =>
+                "Ask the operator to confirm the activated SDK version or correct the SDK registration.",
+            ({ MatchState: RuntimeIdentityMatchState.ExactMatch },
+                { Source: RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState: RuntimeIdentityMatchState.Mismatch }) =>
+                "Ask the operator to make the target release the only SpatialAnalyzer running. The current SDK attachment must end first.",
+            ({ MatchState: RuntimeIdentityMatchState.ExactMatch },
+                { Source: RuntimeIdentityEvidenceSource.OperatorAttestation, MatchState: RuntimeIdentityMatchState.Mismatch }) =>
+                "Ask the operator to correct or clear the configured connected SpatialAnalyzer version evidence and restart the Briosa server.",
+            ({ MatchState: RuntimeIdentityMatchState.ExactMatch }, { MatchState: RuntimeIdentityMatchState.Unavailable }) =>
+                "Ask the operator to check the connected SpatialAnalyzer version and configure matching evidence if needed.",
+            _ => null
+        };
+        if (guidance is not null)
+        {
+            envelope.Guidance.Add(guidance);
+        }
+    }
+}

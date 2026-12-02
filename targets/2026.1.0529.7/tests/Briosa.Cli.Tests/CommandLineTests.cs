@@ -117,7 +117,11 @@ public sealed class CommandLineTests
             ["outputs_incomplete"] = 9,
             ["completion_evidence_unavailable"] = 10,
             ["started_outcome_unknown"] = 11,
-            ["output_write_failed"] = 12
+            ["output_write_failed"] = 12,
+            ["lifecycle_refused"] = 13,
+            ["lifecycle_failed"] = 14,
+            ["lifecycle_continuing"] = 15,
+            ["lifecycle_outcome_unknown"] = 16
         }, table);
     }
 }

@@ -28,6 +28,58 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
         return (await call.ResponseAsync.ConfigureAwait(false)).State;
     }
 
+    public static string ChangingMethod(SdkLifecycleAction action) => SdkService + SdkLifecycleActions.Rpc(action);
+
+    public static long DeadlineMilliseconds(LifecycleRequest request, LifecycleBounds? bounds) =>
+        request.Deadline is { } deadline
+            ? checked((long)deadline.TotalMilliseconds)
+            : request.Action switch
+            {
+                SdkLifecycleAction.Start => UseBound(bounds?.StartSdkMilliseconds, 45_000) + 10_000L,
+                SdkLifecycleAction.Connect or SdkLifecycleAction.Reconnect =>
+                    UseBound(bounds?.ConnectSpatialAnalyzerMilliseconds, 60_000) + ApplicationBound(bounds) + 10_000L,
+                SdkLifecycleAction.Recover => UseBound(bounds?.RecoverSdkMilliseconds, 55_000) + 10_000L,
+                SdkLifecycleAction.Stop => UseBound(bounds?.StopSdkMilliseconds, 15_000) + 40_000L,
+                _ => throw new ArgumentOutOfRangeException(nameof(request))
+            };
+
+    public Task<SpatialAnalyzerSdkLifecycleState?> ChangeAsync(LifecycleRequest request, DateTime deadline,
+        CancellationToken cancellationToken)
+    {
+        var generation = request.ExpectedGeneration;
+        return request.Action switch
+        {
+            SdkLifecycleAction.Start => ReadAsync(_sdk.StartSpatialAnalyzerSdkAsync(
+                new StartSpatialAnalyzerSdkRequest(), deadline: deadline, cancellationToken: cancellationToken),
+                reply => reply.State),
+            SdkLifecycleAction.Connect => ReadAsync(_sdk.ConnectToSpatialAnalyzerAsync(
+                new ConnectToSpatialAnalyzerRequest { ExpectedSdkGeneration = generation },
+                deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+            SdkLifecycleAction.Reconnect => ReadAsync(_sdk.ReconnectToSpatialAnalyzerAsync(
+                new ReconnectToSpatialAnalyzerRequest { ExpectedSdkGeneration = generation },
+                deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+            SdkLifecycleAction.Recover => ReadAsync(_sdk.RecoverSpatialAnalyzerSdkAsync(
+                new RecoverSpatialAnalyzerSdkRequest
+                {
+                    ExpectedSdkGeneration = generation,
+                    Mode = SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay
+                }, deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+            SdkLifecycleAction.Stop => ReadAsync(_sdk.StopSpatialAnalyzerSdkAsync(
+                new StopSpatialAnalyzerSdkRequest { ExpectedSdkGeneration = generation },
+                deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+            _ => throw new ArgumentOutOfRangeException(nameof(request))
+        };
+    }
+
+    private static async Task<SpatialAnalyzerSdkLifecycleState?> ReadAsync<T>(AsyncUnaryCall<T> call,
+        Func<T, SpatialAnalyzerSdkLifecycleState?> state)
+    {
+        using (call)
+        {
+            return state(await call.ResponseAsync.ConfigureAwait(false));
+        }
+    }
+
     internal static long ApplicationBound(LifecycleBounds? bounds) =>
         Math.Max(UseBound(bounds?.LaunchSpatialAnalyzerMilliseconds, 30_000),
             UseBound(bounds?.CloseOwnedSpatialAnalyzerMilliseconds, 30_000));
