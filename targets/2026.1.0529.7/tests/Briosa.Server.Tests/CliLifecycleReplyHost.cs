@@ -165,11 +165,29 @@ internal static class CliLifecycleReplyHost
             }
         });
 
-        public override Task<StopSpatialAnalyzerSdkResponse> StopSpatialAnalyzerSdk(StopSpatialAnalyzerSdkRequest request,
+        public override Task<StartSpatialAnalyzerSdkResponse> StartSpatialAnalyzerSdk(StartSpatialAnalyzerSdkRequest request,
+            ServerCallContext context) => throw reply.ErrorFor(context.Method);
+
+        public override Task<ConnectToSpatialAnalyzerResponse> ConnectToSpatialAnalyzer(ConnectToSpatialAnalyzerRequest request,
+            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+
+        public override Task<ReconnectToSpatialAnalyzerResponse> ReconnectToSpatialAnalyzer(ReconnectToSpatialAnalyzerRequest request,
+            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+
+        public override Task<RecoverSpatialAnalyzerSdkResponse> RecoverSpatialAnalyzerSdk(RecoverSpatialAnalyzerSdkRequest request,
             ServerCallContext context)
         {
-            Assert.Equal(reply.Generation, request.ExpectedSdkGeneration);
-            throw reply.ErrorFor(context.Method);
+            Assert.Equal(SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay, request.Mode);
+            throw ErrorFor(context, request.ExpectedSdkGeneration);
+        }
+
+        public override Task<StopSpatialAnalyzerSdkResponse> StopSpatialAnalyzerSdk(StopSpatialAnalyzerSdkRequest request,
+            ServerCallContext context) => throw ErrorFor(context, request.ExpectedSdkGeneration);
+
+        private RpcException ErrorFor(ServerCallContext context, int generation)
+        {
+            Assert.Equal(reply.Generation, generation);
+            return reply.ErrorFor(context.Method);
         }
     }
 }
