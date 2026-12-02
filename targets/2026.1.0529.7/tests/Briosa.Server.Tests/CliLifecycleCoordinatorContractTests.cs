@@ -9,6 +9,7 @@ using Action = Briosa.Cli.Engine.SdkLifecycleAction;
 
 namespace Briosa.Server.Tests;
 
+[Collection("Worker process lifecycle")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
     "Reliability", "CA2007:Consider calling ConfigureAwait on the awaited task",
     Justification = "xUnit tests intentionally retain their test synchronization behavior.")]
