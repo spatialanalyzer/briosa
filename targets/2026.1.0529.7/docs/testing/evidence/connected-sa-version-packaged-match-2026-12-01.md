@@ -46,9 +46,10 @@ Times below are UTC on 2026-12-01 unless a date is given.
 `-NoBuild`. It extracts the package, runs the packaged offline diagnostics,
 starts the packaged server, and drives it with the lifecycle client
 (`external-connect`), the smoke client (`ready`), and the lifecycle client
-again (`stop-sdk`). The harness removed its temporary console logs and client
-reports. The session transcripts preserve its pass lines, and the packaged
-server retained a separate structured log for each run.
+again (`stop-sdk`). The harness read the client reports in memory and removed its
+temporary server console logs. The session transcripts preserve its pass
+lines, and the packaged server retained a separate structured log for each
+run.
 
 In run 1 the script passes only when the lifecycle client confirms that no
 connected-SA attestation is configured, both clients report `ready_for_mp`
@@ -160,9 +161,10 @@ maintainer to leave **Connection setup** alone and report any populated group.
 - The package was built on the workstation from `main` and is unsigned. It is
   not the published Server `0.12.0` package, and this is not protected
   licensed validation.
-- The individual client reports of the scripted runs were not kept. Their
-  observations above come from the server's structured logs and the script's
-  pass lines. Scripted run 1 attested the activated SDK, so only the captured
+- For the scripted runs, the transcripts record the commands, times and pass
+  lines. The process listings record what remained afterwards. The retained
+  server logs record identity transitions and MP outcomes. The harness did not
+  save individual client reports. Scripted run 1 attested the activated SDK, so only the captured
   run and the Control Center flow ran with no attestation at all.
 - The captured run with both versions attested skipped the smoke client and
   requested no MP operation. MP operations with both claims attested ran in

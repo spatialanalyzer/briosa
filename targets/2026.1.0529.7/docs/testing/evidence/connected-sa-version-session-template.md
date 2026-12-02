@@ -66,9 +66,11 @@ One table per run. Give each run its attestation state in the heading.
 
 For a scripted run of `eng/Test-LicensedSpatialAnalyzer.ps1`, give the
 attestation passed, the start and end times, and the pass or failure line. Say
-what a pass asserts for that attestation state. The script removes its client
-reports and console logs; the packaged server keeps its own structured log
-for each run, so read the claim sources and operations from that.
+what a pass asserts for that attestation state. The script reads client
+reports in memory and removes its temporary server console logs. If a
+structured server log is available, use it to record claim sources and
+operation outcomes. Identify any observations the available evidence cannot
+establish.
 
 ## Control Center flow
 
