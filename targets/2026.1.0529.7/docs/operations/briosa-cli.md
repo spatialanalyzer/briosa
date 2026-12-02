@@ -252,6 +252,10 @@ handles identity corrections and any needed server restart.
 | 15 | `lifecycle_continuing` | The server reported that the accepted change is continuing. |
 | 16 | `lifecycle_outcome_unknown` | The request may have reached the server and its acceptance is unresolved. A bare gRPC status after hand-off has this outcome. |
 
+Treat `sdk-lifecycle-request-withdrawn` as an unknown outcome for every SDK change,
+even when the revision is unchanged. An accepted transition can return this
+diagnostic if it fails while the caller cancels.
+
 The CLI sends each request once and reports the server's recovery guidance as
 data. After exit 14, 15 or 16, read lifecycle state before deciding what to do
 next. A later state shows the current station, with no attribution to a

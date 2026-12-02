@@ -10,6 +10,27 @@ namespace Briosa.Cli.Tests;
 public sealed class LifecycleEvidenceTests
 {
     [Theory]
+    [InlineData("sdk-recovery-mode-invalid")]
+    [InlineData("unlisted-refusal-code")]
+    public async Task StopDoesNotAcceptAnUnrecognizedValidationRefusal(string code)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var error = new SpatialAnalyzerSdkLifecycleError
+        {
+            Rpc = "StopSpatialAnalyzerSdk", DiagnosticCode = code,
+            Kind = SpatialAnalyzerSdkLifecycleFailureKind.Validation,
+            RecoveryGuidance = LifecycleRecoveryGuidance.RefreshState, State = State(revision: 18)
+        };
+        server.Reply = call => call.Path == Read ? SdkRead(State()) : FakeReply.WithTrailers(StatusCode.InvalidArgument,
+            (SdkLifecycleResult.ErrorTrailer, Convert.ToBase64String(error.ToByteArray())));
+        var run = await CliRun.RunAsync(Arguments("stop-spatial-analyzer-sdk", server, 7));
+        Assert.Equal(16, run.ExitCode);
+        Assert.True(RequestSent(run));
+        Assert.Equal("unknown", run.Data["request"]!["acceptance"]!.GetValue<string>());
+        Assert.Equal([Read, Stop, Read], LifecyclePaths(server));
+    }
+
+    [Theory]
     [InlineData(SpatialAnalyzerSdkTerminationKind.StartFailed, false)]
     [InlineData(SpatialAnalyzerSdkTerminationKind.SdkProcessExited, false)]
     [InlineData(SpatialAnalyzerSdkTerminationKind.SdkConnectionLost, false)]

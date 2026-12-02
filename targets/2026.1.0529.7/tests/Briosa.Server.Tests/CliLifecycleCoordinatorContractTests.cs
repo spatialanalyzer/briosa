@@ -23,9 +23,13 @@ public sealed class CliLifecycleCoordinatorContractTests
     [Theory]
     [InlineData("start", "active", "sdk-already-active")]
     [InlineData("connect", "stopped", "sdk-not-running")]
+    [InlineData("reconnect", "stopped", "sdk-not-running")]
     [InlineData("stop", "stopped", "sdk-not-running")]
     [InlineData("recover", "active", "sdk-recovery-not-required")]
     [InlineData("connect", "faulted", "sdk-recovery-required")]
+    [InlineData("reconnect", "faulted", "sdk-recovery-required")]
+    [InlineData("connect", "stale", "sdk-generation-stale")]
+    [InlineData("reconnect", "stale", "sdk-generation-stale")]
     [InlineData("stop", "stale", "sdk-generation-stale")]
     [InlineData("connect", "connected", "sdk-already-connected")]
     [InlineData("reconnect", "connected-exact", "sdk-already-connected")]
@@ -47,16 +51,21 @@ public sealed class CliLifecycleCoordinatorContractTests
             "not_accepted", completion: null, effect: Effect(action, scenario));
         AssertResult(action, generation, status, error, error.State.StateRevision - 1, Unknown, 16,
             "unknown", "unknown", Effect(action, scenario));
+        AssertUnexpectedDiagnosticsAreUnknown(action, generation, status, error, Effect(action, scenario));
     }
 
     [Theory]
     [InlineData("connect", "sdk-generation-required", 0, true)]
+    [InlineData("reconnect", "sdk-generation-required", 0, true)]
+    [InlineData("recover", "sdk-generation-required", 0, true)]
+    [InlineData("stop", "sdk-generation-required", 0, true)]
     [InlineData("connect", "spatial-analyzer-application-not-found", 1, false)]
+    [InlineData("reconnect", "spatial-analyzer-application-not-found", 1, false)]
     public async Task FirstCheckOnlyRefusalsDoNotRequireAnUnchangedRevision(
         string rpc, string diagnostic, int generation, bool running)
     {
         var action = Parse(rpc);
-        var supervisor = new LifecycleController(Before("active"));
+        var supervisor = new LifecycleController(Before(action == Action.Recover ? "faulted" : "active"));
         await using var coordinator = Coordinator(supervisor, running);
         await using var host = await GrpcTestHost.StartSdkLifecycleAsync(coordinator);
         var (status, error) = await ReceiveFailureAsync(host, action, generation);
@@ -64,6 +73,7 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(0, supervisor.Calls);
         AssertResult(action, generation, status, error, error.State.StateRevision - 1, Refused, 13,
             "not_accepted", completion: null, effect: "not_reached");
+        AssertUnexpectedDiagnosticsAreUnknown(action, generation, status, error, "not_reached");
     }
 
     [Fact]
@@ -83,6 +93,7 @@ public sealed class CliLifecycleCoordinatorContractTests
                 "not_accepted", completion: null, effect: "not_reached");
             AssertResult(Action.Start, 0, status, error, error.State.StateRevision - 1, Unknown, 16,
                 "unknown", "unknown", "not_reached");
+            AssertUnexpectedDiagnosticsAreUnknown(Action.Start, 0, status, error, "not_reached");
         }
         finally
         {
@@ -192,8 +203,8 @@ public sealed class CliLifecycleCoordinatorContractTests
                 error.DiagnosticCode);
             Assert.Equal(accepted ? 1 : 0, supervisor.Calls);
             AssertResult(Action.Start, 0, rpc.StatusCode, error, 36,
-                accepted ? "lifecycle_continuing" : Refused, accepted ? 15 : 13,
-                accepted ? "accepted" : "not_accepted", accepted ? "continuing" : null, "not_reached");
+                accepted ? "lifecycle_continuing" : Unknown, accepted ? 15 : 16,
+                accepted ? "accepted" : "unknown", accepted ? "continuing" : "unknown", "not_reached");
         }
         finally
         {
@@ -217,6 +228,76 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(0, supervisor.Calls);
         AssertResult(Action.Recover, 1, rpc.StatusCode, error, error.State.StateRevision, Refused, 13,
             "not_accepted", completion: null, effect: "not_reached");
+        AssertUnexpectedDiagnosticsAreUnknown(Action.Recover, 1, rpc.StatusCode, error, "not_reached");
+    }
+
+    [Theory]
+    [InlineData("start", false)]
+    [InlineData("start", true)]
+    [InlineData("connect", false)]
+    [InlineData("connect", true)]
+    public async Task AcceptedTransitionCanReturnWithdrawalRegardlessOfPublication(string rpc, bool deadlinePassed)
+    {
+        using var caller = new CancellationTokenSource();
+        var action = Parse(rpc);
+        var clock = new WithdrawalFaultClock();
+        await using var worker = new ScriptedWorkerProcess(connectedAtReady: false);
+        await using var supervisor = new WorkerProcessSupervisor(new ScriptedWorkerProcessFactory(_ => worker),
+            Policy(), new WorkerExecutionPolicy(TimeSpan.FromSeconds(3), 4), clock);
+        await using var coordinator = Coordinator(supervisor);
+        if (action == Action.Connect)
+        {
+            await coordinator.StartAsync(CancellationToken.None);
+        }
+
+        var before = coordinator.Current;
+        clock.Arm(caller, atTimer: action == Action.Start);
+        var service = new SpatialAnalyzerSdkLifecycleService(coordinator);
+        var context = new InMemoryServerCallContext(LifecycleTransport.ChangingMethod(action),
+            deadlinePassed ? DateTime.UtcNow.AddMinutes(-1) : null, caller.Token);
+        var exception = await Assert.ThrowsAsync<RpcException>(() => action == Action.Start
+            ? (Task)service.StartSpatialAnalyzerSdk(new StartSpatialAnalyzerSdkRequest(), context).WaitAsync(Bound)
+            : service.ConnectToSpatialAnalyzer(new ConnectToSpatialAnalyzerRequest
+                { ExpectedSdkGeneration = before.SdkGeneration }, context).WaitAsync(Bound));
+        var (error, malformed) = SdkLifecycleResult.ReadError(exception.Trailers, action);
+        Assert.False(malformed);
+        Assert.NotNull(error);
+        Assert.Equal(deadlinePassed ? StatusCode.DeadlineExceeded : StatusCode.Cancelled, exception.StatusCode);
+        Assert.Equal("sdk-lifecycle-request-withdrawn", error.DiagnosticCode);
+        Assert.Equal(1, error.State.SdkGeneration);
+        Assert.Equal(action == Action.Start ? SpatialAnalyzerSdkState.Starting : SpatialAnalyzerSdkState.Running,
+            error.State.SdkState);
+        Assert.Equal(action == Action.Start ? before.StateRevision + 1 : before.StateRevision, error.State.StateRevision);
+        AssertResult(action, before.SdkGeneration, exception.StatusCode, error, before.StateRevision, Unknown, 16,
+            "unknown", "unknown", "not_reached");
+    }
+
+    [Theory]
+    [InlineData("start")]
+    [InlineData("connect")]
+    [InlineData("reconnect")]
+    [InlineData("recover")]
+    [InlineData("stop")]
+    public void TypedWithdrawalNeverEstablishesNonAcceptance(string rpc)
+    {
+        var action = Parse(rpc);
+        foreach (var (status, kind) in new[]
+        {
+            (StatusCode.Cancelled, SpatialAnalyzerSdkLifecycleFailureKind.CallerCancelled),
+            (StatusCode.DeadlineExceeded, SpatialAnalyzerSdkLifecycleFailureKind.CallerDeadlineExceeded)
+        })
+        {
+            var error = new SpatialAnalyzerSdkLifecycleError
+            {
+                Rpc = SdkLifecycleActions.Rpc(action), DiagnosticCode = "sdk-lifecycle-request-withdrawn",
+                Kind = kind, RecoveryGuidance = LifecycleRecoveryGuidance.None,
+                State = SpatialAnalyzerSdkLifecycleStateProjection.ToPublicState(Before("faulted"))
+            };
+            foreach (var revision in new[] { 36UL, 37UL, 38UL })
+            {
+                AssertResult(action, 1, status, error, revision, Unknown, 16, "unknown", "unknown", "not_reached");
+            }
+        }
     }
 
     [Fact]
@@ -391,6 +472,15 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Null(envelope.Failure!["kind"]);
     }
 
+    private static void AssertUnexpectedDiagnosticsAreUnknown(Action action, int generation, StatusCode status,
+        SpatialAnalyzerSdkLifecycleError error, string effect)
+    {
+        var changed = error.Clone();
+        changed.DiagnosticCode = "unlisted-refusal-code";
+        AssertResult(action, generation, status, changed, changed.State.StateRevision, Unknown, 16,
+            "unknown", "unknown", effect);
+    }
+
     private sealed class Application(bool running) : ISpatialAnalyzerLifecycleStateProvider
     {
         public Task<SpatialAnalyzerLifecycleState> GetCurrentAsync(CancellationToken cancellationToken) => Task.FromResult(
@@ -444,6 +534,36 @@ public sealed class CliLifecycleCoordinatorContractTests
             }
 
             return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    private sealed class WithdrawalFaultClock : TimeProvider
+    {
+        private CancellationTokenSource? _caller;
+        private bool _atTimer;
+
+        public void Arm(CancellationTokenSource caller, bool atTimer) => (_caller, _atTimer) = (caller, atTimer);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            FailIfArmed(atTimer: false);
+            return base.GetUtcNow();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            FailIfArmed(atTimer: true);
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+
+        private void FailIfArmed(bool atTimer)
+        {
+            if (_atTimer == atTimer && _caller is { } caller)
+            {
+                _caller = null;
+                caller.Cancel();
+                throw new OperationCanceledException("Scripted independent cancellation after acceptance.");
+            }
         }
     }
 }

@@ -39,8 +39,9 @@ internal static class SdkLifecycleResult
         {
             Add(rpc, StatusCode.Aborted, Kind.StateConflict, Guidance.RefreshState, Evidence.RefusalWithRevision,
                 "sdk-lifecycle-transition-in-progress");
-            Add(rpc, StatusCode.Cancelled, Kind.CallerCancelled, Guidance.None, Evidence.Refusal, RequestWithdrawnCode);
-            Add(rpc, StatusCode.DeadlineExceeded, Kind.CallerDeadlineExceeded, Guidance.None, Evidence.Refusal,
+            // An accepted transition can return withdrawal if it faults while the caller cancels.
+            Add(rpc, StatusCode.Cancelled, Kind.CallerCancelled, Guidance.None, Evidence.Unknown, RequestWithdrawnCode);
+            Add(rpc, StatusCode.DeadlineExceeded, Kind.CallerDeadlineExceeded, Guidance.None, Evidence.Unknown,
                 RequestWithdrawnCode);
             if (rpc != Action.Stop)
             {
@@ -56,14 +57,15 @@ internal static class SdkLifecycleResult
                 "worker-supervisor-stopping");
             if (rpc != Action.Start)
             {
-                Add(rpc, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal);
+                Add(rpc, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal,
+                    "sdk-generation-required");
                 Add(rpc, StatusCode.Aborted, Kind.StateConflict, Guidance.RefreshState, Evidence.RefusalWithRevision,
                     "sdk-generation-stale");
             }
         }
 
         Add(Action.Start, StatusCode.FailedPrecondition, Kind.SdkAlreadyActive, Guidance.RefreshState,
-            Evidence.RefusalWithRevision);
+            Evidence.RefusalWithRevision, "sdk-already-active");
         Add(Action.Start, StatusCode.Unavailable, Kind.SdkStartFailed, Guidance.CorrectEnvironment, Evidence.Ended);
         Add(Action.Start, StatusCode.DeadlineExceeded, Kind.Timeout, Guidance.RefreshState, Evidence.Ended);
 
@@ -72,8 +74,9 @@ internal static class SdkLifecycleResult
             Add(rpc, StatusCode.FailedPrecondition, Kind.SdkNotRunning, Guidance.RetryAfterStateChange,
                 Evidence.RefusalWithRevision, "sdk-not-running");
             Add(rpc, StatusCode.FailedPrecondition, Kind.SdkRecoveryRequired, Guidance.RecoverSdkWithoutReplay,
-                Evidence.RefusalWithRevision);
-            Add(rpc, StatusCode.NotFound, Kind.ApplicationNotFound, Guidance.RetryAfterStateChange, Evidence.Refusal);
+                Evidence.RefusalWithRevision, "sdk-recovery-required");
+            Add(rpc, StatusCode.NotFound, Kind.ApplicationNotFound, Guidance.RetryAfterStateChange, Evidence.Refusal,
+                "spatial-analyzer-application-not-found");
             Add(rpc, StatusCode.FailedPrecondition, Kind.IdentityMismatch, Guidance.CorrectEnvironment,
                 Evidence.RefusalWithRevision, "activated-sdk-version-mismatch");
             Add(rpc, StatusCode.FailedPrecondition, Kind.IdentityMismatch, Guidance.CorrectEnvironment, Evidence.Ended,
@@ -89,16 +92,18 @@ internal static class SdkLifecycleResult
         }
 
         Add(Action.Connect, StatusCode.FailedPrecondition, Kind.SdkAlreadyConnected, Guidance.RefreshState,
-            Evidence.RefusalWithRevision);
+            Evidence.RefusalWithRevision, "sdk-already-connected");
         Add(Action.Reconnect, StatusCode.FailedPrecondition, Kind.SdkAlreadyConnected, Guidance.StopSdkFirst,
-            Evidence.RefusalWithRevision);
+            Evidence.RefusalWithRevision, "sdk-already-connected");
         Add(Action.Reconnect, StatusCode.FailedPrecondition, Kind.ReconnectNotRequired, Guidance.None,
-            Evidence.RefusalWithRevision);
+            Evidence.RefusalWithRevision, "sdk-reconnect-not-required");
         Add(Action.Reconnect, StatusCode.FailedPrecondition, Kind.IdentityMismatch, Guidance.StopSdkFirst,
             Evidence.RefusalWithRevision, IdentityNotReadyCode);
 
+        Add(Action.Recover, StatusCode.InvalidArgument, Kind.Validation, Guidance.RefreshState, Evidence.Refusal,
+            "sdk-recovery-mode-invalid");
         Add(Action.Recover, StatusCode.FailedPrecondition, Kind.RecoveryNotRequired, Guidance.None,
-            Evidence.RefusalWithRevision);
+            Evidence.RefusalWithRevision, "sdk-recovery-not-required");
         Add(Action.Recover, StatusCode.Unavailable, Kind.SdkRecoveryFailed, Guidance.CorrectEnvironment, Evidence.Ended);
         Add(Action.Recover, StatusCode.DeadlineExceeded, Kind.Timeout, Guidance.RefreshState, Evidence.Ended);
 
