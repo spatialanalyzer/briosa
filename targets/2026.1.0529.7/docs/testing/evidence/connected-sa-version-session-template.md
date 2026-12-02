@@ -34,7 +34,8 @@ and run one server, one worker, and one SDK client at a time.
 | Registered SDK | the release the SDK application class pointed at, and when it was read |
 | Inherited settings | Briosa and ASP.NET Core settings at user and machine scope, and any removed from the launching shell |
 | Server settings | environment, endpoint, desktop mode, admission profile |
-| Identity attestation | none, or which claims were attested, with the alias for each |
+| Identity attestation | the claims attested, or "none"; for each attested claim, its listed alias or "reference withheld" |
+| Server logs | which logs were kept (console output, the server's own structured log), and where |
 | Process observations | when listings were taken, and where they are kept |
 
 State the time zone of every time in the record.
@@ -55,7 +56,8 @@ One table per run. Give each run its attestation state in the heading.
 | Connected SA identity | version, source, match state |
 | Execution readiness | state and `readyForMp` |
 | Event `1204` (`ConnectedSaVersionUnrecognized`) | logged or not logged |
-| MP operations requested | operation ids with MP codes, or "none; the probe was the only MP step" |
+| MP operations requested | requested operation ids with MP codes, or "none" |
+| MP steps sent | whether the readiness probe ran, and whether any later MP step was sent |
 | `StopSpatialAnalyzerSdk` | gRPC status, duration, termination kind |
 | `GetServerInfo` after Stop | worker state; source and match state of both identity claims |
 | Server standard error | empty, or a count of lines |
@@ -64,8 +66,9 @@ One table per run. Give each run its attestation state in the heading.
 
 For a scripted run of `eng/Test-LicensedSpatialAnalyzer.ps1`, give the
 attestation passed, the start and end times, and the pass or failure line. Say
-what a pass asserts for that attestation state, and that the script does not
-keep its reports.
+what a pass asserts for that attestation state. The script removes its client
+reports and console logs; the packaged server keeps its own structured log
+for each run, so read the claim sources and operations from that.
 
 ## Control Center flow
 
