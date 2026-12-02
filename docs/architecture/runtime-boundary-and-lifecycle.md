@@ -81,7 +81,7 @@ Every worker preserves three independent claims:
 
 Configured target text is never copied into a runtime-observation field. Each
 runtime claim records an optional version, evidence source, and match state.
-Runtime evidence takes precedence. When an authoritative runtime observation is
+Runtime evidence takes precedence. When runtime evidence for a claim is
 unavailable, an operator may attest that claim with an explicit version and a
 non-sensitive, change-controlled evidence reference. An attestation cannot mask a
 runtime mismatch.
@@ -95,7 +95,7 @@ Missing, partial, malformed, unstable, or mismatched identity evidence fails
 closed. Evidence references are configuration inputs only; they are not sent to
 the worker, returned by discovery, or written to default logs.
 
-For the initial target, the worker reads matching file/product version resources
+For both targets, the worker reads matching file/product version resources
 from the specific live SDK process already identified during COM activation.
 It preserves vendor build padding, reports unavailable on failed or conflicting
 observations, and never substitutes the installed target or registry path. This
@@ -120,7 +120,13 @@ mixed-release check on 2026-11-30 (Gate G2, `#482`) recognized
 of both releases were running, so the string did not report the SDK's release
 ([mixed-release record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
 That is a single observation of one mixed pair, and which application the SDK
-was attached to is inferred from the start order and returned release. The 2024
+was attached to is inferred from the start order and returned release. A
+licensed check of a packaged 2026 build on a matching station on 2026-12-01
+(Gate G3, `#482`) verified both versions at runtime with no attestation and
+reported runtime verification for both when matching attestation was also
+configured
+([packaged matching-station record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-01.md)).
+The 2024
 readiness probe still awaits licensed validation. One read-only MP step reaches an
 application whose release is not yet known, and an SA release that lacks the
 `SA Version` choice fails the probe's MP step as a probe failure rather than a
@@ -149,7 +155,7 @@ padding such as `0529`), and ` ( x64 )`, at most 128 characters. The raw text is
 discarded inside the worker, never logged, and never sent over the pipe; only
 the canonical four-part version is published.
 
-Probe outcomes on `targets/2026.1.0529.7`:
+Probe outcomes on both targets:
 
 - **Terminal probe failure** (`OperatorRecoveryRequired`, existing diagnostic
   codes): SDK fault, `ExecuteStep` returning false, an MP result that is not

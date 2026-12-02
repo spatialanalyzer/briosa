@@ -105,8 +105,19 @@ not report the activated SDK's release
 ([mixed-release record](../testing/evidence/connected-sa-version-mixed-release-2026-11-30.md)).
 That the SDK was attached to the `2024.1.0508.5` application is inferred from
 the start order and the returned release, not observed. This is one
-observation of one mixed pair on one station. The
-readiness probe therefore remains **Provisional** and strictly accepts only
+observation of one mixed pair on one station. A licensed check of a packaged
+build on a matching station on 2026-12-01 (Gate G3 in `#482`) found that, with
+no operator attestation, the server verified both versions as `2026.1.0529.7`
+at runtime, became ready for MP work, and ran read-only operations. With
+matching attestation configured for both versions, the server reported runtime
+verification for both once the probe had finished. The packaged Control Center
+reached **Ready for commands** with nothing saved in **Connection setup**
+([packaged matching-station record](../testing/evidence/connected-sa-version-packaged-match-2026-12-01.md)).
+That package was an unsigned local build from `main`, not a published
+release. Future sessions of either kind start from the
+[session template](../testing/evidence/connected-sa-version-session-template.md).
+The
+readiness probe remains **Provisional** and strictly accepts only
 ordinal ASCII `SA <4-part-version> ( x64 )` up to 128 characters, discarding
 the raw text inside the worker; an SA release without the `SA Version` choice
 fails the probe's MP step as a probe failure rather than a mismatch.
