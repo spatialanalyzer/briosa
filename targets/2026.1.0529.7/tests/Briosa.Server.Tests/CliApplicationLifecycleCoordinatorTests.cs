@@ -67,13 +67,15 @@ public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
 
         var rpc = await ApplicationFailureAsync(client.LaunchSpatialAnalyzerAsync(request));
         var error = AssertApplicationError(Action.Launch, rpc, status, kind, guidance, code);
-        AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, error, attempted ? 14 : 13,
+        var result = AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, error, attempted ? 14 : 13,
             attempted ? "accepted" : "not_accepted", attempted ? "ended" : null, "not_reached");
         Assert.Equal(attempted ? 1 : 0, platform.Starts);
+        Assert.EndsWith($" ({code})", result.Diagnostic(), StringComparison.Ordinal);
 
         var modified = error.Clone();
         modified.DiagnosticCode = "unlisted-refusal-code";
-        AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, modified, 16, "unknown", "unknown", "not_reached");
+        var unknown = AssertApplicationResult(Action.Launch, 0, rpc.StatusCode, modified, 16, "unknown", "unknown", "not_reached");
+        Assert.EndsWith(" (server-diagnostic)", unknown.Diagnostic(), StringComparison.Ordinal);
     }
 
     [Theory]
