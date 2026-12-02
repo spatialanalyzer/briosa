@@ -15,32 +15,34 @@ server reported `RUNTIME_VERIFICATION` for both once the readiness probe had
 finished, and completed the same six operations. The packaged Control Center
 reached **Ready for commands** with no saved **Connection setup**.
 
-The record is value-free except for the release number. No job data, returned
-value, path, host name, process id, license detail, or identity reference is
-retained.
+The release number is the only value retained from an MP output argument. No
+job data, path, host name, process id, or license detail is retained.
+Attestation references are withheld apart from the public `sdk-file-version`
+alias.
 
 ## Authorization and session
 
 The maintainer authorized the SA 2024 check for #483 at the start of the
 session and reported that the station was set up for it. The check did not
 start, stop, or otherwise control SpatialAnalyzer, did not change any COM
-registration, and ran one server, one worker, and one SDK client at a time.
+registration, and ran its own licensed servers, workers, and SDK clients
+sequentially.
 
 The session had two parts on the same running SpatialAnalyzer application. The
-scripted and captured runs took place between 03:23 and 03:30 UTC. The Control
-Center flow followed at 11:55 UTC, when the maintainer was next at the
-workstation, and its server stayed connected until the maintainer stopped it
-at 22:08 UTC.
+scripted and captured checks ran between 03:23 and 03:30 UTC. About eight and
+a half hours later, the Control Center server recorded readiness at 11:55 UTC
+and a graceful worker stop at 22:08 UTC. Its log recorded no intervening
+disconnect or public MP operation.
 
 | Item | Value |
 | --- | --- |
 | Package | `briosa-0.1.0-ci-sa-2024.1.0508.5-win-x64.zip`, built on the workstation with `eng/New-WindowsPackage.ps1` from `main` at `0e038d9e7ec1404ae5281cd39b3e3dc80cf367e8`, which includes #503. SHA-256 `B021B5092C4617C0A792205A8AE230FCB836E62B991EA67E0FD378EAB99D6242`. It is an unsigned build with the `0.1.0-ci` version, not a release package |
 | Build identity at runtime | Every saved `GetServerInfo` reply reported `briosaVersion` `0.1.0-ci`, target `2024.1.0508.5`, and that source revision |
-| Station | One SpatialAnalyzer application, running from the `2024.1.0508.5` installation, was started by the maintainer before the session. The same process was still the only SpatialAnalyzer application in every listing through the end of the session. The saved listing before the first run showed no Briosa server, worker, or SDK process and no listener on the loopback port |
+| Station | One SpatialAnalyzer application from the `2024.1.0508.5` installation was already running at preflight. The same process was still the only SpatialAnalyzer application in every listing through the end of the session. The saved listing before the first run showed no Briosa server, worker, or SDK process and no listener on the loopback port |
 | Registered SDK | The saved read before the first run shows the SDK application class pointing at the `2024.1.0508.5` installation |
-| Inherited settings | The saved read before the first run shows no Briosa or ASP.NET Core environment variable at user or machine scope. The captured runs removed the one such variable in the operator's shell (`Briosa__Desktop__Mode`) before starting the server |
+| Inherited settings | The saved preflight found no user- or machine-scope environment variables matching `Briosa__`, `ASPNETCORE_`, `DOTNET_ENVIRONMENT`, or `DOTNET_CONTENTROOT`. The captured runs removed the one such variable in the operator's shell (`Briosa__Desktop__Mode`) before starting the server |
 | Server settings | Default loopback endpoint, `Briosa:Desktop:Mode=Disabled` for the scripted and captured runs, and the packaged `standard` admission profile (778 admitted operations in every server log) |
-| Server logs | The packaged server kept its own structured log for each of the five server instances. The captured runs also saved the server's console output. Copies are kept with the session notes, outside the repository |
+| Server logs | The packaged server kept its own structured log for each of the five server instances. The captured runs also saved the server's console output. Each of the five logs recorded `external-spatial-analyzer-running` before attachment, and none recorded event `1204` (`ConnectedSaVersionUnrecognized`). Copies are kept with the session notes, in a Git-ignored handoff directory |
 | Process observations | Read-only listings before and after each scripted run, and for each captured run before the server started, after Connect, about two seconds after Stop, and after the server stopped. Two more were taken during the Control Center flow. They are kept with the session notes |
 
 Times below are UTC on 2026-12-02. The scripted and captured runs fell on the
@@ -66,9 +68,12 @@ show which source the server reported. The retained server log for scripted
 run 2 and the separate captured run both show runtime verification for both
 claims at readiness.
 
-An earlier attempt at 03:23 did not run. The script refused within a second
-because test processes from another checkout were present, before it had
-started a server or an SDK client. See [Limits](#limits).
+The operator reported that an earlier attempt at 03:23 stopped at preflight.
+The 03:23:37 listing showed another checkout's test host and worker, with no
+SDK process or listener. The refusal duration was not retained. See
+[Limits](#limits).
+
+Probe intervals in this record come from the structured server logs.
 
 | Observation | Scripted run 1 | Scripted run 2 |
 | --- | --- | --- |
@@ -101,7 +106,7 @@ the lifecycle and smoke clients' summary reports.
 | Lifecycle client | `external-connect` with `--require-no-connected-sa-attestation`: success, `ready_for_mp` true, connected-SA source `RUNTIME_VERIFICATION` |
 | `GetServerInfo` after Connect | Worker `READY`, `CONNECTED`, `readyForMp` true, execution readiness `EXECUTION_READY`. Connected SA version `2024.1.0508.5`, state `VERIFIED_MATCH`. Both identity claims `2024.1.0508.5`, `RUNTIME_VERIFICATION`, `EXACT_MATCH` |
 | SDK state | `READY`, generation `1`, diagnostic `worker-execution-ready` |
-| Smoke client `ready` | Success. Six read-only operations completed with MP code `2` and outputs retrieved: `get_working_directory`, `get_number_of_collections`, `get_ith_collection_name`, `get_active_collection_name`, `get_active_units`, `get_working_frame_properties`. Returned values were not logged |
+| Smoke client `ready` | The smoke client reported success. The server log recorded six completed operations, each with MP code `2` and outputs retrieved: `get_working_directory`, `get_number_of_collections`, `get_ith_collection_name`, `get_active_collection_name`, `get_active_units`, and `get_working_frame_properties`. Returned values were omitted |
 | `GetServerInfo` after the operations | Identical to the reply after Connect |
 | `StopSpatialAnalyzerSdk` (03:29:26) | OK in 26 ms, graceful worker exit |
 | `GetServerInfo` after Stop | Worker `STOPPED`; both identity claims `UNAVAILABLE` |
@@ -123,11 +128,11 @@ captured runs.
 | Server log while the worker started | Both claims `OperatorAttestation`, `ExactMatch` |
 | Server log once the worker was ready | Activated SDK `RuntimeVerification`, `ExactMatch`; connected SA still `OperatorAttestation`, `ExactMatch`. The SDK process ran from the `2024.1.0508.5` installation |
 | `ConnectToSpatialAnalyzer` (03:29:04) | OK in 70 ms; `ConnectEx` status code `0` |
-| Readiness probe | 29 ms between the bracketing log transitions. At `worker-execution-ready` the connected-SA claim changed to `RuntimeVerification`, `ExactMatch` |
+| Readiness probe | 28 ms between the bracketing log transitions. At `worker-execution-ready` the connected-SA claim changed to `RuntimeVerification`, `ExactMatch` |
 | Lifecycle client | `external-connect`: success, `ready_for_mp` true, connected-SA source `RUNTIME_VERIFICATION` |
 | `GetServerInfo` after Connect | Worker `READY`, `CONNECTED`, `readyForMp` true, execution readiness `EXECUTION_READY`. Connected SA version `2024.1.0508.5`, state `VERIFIED_MATCH`. Both identity claims `2024.1.0508.5`, `RUNTIME_VERIFICATION`, `EXACT_MATCH` |
 | SDK state | `READY`, generation `1`, diagnostic `worker-execution-ready` |
-| Smoke client `ready` | Success. The same six read-only operations completed with MP code `2` and outputs retrieved. Returned values were not logged |
+| Smoke client `ready` | The smoke client reported success. The server log recorded the same six completed operations, each with MP code `2` and outputs retrieved. Returned values were omitted |
 | `GetServerInfo` after the operations | Identical to the reply after Connect |
 | `StopSpatialAnalyzerSdk` (03:29:07) | OK in 32 ms, graceful worker exit |
 | `GetServerInfo` after Stop | Worker `STOPPED`. Connected SA version `2024.1.0508.5`, state `OPERATOR_ATTESTED_MATCH`. Both identity claims `OPERATOR_ATTESTATION`, `EXACT_MATCH` |
@@ -137,8 +142,9 @@ captured runs.
 ## Control Center flow
 
 The operator asked the maintainer to open the packaged Control Center, leave
-**Connection setup** alone and report whether either group was populated, then
-select **Start server**, **Start SDK**, and **Connect**.
+**Connection setup** unchanged, select **Start server**, **Start SDK**, and
+**Connect**, and report the headline. The maintainer confirmed the initial
+field contents and dialog visibility in later replies.
 
 | Item | Observation |
 | --- | --- |
@@ -160,8 +166,9 @@ select **Start server**, **Start SDK**, and **Connect**.
 - **Runtime precedence over attestation: pass.** In the captured run and in
   scripted run 2, both claims were operator-attested at worker start. The
   activated-SDK source changed when the worker became ready, and the
-  connected-SA source changed when the probe finished. The saved discovery
-  reply after Connect reported both as `RUNTIME_VERIFICATION`.
+  connected-SA source changed when the probe finished. The captured run's
+  discovery reply after Connect reported both as `RUNTIME_VERIFICATION`.
+  Scripted run 2 showed both runtime matches in its server log.
 - **Control Center zero-setup readiness: pass.** The packaged Control Center
   reached **Ready for commands** with nothing saved in **Connection setup**.
   The server it started had no attestation configured and reported both
@@ -174,29 +181,27 @@ select **Start server**, **Start SDK**, and **Connect**.
 - The package was built on the workstation from `main` and is unsigned. It is
   not the published Server `0.12.0` package, and this is not protected
   licensed validation.
-- Another checkout on the same workstation ran portable tests and
-  command-line scenarios for the 2026 target during the scripted runs. Those
-  use a simulated application and their own worker processes. The licensed
-  script's first attempt refused to start because of them. Scripted run 2
-  overlapped that activity, which is the likely reason for its longer start,
-  Connect, probe, and Stop times, and one of its command-line client
-  processes appears in the listing afterwards. The listings before each
-  scripted run, and before and during both captured runs, showed no other
-  Briosa process. No listing was taken while a scripted run was in progress.
+- Another checkout ran 2026 portable tests on the workstation. The listing
+  immediately after scripted run 2 showed its command-line client. The
+  sequence then declined to start the both-attested capture because that
+  client was present. Both captured runs subsequently passed their preflight
+  and ran in a separate invocation. Process listings were snapshots, with
+  none taken during either scripted run. Concurrent load was not measured.
+  The licensed server's own log identifies its readiness transitions and six
+  successful operations in each scripted run.
 - For the scripted runs, the transcripts record the commands, times and pass
   lines. The process listings record what remained afterwards. The retained
   server logs record identity transitions and MP outcomes. The harness did not
   save individual client reports. Scripted run 1 attested the activated SDK,
   so only the captured run and the Control Center flow ran with no attestation
   at all.
-- The fallback for a successful probe that returns unrecognized text was not
-  exercised. A matching station cannot produce that reply, so the fallback
-  remains covered by portable tests only.
+- Every probe in this session returned a recognized version. The fallback
+  for unrecognized text has portable test coverage only.
 - No mismatch was provoked on this target. The 2024 server was not run against
   an application of another release.
-- For the Control Center flow, the operator could not read the paths or
-  command lines of the processes Control Center started. The build is
-  identified by the server's own reply. The maintainer confirmed the
+- The connected process listing contained no executable paths for the
+  Control Center processes and did not record their command lines. The
+  server's discovery reply identified the build. The maintainer confirmed the
   headline, the empty **Connection setup** groups, and the absence of a
   dialog after the flow, in reply to the operator's questions. The
   package-specific file checks establish that no setup was saved.

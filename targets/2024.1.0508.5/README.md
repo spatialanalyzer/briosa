@@ -117,8 +117,7 @@ grpcurl -plaintext -d '{}' 127.0.0.1:50051 `
 
 Do not attach competing SDK clients. The protected licensed workflow and local runner intentionally report only structural success and never print returned SpatialAnalyzer values.
 
-The opt-in lifecycle scripts are retained for future licensed validation. No
-2024 runtime result is claimed; see the [validation record](docs/development/sa2024-compatibility.md).
+The packaged read-only workflow passed the [2024 matching-station check](docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md). The separate `Test-LocalLicensedLifecycle.ps1` scenarios still await licensed validation; see the [validation record](docs/development/sa2024-compatibility.md).
 
 ## Adding an MP operation
 

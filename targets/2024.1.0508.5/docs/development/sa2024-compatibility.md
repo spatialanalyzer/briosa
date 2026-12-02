@@ -150,9 +150,9 @@ the probe had finished. The packaged Control Center reached **Ready for
 commands** with nothing saved in **Connection setup**. See the
 [packaged matching-station record](../testing/evidence/connected-sa-version-packaged-match-2026-12-02.md).
 
-The check used one installation and a locally built, unsigned package. It did
-not provoke a mismatch on this target, and it could not exercise the fallback
-for unrecognized probe text, which remains covered by portable tests only. The
+The check used one installation and a locally built, unsigned package. The
+check exercised neither a mismatch nor the fallback for unrecognized probe
+text. The fallback has portable test coverage only. The
 2024 probe stays **Provisional** until the vendor confirms the format and its
 meaning.
 

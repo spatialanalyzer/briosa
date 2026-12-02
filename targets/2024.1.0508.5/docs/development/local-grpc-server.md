@@ -50,8 +50,9 @@ dotnet restore Briosa.slnx --locked-mode
 On a normal matching SA `2024.1.0508.5` workstation, no user-secrets
 configuration is required: the worker observes the activated SDK process file
 version and reads the connected SpatialAnalyzer version during the readiness
-probe. The SA 2024 readiness probe is **Provisional** and awaits licensed
-validation. Configure user-secrets only as a fallback if runtime evidence is
+probe. The SA 2024 readiness probe passed a local licensed check on a matching
+station on 2026-12-02. It stays **Provisional** pending vendor confirmation of
+the version format and its meaning. Configure user-secrets only as a fallback if runtime evidence is
 unavailable (for example, if the SDK process version cannot be read or the
 readiness probe returns unrecognized version text):
 
