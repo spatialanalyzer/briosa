@@ -84,13 +84,6 @@ internal static class ApplicationLifecycleResult
         [new(Action.Close, StatusCode.DeadlineExceeded, Kind.Timeout, Guidance.RefreshState, null)] = Evidence.ShutdownBound
     };
 
-    public static bool HasForeignError(Metadata trailers) => trailers.Any(entry =>
-        string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(entry.Key, BridgeContract.OperationErrorTrailer, StringComparison.OrdinalIgnoreCase));
-
-    public static bool HasApplicationError(Metadata trailers) => trailers.Any(entry =>
-        string.Equals(entry.Key, ErrorTrailer, StringComparison.OrdinalIgnoreCase));
-
     public static (SpatialAnalyzerLifecycleError? Error, bool Malformed) ReadError(Metadata trailers, Action action)
     {
         var entries = trailers.Where(entry => string.Equals(entry.Key, ErrorTrailer,
@@ -108,8 +101,7 @@ internal static class ApplicationLifecycleResult
         try
         {
             var error = SpatialAnalyzerLifecycleError.Parser.ParseFrom(entries[0].ValueBytes);
-            return error.Rpc == ApplicationLifecycleActions.Rpc(action) && !string.IsNullOrWhiteSpace(error.DiagnosticCode) &&
-                error.Kind != Kind.Unspecified && error.RecoveryGuidance != Guidance.Unspecified &&
+            return error.Rpc == ApplicationLifecycleActions.Rpc(action) &&
                 error.State is not null && LifecycleStates.ApplicationEvidenceUnderstood(error.State)
                 ? (error, false)
                 : (null, true);
@@ -134,8 +126,7 @@ internal static class ApplicationLifecycleResult
         {
             SpatialAnalyzerApplicationState.Running => state.DiagnosticCode == "spatial-analyzer-running",
             SpatialAnalyzerApplicationState.NotRunning => state.DiagnosticCode == "spatial-analyzer-not-running",
-            SpatialAnalyzerApplicationState.Exited => state.DiagnosticCode is "owned-spatial-analyzer-exited" or
-                "external-spatial-analyzer-exited" or "spatial-analyzer-exited-during-startup",
+            SpatialAnalyzerApplicationState.Exited => state.DiagnosticCode == "owned-spatial-analyzer-exited",
             _ => false
         });
 
@@ -145,7 +136,9 @@ internal static class ApplicationLifecycleResult
         var key = new Key(request.Action, status, error.Kind, error.RecoveryGuidance, error.DiagnosticCode);
         var exact = FailureShapes.TryGetValue(key, out var evidence);
         var timeout = !exact && FailureShapes.TryGetValue(key with { Code = null }, out evidence);
-        if (hasForeignError || (exact || timeout) && !Correlates(request, key, evidence, error.State) ||
+        if (hasForeignError || string.IsNullOrWhiteSpace(error.DiagnosticCode) ||
+            error.Kind == Kind.Unspecified || error.RecoveryGuidance == Guidance.Unspecified ||
+            (exact || timeout) && !Correlates(request, key, evidence, error.State) ||
             !exact && KnownDiagnostic(error.DiagnosticCode) && !timeout)
         {
             Conflict(envelope, facts, request, error.State, "lifecycle_error");

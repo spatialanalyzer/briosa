@@ -13,21 +13,16 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
     private readonly SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient _sdk = new(connection.Invoker);
     private readonly SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient _application = new(connection.Invoker);
 
-    public async Task<SpatialAnalyzerSdkLifecycleState?> ReadSdkAsync(CancellationToken cancellationToken)
-    {
-        using var call = _sdk.GetSpatialAnalyzerSdkStateAsync(new GetSpatialAnalyzerSdkStateRequest(),
-            deadline: DateTime.UtcNow.Add(BridgeContract.DiscoveryDeadline), cancellationToken: cancellationToken);
-        return (await call.ResponseAsync.ConfigureAwait(false)).State;
-    }
+    public Task<LifecycleResponse<SpatialAnalyzerSdkLifecycleState>> ReadSdkAsync(CancellationToken cancellationToken) =>
+        ReadAsync(_sdk.GetSpatialAnalyzerSdkStateAsync(new GetSpatialAnalyzerSdkStateRequest(),
+            deadline: DateTime.UtcNow.Add(BridgeContract.DiscoveryDeadline), cancellationToken: cancellationToken),
+            reply => reply.State);
 
-    public async Task<SpatialAnalyzerLifecycleState?> ReadApplicationAsync(GetServerInfoResponse info,
-        CancellationToken cancellationToken)
-    {
-        using var call = _application.GetSpatialAnalyzerStateAsync(new GetSpatialAnalyzerStateRequest(),
+    public Task<LifecycleResponse<SpatialAnalyzerLifecycleState>> ReadApplicationAsync(GetServerInfoResponse info,
+        CancellationToken cancellationToken) =>
+        ReadAsync(_application.GetSpatialAnalyzerStateAsync(new GetSpatialAnalyzerStateRequest(),
             deadline: DateTime.UtcNow.AddMilliseconds(ApplicationBound(info.LifecycleBounds) + 10_000L),
-            cancellationToken: cancellationToken);
-        return (await call.ResponseAsync.ConfigureAwait(false)).State;
-    }
+            cancellationToken: cancellationToken), reply => reply.State);
 
     public static string ChangingMethod(SdkLifecycleAction action) => SdkService + SdkLifecycleActions.Rpc(action);
 
@@ -124,6 +119,19 @@ internal sealed record LifecycleResponse<TState>(TState? State, Metadata Trailer
 
 internal static class LifecycleStates
 {
+    public static bool HasErrorTrailer(Metadata trailers, string? except = null) => trailers.Any(entry =>
+        !string.Equals(entry.Key, except, StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(entry.Key, ApplicationLifecycleResult.ErrorTrailer, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(entry.Key, BridgeContract.OperationErrorTrailer, StringComparison.OrdinalIgnoreCase)));
+
+    public static TState? ReadEvidence<TState>(LifecycleResponse<TState> reply, Func<TState, bool> understood)
+        where TState : class =>
+        HasErrorTrailer(reply.Trailers) ? null : Observed(reply.State, understood);
+
+    public static TState? Observed<TState>(TState? state, Func<TState, bool> understood) where TState : class =>
+        state is not null && understood(state) ? state : null;
+
     public static bool Understood(SpatialAnalyzerSdkLifecycleState state) =>
         state.StateRevision > 0 && state.SdkState != SpatialAnalyzerSdkState.Unspecified &&
         Enum.IsDefined(state.SdkState) &&
@@ -131,13 +139,24 @@ internal static class LifecycleStates
         state.ExecutionReadinessState != SpatialAnalyzerExecutionReadinessState.Unspecified &&
         Enum.IsDefined(state.ExecutionReadinessState) &&
         state.RecoveryState != SpatialAnalyzerSdkRecoveryState.Unspecified && Enum.IsDefined(state.RecoveryState) &&
-        HasExpectedSdkGeneration(state) &&
+        HasExpectedSdkGeneration(state) && HasConsistentReadiness(state) &&
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0 && state.HasSdkGeneration &&
             state.ConnectionState == SpatialAnalyzerConnectionState.Connected) &&
         (state.LastIncident is not { } incident ||
             (incident.SdkGeneration > 0 && (!state.HasSdkGeneration || incident.SdkGeneration <= state.SdkGeneration) &&
                 incident.TerminationKind != SpatialAnalyzerSdkTerminationKind.Unspecified && Enum.IsDefined(incident.TerminationKind) &&
                 (!incident.HasExecutionDisposition || Enum.IsDefined(incident.ExecutionDisposition))));
+
+    private static bool HasConsistentReadiness(SpatialAnalyzerSdkLifecycleState state) =>
+        state.SdkState == SpatialAnalyzerSdkState.Ready
+            ? state is
+            {
+                ReadyForMp: true,
+                ConnectionState: SpatialAnalyzerConnectionState.Connected,
+                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.ExecutionReady,
+                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+            }
+            : !state.ReadyForMp;
 
     // Hosting can publish STOPPING from the initial snapshot before any worker has started.
     private static bool HasExpectedSdkGeneration(SpatialAnalyzerSdkLifecycleState state) =>

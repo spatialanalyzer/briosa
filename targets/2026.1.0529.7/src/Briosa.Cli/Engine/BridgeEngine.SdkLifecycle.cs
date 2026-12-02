@@ -63,8 +63,11 @@ internal sealed partial class BridgeEngine
                     return envelope;
                 }
 
-                data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
-                data["state_source"] = "read";
+                if (LifecycleStates.ApplicationEvidenceUnderstood(application))
+                {
+                    data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
+                    data["state_source"] = "read";
+                }
             }
 
             var canClearFault = SdkLifecycleActions.CanClearFault(request.Action);
@@ -205,10 +208,8 @@ internal sealed partial class BridgeEngine
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
-            var state = response!.State;
-            if (state is null || !LifecycleStates.Understood(state) || !SdkLifecycleResult.Reached(request, state) ||
-                response.Trailers.Any(entry => string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer,
-                    StringComparison.OrdinalIgnoreCase)))
+            var state = LifecycleStates.Observed(response!.State, LifecycleStates.Understood);
+            if (state is null || !SdkLifecycleResult.Reached(request, state) || LifecycleStates.HasErrorTrailer(response.Trailers))
             {
                 if (state is not null)
                 {
@@ -296,11 +297,11 @@ internal sealed partial class BridgeEngine
                 info = null;
             }
 
-            var state = connection.Unusable || cancellationToken.IsCancellationRequested
+            var reply = connection.Unusable || cancellationToken.IsCancellationRequested
                 ? null
                 : await lifecycle.ReadSdkAsync(cancellationToken).ConfigureAwait(false);
-            if (info is not null && state is not null && LifecycleStates.Understood(state) &&
-                ServerAssessment.Assess(info).Verified)
+            var state = reply is null ? null : LifecycleStates.ReadEvidence(reply, LifecycleStates.Understood);
+            if (info is not null && state is not null && ServerAssessment.Assess(info).Verified)
             {
                 data["server_info"] = ProtocolJson.ToNode(info);
                 data["server_info_read"] = "after_request";

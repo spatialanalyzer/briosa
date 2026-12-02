@@ -98,9 +98,9 @@ cannot use is reported on standard error only, as one value-free line such as
 - **Read-only execution.** `briosa_query` runs only operations in the
   [read-only tier](briosa-cli.md#bridge-tiers), and every call carries
   `briosa-caller-restriction: profile=read-only; deny=interactive_ui`, which the server
-  enforces. It sends no operation to a server older than Server 0.10.2 or for another
-  target, as `call` does: it learns which server it is from the discovery reads, which
-  it sends first.
+  enforces. Like `call`, it checks the server's version and target with
+  `GetServerInfo` first. It sends operations only to Server 0.10.2 or later for
+  SpatialAnalyzer 2026.1.0529.7 when the server still works with this CLI.
 - **One submission, never a retry.** Each `briosa_query` sends its MP request once,
   on one HTTP/2 stream, as the CLI does. Nothing is retried, resent, or replayed, not
   even to fetch a result again.

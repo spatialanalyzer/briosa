@@ -79,12 +79,12 @@ internal sealed partial class BridgeEngine
     }
 
     private static async Task<T?> ReadLifecycleStateAsync<T>(BridgeEnvelope envelope, string method,
-        Func<Task<T?>> read, Func<T, bool> understood) where T : class, IMessage
+        Func<Task<LifecycleResponse<T>>> read, Func<T, bool> understood) where T : class, IMessage
     {
         T? state;
         try
         {
-            state = await read().ConfigureAwait(false);
+            state = LifecycleStates.ReadEvidence(await read().ConfigureAwait(false), understood);
         }
         catch (RpcException exception)
         {
@@ -96,7 +96,7 @@ internal sealed partial class BridgeEngine
         }
 
         envelope.Transport = LifecycleTransport.Describe(method, StatusCode.OK);
-        if (state is null || !understood(state))
+        if (state is null)
         {
             envelope.Outcome = BridgeOutcome.RejectedLocally;
             envelope.Failure = Failure("cli", "lifecycle-state-not-understood");

@@ -111,7 +111,7 @@ internal sealed partial class BridgeEngine
         else
         {
             var (error, malformed) = ApplicationLifecycleResult.ReadError(failure.Trailers, request.Action);
-            var foreign = ApplicationLifecycleResult.HasForeignError(failure.Trailers);
+            var foreign = LifecycleStates.HasErrorTrailer(failure.Trailers, ApplicationLifecycleResult.ErrorTrailer);
             if (error is null)
             {
                 var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
@@ -142,16 +142,15 @@ internal sealed partial class BridgeEngine
         ApplicationLifecycleRequest request, LifecycleResponse<SpatialAnalyzerLifecycleState> response)
     {
         data["state_source"] = "response";
-        if (response.State is not { } state || !LifecycleStates.ApplicationEvidenceUnderstood(state))
+        var state = LifecycleStates.Observed(response.State, LifecycleStates.ApplicationEvidenceUnderstood);
+        if (state is null)
         {
             ApplicationLifecycleResult.Conflict(envelope, facts, request, state: null, "response");
             return;
         }
 
         data["spatial_analyzer_state"] = ProtocolJson.ToNode(state);
-        if (!ApplicationLifecycleResult.ResponseReached(request, state) ||
-            ApplicationLifecycleResult.HasApplicationError(response.Trailers) ||
-            ApplicationLifecycleResult.HasForeignError(response.Trailers))
+        if (!ApplicationLifecycleResult.ResponseReached(request, state) || LifecycleStates.HasErrorTrailer(response.Trailers))
         {
             ApplicationLifecycleResult.Conflict(envelope, facts, request, state, "response");
             return;

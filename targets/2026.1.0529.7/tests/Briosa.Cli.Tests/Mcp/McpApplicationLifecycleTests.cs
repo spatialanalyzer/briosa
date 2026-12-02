@@ -1,5 +1,7 @@
 using Briosa.Cli.Engine;
 using Briosa.Cli.Mcp;
+using Google.Protobuf;
+using Grpc.Core;
 using static Briosa.Cli.Tests.ApplicationLifecycleCommandTests;
 using static Briosa.Cli.Tests.SdkLifecycleCommandTests;
 
@@ -236,6 +238,149 @@ public sealed class McpApplicationLifecycleTests
             var close = await run.ToolAsync(3, CloseTool, Expected);
             Assert.Equal("lifecycle-generation-not-read", close.DiagnosticCode);
             Assert.DoesNotContain(server.Calls, call => call.Path == Close);
+        }
+    }
+
+    [Fact]
+    public async Task ContradictorySdkReadinessCannotAuthorizeClose()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(SpatialAnalyzerSdkState.Ready, generation: 19);
+        sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+        sdk.ApplicationGeneration = 7;
+        sdk.ExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.Unverified;
+        sdk.ReadyForMp = false;
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(sdk),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = NotRunning() }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant]);
+        await run.InitializeAsync();
+        var read = await run.ToolAsync(2, StatusTool, "{}");
+        var close = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("lifecycle-state-not-understood", read.DiagnosticCode);
+        Assert.Null(read.Data["sdk_state"]);
+        Assert.Equal("lifecycle-generation-not-read", close.DiagnosticCode);
+        Assert.Equal([Read], LifecyclePaths(server));
+    }
+
+    [Fact]
+    public async Task ConnectKeepsAnUnconfirmedHoldWithoutPublishingAContradictorySnapshot()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var app = Running();
+        app.DiagnosticCode = "external-spatial-analyzer-unconfirmed";
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State()),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = app }),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant,
+            "--allow", "sdk-lifecycle"]);
+        await run.InitializeAsync();
+        var read = await run.ToolAsync(2, StatusTool, "{}");
+        var connect = await run.ToolAsync(3, "briosa_connect_to_spatial_analyzer", """{"expected_sdk_generation":1}""");
+        var close = await run.ToolAsync(4, CloseTool, Expected);
+        Assert.Null(read.Data["spatial_analyzer_state"]);
+        Assert.Equal("lifecycle-application-not-identified", connect.DiagnosticCode);
+        Assert.Null(connect.Data["spatial_analyzer_state"]);
+        Assert.Equal("lifecycle-generation-not-read", close.DiagnosticCode);
+        Assert.Equal([Read, App, App, Read], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData(false, ApplicationLifecycleResult.ErrorTrailer)]
+    [InlineData(false, SdkLifecycleResult.ErrorTrailer)]
+    [InlineData(false, BridgeContract.OperationErrorTrailer)]
+    [InlineData(true, ApplicationLifecycleResult.ErrorTrailer)]
+    [InlineData(true, SdkLifecycleResult.ErrorTrailer)]
+    [InlineData(true, BridgeContract.OperationErrorTrailer)]
+    public async Task LifecycleReadWithAnErrorTrailerCannotAuthorizeClose(bool sdkRead, string trailer)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var sdk = State(generation: 19);
+        sdk.ConnectionState = SpatialAnalyzerConnectionState.Connected;
+        if (sdkRead)
+        {
+            sdk.ApplicationGeneration = 7;
+        }
+        var sdkReply = new GetSpatialAnalyzerSdkStateResponse { State = sdk };
+        var appReply = new GetSpatialAnalyzerStateResponse { State = sdkRead ? NotRunning() : Running() };
+        server.Reply = call => call.Path switch
+        {
+            Read => sdkRead ? FakeReply.OkWithTrailers(sdkReply, (trailer, "/w==")) : FakeReply.Ok(sdkReply),
+            App => FakeReply.OkWithTrailers(appReply, (trailer, "/w==")),
+            Close => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant]);
+        await run.InitializeAsync();
+        var read = await run.ToolAsync(2, StatusTool, "{}");
+        var close = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("lifecycle-state-not-understood", read.DiagnosticCode);
+        Assert.Null(read.Data[sdkRead ? "sdk_state" : "spatial_analyzer_state"]);
+        Assert.Equal("lifecycle-generation-not-read", close.DiagnosticCode);
+        Assert.Equal(sdkRead ? [Read] : [Read, App], LifecyclePaths(server));
+    }
+
+    [Theory]
+    [InlineData("external-spatial-analyzer-exited")]
+    [InlineData("spatial-analyzer-exited-during-startup")]
+    [InlineData(null)]
+    public async Task AnUnattributedCloseKeepsItsIndependentlyObservedEffect(string? exitDiagnostic)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var exited = Running();
+        exited.ApplicationState = SpatialAnalyzerApplicationState.Exited;
+        exited.Ownership = SpatialAnalyzerOwnership.None;
+        exited.DiagnosticCode = exitDiagnostic ?? "owned-spatial-analyzer-exited";
+        var error = new SpatialAnalyzerLifecycleError
+        {
+            Rpc = "CloseOwnedSpatialAnalyzer",
+            Kind = SpatialAnalyzerLifecycleFailureKind.StateConflict,
+            RecoveryGuidance = LifecycleRecoveryGuidance.RefreshState,
+            State = exited
+        };
+        server.Reply = call => call.Path switch
+        {
+            Read => SdkRead(State(SpatialAnalyzerSdkState.Stopped)),
+            App => FakeReply.Ok(new GetSpatialAnalyzerStateResponse { State = Running() }),
+            Close => exitDiagnostic is null ? FakeReply.WithTrailers(StatusCode.Aborted,
+                (ApplicationLifecycleResult.ErrorTrailer, Convert.ToBase64String(error.ToByteArray()))) :
+                FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = exited }),
+            _ => throw new InvalidOperationException("Unexpected method.")
+        };
+
+        var cli = await CliRun.RunAsync(ApplicationLifecycleCommandTests.Arguments(CloseCommand, server,
+            "--expected-application-generation", "7"));
+        Assert.Equal(16, cli.ExitCode);
+        Assert.Equal("lifecycle-evidence-conflict", cli.DiagnosticCode);
+        Check(cli.Data);
+
+        await using var run = McpRun.StartCommand(["mcp", "--endpoint", server.Endpoint, "--allow", Grant]);
+        await run.InitializeAsync();
+        Assert.Equal("succeeded", (await run.ToolAsync(2, StatusTool, "{}")).Outcome);
+        var close = await run.ToolAsync(3, CloseTool, Expected);
+        Assert.Equal("lifecycle_outcome_unknown", close.Outcome);
+        Assert.Equal("lifecycle-evidence-conflict", close.DiagnosticCode);
+        Check(close.Data);
+        Assert.Equal(2, server.Calls.Count(call => call.Path == Close));
+
+        static void Check(System.Text.Json.Nodes.JsonObject data)
+        {
+            Assert.True(data["request"]!["request_sent"]!.GetValue<bool>());
+            Assert.Equal("unknown", data["request"]!["acceptance"]!.GetValue<string>());
+            Assert.Equal("unknown", data["request"]!["completion"]!.GetValue<string>());
+            Assert.Equal("reached", data["request"]!["effect"]!.GetValue<string>());
+            Assert.Equal(7, data["spatial_analyzer_state"]!["application_generation"]!.GetValue<int>());
         }
     }
 

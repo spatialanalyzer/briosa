@@ -16,7 +16,7 @@ public sealed class ApplicationLifecycleGuideTests
     }
 
     [Theory]
-    [InlineData("briosa-cli.md", "Later Briosa Server releases are supported while they still work with this CLI.")]
+    [InlineData("briosa-cli.md", "The 0.10.2 and later row applies to releases that still pass this CLI's version and target checks.")]
     [InlineData("briosa-mcp.md", "version or target is unsupported")]
     public async Task GuidesExplainSupportedServerVersions(string name, string wording)
     {

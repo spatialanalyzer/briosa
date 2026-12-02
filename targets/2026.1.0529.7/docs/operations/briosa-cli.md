@@ -66,10 +66,10 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 ## Server versions
 
 The table covers server-facing commands for SpatialAnalyzer `2026.1.0529.7`.
-Later Briosa Server releases are supported while they still work with this CLI.
-The CLI checks the server with `GetServerInfo` first. If the server version or
-target is unsupported, the CLI exits with code 5 after that discovery read and
-sends no further request.
+The 0.10.2 and later row applies to releases that still pass this CLI's version
+and target checks. The CLI checks the server with `GetServerInfo` first. If the
+server version or target is unsupported by this CLI, it exits with code 5 after
+that discovery read and sends no further request.
 
 | Server | `status` and `ops` | `call` | `lifecycle status` | Lifecycle changes |
 | --- | --- | --- | --- | --- |
@@ -170,10 +170,10 @@ The server's lifecycle RPCs are available to other local clients.
 
 ### Checks and timing
 
-Each lifecycle command verifies the server with `GetServerInfo` and
-`ListCapabilities` on its connection. Connect and Reconnect then read the
-application state. Every changing SDK command reads the SDK state immediately
-before submission.
+Lifecycle commands start server discovery with `GetServerInfo` and ask
+`ListCapabilities` if the server passes the version and target checks. Connect
+and Reconnect then read the application state. A changing SDK command reads the
+SDK state before submission.
 
 - Connect and Reconnect are refused with `lifecycle-application-not-identified`
   if the server reports ambiguity or an unconfirmed external SpatialAnalyzer.
