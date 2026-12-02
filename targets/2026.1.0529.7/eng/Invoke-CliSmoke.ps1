@@ -288,10 +288,14 @@ function Invoke-CliSmokeWithProfile {
         (Test-CliSmokeDirectoryWithin $realResultsPath $temp)) {
         throw 'Not started. The temporary directory overlaps the real results directory.'
     }
-    foreach ($dir in @($evidenceRoot, [IO.Path]::GetFullPath($EvidenceDirectory, (Get-Location).ProviderPath))) {
-        for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
-            if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
-                throw 'Not started. Evidence must be outside the repository.'
+    # Licensed evidence may contain SpatialAnalyzer data. The packaged fake-worker
+    # harness owns its output directory and can keep it under the checkout.
+    if ($Mode -ceq 'licensed') {
+        foreach ($dir in @($evidenceRoot, [IO.Path]::GetFullPath($EvidenceDirectory, (Get-Location).ProviderPath))) {
+            for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
+                if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
+                    throw 'Not started. Evidence must be outside the repository.'
+                }
             }
         }
     }
