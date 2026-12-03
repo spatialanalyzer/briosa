@@ -1520,10 +1520,9 @@ function Assert-FakeLifecycleTimings($Rows, $Replies) {
     }
 }
 
-function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
+function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies, $FreshObservation) {
     # Replay actual packaged replies in memory. Only Connect's reply changes.
-    # Use the original CLI read before MP as the observation at handoff.
-    $handoff = $Replies[5]
+    # A fresh grant-free read follows both phases, so it can corroborate either.
     $mutations = [ordered]@{
         'missing array' = { param($Envelope) $Envelope.data.Remove('grpc_requests') }
         'extra member' = { param($Envelope, $Change) $Change.extra = 'fixture' }
@@ -1536,16 +1535,21 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
         }
         'failed prerequisite' = { param($Envelope) $Envelope.data.grpc_requests[2].status = 'UNAVAILABLE' }
         'failed refresh reported complete' = { param($Envelope) $Envelope.data.grpc_requests[-1].status = 'UNAVAILABLE' }
+        'refresh failure warning reported complete' = { param($Envelope) $Envelope.warnings = @(@{ code = 'lifecycle-refresh-failed' }) }
         'change alone' = { param($Envelope, $Change) $Envelope.data.grpc_requests = @($Change) }
         'reversed timing order' = { param($Envelope) [array]::Reverse($Envelope.data.grpc_requests) }
         'duplicate changing method' = { param($Envelope, $Change) $Envelope.data.grpc_requests += $Change }
         'negative duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = -1 }
         'non-numeric duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = '1.25' }
         'change reported as unsent' = { param($Envelope) $Envelope.data.request.request_sent = $false }
+        'stale MCP handoff' = { param($Envelope) $Envelope.data.Remove('grpc_requests') }
     }
     foreach ($surface in @('CLI', 'MCP')) {
         $phase = @($Rows | Where-Object { $_.surface -ceq $surface -and $Replies.ContainsKey([int]$_.step) } | Select-Object -First 4)
         foreach ($mutation in $mutations.GetEnumerator()) {
+            $staleHandoff = $mutation.Key -ceq 'stale MCP handoff'
+            if ($staleHandoff -and $surface -ceq 'CLI') { continue }
+            $handoff = if ($staleHandoff) { $Replies[5] } else { $FreshObservation }
             $evidence = New-CliLifecycleEvidence
             $replay = @{} + $Scenario
             $replay.Evidence = $evidence
@@ -1571,7 +1575,7 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
             catch { $failure = $_ }
             Assert-Condition ($null -ne $failure -and $evidence.failed_check -ceq 'response' -and $evidence.failed_step -eq 4 -and
                 $evidence.calls.Count -eq 5 -and $null -eq $evidence.calls[3].grpc_requests -and
-                $evidence.handoff.passed -and $evidence.handoff.step -eq 5 -and $evidence.handoff.changes_sent -eq 0 -and
+                $evidence.handoff.passed -eq (-not $staleHandoff) -and $evidence.handoff.step -eq 5 -and $evidence.handoff.changes_sent -eq 0 -and
                 $evidence.calls[4].command -ceq 'lifecycle status' -and
                 $evidence.calls[4].grpc_requests.Count -eq 4 -and $replay.RunState.unresolved -ceq $phase[3].command) "Timing replay accepted $($mutation.Key) on $surface."
         }
@@ -1644,7 +1648,10 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFail
     Assert-Condition (($evidence.calls.command -join ',') -ceq $expectedCommands -and
         @($evidence.calls | Where-Object { $null -eq $_.duration_ms }).Count -eq 0) 'The lifecycle sequence or whole-command timings differed.'
     Assert-FakeLifecycleTimings $evidence.calls $replies
-    if ($Run -ceq 'A') { Assert-FakeLifecycleTimingHandoffs $scenario $evidence.calls $replies }
+    if ($Run -ceq 'A') {
+        $freshObservation = Invoke-CliLifecycleWire $wire 'CLI' @{ command = 'lifecycle status' } @{} 0
+        Assert-FakeLifecycleTimingHandoffs $scenario $evidence.calls $replies $freshObservation
+    }
     if ($Run -ceq 'B' -and -not $ConnectFailure) {
         Assert-ApplicationArrivals 1
     }
