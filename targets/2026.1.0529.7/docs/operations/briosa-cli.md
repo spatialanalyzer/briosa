@@ -257,16 +257,19 @@ does not authorize sending Close again.
 ## Lifecycle results
 
 The result uses envelope version 1. `execution` and `failure.kind` are null.
-`data` includes `lifecycle_version` (1), `allowed`, `sdk_state`,
-`spatial_analyzer_state`, `state_source`, `server_info`, `server_info_read`, and
-`request`, followed by `grpc_requests`. State snapshots use exact protobuf JSON field names. `state_source`
-reports `read`, `response`, or `lifecycle_error` for state returned by a
+The `data` members are `lifecycle_version` (1), `allowed`, `request`,
+`sdk_state`, `spatial_analyzer_state`, `state_source`, `server_info`,
+`server_info_read`, and `grpc_requests`. State snapshots use exact protobuf JSON
+field names. `state_source` reports `read`, `response`, or `lifecycle_error` for state returned by a
 lifecycle read or the changing RPC. `server_info_read` is
 `before_request`, `after_request`, or null when server information was unavailable.
 `request` is null for `lifecycle status`.
 
-`data.grpc_requests` lists, in dispatch order, the gRPC calls the command starts,
-including discovery, the changing request, and any subsequent reads. Each entry
+`data.grpc_requests` lists the gRPC calls the command starts, including discovery,
+the changing request, and any subsequent reads. In the timing data, order is
+significant only for the entries in the array, which follow dispatch order.
+The CLI shipped with Server 0.11.0 has no lifecycle results.
+`grpc_requests` is part of lifecycle version 1 from its first release. Each entry
 gives the full `method` path, the client-observed gRPC `status` (including
 `CANCELLED` or `DEADLINE_EXCEEDED`), and `elapsed_milliseconds` from starting
 the call to receiving its response or error, measured by the CLI on a monotonic
@@ -624,7 +627,7 @@ outputs, or whole result, the server could not deliver, for example
 | ---: | --- | --- |
 | 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved. |
 | 1 | `internal_error` | The CLI failed unexpectedly before sending any operation. |
-| 2 | `usage_error` | The command line could not be read. Nothing was sent. |
+| 2 | `usage_error` | The command line could not be read. Nothing was sent. When present, `data.usage` shows the current `help` text. |
 | 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
 | 4 | `server_unreachable` | The server could not be reached, or discovery failed with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, or `UNKNOWN`. No operation was sent. |
 | 5 | `server_incompatible` | The server answered but the CLI could not use it for this command. Causes include an [unsupported server version or target](#server-versions), an incompatible server reply, an inconsistent listing (`capabilities-inconsistent` indicates a duplicate operation ID or method, a row whose method differs from its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)), a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`), or another discovery status such as `RESOURCE_EXHAUSTED` without that evidence (`transport-resource-exhausted`). No operation was sent. |

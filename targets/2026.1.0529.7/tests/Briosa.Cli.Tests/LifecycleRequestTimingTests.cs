@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using Briosa.Cli.Engine;
 using Briosa.Cli.Tests.Mcp;
 using Grpc.Core;
 using static Briosa.Cli.Tests.ApplicationLifecycleCommandTests;
@@ -92,20 +93,84 @@ public sealed class LifecycleRequestTimingTests
         Assert.True(RequestSent(result));
     }
 
+    [Theory]
+    [InlineData(StatusCode.OK, "OK")]
+    [InlineData(StatusCode.FailedPrecondition, "FAILED_PRECONDITION")]
+    [InlineData(StatusCode.Cancelled, "CANCELLED")]
+    [InlineData(StatusCode.DeadlineExceeded, "DEADLINE_EXCEEDED")]
+    public async Task TimingCoversTheIntervalFromHeadersToUnaryCompletion(StatusCode status, string statusName)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var clock = new HandlerClock(server);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = status == StatusCode.OK ? new LaunchSpatialAnalyzerResponse { State = Running() } : null;
+        var wireStatus = status == StatusCode.OK ? StatusCode.OK : StatusCode.FailedPrecondition;
+        server.Reply = _ => FakeReply.StagedUnary(reply, wireStatus, () => clock.Advance(12.5), finish.Task);
+
+        Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
+        using var connection = new BriosaConnection(endpoint!);
+        using var caller = new CancellationTokenSource();
+        using var timings = new LifecycleRequestTimings(clock);
+        var lifecycle = new SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient(connection.Invoker);
+        // Use the real gRPC deadline. The clock advanced below measures the call but does not drive it.
+        using var call = lifecycle.LaunchSpatialAnalyzerAsync(new LaunchSpatialAnalyzerRequest(),
+            deadline: status == StatusCode.DeadlineExceeded ? DateTime.UtcNow.AddSeconds(6) : null,
+            cancellationToken: caller.Token);
+
+        await call.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.False(call.ResponseAsync.IsCompleted);
+        clock.Advance(125);
+        switch (status)
+        {
+            case StatusCode.OK:
+            case StatusCode.FailedPrecondition:
+                finish.SetResult();
+                break;
+            case StatusCode.Cancelled:
+                await caller.CancelAsync();
+                break;
+        }
+
+        var failure = await Record.ExceptionAsync(() => call.ResponseAsync.WaitAsync(TimeSpan.FromSeconds(15)));
+        if (status == StatusCode.OK)
+        {
+            Assert.Null(failure);
+        }
+        else
+        {
+            Assert.Equal(status, Assert.IsType<RpcException>(failure).StatusCode);
+        }
+
+        var envelope = new BridgeEnvelope("lifecycle launch-spatial-analyzer", BridgeOutcome.Succeeded)
+        {
+            Data = BridgeEngine.CreateLifecycleData([Grant], "LaunchSpatialAnalyzer")
+        };
+        timings.WriteTo(envelope);
+        Assert.Equal([Launch], clock.Methods);
+        var entry = Assert.Single(envelope.Data["grpc_requests"]!.AsArray());
+        AssertTiming(entry, Launch, statusName, elapsedMilliseconds: 140);
+    }
+
     private static void AssertTimings(JsonNode data, string[] methods, int offset = 0, string lastStatus = "OK")
     {
         var requests = data["grpc_requests"]!.AsArray();
         Assert.Equal(methods.Length, requests.Count);
         for (var index = 0; index < methods.Length; index++)
         {
-            var expected = new JsonObject
-            {
-                ["method"] = methods[index],
-                ["status"] = index == methods.Length - 1 ? lastStatus : "OK",
-                ["elapsed_milliseconds"] = (index + offset + 1) * HandlerClock.MillisecondsPerCall
-            };
-            Assert.True(JsonNode.DeepEquals(expected, requests[index]), requests[index]?.ToJsonString());
+            AssertTiming(requests[index], methods[index], index == methods.Length - 1 ? lastStatus : "OK",
+                (index + offset + 1) * HandlerClock.MillisecondsPerCall);
         }
+    }
+
+    private static void AssertTiming(JsonNode? entry, string method, string status, double elapsedMilliseconds)
+    {
+        var expected = new JsonObject
+        {
+            ["method"] = method,
+            ["status"] = status,
+            ["elapsed_milliseconds"] = elapsedMilliseconds
+        };
+        Assert.True(JsonNode.DeepEquals(expected, entry), entry?.ToJsonString());
     }
 
     private sealed class HandlerClock : TimeProvider
@@ -120,14 +185,16 @@ public sealed class LifecycleRequestTimingTests
             server.HandlerEntered = method =>
             {
                 _methods.Enqueue(method);
-                var elapsed = TimeSpan.FromMilliseconds(Interlocked.Increment(ref _calls) * MillisecondsPerCall);
-                Interlocked.Add(ref _timestamp, elapsed.Ticks);
+                Advance(Interlocked.Increment(ref _calls) * MillisecondsPerCall);
             };
         }
 
         public string[] Methods => _methods.ToArray();
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public void Advance(double milliseconds) =>
+            Interlocked.Add(ref _timestamp, TimeSpan.FromMilliseconds(milliseconds).Ticks);
 
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
     }

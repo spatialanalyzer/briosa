@@ -217,13 +217,43 @@ internal sealed class FakeReply
     {
         context.Response.ContentType = "application/grpc";
         await context.Response.StartAsync().ConfigureAwait(false);
+        await WriteMessageAsync(context, message).ConfigureAwait(false);
+        context.Response.AppendTrailer("grpc-status", "0");
+    });
+
+    /// <summary>Flushes headers, then waits for the test to release the message and final status.</summary>
+    public static FakeReply StagedUnary(IMessage? message, StatusCode status, Action beforeHeaders, Task finish) =>
+        new(async context =>
+        {
+            beforeHeaders();
+            context.Response.ContentType = "application/grpc";
+            await context.Response.StartAsync().ConfigureAwait(false);
+            await context.Response.Body.FlushAsync().ConfigureAwait(false);
+            try
+            {
+                await finish.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (message is not null)
+            {
+                await WriteMessageAsync(context, message).ConfigureAwait(false);
+            }
+
+            context.Response.AppendTrailer("grpc-status", ((int)status).ToString(CultureInfo.InvariantCulture));
+        });
+
+    private static async Task WriteMessageAsync(HttpContext context, IMessage message)
+    {
         var bytes = message.ToByteArray();
         var header = new byte[5];
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(1), (uint)bytes.Length);
         await context.Response.Body.WriteAsync(header).ConfigureAwait(false);
         await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
-        context.Response.AppendTrailer("grpc-status", "0");
-    });
+    }
 
     public static FakeReply Error(StatusCode status, OperationError error) =>
         WithTrailers(status, (Wire.OperationErrorTrailer, Convert.ToBase64String(error.ToByteArray())));
@@ -264,11 +294,7 @@ internal sealed class FakeReply
     {
         context.Response.ContentType = "application/grpc";
         await context.Response.StartAsync().ConfigureAwait(false);
-        var bytes = message.ToByteArray();
-        var header = new byte[5];
-        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(1), (uint)bytes.Length);
-        await context.Response.Body.WriteAsync(header).ConfigureAwait(false);
-        await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
+        await WriteMessageAsync(context, message).ConfigureAwait(false);
         context.Response.AppendTrailer("grpc-status", "0");
         foreach (var (name, value) in trailers)
         {

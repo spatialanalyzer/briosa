@@ -10,7 +10,7 @@ public sealed class LifecycleStatusTests
     private const string ReadInstruction = "Use briosa_lifecycle_status to read the SDK and SpatialAnalyzer lifecycle states. ";
 
     [Fact]
-    public async Task DefaultHelpRetainsTheServer0110Fixture()
+    public async Task HelpAndNonLifecycleUsageErrorsUseTheServer0110FixtureWithApprovedAdditions()
     {
         var fixture = await ReadFixtureAsync();
         var expected = fixture["usage"]!.AsArray().Select(line => line!.GetValue<string>()).ToList();
@@ -30,6 +30,13 @@ public sealed class LifecycleStatusTests
         ]);
         var help = await CliRun.RunAsync(["help"]);
         Assert.Equal(expected, help.Data["usage"]!.AsArray().Select(line => line!.GetValue<string>()));
+
+        await using var server = await FakeBriosaServer.StartAsync();
+        var invalid = await CliRun.RunAsync(["status", "--bogus", "--endpoint", server.Endpoint]);
+        Assert.Equal(2, invalid.ExitCode);
+        Assert.Equal("usage_error", invalid.Outcome);
+        Assert.Equal(help.Data["usage"]!.ToJsonString(), invalid.Data["usage"]!.ToJsonString());
+        Assert.Empty(server.Calls);
     }
 
     [Fact]
