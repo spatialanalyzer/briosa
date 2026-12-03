@@ -480,6 +480,27 @@ $transport = {
         if ($fixture.wrongMpGeneration) { $envelope.execution.worker_generation = 20 }
     }
     if ($fixture.missingReply -and $rpc -ceq $fixture.uncertainRpc) { return }
+    if ($statusRead -or $rpc) {
+        $methods = @('/briosa.DiscoveryService/GetServerInfo', '/briosa.DiscoveryService/ListCapabilities')
+        $sdkRead = '/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState'
+        if ($statusRead -or $Spec.method.StartsWith('/briosa.SpatialAnalyzerSdkLifecycle/', [StringComparison]::Ordinal)) {
+            if ($rpc -eq 'ConnectToSpatialAnalyzer') { $methods += '/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState' }
+            $methods += $sdkRead
+        }
+        $methods += $Spec.method
+        if ($rpc) { $methods += @($methods[0], $sdkRead) }
+        $envelope.data.grpc_requests = @(
+            foreach ($method in $methods) {
+                @{ method = $method; status = if ($method -eq $Spec.method) { $methodStatus } else { 'OK' }
+                    elapsed_milliseconds = 3.5 }
+            }
+        )
+        if ($fixture.timingEdit -and $rpc -eq $fixture.timingRpc) {
+            $change = $envelope.data.grpc_requests | Where-Object { $_.method -eq $Spec.method } | Select-Object -Last 1
+            & $fixture.timingEdit $envelope $change
+            $exitCode = $envelope.exit_code
+        }
+    }
     if ($Surface -ceq 'MCP') {
         $envelope.Remove('exit_code')
         $isError = $exitCode -eq 6
@@ -527,6 +548,13 @@ function Test-Scenario($Case) {
             if (-not [object]::Equals($actual, $Case.reply[$key])) {
                 throw "Offline case '$($Case.name)' recorded a different $key."
             }
+        }
+    }
+    if ($Case.ContainsKey('timingCount')) {
+        $timings = $evidence.calls[0].grpc_requests
+        if ($timings -isnot [object[]] -or $timings.Length -ne $Case.timingCount -or
+            ($timings.Length -gt 0 -and $timings[0].elapsed_milliseconds -ne 3.5)) {
+            throw "Offline case '$($Case.name)' recorded different request timings."
         }
     }
 }
@@ -670,4 +698,43 @@ foreach ($setup in @(@{ app = 'EXITED'; appGeneration = 70 }, @{ app = 'FAULTED'
         changes = $close; secondary = '' }
     $count++
 }
+
+$timingEdits = [ordered]@{
+    'missing list' = { param($Envelope) $Envelope.data.Remove('grpc_requests') }
+    'object instead of list' = { param($Envelope, $Change) $Envelope.data.grpc_requests = $Change }
+    'additional entry member' = { param($Envelope, $Change) $Change.extension = $unsafe }
+    'unexpected method for the step' = { param($Envelope, $Change) $Change.method = '/briosa.SpatialAnalyzerLifecycle/CloseOwnedSpatialAnalyzer' }
+    'duplicate changing request' = { param($Envelope, $Change) $Envelope.data.grpc_requests += $Change }
+    'negative duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = -1 }
+    'numeric string duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = '3.5' }
+    'non-finite duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = [double]::PositiveInfinity }
+    'unknown gRPC status' = { param($Envelope, $Change) $Change.status = $unsafe }
+    'gRPC status differs from transport' = { param($Envelope, $Change) $Change.status = 'CANCELLED' }
+    'missing timed change' = { param($Envelope, $Change)
+        $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests | Where-Object { $_.method -ne $Change.method })
+        $Envelope.transport = $Envelope.data.grpc_requests[0]
+    }
+    'timed change reported as unsent' = { param($Envelope) $Envelope.data.request.request_sent = $false }
+}
+foreach ($surface in @('CLI', 'MCP')) {
+    foreach ($edit in $timingEdits.GetEnumerator()) {
+        Test-Scenario @{ name = "$($edit.Key) over $surface"; run = 'A'; surface = $surface
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'; timingEdit = $edit.Value }
+            check = 'response'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''
+            cleanupReads = 1; resolved = $false; reply = @{ grpc_requests = $null }; timingCount = 4 }
+        $count++
+    }
+}
+Test-Scenario @{ name = 'missing request timings before the first change'; run = 'B'
+    setup = @{ timingEdit = $timingEdits['missing list'] }; check = 'response'
+    changes = ''; secondary = ''; cleanupReads = 0; reply = @{ grpc_requests = $null } }
+$count++
+Test-Scenario @{ name = 'empty timing list for a command that made no requests'; run = 'B'
+    setup = @{ timingEdit = { param($Envelope)
+        $Envelope.data.grpc_requests = @()
+        $Envelope.transport = $null
+        $Envelope.outcome = 'rejected_locally'; $Envelope.exit_code = 3
+    } }
+    check = 'command_outcome'; changes = ''; secondary = ''; timingCount = 0 }
+$count++
 Write-Host "Passed $count offline CLI lifecycle checks."

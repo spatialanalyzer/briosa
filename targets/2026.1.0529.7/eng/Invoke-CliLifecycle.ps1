@@ -376,6 +376,34 @@ function Get-CliLifecycleMpDisposition($Envelope, $Spec, $Row, $SdkGeneration) {
     }
 }
 
+function Get-CliLifecycleGrpcRequests($Requests, [string[]]$Methods, [string[]]$Statuses,
+    [string]$ChangingMethod, $RequestSent, $Transport) {
+    if ($Requests -isnot [object[]] -or ($ChangingMethod -and $RequestSent -isnot [bool])) { return }
+    $timings = [Collections.Generic.List[object]]::new()
+    $changes = 0
+    $transportObserved = $null -eq $Transport
+    foreach ($entry in $Requests) {
+        if ($entry -isnot [Collections.IDictionary] -or $entry.Count -ne 3) { return }
+        foreach ($key in $entry.Keys) {
+            if (-not (Get-CliSmokeToken $key @('method', 'status', 'elapsed_milliseconds'))) { return }
+        }
+        $method = Get-CliSmokeToken $entry.method $Methods
+        $status = Get-CliSmokeToken $entry.status $Statuses
+        $elapsed = $entry.elapsed_milliseconds
+        if (-not $method -or -not $status -or
+            (-not (Test-CliSmokeInteger $elapsed) -and $elapsed -isnot [double]) -or
+            -not [double]::IsFinite($elapsed) -or $elapsed -lt 0) { return }
+        $timings.Add([ordered]@{ method = $method; status = $status; elapsed_milliseconds = $elapsed })
+        if (Test-CliSmokeEqual $method $ChangingMethod) { $changes++ }
+        if ((Test-CliSmokeEqual $method $Transport.method) -and (Test-CliSmokeEqual $status $Transport.status)) {
+            $transportObserved = $true
+        }
+    }
+    if (-not $transportObserved -or ($ChangingMethod -and $changes -ne [int]$RequestSent)) { return }
+    # Keep an observed empty array distinct from absent or unusable timings.
+    return ,$timings.ToArray()
+}
+
 function Invoke-CliLifecycleScenario {
     param(
         [string]$Run,
@@ -395,14 +423,18 @@ function Invoke-CliLifecycleScenario {
     $ErrorActionPreference = 'Stop'
     $sdkService = '/briosa.SpatialAnalyzerSdkLifecycle'
     $appService = '/briosa.SpatialAnalyzerLifecycle'
+    $sdkReadMethod = "$sdkService/GetSpatialAnalyzerSdkState"
+    $appReadMethod = "$appService/GetSpatialAnalyzerState"
+    $infoMethod = '/briosa.DiscoveryService/GetServerInfo'
+    $capabilitiesMethod = '/briosa.DiscoveryService/ListCapabilities'
     $operation = 'analysis_operations.get_number_of_collections'
-    $status = @{ command = 'lifecycle status'; tool = 'briosa_lifecycle_status'; method = "$appService/GetSpatialAnalyzerState" }
+    $status = @{ command = 'lifecycle status'; tool = 'briosa_lifecycle_status'; method = $appReadMethod }
     $start = @{ command = 'lifecycle start-spatial-analyzer-sdk'; tool = 'briosa_start_spatial_analyzer_sdk'; rpc = 'StartSpatialAnalyzerSdk'; method = "$sdkService/StartSpatialAnalyzerSdk" }
     $connect = @{ command = 'lifecycle connect-to-spatial-analyzer'; tool = 'briosa_connect_to_spatial_analyzer'; rpc = 'ConnectToSpatialAnalyzer'; method = "$sdkService/ConnectToSpatialAnalyzer" }
     $stop = @{ command = 'lifecycle stop-spatial-analyzer-sdk'; tool = 'briosa_stop_spatial_analyzer_sdk'; rpc = 'StopSpatialAnalyzerSdk'; method = "$sdkService/StopSpatialAnalyzerSdk" }
     $launch = @{ command = 'lifecycle launch-spatial-analyzer'; rpc = 'LaunchSpatialAnalyzer'; method = "$appService/LaunchSpatialAnalyzer" }
     $close = @{ command = 'lifecycle close-owned-spatial-analyzer'; rpc = 'CloseOwnedSpatialAnalyzer'; method = "$appService/CloseOwnedSpatialAnalyzer" }
-    $describe = @{ command = 'ops describe'; tool = 'briosa_describe_operation'; method = '/briosa.DiscoveryService/ListCapabilities'; operation_id = $operation }
+    $describe = @{ command = 'ops describe'; tool = 'briosa_describe_operation'; method = $capabilitiesMethod; operation_id = $operation }
     $call = @{ command = 'call'; tool = 'briosa_query'; method = '/briosa.AnalysisOperations/GetNumberOfCollections'; operation_id = $operation }
     $state = @{ check = 'response'; uncertain = $false; readOnly = $false; sent = @{}; attachment = $null; cleanup = $false }
     $sdkPin = $null
@@ -439,6 +471,8 @@ function Invoke-CliLifecycleScenario {
 
     function Invoke-LifecycleStep($Spec, $Arguments = @{}, [string]$OnSurface = $Surface) {
         $previouslyUncertain = $state.uncertain
+        $isStatus = Test-CliSmokeEqual $Spec.command $status.command
+        $isLifecycle = $isStatus -or $Spec.rpc
         $state.check = 'progress_write'
         $row = [ordered]@{
             step = $Evidence.calls.Count + 1
@@ -461,6 +495,7 @@ function Invoke-CliLifecycleScenario {
             mp_code = $null
             disposition = if ((Test-CliSmokeEqual $Spec.command 'call')) { 'outcome-unknown' }
         }
+        if ($isLifecycle) { $row.grpc_requests = $null }
         if ($Spec.rpc -and $state.sent.ContainsKey($Spec.rpc)) {
             throw 'The changing command was already issued in this phase.'
         }
@@ -482,7 +517,6 @@ function Invoke-CliLifecycleScenario {
         }
         $row.duration_to_abandonment = $null -ne $abandonedAt
         $row.duration_ms = if ($row.duration_to_abandonment) { $abandonedAt } else { $timer.ElapsedMilliseconds }
-        # Project any future per-request measurements from this reply here.
         $envelope = $result.envelope
         $facts = $envelope.data.request
         $info = $envelope.data.server_info
@@ -499,8 +533,7 @@ function Invoke-CliLifecycleScenario {
             'INTERNAL','UNAVAILABLE','DATA_LOSS','UNAUTHENTICATED')
         $row.transport = [ordered]@{
             method = Get-CliSmokeToken $envelope.transport.method @(
-                $Spec.method, "$sdkService/GetSpatialAnalyzerSdkState", "$appService/GetSpatialAnalyzerState",
-                '/briosa.DiscoveryService/GetServerInfo', '/briosa.DiscoveryService/ListCapabilities')
+                $Spec.method, $sdkReadMethod, $appReadMethod, $infoMethod, $capabilitiesMethod)
             status = Get-CliSmokeToken $envelope.transport.status $statuses
         }
         $row.diagnostic_code = Get-CliLifecycleDiagnostic $envelope.failure.diagnostic_code
@@ -533,6 +566,13 @@ function Invoke-CliLifecycleScenario {
             (Test-CliSmokeEqual $envelope.command $Spec.command) -and
             $(if (Test-CliSmokeEqual $OnSurface 'MCP') { -not $envelope.Contains('exit_code') }
                 else { (Test-CliSmokeInteger $envelope.exit_code) -and $row.exit_code -eq $envelope.exit_code })
+        if ($responseMatches -and $isLifecycle) {
+            $methods = @($infoMethod, $capabilitiesMethod, $sdkReadMethod, $Spec.method)
+            if (Test-CliSmokeEqual $Spec.rpc $connect.rpc) { $methods += $appReadMethod }
+            $changingMethod = if ($Spec.rpc) { $Spec.method }
+            $row.grpc_requests = Get-CliLifecycleGrpcRequests $envelope.data.grpc_requests $methods $statuses $changingMethod $facts.request_sent $envelope.transport
+            $responseMatches = $null -ne $row.grpc_requests
+        }
         $serverMatches = Test-ServerIdentity $envelope
         $attachment = $envelope.mcp.session.attachment_id
         $isMcp = Test-CliSmokeEqual $OnSurface 'MCP'
