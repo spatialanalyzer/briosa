@@ -397,6 +397,7 @@ $transport = {
                 elseif ($fixture.app -ceq 'FAULTED') { 'spatial-analyzer-launch-failed' }
                 elseif ($fixture.app -ceq 'NOT_RUNNING') { 'spatial-analyzer-not-running' }
                 elseif ($fixture.owner -ceq 'EXTERNAL') { 'external-spatial-analyzer-running' }
+            elseif ($rpc -ceq 'CloseOwnedSpatialAnalyzer' -and $fixture.failClose) { 'spatial-analyzer-close-not-accepted' }
                 else { 'spatial-analyzer-running' }
             }
         }
@@ -467,6 +468,10 @@ $transport = {
                 $envelope.transport.status = 'DATA_LOSS'
                 $envelope.failure = @{ source = 'server'; kind = 'OPERATION_FAILURE_KIND_OUTPUT_RETRIEVAL_FAILURE' }
                 $envelope.execution.disposition_source = 'operation_error'
+            }
+            'output_write_failed' {
+                $exitCode = 12
+                $envelope.failure = @{ source = 'cli'; diagnostic_code = 'result-format-failed' }
             }
             'completion_evidence_unavailable' { $exitCode = 10 }
         }
@@ -648,6 +653,7 @@ foreach ($mpCase in @(
     @{ outcome = 'partial_success'; disposition = 'completed' },
     @{ outcome = 'mp_failed'; disposition = 'completed' },
     @{ outcome = 'outputs_incomplete'; disposition = 'completed' },
+    @{ outcome = 'output_write_failed'; disposition = 'completed' },
     @{ outcome = 'not_started'; disposition = 'not-started' }
 )) {
     foreach ($surface in @('CLI', 'MCP')) {
