@@ -236,6 +236,15 @@ on both targets. All 20 probes passed with Server 0.11.0 installed, and all
 then fell back to 0.10.2 after removal. The 0.4.0 clients selected 0.9.2 at
 both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7267922409)
 
+For the planned Server 0.12.0, each target's `compatibility.json` records
+`major` 3 and `revision` 3 for runtime identification of the connected
+SpatialAnalyzer release during readiness. The gate continues to plan 14
+acceptance jobs for the published `0.5.0` and `0.5.1` clients and the
+JavaScript `0.5.2` clients, whose `requiredContract` is 3.0. It continues to
+plan six pre-launch rejection jobs for the published `0.4.0` clients, which
+require 2.0. The matrix records 3.2 in `contract` until the Server 0.12.0
+release gate's reports are recorded. [Revision 3](../docs/development/contract-major-3.md#revision-3)
+
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
 installation/startup rejection only. Its success flag must never be described as operation compatibility.

@@ -126,8 +126,11 @@ licensed check of a packaged 2026 build on a matching station on 2026-12-01
 reported runtime verification for both when matching attestation was also
 configured
 ([packaged matching-station record](../../targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-01.md)).
-The 2024
-readiness probe still awaits licensed validation. One read-only MP step reaches an
+A licensed check of a packaged 2024 build on a matching station on 2026-12-02
+(`#483`) gave the same two results for SA `2024.1.0508.5`
+([2024 packaged matching-station record](../../targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md)).
+The probe stays **Provisional** on both targets until the vendor confirms the
+format. One read-only MP step reaches an
 application whose release is not yet known, and an SA release that lacks the
 `SA Version` choice fails the probe's MP step as a probe failure rather than a
 mismatch. Connected-SA operator attestation can arm execution only when the

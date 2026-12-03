@@ -76,6 +76,7 @@ internal static class BridgeContract
         0 => "0.10.0",
         1 => "0.10.1",
         2 => "0.10.2",
-        _ => "0.10.2 or later"
+        3 => "0.12.0",
+        _ => "0.12.0 or later"
     };
 }

@@ -52,8 +52,9 @@ any step, reading the connected SA version at runtime. A verified match admits
 the session. A verified mismatch blocks it even when the operator supplied a
 matching connected-SA attestation. If the probe succeeds with MP code 2 and
 returns unrecognized version text, a matching attestation can supply the missing
-identity. The SA 2024 readiness probe is **Provisional** and awaits licensed
-validation. The worker reports diagnostic codes only, never raw exception text.
+identity. The SA 2024 readiness probe passed a local licensed check on a matching
+station on 2026-12-02. It stays **Provisional** pending vendor confirmation of
+the version format and its meaning. The worker reports diagnostic codes only, never raw exception text.
 
 Every worker command starts from the target's own shipped command builder for
 the same request that the public phase uses. At most one explicit variation is

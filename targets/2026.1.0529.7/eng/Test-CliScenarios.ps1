@@ -97,9 +97,11 @@ $validationNotice = "Nothing ran: the server rejected the request before running
 $packagedTests = @(
     "ABrokenOrMissingErrorTrailerLeavesCompletionUnknown(trailer: `"undecodable`")",
     "ABrokenOrMissingErrorTrailerLeavesCompletionUnknown(trailer: `"missing`")",
-    "OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(version: `"0.10.0`", revision: 0, served: False)",
-    "OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(version: `"0.10.1`", revision: 1, served: False)",
-    "OnlyAServerAtRevisionTwoOfMajorThreeIsSentAnOperation(version: `"0.10.2`", revision: 2, served: True)",
+    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.0`", revision: 0, served: False)",
+    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.1`", revision: 1, served: False)",
+    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.2`", revision: 2, served: True)",
+    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.11.0`", revision: 2, served: True)",
+    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.12.0`", revision: 3, served: True)",
     "HostileTextFromSpatialAnalyzerStaysData",
     "TheWorkingFrameIsDeliveredWholeThroughBothTransports",
     "ACancelledMcpQueryInvalidatesTheSessionAndOnlyReattachmentContinues")
@@ -1230,13 +1232,13 @@ function Test-ScenarioHarness {
     # A successful envelope without its server, at another endpoint, or from another
     # server; and standard error with an extra line.
     $script:endpoint = "http://127.0.0.1:1"
-    $script:package = [pscustomobject]@{ Version = "0.0.0-harness"; SourceRevision = "0" * 40; InteropFingerprint = "sha256:x"; Major = 3; Revision = 2 }
+    $script:package = [pscustomobject]@{ Version = "0.0.0-harness"; SourceRevision = "0" * 40; InteropFingerprint = "sha256:x"; Major = 3; Revision = 3 }
     $good = [ordered]@{}
     foreach ($member in $envelopeMembers) { $good[$member] = $null }
     $good.envelope_version = 1; $good.command = "ops search"; $good.outcome = "succeeded"; $good.exit_code = 0
     $good.endpoint = $script:endpoint
     $good.server = [ordered]@{ briosa_version = $script:package.Version; source_revision = $script:package.SourceRevision; protocol_package = "briosa"
-        spatial_analyzer_target = $targetVersion; interop_fingerprint = "sha256:x"; compatibility = [ordered]@{ major = 3; revision = 2 }
+        spatial_analyzer_target = $targetVersion; interop_fingerprint = "sha256:x"; compatibility = [ordered]@{ major = 3; revision = 3 }
         expected_spatial_analyzer_target = $targetVersion; expected_compatibility_major = 3
         verified = $true; verification_problems = @(); execution_supported = $true }
     $good.transport = [ordered]@{ method = $discoveryMethod; status = "OK" }
