@@ -557,7 +557,7 @@ $transport = {
     }
     if ($Surface -ceq 'MCP') {
         $envelope.Remove('exit_code')
-        $isError = $exitCode -in @(3, 4, 5, 6, 13)
+        $isError = $exitCode -in @(1, 2, 3, 4, 5, 6, 13)
         $envelope.mcp = @{ tool = $Spec.tool; is_error = $isError; do_not_retry = -not $isError -and $exitCode -ne 0
             session = @{ state = 'attached'; attachment_id = '0102030405060708' } }
         return @{ envelope = $envelope; is_error = $isError }
@@ -1053,7 +1053,62 @@ foreach ($surface in @('CLI', 'MCP')) {
                 } } }
         $count++
     }
+    foreach ($early in @('usage', 'cancel after deadline', 'internal')) {
+        if ($surface -ceq 'CLI' -and $early -ceq 'internal') { continue }
+        $cancellation = $early -ceq 'cancel after deadline'
+        Test-Scenario @{ name = "$early with no changing RPC over $surface"; run = 'A'; surface = $surface
+            changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
+            check = $(if ($cancellation) { 'command_outcome' } else { 'server_identity' }); resolved = $true
+            handoff = $(if ($cancellation) { " Command '$command' was refused before it was sent." } else { " Command '$command' was not sent." })
+            handoffTimingCount = $(if ($cancellation) { 4 } else { 0 })
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
+                timingEdit = { param($Envelope)
+                    $Envelope.data.request = @{ rpc = 'ConnectToSpatialAnalyzer'; request_sent = $false
+                        evidence = 'cli'; acceptance = 'not_accepted' }
+                    if ($cancellation) {
+                        $Envelope.data.request.deadline_milliseconds = 5000
+                        $Envelope.outcome = 'rejected_locally'; $Envelope.exit_code = 3
+                        $Envelope.failure = @{ source = 'cli'; diagnostic_code = 'client-cancelled-before-send' }
+                        $Envelope.data.state_source = 'read'
+                        $Envelope.data.server_info_read = 'before_request'
+                        $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..3])
+                        $Envelope.transport = $Envelope.data.grpc_requests[-1]
+                    } else {
+                        $Envelope.outcome = if ($early -ceq 'usage') { 'usage_error' } else { 'internal_error' }
+                        $Envelope.exit_code = if ($early -ceq 'usage') { 2 } else { 1 }
+                        $Envelope.failure = @{ source = 'cli'; diagnostic_code = if ($early -ceq 'internal') { 'client-internal-error' }
+                            elseif ($surface -ceq 'MCP') { 'tool-arguments-invalid' } else { 'usage-invalid-value' } }
+                        if ($surface -ceq 'CLI') { $Envelope.endpoint = $null }
+                        $Envelope.server = $null; $Envelope.transport = $null
+                        $Envelope.data.server_info = $null; $Envelope.data.server_info_read = $null
+                        $Envelope.data.state_source = $null; $Envelope.data.sdk_state = $null
+                        $Envelope.data.spatial_analyzer_state = $null; $Envelope.data.grpc_requests = @()
+                    }
+                } } }
+        $count++
+    }
+    Test-Scenario @{ name = "Connect claims no association and supplies one over $surface"; run = 'A'; surface = $surface
+        changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
+        check = 'command_outcome'; resolved = $false
+        setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'
+            timingEdit = { param($Envelope) $Envelope.warnings = @(@{ code = 'application-not-associated' }) } } }
+    $count++
 }
+Test-Scenario @{ name = 'Start cannot supply an application snapshot'; run = 'A'
+    changes = 'StartSpatialAnalyzerSdk'; secondary = ''; handoffReads = 1; check = 'command_outcome'; resolved = $false
+    setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
+        timingEdit = { param($Envelope)
+            $Envelope.data.spatial_analyzer_state = @{ application_state = 'SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING'
+                ownership = 'SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL'; application_generation = 70; state_revision = '3'
+                diagnostic_code = 'external-spatial-analyzer-running' }
+        } } }
+$count++
+Test-Scenario @{ name = 'status contradicts its application observation'; run = 'B'; changes = ''; secondary = ''
+    check = 'command_outcome'; handoffReads = 0; resolved = $true
+    setup = @{ replyEdit = { param($Envelope)
+        $Envelope.warnings = @(@{ code = 'sdk-connected-application-not-running' })
+    } } }
+$count++
 foreach ($action in @(@{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch }, @{ rpc = 'CloseOwnedSpatialAnalyzer'; changes = $close })) {
     Test-Scenario @{ name = "$($action.rpc) supplies an SDK snapshot"; run = 'B'; check = 'command_outcome'
         changes = $action.changes; secondary = ''; handoffReads = 1; resolved = $false
