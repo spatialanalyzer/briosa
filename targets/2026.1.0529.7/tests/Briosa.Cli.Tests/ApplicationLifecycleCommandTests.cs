@@ -23,6 +23,7 @@ public sealed class ApplicationLifecycleCommandTests
         Assert.Equal(3, run.ExitCode);
         Assert.Equal("lifecycle-not-allowed", run.DiagnosticCode);
         Assert.False(RequestSent(run));
+        Assert.Empty(run.Data["grpc_requests"]!.AsArray());
         Assert.Empty(server.Calls);
     }
 

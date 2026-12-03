@@ -57,7 +57,8 @@ internal sealed partial class BridgeEngine
         ["spatial_analyzer_state"] = null,
         ["state_source"] = null,
         ["server_info"] = null,
-        ["server_info_read"] = null
+        ["server_info_read"] = null,
+        [LifecycleRequestTimings.Member] = new JsonArray()
     };
 
     private static async Task<GetServerInfoResponse?> VerifyLifecycleServerAsync(BridgeEnvelope envelope, JsonObject data,

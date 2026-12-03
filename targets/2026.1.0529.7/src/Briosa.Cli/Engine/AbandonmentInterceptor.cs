@@ -10,6 +10,7 @@ namespace Briosa.Cli.Engine;
 /// response was not read to the end. The decision is made before the failure reaches
 /// the caller, so whoever sees the failure also sees the connection marked. Only unary
 /// calls exist on this channel; any other kind is refused rather than left unobserved.
+/// This also records the client-observed status and duration for lifecycle results.
 /// </summary>
 internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Interceptor
 {
@@ -18,8 +19,20 @@ internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Intercepto
     {
         ArgumentNullException.ThrowIfNull(continuation);
         var startedBefore = guard.Started;
-        var call = continuation(request, context);
-        return new AsyncUnaryCall<TResponse>(ObserveAsync(call.ResponseAsync, startedBefore, context.Method.FullName),
+        var method = context.Method.FullName;
+        var timing = LifecycleRequestTimings.Begin(method);
+        AsyncUnaryCall<TResponse> call;
+        try
+        {
+            call = continuation(request, context);
+        }
+        catch (Exception failure) when (timing is not null)
+        {
+            timing.Complete(failure);
+            throw;
+        }
+
+        return new AsyncUnaryCall<TResponse>(ObserveAsync(call.ResponseAsync, startedBefore, method, timing),
             call.ResponseHeadersAsync, call.GetStatus, call.GetTrailers, call.Dispose);
     }
 
@@ -44,14 +57,18 @@ internal sealed class AbandonmentInterceptor(SubmissionGuard guard) : Intercepto
 
     // The method name is recorded only as evidence of which call was abandoned, for the
     // texts that report it; it is the client's own method name, never server text.
-    private async Task<TResponse> ObserveAsync<TResponse>(Task<TResponse> response, int startedBefore, string method)
+    private async Task<TResponse> ObserveAsync<TResponse>(Task<TResponse> response, int startedBefore, string method,
+        LifecycleRequestTimings.Request? timing)
     {
         try
         {
-            return await response.ConfigureAwait(false);
+            var result = await response.ConfigureAwait(false);
+            timing?.Complete();
+            return result;
         }
-        catch
+        catch (Exception failure)
         {
+            timing?.Complete(failure);
             guard.CallFailed(startedBefore);
             guard.NameAbandoned(method);
             throw;

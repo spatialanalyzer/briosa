@@ -47,6 +47,9 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     public ConcurrentQueue<ReceivedCall> Calls { get; } = new();
 
+    /// <summary>Called for each method at handler entry, before reading the request body.</summary>
+    public Action<string>? HandlerEntered { get; set; }
+
     public IReadOnlyList<ReceivedCall> MpCalls => Calls.Where(call => !call.Path.StartsWith(
         "/briosa.DiscoveryService/", StringComparison.Ordinal)).ToArray();
 
@@ -129,11 +132,12 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext context)
     {
+        var path = context.Request.Path.Value ?? string.Empty;
+        HandlerEntered?.Invoke(path);
         using var body = new MemoryStream();
         await context.Request.Body.CopyToAsync(body, context.RequestAborted).ConfigureAwait(false);
         var frame = body.ToArray();
         var payload = frame.Length >= 5 ? frame[5..] : [];
-        var path = context.Request.Path.Value ?? string.Empty;
         var call = new ReceivedCall(
             path,
             context.Request.Headers[Wire.CallerRestrictionHeader].Select(value => value ?? string.Empty).ToArray(),

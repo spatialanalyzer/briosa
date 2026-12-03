@@ -33,12 +33,14 @@ internal static class CliApplication
             "  ops describe OPERATION_ID [--endpoint URL]",
             "  call OPERATION_ID (--json TEXT | --input FILE) [--output FILE] [--max-inline-bytes N]",
             "       [--deadline-seconds N] [--endpoint URL]",
-            "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle]",
+            "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle] [--allow application-lifecycle]",
             "  lifecycle start-spatial-analyzer-sdk --allow sdk-lifecycle [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle connect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle reconnect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle recover-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle stop-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle launch-spatial-analyzer --allow application-lifecycle [--start-minimized] [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle close-owned-spatial-analyzer --allow application-lifecycle --expected-application-generation N [--deadline-seconds N] [--endpoint URL]",
             "Lifecycle changes work with Server 0.10.2 or later for SA 2026.1.0529.7.",
             "  version",
             "  help",
@@ -60,6 +62,7 @@ internal static class CliApplication
             return await Mcp.McpCommand.RunAsync(arguments, host, cancellationToken).ConfigureAwait(false);
         }
 
+        using var timings = arguments is ["lifecycle", ..] ? new LifecycleRequestTimings(host.Environment.Time) : null;
         BridgeEnvelope envelope;
         try
         {
@@ -74,6 +77,7 @@ internal static class CliApplication
             };
         }
 
+        timings?.WriteTo(envelope);
         var exitCode = ExitCodes.For(envelope.Outcome);
         var bytes = envelope.ToUtf8(exitCode);
         await host.StandardOutput.WriteAsync(bytes, cancellationToken: CancellationToken.None).ConfigureAwait(false);

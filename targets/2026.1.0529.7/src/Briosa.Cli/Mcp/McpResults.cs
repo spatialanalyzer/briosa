@@ -153,6 +153,11 @@ internal static class McpResults
             var fallback = McpLifecycleTools.ChangingMethod(tool) is { } method && mayHaveSent
                 ? LifecycleFaultAfterSend(tool, method, outcome.Session.Endpoint, allowed, "result-report-failed")
                 : InternalError(tool, outcome.Session.Endpoint, allowed);
+            if (outcome.Envelope.Data?[LifecycleRequestTimings.Member] is JsonArray timings)
+            {
+                fallback.Data![LifecycleRequestTimings.Member] = timings.DeepClone();
+            }
+
             fallback.Failure = BridgeEngine.Failure("cli", "result-report-failed");
             return Build(tool, outcome with { Envelope = fallback });
         }

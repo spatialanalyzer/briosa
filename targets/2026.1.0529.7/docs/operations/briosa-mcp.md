@@ -239,6 +239,18 @@ of network requests, plus any time waiting for the session and local processing.
 MCP uses the published-bound deadlines and offers no per-tool deadline override.
 
 Lifecycle results carry `data.request` instead of MP `execution` evidence.
+In `structuredContent.data.grpc_requests` and its text copy, they also carry
+the [CLI's per-request timings](briosa-cli.md#lifecycle-results), in dispatch
+order for that tool call. For example, the beginning of the list can be
+
+```json
+{"grpc_requests":[{"method":"/briosa.DiscoveryService/GetServerInfo","status":"OK","elapsed_milliseconds":3.5}]}
+```
+
+The array is empty if the tool call starts no gRPC calls. The host can time the
+whole tool call through receipt of the response, including any wait for the
+session.
+
 `isError` is true for a rejected request before hand-off or a refusal
 established by the server's evidence. `lifecycle_failed`,
 `lifecycle_continuing`, and `lifecycle_outcome_unknown` carry

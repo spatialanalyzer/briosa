@@ -259,11 +259,25 @@ does not authorize sending Close again.
 The result uses envelope version 1. `execution` and `failure.kind` are null.
 `data` includes `lifecycle_version` (1), `allowed`, `sdk_state`,
 `spatial_analyzer_state`, `state_source`, `server_info`, `server_info_read`, and
-`request`. State snapshots use exact protobuf JSON field names. `state_source`
+`request`, followed by `grpc_requests`. State snapshots use exact protobuf JSON field names. `state_source`
 reports `read`, `response`, or `lifecycle_error` for state returned by a
 lifecycle read or the changing RPC. `server_info_read` is
 `before_request`, `after_request`, or null when server information was unavailable.
 `request` is null for `lifecycle status`.
+
+`data.grpc_requests` lists, in dispatch order, the gRPC calls the command starts,
+including discovery, the changing request, and any subsequent reads. Each entry
+gives the full `method` path, the client-observed gRPC `status` (including
+`CANCELLED` or `DEADLINE_EXCEEDED`), and `elapsed_milliseconds` from starting
+the call to receiving its response or error, measured by the CLI on a monotonic
+clock. It is an empty array when the command starts no gRPC calls. Time the CLI
+process through exit to measure the whole command.
+
+For example, the first entry of a successful lifecycle read can be
+
+```json
+{"method":"/briosa.DiscoveryService/GetServerInfo","status":"OK","elapsed_milliseconds":3.5}
+```
 
 For a change, `data.request` records `rpc` and `deadline_milliseconds` along
 with four independent facts.
@@ -369,7 +383,7 @@ data.
 
 | Member | Meaning |
 | --- | --- |
-| `envelope_version` | `1`. It changes when a member is added, removed, or changes meaning. |
+| `envelope_version` | `1`. It changes when a top-level member is added, removed, or changes meaning. |
 | `command` | For example `call` or `ops search`. |
 | `outcome` | The [overall outcome](#outcomes-and-exit-codes). It summarizes the members below; it never replaces them. |
 | `exit_code` | The process exit code. |

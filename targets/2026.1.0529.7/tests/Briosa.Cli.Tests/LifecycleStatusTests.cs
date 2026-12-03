@@ -16,7 +16,7 @@ public sealed class LifecycleStatusTests
         var expected = fixture["usage"]!.AsArray().Select(line => line!.GetValue<string>()).ToList();
         expected.Insert(2, "  lifecycle status [--endpoint URL] (Server 0.10.0 or later for SA 2026.1.0529.7)");
         var mcpIndex = expected.IndexOf("  mcp [--max-inline-bytes N] [--endpoint URL]");
-        expected[mcpIndex] += " [--allow sdk-lifecycle]";
+        expected[mcpIndex] += " [--allow sdk-lifecycle] [--allow application-lifecycle]";
         expected.InsertRange(mcpIndex + 1,
         [
             "  lifecycle start-spatial-analyzer-sdk --allow sdk-lifecycle [--deadline-seconds N] [--endpoint URL]",
@@ -24,6 +24,8 @@ public sealed class LifecycleStatusTests
             "  lifecycle reconnect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle recover-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle stop-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle launch-spatial-analyzer --allow application-lifecycle [--start-minimized] [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle close-owned-spatial-analyzer --allow application-lifecycle --expected-application-generation N [--deadline-seconds N] [--endpoint URL]",
             "Lifecycle changes work with Server 0.10.2 or later for SA 2026.1.0529.7."
         ]);
         var help = await CliRun.RunAsync(["help"]);
@@ -127,11 +129,17 @@ public sealed class LifecycleStatusTests
         Assert.Equal("succeeded", result.Outcome);
         Assert.False(result.IsError);
         Assert.Equal("attached", result.Mcp["session"]!["state"]!.GetValue<string>());
-        Assert.True(JsonNode.DeepEquals(cli.Data, result.Data));
         string[] paths =
         [
             "/briosa.DiscoveryService/GetServerInfo", "/briosa.DiscoveryService/ListCapabilities", SdkRead, ApplicationRead
         ];
+        foreach (var data in new[] { cli.Data, result.Data })
+        {
+            Assert.Equal(paths, data["grpc_requests"]!.AsArray().Select(request => request!["method"]!.GetValue<string>()));
+            data.AsObject().Remove("grpc_requests");
+        }
+
+        Assert.True(JsonNode.DeepEquals(cli.Data, result.Data));
         Assert.Equal(paths.Concat(paths), server.Calls.Select(call => call.Path));
     }
 }
