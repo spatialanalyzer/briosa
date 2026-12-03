@@ -45,7 +45,7 @@ public sealed class McpProtocolTests
     }
 
     [Fact]
-    public async Task ToolsListIsTheFivePinnedToolsAndSendsNothing()
+    public async Task ToolsListIsThePinnedDefaultSurfaceAndSendsNothing()
     {
         await using var server = await FakeBriosaServer.StartAsync();
         await using var run = McpRun.Start(server.Endpoint);

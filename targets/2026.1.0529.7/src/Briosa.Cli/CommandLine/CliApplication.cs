@@ -25,6 +25,7 @@ internal static class CliApplication
         [
             "Briosa.Cli <command> [options]",
             "  status [--endpoint URL]",
+            "  lifecycle status [--endpoint URL] (Server 0.10.0 or later for SA 2026.1.0529.7)",
             "  ops categories [--endpoint URL]",
             "  ops search [--query TEXT] [--category NAME] [--effect read_only|mutating|unknown]",
             "             [--risk-flag FLAG]... [--tier read_only|read_only_restricted|mutating|excluded]",
@@ -32,7 +33,13 @@ internal static class CliApplication
             "  ops describe OPERATION_ID [--endpoint URL]",
             "  call OPERATION_ID (--json TEXT | --input FILE) [--output FILE] [--max-inline-bytes N]",
             "       [--deadline-seconds N] [--endpoint URL]",
-            "  mcp [--max-inline-bytes N] [--endpoint URL]",
+            "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle]",
+            "  lifecycle start-spatial-analyzer-sdk --allow sdk-lifecycle [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle connect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle reconnect-to-spatial-analyzer --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle recover-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "  lifecycle stop-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
+            "Lifecycle changes work with Server 0.10.2 or later for SA 2026.1.0529.7.",
             "  version",
             "  help",
             "The endpoint defaults to " + LoopbackEndpoint.DefaultText + " and must be an IP loopback address.",
@@ -106,7 +113,8 @@ internal static class CliApplication
             var refused = new BridgeEnvelope(command.Name, BridgeOutcome.RejectedLocally)
             {
                 Failure = BridgeEngine.Failure("cli", "endpoint-not-loopback"),
-                Execution = NotSentFor(command.Name)
+                Execution = NotSentFor(command.Name),
+                Data = LifecycleDataFor(command.Name, command.Values(BridgeGrants.Option))
             };
             refused.Guidance.Add("The endpoint must be http:// with an IP loopback address (127.0.0.0/8 or [::1]) " +
                 "and an explicit port. Hostnames, including localhost, are rejected.");
@@ -114,8 +122,31 @@ internal static class CliApplication
         }
 
         var engine = new BridgeEngine(endpoint!, environment);
+        if (SdkLifecycleActions.Parse(command.Name) is { } lifecycle)
+        {
+            var allowed = command.Values(BridgeGrants.Option);
+            // The permission failure sends nothing, even if an argument is missing.
+            if (!allowed.Contains(BridgeGrants.SdkLifecycle))
+            {
+                return await engine.ChangeLifecycleAsync(new LifecycleRequest(lifecycle, 0, allowed),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!TryReadInteger(command.Option(SdkLifecycleActions.GenerationOption), 1, int.MaxValue, 0, out var generation) ||
+                (lifecycle != SdkLifecycleAction.Start && generation == 0) ||
+                !TryReadInteger(command.Option(SdkLifecycleActions.DeadlineOption), 1, 86_400, 0, out var seconds))
+            {
+                return UsageError(command.Name, "usage-invalid-value", allowed);
+            }
+
+            return await engine.ChangeLifecycleAsync(new LifecycleRequest(lifecycle, generation, allowed,
+                seconds == 0 ? null : TimeSpan.FromSeconds(seconds)), cancellationToken).ConfigureAwait(false);
+        }
+
         switch (command.Name)
         {
+            case "lifecycle status":
+                return await engine.LifecycleStatusAsync([], cancellationToken).ConfigureAwait(false);
             case "status":
                 return await engine.StatusAsync(cancellationToken).ConfigureAwait(false);
             case "ops categories":
@@ -238,15 +269,24 @@ internal static class CliApplication
         text.Length is > 0 and <= 64 && text[0] is >= 'a' and <= 'z' &&
         text.All(character => character is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
 
-    private static BridgeEnvelope UsageError(string? command, string code)
+    private static BridgeEnvelope UsageError(string? command, string code, IReadOnlyList<string>? allowed = null)
     {
         var envelope = new BridgeEnvelope(command ?? "unknown", BridgeOutcome.UsageError)
         {
             Failure = BridgeEngine.Failure("cli", code),
             Execution = NotSentFor(command),
-            Data = new JsonObject { ["usage"] = new JsonArray(Usage.Select(line => (JsonNode)line).ToArray()) }
+            Data = LifecycleDataFor(command, allowed ?? []) ??
+                new JsonObject { ["usage"] = new JsonArray(Usage.Select(line => (JsonNode)line).ToArray()) }
         };
         return envelope;
+    }
+
+    private static JsonObject? LifecycleDataFor(string? command, IReadOnlyList<string> allowed)
+    {
+        var action = SdkLifecycleActions.Parse(command);
+        return action is not null || command == "lifecycle status"
+            ? BridgeEngine.CreateLifecycleData(allowed, action)
+            : null;
     }
 
     // A call refused before any RPC reports, like every local rejection of a call,

@@ -33,6 +33,8 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     public string Endpoint { get; }
 
+    public Func<FakeReply>? ServerInfoReply { get; set; }
+
     public GetServerInfoResponse ServerInfo { get; set; } = DefaultServerInfo();
 
     public ListCapabilitiesResponse AllCapabilities { get; set; } = ServerProjection.AllCapabilities;
@@ -143,7 +145,7 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
         switch (path)
         {
             case "/briosa.DiscoveryService/GetServerInfo":
-                reply = FakeReply.Ok(ServerInfo);
+                reply = ServerInfoReply?.Invoke() ?? FakeReply.Ok(ServerInfo);
                 break;
             case "/briosa.DiscoveryService/ListCapabilities" when CapabilitiesReply is { } capabilitiesReply:
                 reply = capabilitiesReply();

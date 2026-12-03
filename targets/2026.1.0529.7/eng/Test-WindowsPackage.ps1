@@ -437,7 +437,7 @@ try {
             }
             else {
                 Assert-Condition `
-                    -Condition (@($envelope.data.usage) -ccontains "  mcp [--max-inline-bytes N] [--endpoint URL]") `
+                    -Condition (@($envelope.data.usage) -ccontains "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle]") `
                     -Message "The packaged CLI's help does not list the mcp command."
             }
         }

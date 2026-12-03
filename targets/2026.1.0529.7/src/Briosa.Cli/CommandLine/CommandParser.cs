@@ -1,3 +1,5 @@
+using Briosa.Cli.Engine;
+
 namespace Briosa.Cli.CommandLine;
 
 /// <summary>A command line that matched one command's grammar.</summary>
@@ -34,6 +36,12 @@ internal static class CommandParser
             ["help"] = new(0, [], [], []),
             ["version"] = new(0, [], [], []),
             ["status"] = new(0, [EndpointOption], [], []),
+            ["lifecycle status"] = new(0, [EndpointOption], [], []),
+            [SdkLifecycleActions.Start] = LifecycleGrammar(needsGeneration: false),
+            [SdkLifecycleActions.Connect] = LifecycleGrammar(needsGeneration: true),
+            [SdkLifecycleActions.Reconnect] = LifecycleGrammar(needsGeneration: true),
+            [SdkLifecycleActions.Recover] = LifecycleGrammar(needsGeneration: true),
+            [SdkLifecycleActions.Stop] = LifecycleGrammar(needsGeneration: true),
             ["ops categories"] = new(0, [EndpointOption], [], []),
             ["ops search"] = new(0,
                 [EndpointOption, "--query", "--category", "--effect", "--tier", "--offset", "--limit"],
@@ -44,7 +52,7 @@ internal static class CommandParser
                 [EndpointOption, "--json", "--input", "--output", "--max-inline-bytes", "--deadline-seconds"],
                 [],
                 []),
-            ["mcp"] = new(0, [EndpointOption, "--max-inline-bytes"], [], [])
+            ["mcp"] = new(0, [EndpointOption, "--max-inline-bytes"], [BridgeGrants.Option], [])
         };
 
     public static IReadOnlyCollection<string> Commands => Grammars.Keys.ToArray();
@@ -68,14 +76,14 @@ internal static class CommandParser
 
         var consumed = 1;
         var name = arguments[0];
-        if (string.Equals(name, "ops", StringComparison.Ordinal))
+        if (name is "ops" or "lifecycle")
         {
             if (arguments.Count < 2)
             {
                 return Fail("usage-missing-command", out errorCode);
             }
 
-            name = "ops " + arguments[1];
+            name += " " + arguments[1];
             consumed = 2;
         }
 
@@ -136,8 +144,18 @@ internal static class CommandParser
             }
         }
 
+        if (!BridgeGrants.AreValid(command.Values(BridgeGrants.Option)))
+        {
+            return Fail("usage-invalid-value", out errorCode);
+        }
+
         return command.Arguments.Count < grammar.Arguments ? Fail("usage-missing-argument", out errorCode) : command;
     }
+
+    private static CommandGrammar LifecycleGrammar(bool needsGeneration) =>
+        new(0, needsGeneration
+            ? [EndpointOption, SdkLifecycleActions.DeadlineOption, SdkLifecycleActions.GenerationOption]
+            : [EndpointOption, SdkLifecycleActions.DeadlineOption], [BridgeGrants.Option], []);
 
     private static ParsedCommand? Fail(string code, out string? errorCode)
     {

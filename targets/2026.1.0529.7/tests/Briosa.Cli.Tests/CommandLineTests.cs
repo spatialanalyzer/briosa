@@ -80,7 +80,8 @@ public sealed class CommandLineTests
         var version = await CliRun.RunAsync(["version"]);
 
         Assert.Equal(0, help.ExitCode);
-        Assert.Equal(15, help.Data["usage"]!.AsArray().Count);
+        Assert.Contains(help.Data["usage"]!.AsArray(), line =>
+            line!.GetValue<string>().StartsWith("  lifecycle status ", StringComparison.Ordinal));
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(Wire.Target, version.Data["spatial_analyzer_target"]!.GetValue<string>());
         Assert.Equal(2, version.Data["minimum_revision_for_call"]!.GetValue<int>());
@@ -127,7 +128,11 @@ public sealed class CommandLineTests
             ["outputs_incomplete"] = 9,
             ["completion_evidence_unavailable"] = 10,
             ["started_outcome_unknown"] = 11,
-            ["output_write_failed"] = 12
+            ["output_write_failed"] = 12,
+            ["lifecycle_refused"] = 13,
+            ["lifecycle_failed"] = 14,
+            ["lifecycle_continuing"] = 15,
+            ["lifecycle_outcome_unknown"] = 16
         }, table);
     }
 }

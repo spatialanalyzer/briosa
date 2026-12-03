@@ -23,5 +23,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <None Update="Fixtures/default-surface-0.11.0.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/operations/briosa-mcp.md" Link="Guides/briosa-mcp.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

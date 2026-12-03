@@ -49,12 +49,16 @@ internal sealed class McpRun : IAsyncDisposable
     public Task<int> Completion => _run;
 
     public static McpRun Start(string endpoint, BridgeEnvironment? environment = null, int? maximumInlineBytes = null,
-        ConnectionOptions? connection = null, Func<string>? attachmentIds = null, McpTestHooks? hooks = null)
+        ConnectionOptions? connection = null, Func<string>? attachmentIds = null, McpTestHooks? hooks = null,
+        IReadOnlyList<string>? allowed = null)
     {
         Assert.True(LoopbackEndpoint.TryParse(endpoint, out var parsed));
         var run = new McpRun();
         var settings = new McpServerSettings(parsed!, environment ?? TestEnvironment.Shared.Environment,
-            maximumInlineBytes ?? McpWire.DefaultInlineCap, connection ?? ConnectionOptions.Attachment, attachmentIds, hooks);
+            maximumInlineBytes ?? McpWire.DefaultInlineCap, connection ?? ConnectionOptions.Attachment, attachmentIds, hooks)
+        {
+            Allowed = allowed ?? []
+        };
         var input = run._input.Reader.AsStream();
         var output = run._output.Writer.AsStream();
         run._run = Task.Run(async () =>

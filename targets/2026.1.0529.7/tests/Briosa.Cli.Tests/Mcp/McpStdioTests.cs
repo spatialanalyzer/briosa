@@ -180,7 +180,7 @@ public sealed class McpStdioTests
 
         Assert.Equal(0, process.ExitCode);
         Assert.Equal("2025-11-25", initialize["result"]!["protocolVersion"]!.GetValue<string>());
-        Assert.Equal(5, tools["result"]!["tools"]!.AsArray().Count);
+        Assert.Equal(McpWire.ToolNames.Length, tools["result"]!["tools"]!.AsArray().Count);
         var result = new McpToolResult(query["result"]!.AsObject());
         Assert.Equal("not_started", result.Outcome);
         Assert.True(result.IsError);

@@ -6,8 +6,7 @@ without writing a program. It writes one JSON document per command to standard
 output. `Briosa.Cli.exe mcp` runs the same engine as a local stdio MCP server for AI
 hosts; see [Briosa MCP server](briosa-mcp.md).
 
-Briosa does not replace SpatialAnalyzer, and the CLI runs only read-only operations. What
-works depends on what is running:
+The CLI runs read-only MP operations. The SDK lifecycle commands require a separate grant. What works depends on what is running:
 
 - **Nothing else:** `version` and `help` work offline. A `status`, `ops` or `call` command
   that passes the checks the CLI makes before sending anything reports that the Briosa
@@ -22,8 +21,7 @@ works depends on what is running:
   to and ready for. Until it is, the server does not start the operation and says why.
 
 `Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
-2026.1.0529.7, beside `Briosa.Server.exe`, from the first release that ships it
-(planned as Server 0.11.0); see [Windows x64 package](windows-package.md#briosa-cli-and-mcp-server).
+2026.1.0529.7, beside `Briosa.Server.exe`, starting with Server 0.11.0; see [Windows x64 package](windows-package.md#briosa-cli-and-mcp-server).
 It uses the package's own .NET runtime, so nothing else needs installing. From the
 package directory:
 
@@ -34,13 +32,12 @@ package directory:
 From a source checkout of this target, `dotnet run --project src/Briosa.Cli -c Release --
 status` runs the same commands. See [what is not here yet](#what-is-not-here-yet).
 
-## What it does and does not do
+## Operation and lifecycle access
 
-- **Attach only.** The CLI talks to a server that the engineer started, for
-  example with the Control Center. It never starts or stops a server, never
-  starts, connects, reconnects, or recovers the SDK or SpatialAnalyzer, and sends
-  no lifecycle RPC. If the server is not running, the command reports that and
-  stops.
+- **Operator-managed server and application.** The CLI talks to a Briosa server the
+  engineer started, for example with the Control Center. The engineer also starts
+  and closes SpatialAnalyzer and manages version evidence. An explicit
+  `sdk-lifecycle` grant enables SDK changes on the running server.
 - **Local only.** The endpoint is `http://127.0.0.1:50051` unless `--endpoint`
   names another. It must be `http://`, an IP loopback address (`127.0.0.0/8` or
   `[::1]`), and an explicit port. Hostnames, including `localhost`, are rejected,
@@ -87,6 +84,7 @@ warning naming what an older server does not report.
 | Command | What it does |
 | --- | --- |
 | `status` | The server's identity, target, and compatibility; worker, connection, and execution-readiness states; the activated-SDK and connected-SpatialAnalyzer identity evidence (in Server releases after 0.11.0, planned as 0.12.0, for this target, normally runtime-verified; a runtime-verified connected-SA version is always in canonical four-part form, while an operator-attested connected-SA version is shown exactly as it was configured and is always a mismatch that never admits MP work if it is not the target's exact version text); the configured interaction mode; the admission profile and policy fingerprint. It warns when the configured interaction mode is not `SILENT`, because an operator dialog can then block an MP call. |
+| `lifecycle status` | The SDK and application lifecycle states, generations and revisions, plus the server's readiness, identity evidence, and lifecycle bounds. |
 | `ops categories` | The MP service categories with the number of operations each has, how many the server admits and denies, and how many fall in each bridge tier. |
 | `ops search` | A page of operations matching the filters. |
 | `ops describe OPERATION_ID` | One operation: its classification, bridge tier, reviewed request options, and a JSON Schema for its request. |
@@ -120,8 +118,8 @@ Every command except `version` and `help` accepts `--endpoint URL`.
 | `--deadline-seconds N` | A deadline for the call, 1 to 86,400 seconds. Without it the CLI imposes none, and the server's own execution budget applies. |
 
 Options are written `--name value`; the next argument is always the value. There
-is no `--name=value` form, and an option given twice, other than `--risk-flag`,
-is a usage error. Shells differ in how they pass quotes to a program; `--input
+is no `--name=value` form. `--risk-flag` and `--allow` can be written more than
+once, with a distinct value each time. Other options can appear once. Shells differ in how they pass quotes to a program; `--input
 FILE` avoids that for a request.
 
 ### Describing a request
@@ -142,6 +140,129 @@ option that turns on its effect when the field is omitted has
 `activates_when_omitted: true`, and the envelope carries the warning
 `option-activates-when-omitted`. On Server 0.10.0 the options are not described
 (`described: false`), which is not the same as "none apply".
+
+## SDK lifecycle commands
+
+`lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
+`2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
+same target. Each changing command takes `--allow sdk-lifecycle`. Available
+grant values are fixed. An unknown or repeated value is a usage error. A
+missing grant rejects the command with `lifecycle-not-allowed` before it
+sends anything.
+
+| Command after `lifecycle` | Required option in addition to the grant | Effect on the station |
+| --- | --- | --- |
+| `start-spatial-analyzer-sdk` | None | Starts the SDK worker on the running Briosa server. |
+| `connect-to-spatial-analyzer` | `--expected-sdk-generation N` | Attaches the worker to SpatialAnalyzer. The server runs its readiness probe and applies its configured interaction mode when a mode is configured. |
+| `reconnect-to-spatial-analyzer` | `--expected-sdk-generation N` | Attempts attachment again on the live generation left by a failed Connect. |
+| `recover-spatial-analyzer-sdk` | `--expected-sdk-generation N` | Replaces the faulted worker for every program using the server, with `REPLACE_WITHOUT_REPLAY`. |
+| `stop-spatial-analyzer-sdk` | `--expected-sdk-generation N` | Stops the SDK and ends MP readiness for every program using the server. A dispatched MP call keeps its own execution budget and finishes before Stop takes effect. |
+
+Read the generation before submitting a change. It identifies an SDK generation
+within a server run and can recur after a restart. After a new attachment,
+inspect the working frame, active collection, and units again before using
+measured results. The grant gives control of a shared station. It gates
+`Briosa.Cli.exe` only, and an agent with shell access can use another client.
+The server's lifecycle RPCs are available to other local clients.
+
+### Checks and timing
+
+Each lifecycle command verifies the server with `GetServerInfo` and
+`ListCapabilities` on its connection. Connect and Reconnect then read the
+application state. Every changing command reads the SDK state immediately before
+submission.
+
+- Connect and Reconnect are refused with `lifecycle-application-not-identified`
+  if the server reports ambiguity or an unconfirmed external SpatialAnalyzer.
+  The server can miss a second SpatialAnalyzer beside one it launched because it
+  skips that process scan. A process can also start after the CLI reads the
+  state. A successful attachment with no associated application generation
+  carries `application-not-associated`.
+- Recover and Stop are refused with `lifecycle-operator-action-required` if the
+  SDK is faulted and recovery is unavailable, readiness reports a competing
+  client or operator recovery, or an incident in this generation records a
+  watchdog termination, an open dialog, or a consumer failure with a disposition
+  other than not started. Ask the operator to inspect the station. A different
+  incident with an unknown outcome, such as a worker exit during a call, can
+  allow recovery with `earlier-command-may-have-run`.
+- A failed prerequisite read returns `server_unreachable`. An unrecognized
+  lifecycle state returns `lifecycle-state-not-understood`. The lifecycle read
+  emits `sdk-connected-application-not-running` if the SDK reports a
+  connection while the server observes that SpatialAnalyzer is absent or exited.
+
+Each request has its own deadline. Discovery and SDK state reads allow 15
+seconds each. The application state read adds 10 seconds to the larger of the
+server's launch and close bounds. The changing requests add 10 seconds to
+their published bound. Connect and Reconnect also add the larger of the launch
+and close bounds. Stop adds 40 seconds in place of 10 because an MP call in
+flight can delay acceptance. An absent or zero bound uses the server's default
+for that request.
+
+| Command | Changing request at default bounds | Whole command at default bounds |
+| --- | ---: | ---: |
+| Status | — | 85 s |
+| Start | 55 s | 130 s |
+| Connect or Reconnect | 100 s | 215 s |
+| Recover | 65 s | 140 s |
+| Stop | 55 s | 130 s |
+
+The whole-command figures sum the request deadlines, including the refresh
+where applicable. Local startup adds time. `--deadline-seconds N` overrides
+only the changing request, from 1 to 86,400 seconds. In particular, a Stop
+deadline can expire before a long or interactive MP call finishes.
+
+### Lifecycle results
+
+The result uses envelope version 1. `execution` and `failure.kind` are null.
+`data` includes `lifecycle_version` (1), `allowed`, `sdk_state`,
+`spatial_analyzer_state`, `state_source`, `server_info`, `server_info_read`, and
+`request`. State snapshots use exact protobuf JSON field names. `state_source`
+reports `read`, `response`, or `lifecycle_error` for the SDK state when
+present. The application snapshot comes from the read. `server_info_read` is
+`before_request`, `after_request`, or null when server information was unavailable.
+`request` is null for `lifecycle status`.
+
+For a change, `data.request` records `rpc` and `deadline_milliseconds` along
+with four independent facts.
+
+| Member | Values and meaning |
+| --- | --- |
+| `request_sent` | Whether the CLI handed the changing request to the transport. |
+| `acceptance` | `not_accepted`, `accepted`, or `unknown`. Some refusals require a state revision equal to the one read immediately before dispatch. |
+| `completion` | `ended`, `continuing`, `unknown`, or null before acceptance. `server_stopped_waiting` is reserved for a delivered application request. |
+| `effect` | `reached`, `not_reached`, `unknown`, or null when no changing request was sent. State can show the requested effect even after a typed failure, for example a Stop timeout with SDK state `STOPPED`. |
+
+`evidence` records `response`, `lifecycle_error`, `cli`, or null.
+`failure_kind` and `recovery_guidance` carry the typed lifecycle values, when
+available. `transport` names the changing request after submission even if the
+CLI performs supplementary reads. A prerequisite read failure names that read.
+
+After a terminal typed reply the CLI refreshes `GetServerInfo` and then SDK
+state. A failed refresh adds `lifecycle-refresh-failed` and preserves the
+request's outcome. Interrupting the refresh preserves the outcome established by
+the terminal reply. If `Ctrl+C` interrupts the changing request after hand-off
+and no trustworthy reply arrives, read lifecycle state before choosing a next action.
+Guidance on identity evidence uses the refreshed information
+only when the last state read matches the generation and revision in the reply.
+On Server releases containing the runtime version probe, recognized connected
+SpatialAnalyzer evidence takes precedence over configured evidence. An operator
+handles identity corrections and any needed server restart.
+
+| Exit | Outcome | Meaning |
+| ---: | --- | --- |
+| 13 | `lifecycle_refused` | A typed server refusal established that the change was unaccepted. |
+| 14 | `lifecycle_failed` | An accepted or attempted request ended and failed. |
+| 15 | `lifecycle_continuing` | The server reported that the accepted change is continuing. |
+| 16 | `lifecycle_outcome_unknown` | The request may have reached the server and its acceptance is unresolved. A bare gRPC status after hand-off has this outcome. |
+
+Treat `sdk-lifecycle-request-withdrawn` as an unknown outcome for every SDK change,
+even when the revision is unchanged. An accepted transition can return this
+diagnostic if it fails while the caller cancels.
+
+The CLI sends each request once and reports the server's recovery guidance as
+data. After exit 14, 15 or 16, read lifecycle state before deciding what to do
+next. A later state shows the current station, with no attribution to a
+particular caller or proof of an earlier MP outcome.
 
 ## Input rules
 
@@ -211,7 +332,7 @@ data.
 | `exit_code` | The process exit code. |
 | `endpoint` | The normalized endpoint, once one was accepted. |
 | `server` | The server's claims (`briosa_version`, `source_revision`, `protocol_package`, `spatial_analyzer_target`, `interop_fingerprint`, `compatibility`), what this build expects, `verified`, `verification_problems`, and `execution_supported`. |
-| `transport` | The gRPC `method` and canonical `status` name of the last RPC the command depended on. |
+| `transport` | The gRPC `method` and canonical `status` name of the RPC that determined the result. Lifecycle changes keep the changing RPC here after dispatch. |
 | `failure` | Why the command did not succeed: `source` (`server` for a typed error the CLI accepted as evidence, `transport` for a gRPC failure without one, `cli` for the CLI's own finding, including conflicting or malformed evidence), `kind` (the server's `OperationFailureKind`), `diagnostic_code`, `policy_denial`, `request_validation`, and `input`. Null on success. |
 | `execution` | For `call` only; see below. |
 | `data` | The command's payload. |
@@ -460,8 +581,9 @@ outputs, or whole result, the server could not deliver, for example
 
 After exit codes 10 and 11, check SpatialAnalyzer's state before trying again.
 The CLI never retries, and running the call again is a new call, not a recovery.
-A `Ctrl+C` while a call is waiting stops the wait; the call itself may still run
-to completion on the server, so it ends with exit code 10.
+For `call`, pressing `Ctrl+C` while waiting for an MP reply stops the wait.
+If the CLI has no trustworthy reply, it exits with code 10. The operation
+may still run to completion on the server.
 
 ## Result size and spill files
 
@@ -770,9 +892,6 @@ invalid input, and a server it could not verify or that is too old.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- A signed release that contains it. The package build, its license notices, and the
-  release workflow's signing and scenario checks are in place, but no release has been
-  built with them yet.
 - Validation against a licensed SpatialAnalyzer installation. The CLI has been
   tested against an in-process fake server and, from the built package, against the
   packaged server with its fake worker (`eng/Test-CliScenarios.ps1`).
