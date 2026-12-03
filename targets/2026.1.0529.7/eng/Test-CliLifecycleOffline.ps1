@@ -80,6 +80,50 @@ foreach ($case in @(
 }
 
 $endpoint = 'http://127.0.0.1:1'
+$targetRoot = Split-Path -Parent $PSScriptRoot
+$scratch = Join-Path $targetRoot "artifacts/cli-lifecycle-$([guid]::NewGuid().ToString('N'))"
+$packageFixture = Join-Path $scratch 'package'
+$null = [IO.Directory]::CreateDirectory((Join-Path $packageFixture 'desktop'))
+$manifestFixture = [ordered]@{
+    spatialAnalyzerTarget = '2026.1.0529.7'; runtimeIdentifier = 'win-x64'; protocolPackage = 'briosa'
+    briosaVersion = '0.12.0'; sourceRevision = 'a' * 40; interopFingerprint = 'sha256:' + ('b' * 64)
+}
+$fixtureFiles = @('Briosa.Cli.exe', 'Briosa.Server.exe', 'Briosa.Cli.dll', 'desktop/vendor.dll')
+foreach ($file in $fixtureFiles) { [IO.File]::WriteAllText((Join-Path $packageFixture $file), 'inert fixture') }
+function Write-FixturePackageManifest {
+    [IO.File]::WriteAllText((Join-Path $packageFixture 'manifest.json'), ($manifestFixture | ConvertTo-Json))
+    $signed = foreach ($file in ($fixtureFiles + 'manifest.json')) {
+        "$((Get-FileHash -LiteralPath (Join-Path $packageFixture $file)).Hash)  $file"
+    }
+    [IO.File]::WriteAllLines((Join-Path $packageFixture 'files.sha256'), [string[]]$signed)
+}
+Write-FixturePackageManifest
+$null = Read-CliLifecyclePackage $packageFixture ([semver]'0.12.0')
+$count++
+$managed = Join-Path $packageFixture 'Briosa.Cli.dll'
+[IO.File]::WriteAllText($managed, 'different')
+Assert-Rejected { Read-CliLifecyclePackage $packageFixture } 'Package file checksum did not match.'
+[IO.File]::WriteAllText($managed, 'inert fixture')
+$count++
+$unexpected = Join-Path $packageFixture 'desktop/extra.dll'
+[IO.File]::WriteAllText($unexpected, 'unlisted')
+Assert-Rejected { Read-CliLifecyclePackage $packageFixture } 'A package file is missing from the checksum list.'
+[IO.File]::Delete($unexpected)
+$count++
+$manifestFixture.briosaVersion = '0.12.0-rc.1'
+Write-FixturePackageManifest
+Assert-Rejected { Read-CliLifecyclePackage $packageFixture ([semver]'0.12.0') } 'Package predates the connected version probe.'
+$count++
+$manifestFixture.briosaVersion = '0.12.0+review-station.203.0.113.7'
+Write-FixturePackageManifest
+$attributed = Read-CliLifecyclePackage $packageFixture ([semver]'0.12.0')
+$published = Get-CliLifecyclePublishedPackage $attributed.identity
+if ($published.briosa_version -cne '0.12.0' -or
+    $published.source_revision -cne $manifestFixture.sourceRevision -or -not $attributed.files['files.sha256'].sha256) {
+    throw 'Package publication retained metadata or lost attribution.'
+}
+$count++
+
 $package = [ordered]@{
     briosa_version = '0.12.0-fixture'; source_revision = 'a' * 40
     interop_fingerprint = 'sha256:' + ('b' * 64); spatial_analyzer_target = '2026.1.0529.7'

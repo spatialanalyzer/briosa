@@ -132,11 +132,9 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         foreach ($file in @('Test-LicensedCliLifecycle.ps1', 'Invoke-CliLifecycle.ps1', 'Invoke-CliSmoke.ps1')) {
             $evidence.script_sha256[$file] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file) -Algorithm SHA256).Hash
         }
-        $package = Read-CliLifecyclePackage $packageRoot
-        $version = $package.identity.briosa_version -split '[-+]', 2
-        if ([version]$version[0] -lt [version]'0.12.0') { throw 'Package predates the connected version probe.' }
+        $package = Read-CliLifecyclePackage $packageRoot ([semver]'0.12.0')
         $evidence.package_files = $package.files
-        $evidence.package = $package.identity
+        $evidence.package = Get-CliLifecyclePublishedPackage $package.identity
         $wire.exe = Join-Path $packageRoot 'Briosa.Cli.exe'
         $phase.check = 'disposable_profile'
         $profile = New-CliSmokeProfile (Join-Path $temp "$baseName-profile")

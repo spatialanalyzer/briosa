@@ -1,33 +1,55 @@
 # The scenario runner takes a transport and a progress sink. Only the reviewed
 # licensed entry point creates a licensed record. Fake fixtures use memory.
-function Read-CliLifecyclePackage([string]$PackageRoot) {
+function Read-CliLifecyclePackage([string]$PackageRoot, [System.Management.Automation.SemanticVersion]$MinimumVersion) {
+    Assert-NoReparsePoint $PackageRoot
     $checksumFile = Get-Item -LiteralPath (Join-Path $PackageRoot 'files.sha256') -Force
     if ($checksumFile -isnot [IO.FileInfo] -or ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'The package checksum file is unavailable.'
     }
-    $checksums = [IO.File]::ReadAllLines($checksumFile.FullName)
-    $files = [ordered]@{}
-    foreach ($file in @('Briosa.Cli.exe', 'Briosa.Server.exe', 'manifest.json')) {
-        $item = Get-Item -LiteralPath (Join-Path $PackageRoot $file) -Force
-        if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'A required package file is unavailable.'
+    $checksums = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($line in [IO.File]::ReadAllLines($checksumFile.FullName)) {
+        if ($line -cnotmatch '\A([0-9A-Fa-f]{64})  ([^\x00-\x1f\\:]+)\z' -or
+            -not $checksums.TryAdd($Matches[2], $Matches[1])) {
+            throw 'The package checksum list is invalid.'
         }
-        $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
-        $published = @($checksums | Where-Object { $_ -cmatch "^[0-9a-fA-F]{64}  $([regex]::Escape($file))$" })
-        if ($published.Count -ne 1 -or -not [string]::Equals($published[0], "$hash  $file", [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Package file checksum did not match.'
-        }
-        $files[$file] = [ordered]@{ sha256 = $hash }
     }
+    # Verify a bijection with the actual tree. Walk directories individually so
+    # that no reparse point or checksum-supplied path is followed.
+    $files = [ordered]@{}
+    $required = @('Briosa.Cli.exe', 'Briosa.Server.exe', 'manifest.json')
+    $directories = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $directories.Push([IO.DirectoryInfo]::new($PackageRoot))
+    while ($directories.Count -gt 0) {
+        foreach ($item in $directories.Pop().EnumerateFileSystemInfos()) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The package contains a reparse point.' }
+            if ($item -is [IO.DirectoryInfo]) { $directories.Push($item); continue }
+            $file = [IO.Path]::GetRelativePath($PackageRoot, $item.FullName).Replace('\', '/')
+            if ($file -ceq 'files.sha256') { continue }
+            $expected = $null
+            if (-not $checksums.Remove($file, [ref]$expected)) { throw 'A package file is missing from the checksum list.' }
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+            if (-not [string]::Equals($expected, $hash, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Package file checksum did not match.'
+            }
+            if ($file -cin $required) { $files[$file] = [ordered]@{ sha256 = $hash } }
+        }
+    }
+    if ($checksums.Count -ne 0 -or $files.Count -ne $required.Count) { throw 'A required package file is unavailable.' }
+    $files['files.sha256'] = [ordered]@{ sha256 = (Get-FileHash -LiteralPath $checksumFile.FullName -Algorithm SHA256).Hash }
     $manifest = ConvertFrom-CliSmokeJson ([IO.File]::ReadAllText((Join-Path $PackageRoot 'manifest.json')))
+    $version = $null
+    $versionPattern = '\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z'
     if (-not (Test-CliSmokeEqual $manifest.spatialAnalyzerTarget '2026.1.0529.7') -or
         -not (Test-CliSmokeEqual $manifest.runtimeIdentifier 'win-x64') -or
         -not (Test-CliSmokeEqual $manifest.protocolPackage 'briosa') -or
-        -not (Test-CliSmokeText $manifest.briosaVersion '\A[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}([+-][0-9A-Za-z.+-]{1,64})?\z') -or
+        $manifest.briosaVersion -isnot [string] -or $manifest.briosaVersion.Length -gt 128 -or
+        -not (Test-CliSmokeText $manifest.briosaVersion $versionPattern) -or
+        -not [System.Management.Automation.SemanticVersion]::TryParse($manifest.briosaVersion, [ref]$version) -or
         -not (Test-CliSmokeText $manifest.sourceRevision '\A[0-9a-f]{40}\z') -or
         -not (Test-CliSmokeText $manifest.interopFingerprint '\Asha256:[0-9A-Fa-f]{64}\z')) {
         throw 'The package manifest is invalid.'
     }
+    if ($MinimumVersion -and $version.CompareTo($MinimumVersion) -lt 0) { throw 'Package predates the connected version probe.' }
     @{
         files = $files
         identity = [ordered]@{
@@ -36,6 +58,19 @@ function Read-CliLifecyclePackage([string]$PackageRoot) {
             interop_fingerprint = $manifest.interopFingerprint
             spatial_analyzer_target = '2026.1.0529.7'
         }
+    }
+}
+
+function Get-CliLifecyclePublishedPackage($Identity) {
+    # The full version is used for the wire comparison. Only its numeric
+    # release is publishable. The source revision and hashes identify the build.
+    [ordered]@{
+        briosa_version = if (Test-CliSmokeText $Identity.briosa_version '\A[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:[-+]|\z)') {
+            ($Identity.briosa_version -split '[-+]', 2)[0]
+        }
+        source_revision = $Identity.source_revision
+        interop_fingerprint = $Identity.interop_fingerprint
+        spatial_analyzer_target = $Identity.spatial_analyzer_target
     }
 }
 
@@ -241,7 +276,7 @@ function Invoke-CliLifecycleScenario {
             if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED') { $row.disposition = 'not-started' }
             if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_COMPLETED') { $row.disposition = 'completed' }
         }
-        if (Test-ServerIdentity $envelope) { $Evidence.server = $Package }
+        if (Test-ServerIdentity $envelope) { $Evidence.server = Get-CliLifecyclePublishedPackage $Package }
 
         # Write only projected values, including for failures and malformed replies.
         $state.check = 'progress_write'
