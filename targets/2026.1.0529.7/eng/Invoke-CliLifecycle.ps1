@@ -2,11 +2,13 @@
 # licensed entry point creates a licensed record. Fake fixtures use memory.
 function Read-CliLifecyclePackage([string]$PackageRoot, [System.Management.Automation.SemanticVersion]$MinimumVersion) {
     Assert-NoReparsePoint $PackageRoot
-    $checksumFile = Get-Item -LiteralPath (Join-Path $PackageRoot 'files.sha256') -Force
-    if ($checksumFile -isnot [IO.FileInfo] -or ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    $checksumFile = [IO.DirectoryInfo]::new($PackageRoot).EnumerateFiles() |
+        Where-Object { Test-CliSmokeEqual $_.Name 'files.sha256' } | Select-Object -First 1
+    if (-not $checksumFile -or
+        ($checksumFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'The package checksum file is unavailable.'
     }
-    $checksums = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $checksums = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($line in [IO.File]::ReadAllLines($checksumFile.FullName)) {
         if ($line -cnotmatch '\A([0-9A-Fa-f]{64})  ([^\x00-\x1f\\:]+)\z' -or
             -not $checksums.TryAdd($Matches[2], $Matches[1])) {
@@ -24,14 +26,15 @@ function Read-CliLifecyclePackage([string]$PackageRoot, [System.Management.Autom
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The package contains a reparse point.' }
             if ($item -is [IO.DirectoryInfo]) { $directories.Push($item); continue }
             $file = [IO.Path]::GetRelativePath($PackageRoot, $item.FullName).Replace('\', '/')
-            if ($file -ceq 'files.sha256') { continue }
+            if (Test-CliSmokeEqual $file 'files.sha256') { continue }
             $expected = $null
             if (-not $checksums.Remove($file, [ref]$expected)) { throw 'A package file is missing from the checksum list.' }
             $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
             if (-not [string]::Equals($expected, $hash, [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Package file checksum did not match.'
             }
-            if ($file -cin $required) { $files[$file] = [ordered]@{ sha256 = $hash } }
+            $requiredName = Get-CliSmokeToken $file $required
+            if ($requiredName) { $files[$requiredName] = [ordered]@{ sha256 = $hash } }
         }
     }
     if ($checksums.Count -ne 0 -or $files.Count -ne $required.Count) { throw 'A required package file is unavailable.' }
@@ -163,11 +166,23 @@ function Test-CliLifecycleCoherentState($Data, [string]$Target) {
          (-not (Test-CliSmokeEqual $info.connected_spatial_analyzer_identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION')))) {
         return $false
     }
+    $identity = $info.connected_spatial_analyzer_identity
+    $legacyState = $info.connected_spatial_analyzer_version_state
+    if ($null -ne $legacyState) {
+        $expectedLegacy = if (Test-CliSmokeEqual $identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION') {
+            'VERIFIED_MATCH'
+        } elseif (Test-CliSmokeEqual $identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION') {
+            'OPERATOR_ATTESTED_MATCH'
+        } else { 'UNAVAILABLE' }
+        if (-not (Test-CliSmokeEqual $legacyState "CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_$expectedLegacy") -or
+            ($identity.version -and -not (Test-CliSmokeEqual $info.connected_spatial_analyzer_version $identity.version)) -or
+            (-not $identity.version -and $info.connected_spatial_analyzer_version)) { return $false }
+    }
 
     if ($null -ne $sdk) {
         $safe = Get-CliLifecycleState $sdk
-        $connected = $safe.connection_state -ceq 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED'
-        $stopped = $safe.sdk_state -ceq 'SPATIAL_ANALYZER_SDK_STATE_STOPPED'
+        $connected = (Test-CliSmokeEqual $safe.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED')
+        $stopped = (Test-CliSmokeEqual $safe.sdk_state 'SPATIAL_ANALYZER_SDK_STATE_STOPPED')
         if (-not $safe.state_revision -or $null -eq $safe.ready_for_mp -or
             -not [object]::Equals($safe.ready_for_mp, $info.ready_for_mp) -or
             ((-not (Test-CliSmokeEqual $info.spatial_analyzer_connection_state $safe.connection_state)) -and
@@ -184,15 +199,18 @@ function Test-CliLifecycleCoherentState($Data, [string]$Target) {
             'SPATIAL_ANALYZER_SDK_STATE_STOPPED' {
                 if ($null -ne $sdk.sdk_generation -or $null -ne $sdk.application_generation -or
                     $safe.ready_for_mp -or -not $unverified -or
-                    $safe.connection_state -cne 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED') { return $false }
+                    -not (Test-CliSmokeEqual $info.worker_state 'WORKER_RUNTIME_STATE_STOPPED') -or
+                    (-not (Test-CliSmokeEqual $safe.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED'))) { return $false }
             }
             'SPATIAL_ANALYZER_SDK_STATE_RUNNING' {
                 if (-not $safe.sdk_generation -or $safe.ready_for_mp -or -not ($unverified -or ($connected -and $executionReady)) -or
-                    $safe.connection_state -cnotin @('SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED',
-                        'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED', 'SPATIAL_ANALYZER_CONNECTION_STATE_FAULTED')) { return $false }
+                    -not (Test-CliSmokeEqual $info.worker_state 'WORKER_RUNTIME_STATE_READY') -or
+                    (-not (Get-CliSmokeToken $safe.connection_state @('SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED',
+                        'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED', 'SPATIAL_ANALYZER_CONNECTION_STATE_FAULTED')))) { return $false }
             }
             'SPATIAL_ANALYZER_SDK_STATE_READY' {
-                if (-not $safe.sdk_generation -or -not $safe.ready_for_mp -or -not $connected -or -not $executionReady) { return $false }
+                if (-not $safe.sdk_generation -or -not $safe.ready_for_mp -or -not $connected -or -not $executionReady -or
+                    -not (Test-CliSmokeEqual $info.worker_state 'WORKER_RUNTIME_STATE_READY')) { return $false }
             }
             default { return $false }
         }
@@ -202,29 +220,149 @@ function Test-CliLifecycleCoherentState($Data, [string]$Target) {
             return $false
         }
     }
+    elseif ($null -ne $app) {
+        # Launch and Close can only run with a stopped SDK. Their discovery
+        # snapshot must corroborate that even without a separate SDK member.
+        if ($info.ready_for_mp -or -not (Test-CliSmokeEqual $info.worker_state 'WORKER_RUNTIME_STATE_STOPPED') -or
+            -not (Get-CliSmokeToken $info.spatial_analyzer_connection_state @('SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED',
+                'SPATIAL_ANALYZER_CONNECTION_STATE_UNSPECIFIED')) -or
+            -not (Get-CliSmokeToken $info.spatial_analyzer_execution_readiness_state @('SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNVERIFIED',
+                'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNSPECIFIED'))) { return $false }
+    }
     if ($null -ne $app) {
         $safe = Get-CliLifecycleState $app -Application
         if (-not $safe.state_revision -or $app.diagnostic_code -isnot [string]) { return $false }
         switch -CaseSensitive ($safe.application_state) {
             'SPATIAL_ANALYZER_APPLICATION_STATE_NOT_RUNNING' {
-                return ($safe.ownership -ceq 'SPATIAL_ANALYZER_OWNERSHIP_NONE' -and
-                    $null -eq $app.application_generation -and $app.diagnostic_code -ceq 'spatial-analyzer-not-running')
+                return ((Test-CliSmokeEqual $safe.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and
+                    $null -eq $app.application_generation -and (Test-CliSmokeEqual $app.diagnostic_code 'spatial-analyzer-not-running'))
             }
             'SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING' {
                 return ($safe.application_generation -and
-                    (($safe.ownership -ceq 'SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL' -and
-                      $app.diagnostic_code -cin @('external-spatial-analyzer-running', 'external-spatial-analyzer-unconfirmed')) -or
-                     ($safe.ownership -ceq 'SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED' -and
-                      $app.diagnostic_code -cin @('spatial-analyzer-running', 'spatial-analyzer-close-not-accepted'))))
+                    (((Test-CliSmokeEqual $safe.ownership 'SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL') -and
+                      (Get-CliSmokeToken $app.diagnostic_code @('external-spatial-analyzer-running', 'external-spatial-analyzer-unconfirmed'))) -or
+                     ((Test-CliSmokeEqual $safe.ownership 'SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED') -and
+                      (Get-CliSmokeToken $app.diagnostic_code @('spatial-analyzer-running', 'spatial-analyzer-close-not-accepted')))))
             }
             'SPATIAL_ANALYZER_APPLICATION_STATE_EXITED' {
-                return ($safe.application_generation -and $safe.ownership -ceq 'SPATIAL_ANALYZER_OWNERSHIP_NONE' -and
-                    $app.diagnostic_code -cin @('owned-spatial-analyzer-exited', 'external-spatial-analyzer-exited', 'spatial-analyzer-exited-during-startup'))
+                return ($safe.application_generation -and (Test-CliSmokeEqual $safe.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and
+                    (Get-CliSmokeToken $app.diagnostic_code @('owned-spatial-analyzer-exited', 'external-spatial-analyzer-exited', 'spatial-analyzer-exited-during-startup')))
+            }
+            'SPATIAL_ANALYZER_APPLICATION_STATE_FAULTED' {
+                return ((Test-CliSmokeEqual $safe.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and
+                    $null -eq $app.application_generation -and (Test-CliSmokeEqual $app.diagnostic_code 'spatial-analyzer-launch-failed'))
             }
             default { return $false }
         }
     }
     return $true
+}
+
+# These are the terminal failure shapes on which this check can base cleanup.
+# The CLI knows more outcomes, but an unrecognized combination warrants a read.
+function Test-CliLifecycleTerminalFailure($Rpc, $Status, $Facts, $Diagnostic) {
+    $sdk = 'SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_'
+    $app = 'SPATIAL_ANALYZER_LIFECYCLE_FAILURE_KIND_'
+    $guidance = 'LIFECYCLE_RECOVERY_GUIDANCE_'
+    $expected = switch -CaseSensitive ($Rpc) {
+        'ConnectToSpatialAnalyzer' {
+            if (Get-CliSmokeToken $Diagnostic @('sdk-connection-not-ready', 'sdk-connection-failed', 'connect-ex-failed', 'connect-ex-unavailable')) {
+                @('UNAVAILABLE', ($sdk + 'SDK_CONNECTION_FAILED'), ($guidance + 'RETRY_AFTER_STATE_CHANGE'))
+            }
+        }
+        'StopSpatialAnalyzerSdk' {
+            if (Get-CliSmokeToken $Diagnostic @('worker-stop-ack-timeout', 'worker-stop-exit-timeout')) {
+                @('DEADLINE_EXCEEDED', ($sdk + 'TIMEOUT'), ($guidance + 'REFRESH_STATE'))
+            }
+            elseif (Test-CliSmokeEqual $Diagnostic 'worker-termination-unconfirmed') {
+                @('UNAVAILABLE', ($sdk + 'SDK_STOP_FAILED'), ($guidance + 'REFRESH_STATE'))
+            }
+        }
+        'CloseOwnedSpatialAnalyzer' {
+            if (Test-CliSmokeEqual $Diagnostic 'spatial-analyzer-close-not-accepted') {
+                @('FAILED_PRECONDITION', ($app + 'STATE_CONFLICT'), ($guidance + 'REFRESH_STATE'))
+            }
+            elseif (Test-CliSmokeEqual $Diagnostic 'spatial-analyzer-shutdown-timeout') {
+                @('DEADLINE_EXCEEDED', ($app + 'TIMEOUT'), ($guidance + 'REFRESH_STATE'))
+            }
+        }
+    }
+    $expected -and (Test-CliSmokeEqual $Status $expected[0]) -and
+        (Test-CliSmokeEqual $Facts.failure_kind $expected[1]) -and
+        (Test-CliSmokeEqual $Facts.recovery_guidance $expected[2])
+}
+
+function Get-CliLifecycleMpDisposition($Envelope, $Spec, $Row, $SdkGeneration) {
+    $execution = $Envelope.execution
+    $mp = $execution.mp_execution
+    $status = $Row.transport.status
+    $failure = $Envelope.failure
+    $completed = Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_COMPLETED'
+    $notStarted = Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED'
+    if (-not (Test-CliSmokeEqual $execution.completion_evidence 'available') -or
+        ($null -ne $execution.worker_generation -and (Get-CliLifecycleGeneration $execution.worker_generation) -ne $SdkGeneration)) { return }
+    if ($notStarted -and [object]::Equals($execution.request_sent, $false) -and
+        (Get-CliSmokeToken $Row.outcome @('rejected_locally', 'server_unreachable', 'server_incompatible', 'usage_error', 'internal_error')) -and
+        (Test-CliSmokeEqual $execution.disposition_source 'cli') -and $null -eq $execution.caller_restriction -and
+        $null -eq $mp -and -not (Test-CliSmokeEqual $Envelope.transport.method $Spec.method)) {
+        return 'not-started'
+    }
+    if (-not (Test-CliSmokeEqual $Envelope.data.operation.operation_id $Spec.operation_id) -or
+        -not (Test-CliSmokeEqual $Envelope.transport.method $Spec.method) -or
+        -not [object]::Equals($execution.request_sent, $true) -or
+        -not (Test-CliSmokeEqual $execution.caller_restriction 'profile=read-only; deny=interactive_ui')) { return }
+    $terminal = ($Row.mp_code -eq 2 -and (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_SUCCEEDED')) -or
+        ($Row.mp_code -eq 4 -and (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_PARTIAL_SUCCESS'))
+    if ($completed -and $terminal -and (Test-CliSmokeEqual $status 'OK') -and
+        (Test-CliSmokeEqual $execution.disposition_source 'grpc_ok') -and $null -eq $failure) {
+        $expected = if ($Row.mp_code -eq 2) { 'succeeded' } else { 'partial_success' }
+        if (Test-CliSmokeEqual $Row.outcome $expected) { return 'completed' }
+        return
+    }
+    if (-not (Test-CliSmokeEqual $execution.disposition_source 'operation_error') -or
+        -not (Test-CliSmokeEqual $failure.source 'server') -or -not $status -or (Test-CliSmokeEqual $status 'OK')) { return }
+
+    $kind = Get-CliSmokeToken $failure.kind @(
+        'OPERATION_FAILURE_KIND_VALIDATION', 'OPERATION_FAILURE_KIND_UNSUPPORTED', 'OPERATION_FAILURE_KIND_OVERLOADED',
+        'OPERATION_FAILURE_KIND_POLICY_DENIED', 'OPERATION_FAILURE_KIND_CALLER_CANCELLED',
+        'OPERATION_FAILURE_KIND_CALLER_DEADLINE_EXCEEDED', 'OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE',
+        'OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE', 'OPERATION_FAILURE_KIND_SDK_ARGUMENT_REJECTED',
+        'OPERATION_FAILURE_KIND_SDK_CALL_FAULTED', 'OPERATION_FAILURE_KIND_MP_FAILURE',
+        'OPERATION_FAILURE_KIND_OUTPUT_RETRIEVAL_FAILURE', 'OPERATION_FAILURE_KIND_INTERNAL')
+    $notStartedStatus = switch -CaseSensitive ($kind) {
+        'OPERATION_FAILURE_KIND_VALIDATION' { 'INVALID_ARGUMENT' }
+        'OPERATION_FAILURE_KIND_UNSUPPORTED' { 'UNIMPLEMENTED' }
+        'OPERATION_FAILURE_KIND_OVERLOADED' { 'RESOURCE_EXHAUSTED' }
+        'OPERATION_FAILURE_KIND_POLICY_DENIED' { 'PERMISSION_DENIED' }
+        'OPERATION_FAILURE_KIND_CALLER_CANCELLED' { 'CANCELLED' }
+        'OPERATION_FAILURE_KIND_CALLER_DEADLINE_EXCEEDED' { 'DEADLINE_EXCEEDED' }
+        'OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE' { 'UNAVAILABLE' }
+        'OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE' { 'UNAVAILABLE' }
+        'OPERATION_FAILURE_KIND_SDK_ARGUMENT_REJECTED' { 'FAILED_PRECONDITION' }
+        'OPERATION_FAILURE_KIND_SDK_CALL_FAULTED' { 'INTERNAL' }
+    }
+    if ($notStarted -and $notStartedStatus -and (Test-CliSmokeEqual $status $notStartedStatus)) {
+        $validation = Test-CliSmokeEqual $kind 'OPERATION_FAILURE_KIND_VALIDATION'
+        $expected = if ($validation) { 'invalid_request' } else { 'not_started' }
+        $expectedMp = if (Test-CliSmokeEqual $kind 'OPERATION_FAILURE_KIND_SDK_ARGUMENT_REJECTED') {
+            $null -eq $Row.mp_code -and (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_ARGUMENT_REJECTED')
+        } else { $null -eq $mp }
+        if ($expectedMp -and (Test-CliSmokeEqual $Row.outcome $expected)) { return 'not-started' }
+    }
+    if (-not $completed) { return }
+    if ((Test-CliSmokeEqual $Row.outcome 'mp_failed') -and (Test-CliSmokeEqual $status 'FAILED_PRECONDITION') -and
+        (Test-CliSmokeEqual $kind 'OPERATION_FAILURE_KIND_MP_FAILURE') -and
+        (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_FAILED') -and $null -ne $Row.mp_code -and $Row.mp_code -notin @(2, 4)) {
+        return 'completed'
+    }
+    if ((Test-CliSmokeEqual $Row.outcome 'outputs_incomplete') -and
+        (((Test-CliSmokeEqual $status 'DATA_LOSS') -and $terminal -and
+          (Get-CliSmokeToken $kind @('OPERATION_FAILURE_KIND_OUTPUT_RETRIEVAL_FAILURE', 'OPERATION_FAILURE_KIND_SDK_CALL_FAULTED',
+            'OPERATION_FAILURE_KIND_INTERNAL'))) -or
+         ((Test-CliSmokeEqual $status 'INTERNAL') -and (Test-CliSmokeEqual $kind 'OPERATION_FAILURE_KIND_INTERNAL') -and
+          (Test-CliSmokeEqual $failure.diagnostic_code 'worker-output-shape-invalid') -and $null -eq $mp))) {
+        return 'completed'
+    }
 }
 
 function Invoke-CliLifecycleScenario {
@@ -255,7 +393,7 @@ function Invoke-CliLifecycleScenario {
     $close = @{ command = 'lifecycle close-owned-spatial-analyzer'; rpc = 'CloseOwnedSpatialAnalyzer'; method = "$appService/CloseOwnedSpatialAnalyzer" }
     $describe = @{ command = 'ops describe'; tool = 'briosa_describe_operation'; method = '/briosa.DiscoveryService/ListCapabilities'; operation_id = $operation }
     $call = @{ command = 'call'; tool = 'briosa_query'; method = '/briosa.AnalysisOperations/GetNumberOfCollections'; operation_id = $operation }
-    $state = @{ check = 'response'; uncertain = $false; sent = @{}; attachment = $null; cleanup = $false }
+    $state = @{ check = 'response'; uncertain = $false; readOnly = $false; sent = @{}; attachment = $null; cleanup = $false }
     $sdkPin = $null
     $appPin = $null
 
@@ -267,13 +405,18 @@ function Invoke-CliLifecycleScenario {
 
     function Test-ServerIdentity($Envelope) {
         $server = $Envelope.server
+        $discovery = $Envelope.data.server_info
         [object]::Equals($server.verified, $true) -and [object]::Equals($server.execution_supported, $true) -and
             (Test-CliSmokeEqual $Envelope.endpoint $Endpoint) -and
-            (Test-CliSmokeEqual $server.protocol_package 'briosa') -and
-            (Test-CliSmokeEqual $server.spatial_analyzer_target $Package.spatial_analyzer_target) -and
-            (Test-CliSmokeEqual $server.briosa_version $Package.briosa_version) -and
-            (Test-CliSmokeEqual $server.source_revision $Package.source_revision) -and
-            (Test-CliSmokeEqual $server.interop_fingerprint $Package.interop_fingerprint)
+            (Test-Coordinates $server) -and ($null -eq $discovery -or (Test-Coordinates $discovery.version))
+    }
+
+    function Test-Coordinates($Version) {
+        (Test-CliSmokeEqual $Version.protocol_package 'briosa') -and
+            (Test-CliSmokeEqual $Version.spatial_analyzer_target $Package.spatial_analyzer_target) -and
+            (Test-CliSmokeEqual $Version.briosa_version $Package.briosa_version) -and
+            (Test-CliSmokeEqual $Version.source_revision $Package.source_revision) -and
+            (Test-CliSmokeEqual $Version.interop_fingerprint $Package.interop_fingerprint)
     }
 
     function Test-McpResultFlags($Result, [bool]$IsError, [bool]$DoNotRetry) {
@@ -288,7 +431,7 @@ function Invoke-CliLifecycleScenario {
         $row = [ordered]@{
             step = $Evidence.calls.Count + 1
             surface = $OnSurface
-            command = if ($OnSurface -ceq 'MCP') { $Spec.tool } else { $Spec.command }
+            command = if ((Test-CliSmokeEqual $OnSurface 'MCP')) { $Spec.tool } else { $Spec.command }
             operation_id = $Spec.operation_id
             cleanup = $state.cleanup
             expected_sdk_generation = $Arguments.expected_sdk_generation
@@ -304,7 +447,7 @@ function Invoke-CliLifecycleScenario {
             spatial_analyzer_state = $null
             server_info = $null
             mp_code = $null
-            disposition = if ($Spec.command -ceq 'call') { 'outcome-unknown' }
+            disposition = if ((Test-CliSmokeEqual $Spec.command 'call')) { 'outcome-unknown' }
         }
         if ($Spec.rpc -and $state.sent.ContainsKey($Spec.rpc)) {
             throw 'The changing command was already issued in this phase.'
@@ -312,8 +455,8 @@ function Invoke-CliLifecycleScenario {
         $Evidence.calls.Add($row)
         & $Progress $row
         if ($Spec.rpc) { $state.sent[$Spec.rpc] = $true }
-        if ($Spec.rpc -or $Spec.command -ceq 'call') {
-            $state.unresolved = if ($Spec.command -ceq 'call') { $Spec.operation_id } else { $row.command }
+        if ($Spec.rpc -or (Test-CliSmokeEqual $Spec.command 'call')) {
+            $state.unresolved = if ((Test-CliSmokeEqual $Spec.command 'call')) { $Spec.operation_id } else { $row.command }
         }
         $state.uncertain = $true
         $state.check = 'response'
@@ -373,88 +516,106 @@ function Invoke-CliLifecycleScenario {
         $mp = $envelope.execution.mp_execution
         $code = $mp.mp_result_code
         if ((Test-CliSmokeInteger $code) -and $code -ge [int]::MinValue -and $code -le [int]::MaxValue) { $row.mp_code = $code }
-        if ($Spec.command -ceq 'call') {
-            if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED') { $row.disposition = 'not-started' }
-            if (Test-CliSmokeEqual $envelope.execution.disposition 'EXECUTION_DISPOSITION_COMPLETED') { $row.disposition = 'completed' }
+        $responseMatches = $envelope -is [Collections.IDictionary] -and
+            (Test-CliSmokeInteger $envelope.envelope_version) -and $envelope.envelope_version -eq 1 -and
+            (Test-CliSmokeEqual $envelope.command $Spec.command) -and
+            $(if (Test-CliSmokeEqual $OnSurface 'MCP') { -not $envelope.Contains('exit_code') }
+                else { (Test-CliSmokeInteger $envelope.exit_code) -and $row.exit_code -eq $envelope.exit_code })
+        $serverMatches = Test-ServerIdentity $envelope
+        $attachment = $envelope.mcp.session.attachment_id
+        $isMcp = Test-CliSmokeEqual $OnSurface 'MCP'
+        $attachmentMatches = -not $isMcp -or ((Test-CliSmokeEqual $envelope.mcp.tool $Spec.tool) -and
+            (Test-CliSmokeEqual $envelope.mcp.session.state 'attached') -and
+            (Test-CliSmokeText $attachment '\A[0-9a-f]{16}\z') -and
+            ($null -eq $state.attachment -or (Test-CliSmokeEqual $state.attachment $attachment)))
+        if ((Test-CliSmokeEqual $Spec.command 'call') -and $responseMatches -and $serverMatches -and $attachmentMatches) {
+            $known = Get-CliLifecycleMpDisposition $envelope $Spec $row $sdkPin
+            $notStarted = Test-CliSmokeEqual $known 'not-started'
+            $success = Test-CliSmokeEqual $row.outcome 'succeeded'
+            $correctExit = switch -CaseSensitive ($row.outcome) {
+                'succeeded' { 0 }
+                'internal_error' { 1 }
+                'usage_error' { 2 }
+                'rejected_locally' { 3 }
+                'server_unreachable' { 4 }
+                'server_incompatible' { 5 }
+                'not_started' { 6 }
+                'invalid_request' { 7 }
+                'mp_failed' { 8 }
+                'partial_success' { 9 }
+                'outputs_incomplete' { 9 }
+            }
+            if ($known -and $(if ($isMcp) { Test-McpResultFlags $result $notStarted (-not ($success -or $notStarted)) }
+                else { $null -ne $correctExit -and $row.exit_code -eq $correctExit })) {
+                $row.disposition = $known
+            }
         }
-        if (Test-ServerIdentity $envelope) { $Evidence.server = Get-CliLifecyclePublishedPackage $Package }
+        if ($serverMatches) { $Evidence.server = Get-CliLifecyclePublishedPackage $Package }
 
         # Write only projected values, including for failures and malformed replies.
         $state.check = 'progress_write'
         & $Progress $row
-        Assert-LifecycleCheck 'response' ($envelope -is [Collections.IDictionary] -and
-            (Test-CliSmokeInteger $envelope.envelope_version) -and $envelope.envelope_version -eq 1 -and
-            (Test-CliSmokeEqual $envelope.command $Spec.command) -and
-            $(if ($OnSurface -ceq 'MCP') { -not $envelope.Contains('exit_code') }
-                else { (Test-CliSmokeInteger $envelope.exit_code) -and $row.exit_code -eq $envelope.exit_code }))
-        Assert-LifecycleCheck 'server_identity' (Test-ServerIdentity $envelope)
-        if ($OnSurface -ceq 'MCP') {
-            $attachment = $envelope.mcp.session.attachment_id
-            Assert-LifecycleCheck 'mcp_session_attached' ((Test-CliSmokeEqual $envelope.mcp.tool $Spec.tool) -and
-                (Test-CliSmokeEqual $envelope.mcp.session.state 'attached') -and
-                (Test-CliSmokeText $attachment '\A[0-9a-f]{16}\z') -and
-                ($null -eq $state.attachment -or (Test-CliSmokeEqual $state.attachment $attachment)))
+        Assert-LifecycleCheck 'response' $responseMatches
+        Assert-LifecycleCheck 'server_identity' $serverMatches
+        if ($isMcp) {
+            Assert-LifecycleCheck 'mcp_session_attached' $attachmentMatches
             $state.attachment = $attachment
         }
-        $successful = ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 0) -and $row.outcome -ceq 'succeeded' -and
-            $row.transport.method -ceq $Spec.method -and $row.transport.status -ceq 'OK' -and $null -eq $envelope.failure
-        if ($OnSurface -ceq 'MCP') {
+        if ((Test-CliSmokeEqual $info.connected_spatial_analyzer_identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION') -or
+            (Get-CliSmokeToken $info.connected_spatial_analyzer_version_state @('CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_OPERATOR_ATTESTED_MATCH',
+                'CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_OPERATOR_ATTESTED_MISMATCH'))) {
+            $state.readOnly = $true
+            if (-not $state.cleanup) { Assert-LifecycleCheck 'connected_spatial_analyzer_attestation_not_absent' $false }
+        }
+        $successful = ((Test-CliSmokeEqual $OnSurface 'MCP') -or $row.exit_code -eq 0) -and (Test-CliSmokeEqual $row.outcome 'succeeded') -and
+            (Test-CliSmokeEqual $row.transport.method $Spec.method) -and (Test-CliSmokeEqual $row.transport.status 'OK') -and $null -eq $envelope.failure
+        if ((Test-CliSmokeEqual $OnSurface 'MCP')) {
             $successful = $successful -and (Test-McpResultFlags $result $false $false)
         }
         if ($Spec.rpc) {
             $sdkRequest = $Spec.method.StartsWith($sdkService + '/', [StringComparison]::Ordinal)
             $snapshot = if ($sdkRequest) { $envelope.data.sdk_state } else { $envelope.data.spatial_analyzer_state }
-            $coherent = $null -ne $snapshot -and (Test-CliLifecycleCoherentState $envelope.data $Package.spatial_analyzer_target)
+            $relatedApp = $envelope.data.spatial_analyzer_state
+            $coherent = $null -ne $snapshot -and
+                (Test-CliSmokeEqual $envelope.data.server_info_read 'after_request') -and
+                (Test-CliLifecycleCoherentState $envelope.data $Package.spatial_analyzer_target) -and
+                (-not $sdkRequest -or $null -eq $relatedApp -or (Test-AppPinned $relatedApp)) -and
+                (-not (Test-CliSmokeEqual $Spec.rpc $connect.rpc) -or (Test-AppPinned $relatedApp)) -and
+                (-not $sdkRequest -or -not $Arguments.expected_sdk_generation -or (Test-SdkStopped $snapshot) -or
+                 (Get-CliLifecycleGeneration $snapshot.sdk_generation) -eq $Arguments.expected_sdk_generation)
             $identified = (Test-CliSmokeEqual $facts.rpc $Spec.rpc) -and
                 (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and $envelope.data.lifecycle_version -eq 1 -and
                 $null -eq $envelope.execution -and ($facts.request_sent -is [bool])
-            $ended = $identified -and $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
-                $row.request.acceptance -ceq 'accepted' -and $row.request.completion -ceq 'ended'
-            $successful = $successful -and $coherent -and $ended -and $row.request.effect -ceq 'reached' -and
-                $row.request.evidence -ceq 'response' -and (Test-CliSmokeEqual $envelope.data.state_source 'response')
+            $ended = $identified -and $facts.request_sent -and (Test-CliSmokeEqual $row.transport.method $Spec.method) -and
+                (Test-CliSmokeEqual $row.request.acceptance 'accepted') -and (Test-CliSmokeEqual $row.request.completion 'ended')
+            $successful = $successful -and $coherent -and $ended -and (Test-CliSmokeEqual $row.request.effect 'reached') -and
+                $null -eq $facts.failure_kind -and $null -eq $facts.recovery_guidance -and
+                (Test-CliSmokeEqual $row.request.evidence 'response') -and (Test-CliSmokeEqual $envelope.data.state_source 'response')
             $effectReached = switch -CaseSensitive ($Spec.rpc) {
-                'StartSpatialAnalyzerSdk' { $snapshot.sdk_state -cin @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY') }
+                'StartSpatialAnalyzerSdk' { (Get-CliSmokeToken $snapshot.sdk_state @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY')) }
                 'ConnectToSpatialAnalyzer' { $snapshot.ready_for_mp -eq $true -and $snapshot.sdk_generation -eq $Arguments.expected_sdk_generation }
                 'StopSpatialAnalyzerSdk' { Test-SdkStopped $snapshot }
                 'LaunchSpatialAnalyzer' { Test-AppRunning $snapshot 'SERVER_LAUNCHED' }
                 'CloseOwnedSpatialAnalyzer' { Test-AppClosed $snapshot }
             }
             $effect = if ($effectReached) { 'reached' } else { 'not_reached' }
-            $typedFailure = $coherent -and $row.request.effect -ceq $effect -and
-                $row.transport.status -and $row.transport.status -cne 'OK' -and
+            $typedFailure = $coherent -and (Test-CliSmokeEqual $row.request.effect $effect) -and
+                $row.transport.status -and (-not (Test-CliSmokeEqual $row.transport.status 'OK')) -and
                 (Test-CliSmokeEqual $envelope.failure.source 'server') -and
-                $row.request.evidence -ceq 'lifecycle_error' -and (Test-CliSmokeEqual $envelope.data.state_source 'lifecycle_error')
-            $refused = $identified -and $typedFailure -and $row.outcome -ceq 'lifecycle_refused' -and
-                $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
-                $row.request.acceptance -ceq 'not_accepted' -and $null -eq $facts.completion -and
-                $(if ($OnSurface -ceq 'MCP') { Test-McpResultFlags $result $true $false } else { $row.exit_code -eq 13 })
-            $notSent = $identified -and -not $facts.request_sent -and $row.request.acceptance -ceq 'not_accepted' -and
-                $row.request.evidence -ceq 'cli' -and $null -eq $facts.completion -and $null -eq $facts.effect -and
-                (Test-CliLifecycleCoherentState $envelope.data $Package.spatial_analyzer_target) -and
-                $(if ($OnSurface -ceq 'MCP') {
-                    $row.outcome -cin @('rejected_locally', 'server_unreachable') -and (Test-McpResultFlags $result $true $false)
-                } else {
-                    ($row.outcome -ceq 'rejected_locally' -and $row.exit_code -eq 3) -or
-                        ($row.outcome -ceq 'server_unreachable' -and $row.exit_code -eq 4)
-                })
-            $failed = $ended -and $typedFailure -and $row.outcome -ceq 'lifecycle_failed' -and
-                $row.request.effect -cin @('reached', 'not_reached') -and
-                $(if ($OnSurface -ceq 'MCP') { Test-McpResultFlags $result $false $true } else { $row.exit_code -eq 14 })
+                (Test-CliLifecycleTerminalFailure $Spec.rpc $row.transport.status $facts $row.diagnostic_code) -and
+                (Test-CliSmokeEqual $row.request.evidence 'lifecycle_error') -and (Test-CliSmokeEqual $envelope.data.state_source 'lifecycle_error')
+            $failed = $ended -and $typedFailure -and (Test-CliSmokeEqual $row.outcome 'lifecycle_failed') -and
+                (Get-CliSmokeToken $row.request.effect @('reached', 'not_reached')) -and
+                $(if ((Test-CliSmokeEqual $OnSurface 'MCP')) { Test-McpResultFlags $result $false $true } else { $row.exit_code -eq 14 })
             # A successful envelope still needs the command-specific effect
             # check before its generation can be used or cleanup can proceed.
-            if ($row.exit_code -cnotin @(15, 16) -and ($refused -or $notSent -or $failed)) { Confirm-LifecycleResult }
+            if ($failed) { Confirm-LifecycleResult }
         }
-        elseif ($Spec.command -ceq 'call') {
-            $successful = $successful -and
-                (Test-CliSmokeEqual $envelope.data.operation.operation_id $Spec.operation_id) -and
-                [object]::Equals($envelope.execution.request_sent, $true) -and
-                (Test-CliSmokeEqual $envelope.execution.disposition_source 'grpc_ok') -and
-                (Test-CliSmokeEqual $envelope.execution.completion_evidence 'available') -and
-                $row.disposition -ceq 'completed' -and $row.mp_code -eq 2 -and
-                (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_SUCCEEDED')
-            if ($successful) { Confirm-LifecycleResult }
+        elseif ((Test-CliSmokeEqual $Spec.command 'call')) {
+            $successful = $successful -and (Test-CliSmokeEqual $row.disposition 'completed')
+            if (-not (Test-CliSmokeEqual $row.disposition 'outcome-unknown')) { Confirm-LifecycleResult }
         }
-        elseif ($Spec.command -ceq 'lifecycle status') {
+        elseif ((Test-CliSmokeEqual $Spec.command 'lifecycle status')) {
             $successful = $successful -and (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and
                 $envelope.data.lifecycle_version -eq 1 -and $null -eq $facts -and $null -eq $envelope.execution -and
                 (Test-CliSmokeEqual $envelope.data.state_source 'read') -and
@@ -463,7 +624,7 @@ function Invoke-CliLifecycleScenario {
                 (Test-CliLifecycleCoherentState $envelope.data $Package.spatial_analyzer_target)
         }
         Assert-LifecycleCheck 'command_outcome' $successful
-        if (-not $Spec.rpc -and $Spec.command -cne 'call') { $state.uncertain = $previouslyUncertain }
+        if (-not $Spec.rpc -and (-not (Test-CliSmokeEqual $Spec.command 'call'))) { $state.uncertain = $previouslyUncertain }
         $envelope.data
     }
 
@@ -484,7 +645,7 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Test-AppPinned($App) {
-        $ownership = if ($Run -ceq 'A') { 'EXTERNAL' } else { 'SERVER_LAUNCHED' }
+        $ownership = if ((Test-CliSmokeEqual $Run 'A')) { 'EXTERNAL' } else { 'SERVER_LAUNCHED' }
         $appPin -and (Test-AppRunning $App $ownership) -and
             (Get-CliLifecycleGeneration $App.application_generation) -eq $appPin
     }
@@ -492,12 +653,20 @@ function Invoke-CliLifecycleScenario {
     function Test-PinnedReady($Data) {
         (Test-CliSmokeEqual $Data.sdk_state.sdk_state 'SPATIAL_ANALYZER_SDK_STATE_READY') -and
             (Get-CliLifecycleGeneration $Data.sdk_state.sdk_generation) -eq $sdkPin -and
-            (Get-CliLifecycleGeneration $Data.sdk_state.application_generation) -eq $appPin
+            (Get-CliLifecycleGeneration $Data.sdk_state.application_generation) -eq $appPin -and
+            (Test-AppPinned $Data.spatial_analyzer_state)
     }
 
     function Test-AppAbsent($App) {
         (Test-CliSmokeEqual $App.application_state 'SPATIAL_ANALYZER_APPLICATION_STATE_NOT_RUNNING') -and
             (Test-CliSmokeEqual $App.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and $null -eq $App.application_generation
+    }
+
+    function Test-AppLaunchable($App) {
+        # The shared coherence check has already verified the ownership,
+        # diagnostic and generation appropriate to each of these states.
+        [bool](Get-CliSmokeToken $App.application_state @('SPATIAL_ANALYZER_APPLICATION_STATE_NOT_RUNNING',
+            'SPATIAL_ANALYZER_APPLICATION_STATE_EXITED', 'SPATIAL_ANALYZER_APPLICATION_STATE_FAULTED'))
     }
 
     function Test-AppClosed($App) {
@@ -527,11 +696,11 @@ function Invoke-CliLifecycleScenario {
         try {
             $observed = Invoke-LifecycleStep $status -OnSurface CLI
             $RunState.station_state_unconfirmed = $false
-            if ($state.uncertain) { return } # A read is for the operator's handoff only.
+            if ($state.uncertain -or $state.readOnly) { return }
             $sdk = $observed.sdk_state
             if (-not (Test-SdkStopped $sdk)) {
                 $canStop = $sdkPin -and (Get-CliLifecycleGeneration $sdk.sdk_generation) -eq $sdkPin -and
-                    $sdk.sdk_state -is [string] -and $sdk.sdk_state -cin @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY') -and
+                    $sdk.sdk_state -is [string] -and (Get-CliSmokeToken $sdk.sdk_state @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY')) -and
                     (Test-AppPinned $observed.spatial_analyzer_state) -and
                     ((-not (Test-CliSmokeEqual $sdk.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED')) -or
                      (Get-CliLifecycleGeneration $sdk.application_generation) -eq $appPin) -and
@@ -543,10 +712,10 @@ function Invoke-CliLifecycleScenario {
                 if ($RunState.client_exit_unconfirmed) { return }
                 $observed = Invoke-LifecycleStep $status -OnSurface CLI
                 $RunState.station_state_unconfirmed = $false
-                if ($state.uncertain) { return }
+                if ($state.uncertain -or $state.readOnly) { return }
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' (Test-SdkStopped $observed.sdk_state)
             }
-            if ($Run -ceq 'B' -and -not (Test-AppClosed $observed.spatial_analyzer_state)) {
+            if ((Test-CliSmokeEqual $Run 'B') -and -not (Test-AppClosed $observed.spatial_analyzer_state)) {
                 $app = $observed.spatial_analyzer_state
                 $canClose = (Test-AppPinned $app) -and -not $state.sent.ContainsKey($close.rpc)
                 Assert-LifecycleCheck 'owned_cleanup_application_generation_required' $canClose
@@ -558,6 +727,7 @@ function Invoke-CliLifecycleScenario {
                 if ($RunState.client_exit_unconfirmed) { return }
                 $observed = Invoke-LifecycleStep $status -OnSurface CLI
                 $RunState.station_state_unconfirmed = $false
+                if ($state.uncertain -or $state.readOnly) { return }
                 Assert-LifecycleCheck 'owned_spatial_analyzer_did_not_close' (Test-AppClosed $observed.spatial_analyzer_state)
             }
         }
@@ -565,7 +735,7 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Stop-PhaseClient {
-        if ($Surface -cne 'MCP' -or $state.mcpEnded) { return }
+        if ((-not (Test-CliSmokeEqual $Surface 'MCP')) -or $state.mcpEnded) { return }
         $state.mcpEnded = $true
         & $EndMcp
     }
@@ -574,9 +744,7 @@ function Invoke-CliLifecycleScenario {
         $before = Invoke-LifecycleStep $status
         Assert-LifecycleCheck 'sdk_stopped' ((Test-SdkStopped $before.sdk_state) -and
             [object]::Equals($before.server_info.ready_for_mp, $false))
-        Assert-LifecycleCheck 'connected_spatial_analyzer_attestation_not_absent' (
-            -not (Test-CliSmokeEqual $before.server_info.connected_spatial_analyzer_identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION'))
-        if ($Run -ceq 'A') {
+        if ((Test-CliSmokeEqual $Run 'A')) {
             $appPin = Get-CliLifecycleGeneration $before.spatial_analyzer_state.application_generation
             Assert-LifecycleCheck 'external_spatial_analyzer_required' ((Test-AppPinned $before.spatial_analyzer_state) -and
                 (-not $RunState.external_generation -or $RunState.external_generation -eq $appPin))
@@ -590,7 +758,7 @@ function Invoke-CliLifecycleScenario {
                 [object]::Equals($description.operation.served_by_call, $true))
         }
         else {
-            Assert-LifecycleCheck 'owned_scenario_requires_no_spatial_analyzer' (Test-AppAbsent $before.spatial_analyzer_state)
+            Assert-LifecycleCheck 'owned_scenario_requires_no_spatial_analyzer' (Test-AppLaunchable $before.spatial_analyzer_state)
             $launched = Invoke-LifecycleStep $launch @{ start_minimized = $true }
             $app = $launched.spatial_analyzer_state
             $candidate = Get-CliLifecycleGeneration $app.application_generation
@@ -606,30 +774,32 @@ function Invoke-CliLifecycleScenario {
             (Test-CliSmokeEqual $started.sdk_state.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED') -and
             [object]::Equals($started.sdk_state.ready_for_mp, $false) -and [object]::Equals($started.server_info.ready_for_mp, $false) -and
             (Test-CliSmokeEqual $started.server_info_read 'after_request'))
+        $identity = $started.server_info.connected_spatial_analyzer_identity
+        Assert-LifecycleCheck 'connected_spatial_analyzer_attestation_not_absent' (
+            (Test-CliSmokeEqual $identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE') -and
+            (Test-CliSmokeEqual $identity.match_state 'RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE') -and $null -eq $identity.version)
         $state.check = 'after_start'
         # The packaged fixture proves the worker image before it can Connect.
         # If that proof fails, leave the state to the harness that owns the server.
         & $AfterStart
         $sdkPin = $candidate
         Confirm-LifecycleResult
-        $identity = $started.server_info.connected_spatial_analyzer_identity
-        Assert-LifecycleCheck 'connected_spatial_analyzer_attestation_not_absent' (
-            (Test-CliSmokeEqual $identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE') -and
-            (Test-CliSmokeEqual $identity.match_state 'RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE') -and $null -eq $identity.version)
+        Assert-LifecycleCheck 'sdk_did_not_become_execution_ready' (
+            Test-CliSmokeEqual $started.server_info.activated_sdk_identity.match_state 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH')
         $pin = @{ expected_sdk_generation = $sdkPin }
         $ready = Invoke-LifecycleStep $connect $pin
         Assert-LifecycleCheck 'sdk_did_not_become_execution_ready' (
             (Test-PinnedReady $ready) -and (Test-CliSmokeEqual $ready.server_info_read 'after_request'))
         Confirm-LifecycleResult
-        if ($Run -ceq 'A') {
+        if ((Test-CliSmokeEqual $Run 'A')) {
             $state.uncertain = $true
             $beforeCall = Invoke-LifecycleStep $status
             Assert-LifecycleCheck 'sdk_did_not_become_execution_ready' (
-                (Test-PinnedReady $beforeCall) -and (Test-AppPinned $beforeCall.spatial_analyzer_state))
+                (Test-PinnedReady $beforeCall))
             $null = Invoke-LifecycleStep $call
         }
         Invoke-CheckedStop
-        if ($Run -ceq 'B') {
+        if ((Test-CliSmokeEqual $Run 'B')) {
             $state.uncertain = $true
             $beforeClose = Invoke-LifecycleStep $status
             Assert-LifecycleCheck 'sdk_stopped' (Test-SdkStopped $beforeClose.sdk_state)
@@ -639,7 +809,7 @@ function Invoke-CliLifecycleScenario {
         }
         $after = Invoke-LifecycleStep $status
         Assert-LifecycleCheck 'sdk_stopped' (Test-SdkStopped $after.sdk_state)
-        $expectedApplication = if ($Run -ceq 'B') {
+        $expectedApplication = if ((Test-CliSmokeEqual $Run 'B')) {
             Test-AppAbsent $after.spatial_analyzer_state
         } else {
             Test-AppPinned $after.spatial_analyzer_state
@@ -656,7 +826,7 @@ function Invoke-CliLifecycleScenario {
             $state.uncertain = $true
             $Evidence.secondary_cleanup_diagnostic_codes.Add('mcp_cleanup')
         }
-        if ($Evidence.failed_check -ceq 'mcp_cleanup') { $state.uncertain = $true }
+        if ((Test-CliSmokeEqual $Evidence.failed_check 'mcp_cleanup')) { $state.uncertain = $true }
         if ($state.sent.Count -gt 0) { Invoke-LifecycleCleanup }
         $RunState.unresolved = $state.unresolved
         throw "CLI lifecycle check failed at '$($Evidence.failed_check)'."
@@ -754,9 +924,9 @@ function Invoke-CliLifecycleMcpMessage($Wire, [string]$Method, $Parameters, [int
 }
 
 function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [int]$Id) {
-    if ($Surface -ceq 'MCP') {
+    if ((Test-CliSmokeEqual $Surface 'MCP')) {
         if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id } }
-        if ($Spec.command -ceq 'call') { $Arguments.request = @{} }
+        if ((Test-CliSmokeEqual $Spec.command 'call')) { $Arguments.request = @{} }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         try {
             $result = Invoke-CliLifecycleMcpMessage $Wire 'tools/call' @{ name = $Spec.tool; arguments = $Arguments } $Id
@@ -772,10 +942,10 @@ function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [in
     }
     $cliArguments = @($Spec.command.Split(' ')) + @('--endpoint', $Wire.endpoint)
     if ($Spec.operation_id) { $cliArguments += $Spec.operation_id }
-    if ($Spec.command -ceq 'call') { $cliArguments += @('--json', '{}') }
+    if ((Test-CliSmokeEqual $Spec.command 'call')) { $cliArguments += @('--json', '{}') }
     if ($Spec.rpc) {
         $cliArguments += @('--allow', 'sdk-lifecycle')
-        if ($Wire.run -ceq 'B') { $cliArguments += @('--allow', 'application-lifecycle') }
+        if ((Test-CliSmokeEqual $Wire.run 'B')) { $cliArguments += @('--allow', 'application-lifecycle') }
     }
     if ($Arguments.start_minimized) { $cliArguments += '--start-minimized' }
     if ($Arguments.expected_sdk_generation) { $cliArguments += @('--expected-sdk-generation', [string]$Arguments.expected_sdk_generation) }

@@ -21,7 +21,7 @@ function Invoke-CliLifecycleEntry([bool]$Licensed, [bool]$Station, [scriptblock]
 
 function Test-CliLifecycleConsole([bool]$Redirected, [bool]$Interactive, [string]$HostName,
     [string[]]$Arguments, [scriptblock]$Buffered = { [Console]::KeyAvailable }) {
-    if ($Redirected -or -not $Interactive -or $HostName -cne 'ConsoleHost') { return $false }
+    if ($Redirected -or -not $Interactive -or -not [string]::Equals($HostName, 'ConsoleHost', [StringComparison]::Ordinal)) { return $false }
     foreach ($argument in $Arguments) {
         if ($argument -cmatch '\A[-/]+(.+)\z' -and $Matches[1].Length -ge 3 -and
             'NonInteractive'.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase)) { return $false }
@@ -32,15 +32,43 @@ function Test-CliLifecycleConsole([bool]$Redirected, [bool]$Interactive, [string
 function Read-CliLifecycleConsent([scriptblock]$CanRead, [scriptblock]$Read) {
     if (-not (& $CanRead)) { return $false }
     $answer = & $Read
-    return ($answer -is [string] -and $answer -ceq 'CONFIRM')
+    return ($answer -is [string] -and [string]::Equals($answer, 'CONFIRM', [StringComparison]::Ordinal))
 }
 
 function Invoke-CliLifecyclePhases([string]$Run, [scriptblock]$Cli, [scriptblock]$Consent, [scriptblock]$Mcp) {
     & $Cli
-    if ($Run -ceq 'A') {
+    if ([string]::Equals($Run, 'A', [StringComparison]::Ordinal)) {
         if (-not (& $Consent)) { throw 'MCP confirmation was withheld.' }
         & $Mcp
     }
+}
+
+function Get-CliLifecycleConsoleObservation {
+    @{
+        redirected = [Console]::IsInputRedirected
+        interactive = [Environment]::UserInteractive
+        host_name = $Host.Name
+        arguments = [Environment]::GetCommandLineArgs()
+        buffered = { [Console]::KeyAvailable }
+    }
+}
+
+function Invoke-CliLifecycleConfirmedPhases([string]$Run, [hashtable]$Phase,
+    [scriptblock]$Cli, [scriptblock]$ObserveMidpoint, [scriptblock]$Mcp) {
+    Invoke-CliLifecyclePhases $Run -Cli $Cli -Consent {
+        $Phase.check = 'mcp_station_preconditions'
+        Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
+        Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
+        $confirmed = Read-CliLifecycleConsent -CanRead {
+            $console = Get-CliLifecycleConsoleObservation
+            Test-CliLifecycleConsole $console.redirected $console.interactive $console.host_name $console.arguments $console.buffered
+        } -Read {
+            Read-Host 'Enter CONFIRM to begin MCP'
+        }
+        if (-not $confirmed) { return $false }
+        & $ObserveMidpoint
+        return $true
+    } -Mcp $Mcp
 }
 
 function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit, [string]$ScriptRoot) {
@@ -154,21 +182,11 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
                 }
             }
         }
-        Invoke-CliLifecyclePhases $Run -Cli {
+        Invoke-CliLifecycleConfirmedPhases $Run $phase -Cli {
             $phase.check = 'response'
             Invoke-CliLifecycleScenario @scenario -Surface CLI
-        } -Consent {
-            $phase.check = 'mcp_station_preconditions'
-            Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
-            Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
-            $confirmed = Read-CliLifecycleConsent -CanRead {
-                Test-CliLifecycleConsole ([Console]::IsInputRedirected) ([Environment]::UserInteractive) $Host.Name ([Environment]::GetCommandLineArgs())
-            } -Read {
-                Read-Host 'Enter CONFIRM to begin MCP'
-            }
-            if (-not $confirmed) { return $false }
+        } -ObserveMidpoint {
             Invoke-CliLifecycleScenario @scenario -Surface CLI -ObserveOnly
-            return $true
         } -Mcp {
             & $confirmations 'MCP'
             $phase.check = 'mcp_start'
@@ -208,7 +226,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             try { $progressFile.Dispose() }
             catch { $evidenceIoFailed = $true }
         }
-        if ($evidence.failed_check -ceq 'progress_write') { $evidenceIoFailed = $true }
+        if (Test-CliSmokeEqual $evidence.failed_check 'progress_write') { $evidenceIoFailed = $true }
         if ($record) {
             $evidence.passed = -not $failure -and -not $evidenceIoFailed
             try {
@@ -246,7 +264,9 @@ Invoke-CliLifecycleEntry $ConfirmLicensedSpatialAnalyzerTest.IsPresent $ConfirmS
     if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
         throw 'Not started. The licensed CLI lifecycle check requires 64-bit Windows PowerShell 7.'
     }
-    if ($Run -cnotin @('A', 'B') -or -not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory) {
+    $validatedRun = if ([string]::Equals($Run, 'A', [StringComparison]::Ordinal)) { 'A' }
+        elseif ([string]::Equals($Run, 'B', [StringComparison]::Ordinal)) { 'B' }
+    if (-not $validatedRun -or -not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory) {
         throw 'Not started. Provide -Run A or B, -PackageDirectory, -ServerAddress and -EvidenceDirectory.'
     }
     Assert-CliLifecycleReviewedCheckout $ScriptCommit $PSScriptRoot
@@ -254,5 +274,5 @@ Invoke-CliLifecycleEntry $ConfirmLicensedSpatialAnalyzerTest.IsPresent $ConfirmS
     . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
     $endpoint = Get-CliSmokeEndpoint $ServerAddress
     if (-not $endpoint) { throw 'Not started. Use a loopback HTTP address with its explicit port.' }
-    Invoke-LicensedCliLifecycle $Run $PackageDirectory $endpoint $EvidenceDirectory $ScriptCommit
+    Invoke-LicensedCliLifecycle $validatedRun $PackageDirectory $endpoint $EvidenceDirectory $ScriptCommit
 }
