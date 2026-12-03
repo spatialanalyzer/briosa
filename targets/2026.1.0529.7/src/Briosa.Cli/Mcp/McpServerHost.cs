@@ -319,6 +319,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             throw new McpProtocolException(McpProtocolMessages.ArgumentsUnreadable, McpErrorCode.InvalidParams);
         }
 
+        using var timings = McpLifecycleTools.IsLifecycle(tool) ? new LifecycleRequestTimings(settings.Environment.Time) : null;
         var sent = new SendSignal();
         var outcome = arguments is null
             // Nothing is sent and the session is not touched: the call never reaches it.
@@ -327,6 +328,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
                 RequestsWritten = 0
             }
             : await RunAsync(tool, arguments, sent, cancellationToken).ConfigureAwait(false);
+        timings?.WriteTo(outcome.Envelope);
         Report(tool, outcome);
         try
         {

@@ -186,6 +186,7 @@ public sealed class McpLifecycleTests
             }));
         await run.InitializeAsync();
         await run.ToolAsync(2, StatusTool, "{}");
+        var statusCalls = server.Calls.Count;
         armed = true;
         var result = await run.ToolAsync(3, StartTool, "{}");
 
@@ -196,6 +197,8 @@ public sealed class McpLifecycleTests
         Assert.True(result.Data["request"]!["request_sent"]!.GetValue<bool>());
         Assert.Null(result.Structured["execution"]);
         Assert.Single(server.Calls, call => call.Path == Start);
+        var methods = result.Data["grpc_requests"]!.AsArray().Select(request => request!["method"]!.GetValue<string>());
+        Assert.Equal(server.Calls.Skip(statusCalls).Select(call => call.Path), methods);
         Assert.DoesNotContain("private fault", run.StandardError, StringComparison.Ordinal);
     }
 

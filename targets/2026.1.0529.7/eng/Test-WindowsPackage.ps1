@@ -436,9 +436,14 @@ try {
                     -Message "The packaged CLI reports the wrong version or target."
             }
             else {
-                Assert-Condition `
-                    -Condition (@($envelope.data.usage) -ccontains "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle]") `
-                    -Message "The packaged CLI's help does not list the mcp command."
+                $expectedUsage = @(
+                    "  mcp [--max-inline-bytes N] [--endpoint URL] [--allow sdk-lifecycle] [--allow application-lifecycle]",
+                    "  lifecycle launch-spatial-analyzer --allow application-lifecycle [--start-minimized] [--deadline-seconds N] [--endpoint URL]",
+                    "  lifecycle close-owned-spatial-analyzer --allow application-lifecycle --expected-application-generation N [--deadline-seconds N] [--endpoint URL]")
+                foreach ($line in $expectedUsage) {
+                    Assert-Condition -Condition (@($envelope.data.usage) -ccontains $line) `
+                        -Message "The packaged CLI's help is missing '$line'."
+                }
             }
         }
         Write-Host "The packaged CLI $Version starts from the package and prints its version and help without a server."

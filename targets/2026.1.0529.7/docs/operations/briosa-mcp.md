@@ -239,6 +239,20 @@ of network requests, plus any time waiting for the session and local processing.
 MCP uses the published-bound deadlines and offers no per-tool deadline override.
 
 Lifecycle results carry `data.request` instead of MP `execution` evidence.
+In `structuredContent.data.grpc_requests` and its text copy, they also carry
+the [CLI's per-request timings](briosa-cli.md#lifecycle-results). Array position
+gives dispatch order for that tool call. The CLI shipped with Server 0.11.0 has
+no lifecycle results. The array is part of lifecycle version 1 from its first
+release. For example, the beginning of the list can be
+
+```json
+{"grpc_requests":[{"method":"/briosa.DiscoveryService/GetServerInfo","status":"OK","elapsed_milliseconds":3.5}]}
+```
+
+The array is empty if the tool call starts no gRPC calls. The host can time the
+whole tool call through receipt of the response, including any wait for the
+session.
+
 `isError` is true for a rejected request before hand-off or a refusal
 established by the server's evidence. `lifecycle_failed`,
 `lifecycle_continuing`, and `lifecycle_outcome_unknown` carry
@@ -295,8 +309,8 @@ describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 A tool result has three parts:
 
 - `structuredContent`: the [CLI envelope](briosa-cli.md#the-result-envelope) for the
-  command the tool runs, with every member in the same order and with the same
-  meaning, except that there is no `exit_code`, and with one more member at the end,
+  command the tool runs, with every top-level member in the same order and with
+  the same meaning, except that there is no `exit_code`, and with one more member at the end,
   `mcp`.
 - `content`: two text blocks. The first is the notice from `mcp.notice`. The second
   is `structuredContent` as JSON, for hosts that pass only text to the model.

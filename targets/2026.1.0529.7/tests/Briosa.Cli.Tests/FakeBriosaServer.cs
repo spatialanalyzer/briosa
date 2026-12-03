@@ -47,6 +47,9 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     public ConcurrentQueue<ReceivedCall> Calls { get; } = new();
 
+    /// <summary>Called for each method at handler entry, before reading the request body.</summary>
+    public Action<string>? HandlerEntered { get; set; }
+
     public IReadOnlyList<ReceivedCall> MpCalls => Calls.Where(call => !call.Path.StartsWith(
         "/briosa.DiscoveryService/", StringComparison.Ordinal)).ToArray();
 
@@ -129,11 +132,12 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext context)
     {
+        var path = context.Request.Path.Value ?? string.Empty;
+        HandlerEntered?.Invoke(path);
         using var body = new MemoryStream();
         await context.Request.Body.CopyToAsync(body, context.RequestAborted).ConfigureAwait(false);
         var frame = body.ToArray();
         var payload = frame.Length >= 5 ? frame[5..] : [];
-        var path = context.Request.Path.Value ?? string.Empty;
         var call = new ReceivedCall(
             path,
             context.Request.Headers[Wire.CallerRestrictionHeader].Select(value => value ?? string.Empty).ToArray(),
@@ -213,13 +217,49 @@ internal sealed class FakeReply
     {
         context.Response.ContentType = "application/grpc";
         await context.Response.StartAsync().ConfigureAwait(false);
+        await WriteMessageAsync(context, message).ConfigureAwait(false);
+        context.Response.AppendTrailer("grpc-status", "0");
+    });
+
+    /// <summary>Flushes headers, then lets the test release the message and final status separately.</summary>
+    public static FakeReply StagedUnary(IMessage? message, StatusCode status, Task releaseMessage,
+        Task? releaseStatus = null, Action? beforeHeaders = null) =>
+        new(async context =>
+        {
+            beforeHeaders?.Invoke();
+            context.Response.ContentType = "application/grpc";
+            await context.Response.StartAsync().ConfigureAwait(false);
+            await context.Response.Body.FlushAsync().ConfigureAwait(false);
+            try
+            {
+                await releaseMessage.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                if (message is not null)
+                {
+                    await WriteMessageAsync(context, message).ConfigureAwait(false);
+                }
+
+                if (releaseStatus is not null)
+                {
+                    await context.Response.Body.FlushAsync().ConfigureAwait(false);
+                    await releaseStatus.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return;
+            }
+
+            context.Response.AppendTrailer("grpc-status", ((int)status).ToString(CultureInfo.InvariantCulture));
+        });
+
+    private static async Task WriteMessageAsync(HttpContext context, IMessage message)
+    {
         var bytes = message.ToByteArray();
         var header = new byte[5];
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(1), (uint)bytes.Length);
         await context.Response.Body.WriteAsync(header).ConfigureAwait(false);
         await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
-        context.Response.AppendTrailer("grpc-status", "0");
-    });
+    }
 
     public static FakeReply Error(StatusCode status, OperationError error) =>
         WithTrailers(status, (Wire.OperationErrorTrailer, Convert.ToBase64String(error.ToByteArray())));
@@ -260,11 +300,7 @@ internal sealed class FakeReply
     {
         context.Response.ContentType = "application/grpc";
         await context.Response.StartAsync().ConfigureAwait(false);
-        var bytes = message.ToByteArray();
-        var header = new byte[5];
-        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(1), (uint)bytes.Length);
-        await context.Response.Body.WriteAsync(header).ConfigureAwait(false);
-        await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
+        await WriteMessageAsync(context, message).ConfigureAwait(false);
         context.Response.AppendTrailer("grpc-status", "0");
         foreach (var (name, value) in trailers)
         {
