@@ -1456,7 +1456,7 @@ function Stop-CliSdk {
     Assert-Condition ($stopped.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK did not stop."
 }
 
-function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [int]$ApplicationRuns, [string]$Phase) {
+function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [int]$ApplicationRuns, [string]$Phase, [switch]$ConnectFailure) {
     $audit = Join-Path $scenarioRoot 'server.stdout.log'
     $arrival = '\bLifecycleAuditLogger\[1303\] LifecycleRpcStarted .*\bRpc=(StartSpatialAnalyzerSdk|ConnectToSpatialAnalyzer|StopSpatialAnalyzerSdk|RecoverSpatialAnalyzerSdk|ReconnectToSpatialAnalyzer|LaunchSpatialAnalyzer|CloseOwnedSpatialAnalyzer)(?: |$)'
     $read = '\bUnaryCallAuditInterceptor\[1601\] UnaryCallCompleted .*\bRpc=GetSpatialAnalyzerState(?: |$)'
@@ -1477,7 +1477,8 @@ function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [in
             'LaunchSpatialAnalyzer', 'CloseOwnedSpatialAnalyzer', 'RecoverSpatialAnalyzerSdk', 'ReconnectToSpatialAnalyzer')) {
         $expected = switch -CaseSensitive ($rpc) {
             'LaunchSpatialAnalyzer' { $ApplicationRuns }
-            'CloseOwnedSpatialAnalyzer' { $ApplicationRuns }
+            'CloseOwnedSpatialAnalyzer' { if ($ConnectFailure) { 0 } else { $ApplicationRuns } }
+            'StopSpatialAnalyzerSdk' { if ($ConnectFailure) { 0 } else { $SdkRuns } }
             'RecoverSpatialAnalyzerSdk' { 0 }
             'ReconnectToSpatialAnalyzer' { 0 }
             default { $SdkRuns }
@@ -1570,7 +1571,8 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
             catch { $failure = $_ }
             Assert-Condition ($null -ne $failure -and $evidence.failed_check -ceq 'response' -and $evidence.failed_step -eq 4 -and
                 $evidence.calls.Count -eq 5 -and $null -eq $evidence.calls[3].grpc_requests -and
-                $evidence.calls[4].cleanup -and $evidence.calls[4].command -ceq 'lifecycle status' -and
+                $evidence.handoff.passed -and $evidence.handoff.step -eq 5 -and $evidence.handoff.changes_sent -eq 0 -and
+                $evidence.calls[4].command -ceq 'lifecycle status' -and
                 $evidence.calls[4].grpc_requests.Count -eq 4 -and $replay.RunState.unresolved -ceq $phase[3].command) "Timing replay accepted $($mutation.Key) on $surface."
         }
     }
@@ -1619,9 +1621,12 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFail
     if ($ConnectFailure) {
         Assert-Condition ($null -ne $scenarioFailure -and $evidence.failed_check -ceq 'command_outcome' -and
             $evidence.calls[3].outcome -ceq 'lifecycle_failed' -and $evidence.calls[3].diagnostic_code -ceq 'sdk-connection-not-ready' -and
-            $evidence.secondary_cleanup_diagnostic_codes.Count -eq 0) 'Expected the original Connect failure with successful pinned cleanup.'
-        $expectedCommands = 'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle status,lifecycle stop-spatial-analyzer-sdk,lifecycle status,lifecycle close-owned-spatial-analyzer,lifecycle status'
-        Assert-FakeLifecycleArrivals 5 1 1 'cleanup'
+            $evidence.secondary_cleanup_diagnostic_codes.Count -eq 0 -and $evidence.handoff.passed -and
+            $evidence.handoff.step -eq 5 -and $evidence.handoff.changes_sent -eq 0 -and
+            $scenario.RunState.station_observation.sdk_state -ceq 'RUNNING' -and $scenario.RunState.station_observation.sdk_match -ceq 'yes' -and
+            $scenario.RunState.station_observation.application_state -ceq 'RUNNING' -and $scenario.RunState.station_observation.application_match -ceq 'yes') 'Expected a failed Connect and a read-only handoff with both generations still running.'
+        $expectedCommands = 'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle status'
+        Assert-FakeLifecycleArrivals 3 1 1 'handoff' -ConnectFailure
     }
     else {
         if ($scenarioFailure) {
@@ -1640,7 +1645,7 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFail
         @($evidence.calls | Where-Object { $null -eq $_.duration_ms }).Count -eq 0) 'The lifecycle sequence or whole-command timings differed.'
     Assert-FakeLifecycleTimings $evidence.calls $replies
     if ($Run -ceq 'A') { Assert-FakeLifecycleTimingHandoffs $scenario $evidence.calls $replies }
-    if ($Run -ceq 'B') {
+    if ($Run -ceq 'B' -and -not $ConnectFailure) {
         Assert-ApplicationArrivals 1
     }
 }
@@ -2468,7 +2473,7 @@ try {
             [pscustomobject]@{ Name = "application-lifecycle-external"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ExternalApplicationCloseRefusal } },
             [pscustomobject]@{ Name = "licensed-lifecycle-fake-a"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario A } },
             [pscustomobject]@{ Name = "licensed-lifecycle-fake-b"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B } },
-            [pscustomobject]@{ Name = "licensed-lifecycle-fake-cleanup"; Worker = "disconnected"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B -ConnectFailure } },
+            [pscustomobject]@{ Name = "licensed-lifecycle-fake-handoff"; Worker = "disconnected"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B -ConnectFailure } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -2497,7 +2502,7 @@ try {
             $port = Get-AvailablePort
             $endpoint = "http://127.0.0.1:$port"
             if ($session.Name -cnotin @("application-lifecycle-cli", "application-lifecycle-mcp",
-                    "application-lifecycle-sdk-association", "licensed-lifecycle-fake-b", "licensed-lifecycle-fake-cleanup")) {
+                    "application-lifecycle-sdk-association", "licensed-lifecycle-fake-b", "licensed-lifecycle-fake-handoff")) {
                 $fakeApplication = Start-Process -FilePath $fakeApplicationExecutable -ArgumentList @("--hold") `
                     -WorkingDirectory $fakeApplicationRoot -WindowStyle Hidden -PassThru
                 $fakeApplicationStartTime = $fakeApplication.StartTime

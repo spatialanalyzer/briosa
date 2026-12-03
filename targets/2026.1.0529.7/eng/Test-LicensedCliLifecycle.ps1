@@ -229,6 +229,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         if (Test-CliSmokeEqual $evidence.failed_check 'progress_write') { $evidenceIoFailed = $true }
         if ($record) {
             $evidence.passed = -not $failure -and -not $evidenceIoFailed
+            if (-not $evidence.passed -and -not $evidence.handoff) { $evidence.handoff = New-CliLifecycleHandoff }
             try {
                 $json = $evidence | ConvertTo-Json -Depth 12
                 $record.Write([Text.Encoding]::UTF8.GetBytes($json + [Environment]::NewLine))
@@ -253,7 +254,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         $failure += Get-CliLifecycleHandoffText $runState
         if ($runState.unresolved) { $failure += " Outcome unresolved for '$($runState.unresolved)'. Do not send it again." }
         if ($runState.client_exit_unconfirmed) { $failure += ' Client exit is unconfirmed.' }
-        if ($runState.client_exit_unconfirmed -or $runState.station_state_unconfirmed) { $failure += ' Station state is unconfirmed.' }
+        $failure += Get-CliLifecycleStationHandoffText $runState
         throw $failure
     }
     Write-Host "CLI lifecycle run $Run passed, $($evidence.calls.Count) steps. Evidence file $baseName.json."

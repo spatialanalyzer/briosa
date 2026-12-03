@@ -259,8 +259,8 @@ function Test-CliLifecycleCoherentState($Data, [string]$Target) {
     return $true
 }
 
-# These are the terminal failure shapes on which this check can base cleanup.
-# The CLI knows more outcomes, but an unrecognized combination warrants a read.
+# These terminal failure shapes establish an outcome for the operator.
+# The CLI knows more outcomes, but an unrecognized combination stays unresolved.
 function Test-CliLifecycleTerminalFailure($Rpc, $Status, $Facts, $Diagnostic) {
     $sdk = 'SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_'
     $app = 'SPATIAL_ANALYZER_LIFECYCLE_FAILURE_KIND_'
@@ -442,6 +442,18 @@ function Get-CliLifecycleHandoffText($RunState) {
     }
 }
 
+function New-CliLifecycleHandoff {
+    [ordered]@{ changes_sent = 0; step = $null; passed = $false }
+}
+
+function Get-CliLifecycleStationHandoffText($RunState) {
+    $status = $RunState.station_observation
+    $text = if ($status -and -not $RunState.client_exit_unconfirmed) {
+        " Final status showed SDK $($status.sdk_state) (matches this run's Start generation: $($status.sdk_match)) and SpatialAnalyzer $($status.application_state) (matches this run's Launch generation: $($status.application_match))."
+    } else { ' Station state is unconfirmed.' }
+    $text + ' Verify current state and ownership before stopping the SDK or closing SpatialAnalyzer by hand.'
+}
+
 function Invoke-CliLifecycleScenario {
     param(
         [string]$Run,
@@ -474,7 +486,7 @@ function Invoke-CliLifecycleScenario {
     $close = @{ command = 'lifecycle close-owned-spatial-analyzer'; rpc = 'CloseOwnedSpatialAnalyzer'; method = "$appService/CloseOwnedSpatialAnalyzer" }
     $describe = @{ command = 'ops describe'; tool = 'briosa_describe_operation'; method = $capabilitiesMethod; operation_id = $operation }
     $call = @{ command = 'call'; tool = 'briosa_query'; method = '/briosa.AnalysisOperations/GetNumberOfCollections'; operation_id = $operation }
-    $state = @{ check = 'response'; uncertain = $false; readOnly = $false; sent = @{}; attachment = $null; cleanup = $false }
+    $state = @{ check = 'response'; sent = @{}; attachment = $null; handingOff = $false }
     $sdkPin = $null
     $sdkIdentity = $null
     $appPin = $null
@@ -508,7 +520,6 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Invoke-LifecycleStep($Spec, $Arguments = @{}, [string]$OnSurface = $Surface) {
-        $previouslyUncertain = $state.uncertain
         $isStatus = Test-CliSmokeEqual $Spec.command $status.command
         $isLifecycle = $isStatus -or $Spec.rpc
         $sdkRequest = $Spec.rpc -and $Spec.method.StartsWith($sdkService + '/', [StringComparison]::Ordinal)
@@ -518,7 +529,6 @@ function Invoke-CliLifecycleScenario {
             surface = $OnSurface
             command = if ((Test-CliSmokeEqual $OnSurface 'MCP')) { $Spec.tool } else { $Spec.command }
             operation_id = $Spec.operation_id
-            cleanup = $state.cleanup
             expected_sdk_generation = $Arguments.expected_sdk_generation
             expected_application_generation = $Arguments.expected_application_generation
             outcome = 'response_unavailable'
@@ -544,7 +554,6 @@ function Invoke-CliLifecycleScenario {
         if ($Spec.rpc -or (Test-CliSmokeEqual $Spec.command 'call')) {
             $state.unresolved = if ((Test-CliSmokeEqual $Spec.command 'call')) { $Spec.operation_id } else { $row.command }
         }
-        $state.uncertain = $true
         $state.check = 'response'
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $abandonedAt = $null
@@ -665,7 +674,6 @@ function Invoke-CliLifecycleScenario {
         if (Get-CliSmokeToken $row.disposition @('completed', 'not-started')) { $state.unresolved = $null }
         if ($refusedBeforeSend) {
             # A refusal before dispatch does not require server verification.
-            # It also gives no authority to perform cleanup changes.
             $RunState.refused_before_send = $row.command
             $state.unresolved = $null
         }
@@ -678,8 +686,7 @@ function Invoke-CliLifecycleScenario {
         if ((Test-CliSmokeEqual $info.connected_spatial_analyzer_identity.source 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION') -or
             (Get-CliSmokeToken $info.connected_spatial_analyzer_version_state @('CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_OPERATOR_ATTESTED_MATCH',
                 'CONNECTED_SPATIAL_ANALYZER_VERSION_STATE_OPERATOR_ATTESTED_MISMATCH'))) {
-            $state.readOnly = $true
-            if (-not ($state.cleanup -and (Test-CliSmokeEqual $Spec.command 'lifecycle status'))) {
+            if (-not $state.handingOff) {
                 Assert-LifecycleCheck 'connected_spatial_analyzer_attestation_not_absent' $false
             }
         }
@@ -738,7 +745,7 @@ function Invoke-CliLifecycleScenario {
                 (Get-CliSmokeToken $row.request.effect @('reached', 'not_reached')) -and
                 $(if ((Test-CliSmokeEqual $OnSurface 'MCP')) { Test-McpResultFlags $result $false $true } else { $row.exit_code -eq 14 })
             # A successful envelope still needs the command-specific effect
-            # check before its generation can be used or cleanup can proceed.
+            # check before its generation can be used.
             if ($failed) { Confirm-LifecycleResult }
         }
         elseif ((Test-CliSmokeEqual $Spec.command 'call')) {
@@ -754,7 +761,6 @@ function Invoke-CliLifecycleScenario {
                 (Test-CliLifecycleCoherentState $envelope.data $Package.spatial_analyzer_target)
         }
         Assert-LifecycleCheck 'command_outcome' $successful
-        if (-not $Spec.rpc -and (-not (Test-CliSmokeEqual $Spec.command 'call'))) { $state.uncertain = $previouslyUncertain }
         $envelope.data
     }
 
@@ -777,7 +783,6 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Confirm-LifecycleResult {
-        $state.uncertain = $false
         $state.unresolved = $null
     }
 
@@ -848,50 +853,39 @@ function Invoke-CliLifecycleScenario {
         Confirm-LifecycleResult
     }
 
-    function Invoke-LifecycleCleanup {
-        $state.cleanup = $true
-        $RunState.station_state_unconfirmed = $true
-        if ($RunState.client_exit_unconfirmed) { return }
+    function Observe-LifecycleHandoff {
+        $state.handingOff = $true
+        $beforeRead = $Evidence.calls.Count
         try {
             $observed = Invoke-LifecycleStep $status -OnSurface CLI
-            $RunState.station_state_unconfirmed = $false
-            if ($state.uncertain -or $state.readOnly) { return }
-            $sdk = $observed.sdk_state
-            if (-not (Test-SdkStopped $sdk)) {
-                $canStop = $sdkPin -and (Get-CliLifecycleGeneration $sdk.sdk_generation) -eq $sdkPin -and
-                    (Test-ActivatedSdkPinned $observed.server_info) -and
-                    $sdk.sdk_state -is [string] -and (Get-CliSmokeToken $sdk.sdk_state @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY')) -and
-                    (Test-AppPinned $observed.spatial_analyzer_state) -and
-                    ((-not (Test-CliSmokeEqual $sdk.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED')) -or
-                     (Get-CliLifecycleGeneration $sdk.application_generation) -eq $appPin) -and
-                    -not $state.sent.ContainsKey($stop.rpc)
-                Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' $canStop
-                $RunState.station_state_unconfirmed = $true
-                try { Invoke-CheckedStop CLI }
-                catch { $Evidence.secondary_cleanup_diagnostic_codes.Add('cleanup_stop_failed') }
-                if ($RunState.client_exit_unconfirmed) { return }
-                $observed = Invoke-LifecycleStep $status -OnSurface CLI
-                $RunState.station_state_unconfirmed = $false
-                if ($state.uncertain -or $state.readOnly) { return }
-                Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' (Test-SdkStopped $observed.sdk_state)
+            $sdk = Get-CliLifecycleState $observed.sdk_state
+            $app = Get-CliLifecycleState $observed.spatial_analyzer_state -Application
+            $sdkMatch = if (-not $sdk.sdk_generation -or -not $state.sent.ContainsKey($start.rpc)) { 'no' }
+                elseif (-not $sdkPin) { 'unconfirmed' }
+                elseif ($sdk.sdk_generation -ne $sdkPin) { 'no' }
+                elseif (Test-ActivatedSdkPinned $observed.server_info) { 'yes' }
+                else { 'unconfirmed' }
+            $appMatch = if (-not $app.application_generation -or -not $state.sent.ContainsKey($launch.rpc) -or
+                (Test-CliSmokeEqual $app.ownership 'SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL') -or
+                (Test-CliSmokeEqual $observed.spatial_analyzer_state.diagnostic_code 'external-spatial-analyzer-exited')) { 'no' }
+                elseif (-not $appPin) { 'unconfirmed' }
+                elseif ($app.application_generation -eq $appPin) { 'yes' }
+                else { 'no' }
+            $RunState.station_observation = @{
+                sdk_state = $sdk.sdk_state.Substring('SPATIAL_ANALYZER_SDK_STATE_'.Length)
+                application_state = $app.application_state.Substring('SPATIAL_ANALYZER_APPLICATION_STATE_'.Length)
+                sdk_match = $sdkMatch
+                application_match = $appMatch
             }
-            if ((Test-CliSmokeEqual $Run 'B') -and -not (Test-AppClosed $observed.spatial_analyzer_state)) {
-                $app = $observed.spatial_analyzer_state
-                $canClose = (Test-AppPinned $app) -and -not $state.sent.ContainsKey($close.rpc)
-                Assert-LifecycleCheck 'owned_cleanup_application_generation_required' $canClose
-                $RunState.station_state_unconfirmed = $true
-                try {
-                    Invoke-CheckedClose CLI
-                }
-                catch { $Evidence.secondary_cleanup_diagnostic_codes.Add('cleanup_close_failed') }
-                if ($RunState.client_exit_unconfirmed) { return }
-                $observed = Invoke-LifecycleStep $status -OnSurface CLI
-                $RunState.station_state_unconfirmed = $false
-                if ($state.uncertain -or $state.readOnly) { return }
-                Assert-LifecycleCheck 'owned_spatial_analyzer_did_not_close' (Test-AppClosed $observed.spatial_analyzer_state)
-            }
+            $Evidence.handoff.passed = $true
         }
-        catch { $Evidence.secondary_cleanup_diagnostic_codes.Add($state.check) }
+        catch {
+            # Keep the original failure. A failed or unverified observation is
+            # represented by handoff.passed and the unsuccessful call's checks.
+        }
+        finally {
+            if ($Evidence.calls.Count -gt $beforeRead) { $Evidence.handoff.step = $Evidence.calls.Count }
+        }
     }
 
     function Stop-PhaseClient {
@@ -953,7 +947,6 @@ function Invoke-CliLifecycleScenario {
             (Test-PinnedReady $ready) -and (Test-CliSmokeEqual $ready.server_info_read 'after_request'))
         Confirm-LifecycleResult
         if ((Test-CliSmokeEqual $Run 'A')) {
-            $state.uncertain = $true
             $beforeCall = Invoke-LifecycleStep $status
             Assert-LifecycleCheck 'sdk_did_not_become_execution_ready' (
                 (Test-PinnedReady $beforeCall))
@@ -961,7 +954,6 @@ function Invoke-CliLifecycleScenario {
         }
         Invoke-CheckedStop
         if ((Test-CliSmokeEqual $Run 'B')) {
-            $state.uncertain = $true
             $beforeClose = Invoke-LifecycleStep $status
             Assert-LifecycleCheck 'sdk_stopped' (Test-SdkStopped $beforeClose.sdk_state)
             $app = $beforeClose.spatial_analyzer_state
@@ -982,13 +974,16 @@ function Invoke-CliLifecycleScenario {
     catch {
         $Evidence.failed_check = $state.check
         $Evidence.failed_step = $Evidence.calls.Count
+        $Evidence.handoff = New-CliLifecycleHandoff
+        $RunState.station_observation = $null
         try { Stop-PhaseClient }
         catch {
-            $state.uncertain = $true
             $Evidence.secondary_cleanup_diagnostic_codes.Add('mcp_cleanup')
         }
-        if ((Test-CliSmokeEqual $Evidence.failed_check 'mcp_cleanup')) { $state.uncertain = $true }
-        if ($state.sent.Count -gt 0) { Invoke-LifecycleCleanup }
+        if ($state.sent.Count -gt 0 -and -not $RunState.client_exit_unconfirmed -and
+            -not (Test-CliSmokeEqual $Evidence.failed_check 'progress_write')) {
+            Observe-LifecycleHandoff
+        }
         $RunState.unresolved = $state.unresolved
         throw "CLI lifecycle check failed at '$($Evidence.failed_check)'."
     }
@@ -1206,6 +1201,7 @@ function New-CliLifecycleEvidence {
         calls = [Collections.Generic.List[object]]::new()
         checks = [Collections.Generic.List[object]]::new()
         secondary_cleanup_diagnostic_codes = [Collections.Generic.List[string]]::new()
+        handoff = $null
         mcp_process_exit_code = $null
         failed_check = $null
         failed_step = $null
