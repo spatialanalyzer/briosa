@@ -1340,7 +1340,7 @@ function Invoke-CliLifecycleMcpMessage($Wire, [string]$Method, $Parameters, [int
 
 function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [int]$Id) {
     if ((Test-CliSmokeEqual $Surface 'MCP')) {
-        if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id } }
+        if ($Spec['operation_id']) { $Arguments = @{ operation_id = $Spec.operation_id } }
         if ((Test-CliSmokeEqual $Spec.command 'call')) { $Arguments.request = @{} }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         try {
@@ -1361,15 +1361,15 @@ function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [in
         return @{ envelope = $result.structuredContent; is_error = $result.isError; exit_code = $null }
     }
     $cliArguments = @($Spec.command.Split(' ')) + @('--endpoint', $Wire.endpoint)
-    if ($Spec.operation_id) { $cliArguments += $Spec.operation_id }
+    if ($Spec['operation_id']) { $cliArguments += $Spec.operation_id }
     if ((Test-CliSmokeEqual $Spec.command 'call')) { $cliArguments += @('--json', '{}') }
-    if ($Spec.rpc) {
+    if ($Spec['rpc']) {
         $cliArguments += @('--allow', 'sdk-lifecycle')
         if ((Test-CliSmokeEqual $Wire.run 'B')) { $cliArguments += @('--allow', 'application-lifecycle') }
     }
-    if ($Arguments.start_minimized) { $cliArguments += '--start-minimized' }
-    if ($Arguments.expected_sdk_generation) { $cliArguments += @('--expected-sdk-generation', [string]$Arguments.expected_sdk_generation) }
-    if ($Arguments.expected_application_generation) {
+    if ($Arguments['start_minimized']) { $cliArguments += '--start-minimized' }
+    if ($Arguments['expected_sdk_generation']) { $cliArguments += @('--expected-sdk-generation', [string]$Arguments.expected_sdk_generation) }
+    if ($Arguments['expected_application_generation']) {
         $cliArguments += @('--expected-application-generation', [string]$Arguments.expected_application_generation)
     }
     $startInfo = New-CliLifecycleStartInfo $Wire.exe $cliArguments $Wire.local_app_data
