@@ -9,8 +9,37 @@ param(
     [switch]$ConfirmStationPreconditions
 )
 
-if (-not $ConfirmLicensedSpatialAnalyzerTest) {
-    throw 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest only after the maintainer authorizes this exact run.'
+function Invoke-CliLifecycleEntry([bool]$Licensed, [bool]$Station, [scriptblock]$Begin) {
+    if (-not $Licensed) {
+        throw 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest only after the maintainer authorizes this exact run.'
+    }
+    if (-not $Station) {
+        throw 'Not started. Review the four station preconditions in the procedure before passing -ConfirmStationPreconditions.'
+    }
+    & $Begin
+}
+
+function Test-CliLifecycleConsole([bool]$Redirected, [bool]$Interactive, [string]$HostName,
+    [string[]]$Arguments, [scriptblock]$Buffered = { [Console]::KeyAvailable }) {
+    if ($Redirected -or -not $Interactive -or $HostName -cne 'ConsoleHost') { return $false }
+    foreach ($argument in $Arguments) {
+        if ($argument.Length -ge 4 -and '-NonInteractive'.StartsWith($argument, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return (-not (& $Buffered))
+}
+
+function Read-CliLifecycleConsent([scriptblock]$CanRead, [scriptblock]$Read) {
+    if (-not (& $CanRead)) { return $false }
+    $answer = & $Read
+    return ($answer -is [string] -and $answer -ceq 'CONFIRM')
+}
+
+function Invoke-CliLifecyclePhases([string]$Run, [scriptblock]$Cli, [scriptblock]$Consent, [scriptblock]$Mcp) {
+    & $Cli
+    if ($Run -ceq 'A') {
+        if (-not (& $Consent)) { throw 'MCP confirmation was withheld.' }
+        & $Mcp
+    }
 }
 
 function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit, [string]$ScriptRoot) {
@@ -39,23 +68,6 @@ function Assert-CliLifecycleReviewedCheckout([string]$ScriptCommit, [string]$Scr
     }
 }
 
-$ErrorActionPreference = 'Stop'
-Set-StrictMode -Off # Missing JSON members are explicitly checked as null.
-if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
-    throw 'Not started. The licensed CLI lifecycle check requires 64-bit Windows PowerShell 7.'
-}
-if ($Run -cnotin @('A', 'B') -or -not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory) {
-    throw 'Not started. Provide -Run A or B, -PackageDirectory, -ServerAddress and -EvidenceDirectory.'
-}
-Assert-CliLifecycleReviewedCheckout $ScriptCommit $PSScriptRoot
-if (-not $ConfirmStationPreconditions) {
-    throw 'Not started. Review the four station preconditions in the procedure before passing -ConfirmStationPreconditions.'
-}
-
-. (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
-. (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
-$endpoint = Get-CliSmokeEndpoint $ServerAddress
-if (-not $endpoint) { throw 'Not started. Use a loopback HTTP address with its explicit port.' }
 function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [string]$Endpoint,
     [string]$EvidenceDirectory, [string]$ScriptCommit) {
     $evidence = New-CliLifecycleEvidence
@@ -65,7 +77,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
     $evidence.script_sha256 = [ordered]@{}
     $evidence.package_files = [ordered]@{}
     $evidence.operator_confirmations = [Collections.Generic.List[object]]::new()
-    $check = 'evidence_destination'
+    $phase = @{ check = 'evidence_destination' }
     $progressFile = $null
     $record = $null
     $profile = $null
@@ -115,7 +127,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
         & $confirmations 'CLI'
 
-        $check = 'package_identity'
+        $phase.check = 'package_identity'
         $packageRoot = Resolve-CliSmokeDirectory $PackageDirectory
         foreach ($file in @('Test-LicensedCliLifecycle.ps1', 'Invoke-CliLifecycle.ps1', 'Invoke-CliSmoke.ps1')) {
             $evidence.script_sha256[$file] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file) -Algorithm SHA256).Hash
@@ -126,7 +138,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         $evidence.package_files = $package.files
         $evidence.package = $package.identity
         $wire.exe = Join-Path $packageRoot 'Briosa.Cli.exe'
-        $check = 'disposable_profile'
+        $phase.check = 'disposable_profile'
         $profile = New-CliSmokeProfile (Join-Path $temp "$baseName-profile")
         Assert-CliLifecycleProfile $profile.LocalAppData
         $wire.local_app_data = $profile.LocalAppData
@@ -134,21 +146,27 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             Run = $Run; Endpoint = $Endpoint; Package = $package.identity; Evidence = $evidence; Progress = $progress
             Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
         }
-        $check = 'response'
-        Invoke-CliLifecycleScenario @scenario -Surface CLI
-        if ($Run -ceq 'A') {
-            $check = 'mcp_station_preconditions'
-            Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
-            Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
-            if (-not (Test-CliSmokeEqual (Read-Host 'Enter CONFIRM to begin MCP') 'CONFIRM')) { throw 'MCP confirmation was withheld.' }
+        Invoke-CliLifecyclePhases $Run -Cli {
+            $phase.check = 'response'
+            Invoke-CliLifecycleScenario @scenario -Surface CLI
+        } -Consent {
+            $phase.check = 'mcp_station_preconditions'
+            Read-CliLifecycleConsent -CanRead {
+                Test-CliLifecycleConsole ([Console]::IsInputRedirected) ([Environment]::UserInteractive) $Host.Name ([Environment]::GetCommandLineArgs())
+            } -Read {
+                Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
+                Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
+                Read-Host 'Enter CONFIRM to begin MCP'
+            }
+        } -Mcp {
             & $confirmations 'MCP'
-            $check = 'mcp_start'
+            $phase.check = 'mcp_start'
             Start-CliLifecycleMcp $wire $evidence $progress
             Invoke-CliLifecycleScenario @scenario -Surface MCP
         }
     }
     catch {
-        if (-not $evidence.failed_check) { $evidence.failed_check = $check }
+        if (-not $evidence.failed_check) { $evidence.failed_check = $phase.check }
         $failure = if ($evidence.failed_step) {
             "CLI lifecycle check failed at step $($evidence.failed_step), '$($evidence.failed_check)'."
         }
@@ -204,4 +222,19 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
     Write-Host "CLI lifecycle run $Run passed, $($evidence.calls.Count) steps. Evidence file $baseName.json."
 }
 
-Invoke-LicensedCliLifecycle $Run $PackageDirectory $endpoint $EvidenceDirectory $ScriptCommit
+Invoke-CliLifecycleEntry $ConfirmLicensedSpatialAnalyzerTest.IsPresent $ConfirmStationPreconditions.IsPresent {
+    $ErrorActionPreference = 'Stop'
+    Set-StrictMode -Off # Missing JSON members are explicitly checked as null.
+    if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
+        throw 'Not started. The licensed CLI lifecycle check requires 64-bit Windows PowerShell 7.'
+    }
+    if ($Run -cnotin @('A', 'B') -or -not $PackageDirectory -or -not $ServerAddress -or -not $EvidenceDirectory) {
+        throw 'Not started. Provide -Run A or B, -PackageDirectory, -ServerAddress and -EvidenceDirectory.'
+    }
+    Assert-CliLifecycleReviewedCheckout $ScriptCommit $PSScriptRoot
+    . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
+    . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
+    $endpoint = Get-CliSmokeEndpoint $ServerAddress
+    if (-not $endpoint) { throw 'Not started. Use a loopback HTTP address with its explicit port.' }
+    Invoke-LicensedCliLifecycle $Run $PackageDirectory $endpoint $EvidenceDirectory $ScriptCommit
+}

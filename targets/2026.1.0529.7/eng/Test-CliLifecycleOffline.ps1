@@ -34,6 +34,51 @@ $count++
 Assert-CliLifecycleReviewedCheckout $headCommit $PSScriptRoot
 $count++
 
+# Load only orchestration functions from the real entry. The callbacks below
+# have no package, evidence writer or network transport.
+foreach ($name in @('Invoke-CliLifecycleEntry', 'Test-CliLifecycleConsole',
+        'Read-CliLifecycleConsent', 'Invoke-CliLifecyclePhases')) {
+    $definition = $ast.Find({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $Node.Name -ceq $name }, $false)
+    if (-not $definition) { throw "Missing authorization boundary $name." }
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+foreach ($case in @(
+    @{ licensed = $false; station = $true; error = 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest' },
+    @{ licensed = $true; station = $false; error = 'Not started. Review the four station preconditions' }
+)) {
+    $dispatch = @{ count = 0 }
+    Assert-Rejected { Invoke-CliLifecycleEntry $case.licensed $case.station { $dispatch.count++ } } $case.error
+    if ($dispatch.count -ne 0) { throw 'A missing authorization switch reached the fake dispatch.' }
+    $count++
+}
+foreach ($case in @(
+    @{ answer = $null; read = 1 }, @{ answer = 'wrong'; read = 1 },
+    @{ answer = 'CONFIRM'; redirected = $true; read = 0 },
+    @{ answer = 'CONFIRM'; buffered = $true; read = 0 },
+    @{ answer = 'CONFIRM'; switches = @('-NoProfile', '-NonI'); read = 0 },
+    @{ answer = 'CONFIRM'; read = 1; accepted = $true }
+)) {
+    $dispatch = @{ cli = 0; mcp = 0; read = 0 }
+    $phases = @{
+        Run = 'A'
+        Cli = { $dispatch.cli++ }
+        Consent = {
+            Read-CliLifecycleConsent -CanRead {
+                Test-CliLifecycleConsole ([bool]$case.redirected) $true 'ConsoleHost' $case.switches { $case.buffered }
+            } -Read { $dispatch.read++; $case.answer }
+        }
+        Mcp = { $dispatch.mcp++ }
+    }
+    $orchestrate = { Invoke-CliLifecycleEntry $true $true { Invoke-CliLifecyclePhases @phases } }
+    if ($case.accepted) { & $orchestrate }
+    else { Assert-Rejected $orchestrate 'MCP confirmation was withheld.' }
+    if ($dispatch.cli -ne 1 -or $dispatch.mcp -ne [int][bool]$case.accepted -or $dispatch.read -ne $case.read) {
+        throw 'Midpoint consent dispatched or read input outside its authorized phase.'
+    }
+    $count++
+}
+
 $endpoint = 'http://127.0.0.1:1'
 $package = [ordered]@{
     briosa_version = '0.12.0-fixture'; source_revision = 'a' * 40
