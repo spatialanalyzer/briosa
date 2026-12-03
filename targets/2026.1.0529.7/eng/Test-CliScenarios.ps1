@@ -1459,10 +1459,10 @@ function Stop-CliSdk {
 function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [int]$ApplicationRuns, [string]$Phase) {
     $audit = Join-Path $scenarioRoot 'server.stdout.log'
     $arrival = '\bLifecycleAuditLogger\[1303\] LifecycleRpcStarted .*\bRpc=(StartSpatialAnalyzerSdk|ConnectToSpatialAnalyzer|StopSpatialAnalyzerSdk|RecoverSpatialAnalyzerSdk|ReconnectToSpatialAnalyzer|LaunchSpatialAnalyzer|CloseOwnedSpatialAnalyzer)(?: |$)'
-    $read = '\bUnaryCallAuditInterceptor\[1601\] UnaryCallCompleted .*\bRpc=/briosa\.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState(?: |$)'
+    $read = '\bUnaryCallAuditInterceptor\[1601\] UnaryCallCompleted .*\bRpc=GetSpatialAnalyzerState(?: |$)'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $lines = [IO.File]::ReadAllLines($audit)
+        $lines = Get-Content -LiteralPath $audit
         $observed = @($lines -cmatch $read).Count
         if ($observed -lt $ApplicationReads) { Start-Sleep -Milliseconds 100 }
     } until ($observed -ge $ApplicationReads -or $timer.Elapsed.TotalSeconds -ge 5)

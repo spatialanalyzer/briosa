@@ -252,7 +252,9 @@ $transport = {
     }
     $ready = $fixture.sdk -ceq 'READY'
     $statusRead = $Spec.command -ceq 'lifecycle status'
+    if ($ready -and $statusRead -and $fixture.replaceBeforeCall) { $fixture.appGeneration = 71 }
     $contradict = ($statusRead -and $fixture.contradictInitial -and $fixture.changes.Count -eq 0) -or
+        ($rpc -ceq 'StopSpatialAnalyzerSdk' -and $fixture.contradictStopReply) -or
         ($statusRead -and $fixture.contradictAfterStop -and $fixture.changes.Contains('StopSpatialAnalyzerSdk')) -or
         ($statusRead -and $fixture.contradictCleanup -and $fixture.changes.Contains('ConnectToSpatialAnalyzer'))
     $sdkObserved = if ($contradict) { 'STOPPED' } else { $fixture.sdk }
@@ -275,6 +277,12 @@ $transport = {
         $activated.version = '2024.1.0508.5'
         $activated.match_state = 'RUNTIME_IDENTITY_MATCH_STATE_MISMATCH'
     }
+    if ($fixture.connectedMismatch -and $fixture.changes.Contains('ConnectToSpatialAnalyzer')) {
+        $identity = @{ version = '2024.1.0508.5'; source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION'
+            match_state = 'RUNTIME_IDENTITY_MATCH_STATE_MISMATCH' }
+    }
+    $readiness = if ($ready) { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY' }
+        else { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNVERIFIED' }
     $server = [ordered]@{}
     foreach ($key in $package.Keys) { $server[$key] = $package[$key] }
     $server.verified = $true; $server.execution_supported = $true; $server.protocol_package = 'briosa'
@@ -287,7 +295,8 @@ $transport = {
             state_source = $stateSource
             server_info_read = if ($rpc) { 'after_request' } else { 'before_request' }
             server_info = @{ ready_for_mp = $ready; connected_spatial_analyzer_identity = $identity
-                activated_sdk_identity = $activated; spatial_analyzer_connection_state = $connection }
+                activated_sdk_identity = $activated; spatial_analyzer_connection_state = $connection
+                spatial_analyzer_execution_readiness_state = $readiness }
             sdk_state = @{
                 sdk_state = "SPATIAL_ANALYZER_SDK_STATE_$sdkObserved"
                 sdk_generation = if (-not $contradict) { $fixture.sdkGeneration }
@@ -298,8 +307,7 @@ $transport = {
                 state_revision = if ($fixture.invalidRevision) { $fixture.invalidRevision } else { '2' }
                 connection_state = $connection
                 recovery_state = 'SPATIAL_ANALYZER_SDK_RECOVERY_STATE_NOT_REQUIRED'
-                execution_readiness_state = if ($ready) { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY' }
-                    else { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNVERIFIED' }
+                execution_readiness_state = $readiness
             }
             spatial_analyzer_state = @{
                 application_state = "SPATIAL_ANALYZER_APPLICATION_STATE_$($fixture.app)"; ownership = "SPATIAL_ANALYZER_OWNERSHIP_$($fixture.owner)"
@@ -334,7 +342,8 @@ $transport = {
         $fixture.mpCalls++
         $envelope.data.operation = @{ operation_id = $Spec.operation_id }
         $envelope.execution = @{ request_sent = $true; disposition = 'EXECUTION_DISPOSITION_COMPLETED'
-            completion_evidence = 'available'; mp_execution = @{ state = 'MP_EXECUTION_STATE_SUCCEEDED'; mp_result_code = 2 } }
+            disposition_source = 'grpc_ok'; completion_evidence = 'available'
+            mp_execution = @{ state = 'MP_EXECUTION_STATE_SUCCEEDED'; mp_result_code = 2 } }
         if ($fixture.unknownMp) {
             $exitCode = 10; $envelope.exit_code = 10; $envelope.outcome = 'completion_evidence_unavailable'
         }
@@ -446,8 +455,10 @@ $cleanups = @(
         reply = @{ outcome = 'lifecycle_failed'; completion = 'ended'; diagnostic_code = 'spatial-analyzer-shutdown-timeout' } },
     @{ name = 'replacement app before Close'; setup = @{ replaceAppAfterStop = $true }; check = 'spatial_analyzer_was_not_launched_owned'; changes = $stop; secondary = '' },
     @{ name = 'contradictory stopped before Close'; setup = @{ contradictAfterStop = $true }; check = 'command_outcome'; changes = $stop; secondary = 'command_outcome' },
+    @{ name = 'contradictory Stop reply'; setup = @{ contradictStopReply = $true }; check = 'command_outcome'; changes = $stop; secondary = '' },
     @{ name = 'contradictory stopped during cleanup'; setup = @{ failConnect = $true; contradictCleanup = $true }; check = 'command_outcome'; changes = $connect; secondary = 'command_outcome' },
     @{ name = 'activated SDK mismatch'; setup = @{ activationMismatch = $true }; check = 'command_outcome'; changes = $start; secondary = 'command_outcome' },
+    @{ name = 'connected application mismatch'; setup = @{ connectedMismatch = $true; failConnect = $true }; check = 'command_outcome'; changes = $connect; secondary = 'command_outcome' },
     @{ name = 'missing activated SDK claim at readiness'; setup = @{ missingReadyIdentity = $true }; check = 'command_outcome'; changes = $connect; secondary = 'command_outcome' },
     @{ name = 'Close claims success without its effect'; setup = @{ wrongCloseEffect = $true }; check = 'owned_spatial_analyzer_did_not_close'; changes = $close; secondary = '' },
     @{ name = 'refusal with unknown effect'; setup = @{ failConnect = $true; refusal = $true }; check = 'command_outcome'; changes = $connect; secondary = '' },
@@ -465,11 +476,16 @@ $count++
 foreach ($case in @(
     @{ name = 'MP unknown despite completed disposition'; setup = @{ unknownMp = $true }; check = 'command_outcome'; mpCalls = 1 },
     @{ name = 'different external association'; setup = @{ wrongAssociation = $true }; check = 'command_outcome' },
-    @{ name = 'missing external association'; setup = @{ noAssociation = $true }; check = 'sdk_did_not_become_execution_ready' }
+    @{ name = 'missing external association'; setup = @{ noAssociation = $true }; check = 'sdk_did_not_become_execution_ready' },
+    @{ name = 'external application replaced before MP'; setup = @{ replaceBeforeCall = $true }; check = 'sdk_did_not_become_execution_ready' }
 )) {
     $case.run = 'A'; $case.setup.app = 'RUNNING'; $case.setup.owner = 'EXTERNAL'
     $case.changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; $case.secondary = ''
     Test-Scenario $case
     $count++
 }
+Test-Scenario @{ name = 'external application replaced by final read'; run = 'A'
+    setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; replaceAppAfterStop = $true }; check = 'final_application_state'
+    changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer,StopSpatialAnalyzerSdk'; secondary = ''; mpCalls = 1 }
+$count++
 Write-Host "Passed $count offline CLI lifecycle checks."

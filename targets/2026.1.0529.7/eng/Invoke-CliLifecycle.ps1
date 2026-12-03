@@ -167,11 +167,15 @@ function Test-CliLifecycleCoherentState($Data, [string]$Target) {
     if ($null -ne $sdk) {
         $safe = Get-CliLifecycleState $sdk
         $connected = $safe.connection_state -ceq 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED'
+        $stopped = $safe.sdk_state -ceq 'SPATIAL_ANALYZER_SDK_STATE_STOPPED'
         if (-not $safe.state_revision -or $null -eq $safe.ready_for_mp -or
             -not [object]::Equals($safe.ready_for_mp, $info.ready_for_mp) -or
             ((-not (Test-CliSmokeEqual $info.spatial_analyzer_connection_state $safe.connection_state)) -and
-             -not ($safe.sdk_state -ceq 'SPATIAL_ANALYZER_SDK_STATE_STOPPED' -and
+             -not ($stopped -and
                    (Test-CliSmokeEqual $info.spatial_analyzer_connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_UNSPECIFIED'))) -or
+            ((-not (Test-CliSmokeEqual $info.spatial_analyzer_execution_readiness_state $sdk.execution_readiness_state)) -and
+             -not ($stopped -and
+                   (Test-CliSmokeEqual $info.spatial_analyzer_execution_readiness_state 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNSPECIFIED'))) -or
             ($null -ne $sdk.application_generation -and (-not $connected -or -not $safe.application_generation)) -or
             -not (Test-CliSmokeEqual $sdk.recovery_state 'SPATIAL_ANALYZER_SDK_RECOVERY_STATE_NOT_REQUIRED')) { return $false }
         $unverified = Test-CliSmokeEqual $sdk.execution_readiness_state 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNVERIFIED'
@@ -444,6 +448,7 @@ function Invoke-CliLifecycleScenario {
             $successful = $successful -and
                 (Test-CliSmokeEqual $envelope.data.operation.operation_id $Spec.operation_id) -and
                 [object]::Equals($envelope.execution.request_sent, $true) -and
+                (Test-CliSmokeEqual $envelope.execution.disposition_source 'grpc_ok') -and
                 (Test-CliSmokeEqual $envelope.execution.completion_evidence 'available') -and
                 $row.disposition -ceq 'completed' -and $row.mp_code -eq 2 -and
                 (Test-CliSmokeEqual $mp.state 'MP_EXECUTION_STATE_SUCCEEDED')
@@ -528,6 +533,8 @@ function Invoke-CliLifecycleScenario {
                 $canStop = $sdkPin -and (Get-CliLifecycleGeneration $sdk.sdk_generation) -eq $sdkPin -and
                     $sdk.sdk_state -is [string] -and $sdk.sdk_state -cin @('SPATIAL_ANALYZER_SDK_STATE_RUNNING', 'SPATIAL_ANALYZER_SDK_STATE_READY') -and
                     (Test-AppPinned $observed.spatial_analyzer_state) -and
+                    ((-not (Test-CliSmokeEqual $sdk.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED')) -or
+                     (Get-CliLifecycleGeneration $sdk.application_generation) -eq $appPin) -and
                     -not $state.sent.ContainsKey($stop.rpc)
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' $canStop
                 $RunState.station_state_unconfirmed = $true
@@ -688,7 +695,7 @@ function Invoke-CliLifecycleProcess($Info, [int]$TimeoutSeconds) {
         }
     }
     catch {
-        if (-not $child.HasExited -or $_.Exception -is [TimeoutException]) {
+        if (-not $child.HasExited -or $_.Exception.GetBaseException() -is [TimeoutException]) {
             $_.Exception.Data['duration_to_abandonment'] = $timer.ElapsedMilliseconds
         }
         if (-not (Stop-OwnedCliLifecycleProcess $child)) { $_.Exception.Data['client_exit_unconfirmed'] = $true }

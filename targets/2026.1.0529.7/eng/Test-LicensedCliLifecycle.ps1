@@ -23,7 +23,8 @@ function Test-CliLifecycleConsole([bool]$Redirected, [bool]$Interactive, [string
     [string[]]$Arguments, [scriptblock]$Buffered = { [Console]::KeyAvailable }) {
     if ($Redirected -or -not $Interactive -or $HostName -cne 'ConsoleHost') { return $false }
     foreach ($argument in $Arguments) {
-        if ($argument.Length -ge 4 -and '-NonInteractive'.StartsWith($argument, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if ($argument -cmatch '\A[-/]+(.+)\z' -and $Matches[1].Length -ge 3 -and
+            'NonInteractive'.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase)) { return $false }
     }
     return (-not (& $Buffered))
 }
@@ -158,11 +159,11 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             Invoke-CliLifecycleScenario @scenario -Surface CLI
         } -Consent {
             $phase.check = 'mcp_station_preconditions'
+            Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
+            Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
             $confirmed = Read-CliLifecycleConsent -CanRead {
                 Test-CliLifecycleConsole ([Console]::IsInputRedirected) ([Environment]::UserInteractive) $Host.Name ([Environment]::GetCommandLineArgs())
             } -Read {
-                Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
-                Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
                 Read-Host 'Enter CONFIRM to begin MCP'
             }
             if (-not $confirmed) { return $false }
