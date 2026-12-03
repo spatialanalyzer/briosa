@@ -37,7 +37,7 @@ internal sealed class LifecycleRequestTimings : IDisposable
 
     public void WriteTo(BridgeEnvelope envelope)
     {
-        if (envelope.Data is JsonObject data)
+        if (envelope.Data is JsonObject data && data.ContainsKey(Member))
         {
             // The command has awaited each call's completion before building its result.
             lock (_requests)

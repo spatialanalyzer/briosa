@@ -13,6 +13,15 @@ public sealed class LifecycleRequestTimingTests
     private const string Capabilities = "/briosa.DiscoveryService/ListCapabilities";
 
     [Fact]
+    public async Task AnUnrecognizedLifecycleCommandKeepsTheOrdinaryUsagePayload()
+    {
+        var run = await CliRun.RunAsync(["lifecycle", "unknown"]);
+
+        Assert.Equal(2, run.ExitCode);
+        Assert.Equal("usage", Assert.Single(run.Data).Key);
+    }
+
+    [Fact]
     public async Task CliAndMcpReportDiscoveryChangeAndRefreshInDispatchOrder()
     {
         await using var server = await FakeBriosaServer.StartAsync();

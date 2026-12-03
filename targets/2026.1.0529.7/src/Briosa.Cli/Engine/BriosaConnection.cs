@@ -33,9 +33,8 @@ internal sealed record ConnectionOptions(TimeSpan? KeepAlivePingDelay, TimeSpan 
 /// could be older and ignore the caller restriction, never receives a call that was
 /// checked against its predecessor. It never retries: no service config is set, so
 /// the client has no retry or hedging policy, and a <see cref="SubmissionGuard"/>
-/// stops the HTTP stack from resending a request on the same connection. It never
-/// calls a lifecycle RPC; the only RPCs it sends are the two discovery reads and one
-/// MP call.
+/// stops the HTTP stack from resending a request on the same connection. Discovery,
+/// lifecycle and MP requests all use the same unary call invoker.
 /// </summary>
 internal sealed class BriosaConnection : IDisposable
 {
@@ -92,7 +91,7 @@ internal sealed class BriosaConnection : IDisposable
             MaxSendMessageSize = BridgeContract.ServerReceiveLimitBytes,
             ThrowOperationCanceledOnCancellation = false
         });
-        // Every call, discovery and MP alike, is observed for abandonment.
+        // Every call is observed for abandonment and timed within a lifecycle command.
         Invoker = _channel.CreateCallInvoker().Intercept(new AbandonmentInterceptor(_submissions));
         _discovery = new DiscoveryService.DiscoveryServiceClient(Invoker);
     }
