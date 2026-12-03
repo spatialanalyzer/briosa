@@ -142,6 +142,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         $wire.local_app_data = $profile.LocalAppData
         $scenario = @{
             Run = $Run; Endpoint = $Endpoint; Package = $package.identity; Evidence = $evidence; Progress = $progress
+            RunState = @{}
             Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
         }
         Invoke-CliLifecyclePhases $Run -Cli {

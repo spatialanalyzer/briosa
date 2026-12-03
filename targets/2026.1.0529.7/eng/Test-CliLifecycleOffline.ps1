@@ -147,7 +147,10 @@ $transport = {
                 if (-not [object]::Equals($Arguments.start_minimized, $true)) { throw 'Fixture expected minimized.' }
                 $fixture.app = 'RUNNING'; $fixture.owner = 'SERVER_LAUNCHED'; $fixture.appGeneration = 72
             }
-            'StartSpatialAnalyzerSdk' { $fixture.sdk = 'RUNNING'; $fixture.sdkGeneration = 19 }
+            'StartSpatialAnalyzerSdk' {
+                $fixture.sdk = 'RUNNING'
+                $fixture.sdkGeneration = if ($fixture.wrongStart) { 20 } else { 19 }
+            }
             'ConnectToSpatialAnalyzer' {
                 if ($Arguments.expected_sdk_generation -ne 19) { throw 'Fixture expected SDK generation.' }
                 if ($fixture.failConnect) {
@@ -196,6 +199,11 @@ $transport = {
                 $failure.diagnostic_code = 'spatial-analyzer-shutdown-timeout'
                 $facts.effect = 'reached'
             }
+            if ($rpc -ceq 'StopSpatialAnalyzerSdk' -and -not $fixture.leaveSdk) { $facts.effect = 'reached' }
+            if ($rpc -ceq 'ConnectToSpatialAnalyzer' -and $fixture.refusal) {
+                $exitCode = 13; $outcome = 'lifecycle_refused'
+                $facts.acceptance = 'not_accepted'; $facts.completion = $null; $facts.effect = 'invented'
+            }
         }
     }
     elseif ($Spec.command -ceq 'lifecycle status' -and $fixture.rejectedRead) {
@@ -204,12 +212,29 @@ $transport = {
         $failure = @{ source = 'cli'; diagnostic_code = 'lifecycle-state-not-understood' }
     }
     $ready = $fixture.sdk -ceq 'READY'
+    $statusRead = $Spec.command -ceq 'lifecycle status'
+    $contradict = ($statusRead -and $fixture.contradictInitial -and $fixture.changes.Count -eq 0) -or
+        ($statusRead -and $fixture.contradictAfterStop -and $fixture.changes.Contains('StopSpatialAnalyzerSdk')) -or
+        ($statusRead -and $fixture.contradictCleanup -and $fixture.changes.Contains('ConnectToSpatialAnalyzer'))
+    $sdkObserved = if ($contradict) { 'STOPPED' } else { $fixture.sdk }
+    $connection = if ($ready -or $contradict -or ($rpc -ceq 'StartSpatialAnalyzerSdk' -and $fixture.wrongStart)) {
+        'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED'
+    } else { 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED' }
     $identity = if ($fixture.attested) {
         @{ version = $package.spatial_analyzer_target; source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION'; match_state = 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH' }
     } elseif ($ready) {
         @{ version = $package.spatial_analyzer_target; source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION'; match_state = 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH' }
     } else {
         @{ source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE'; match_state = 'RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE' }
+    }
+    $activated = if ($fixture.sdk -ceq 'STOPPED' -or ($ready -and $fixture.missingReadyIdentity)) {
+        @{ source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE'; match_state = 'RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE' }
+    } else {
+        @{ version = $package.spatial_analyzer_target; source = 'RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION'; match_state = 'RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH' }
+    }
+    if ($fixture.activationMismatch -and $fixture.sdk -cne 'STOPPED') {
+        $activated.version = '2024.1.0508.5'
+        $activated.match_state = 'RUNTIME_IDENTITY_MATCH_STATE_MISMATCH'
     }
     $server = [ordered]@{}
     foreach ($key in $package.Keys) { $server[$key] = $package[$key] }
@@ -222,13 +247,20 @@ $transport = {
             lifecycle_version = 1; request = $facts; raw_path = $unsafe
             state_source = $stateSource
             server_info_read = if ($rpc) { 'after_request' } else { 'before_request' }
-            server_info = @{ ready_for_mp = $ready; connected_spatial_analyzer_identity = $identity }
+            server_info = @{ ready_for_mp = $ready; connected_spatial_analyzer_identity = $identity
+                activated_sdk_identity = $activated; spatial_analyzer_connection_state = $connection }
             sdk_state = @{
-                sdk_state = "SPATIAL_ANALYZER_SDK_STATE_$($fixture.sdk)"; sdk_generation = $fixture.sdkGeneration
-                application_generation = if ($ready) { $fixture.appGeneration }
+                sdk_state = "SPATIAL_ANALYZER_SDK_STATE_$sdkObserved"
+                sdk_generation = if (-not $contradict) { $fixture.sdkGeneration }
+                application_generation = if ($ready -and -not $fixture.noAssociation) {
+                    if ($fixture.wrongAssociation -and $rpc) { 71 } else { $fixture.appGeneration }
+                }
                 ready_for_mp = $ready
                 state_revision = if ($fixture.invalidRevision) { $fixture.invalidRevision } else { '2' }
-                connection_state = if ($ready) { 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED' } else { 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED' }
+                connection_state = $connection
+                recovery_state = 'SPATIAL_ANALYZER_SDK_RECOVERY_STATE_NOT_REQUIRED'
+                execution_readiness_state = if ($ready) { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_EXECUTION_READY' }
+                    else { 'SPATIAL_ANALYZER_EXECUTION_READINESS_STATE_UNVERIFIED' }
             }
             spatial_analyzer_state = @{
                 application_state = "SPATIAL_ANALYZER_APPLICATION_STATE_$($fixture.app)"; ownership = "SPATIAL_ANALYZER_OWNERSHIP_$($fixture.owner)"
@@ -248,6 +280,20 @@ $transport = {
         }
     }
     if ($fixture.rejectedRead) { $envelope.data.spatial_analyzer_state = $null }
+    if ($rpc -ceq 'CloseOwnedSpatialAnalyzer' -and $fixture.wrongCloseEffect) {
+        $envelope.data.spatial_analyzer_state = @{ application_state = 'SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING'
+            ownership = 'SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED'; application_generation = 73
+            state_revision = '5'; diagnostic_code = 'spatial-analyzer-running' }
+    }
+    if ($Spec.command -ceq 'call') {
+        $fixture.mpCalls++
+        $envelope.data.operation = @{ operation_id = $Spec.operation_id }
+        $envelope.execution = @{ request_sent = $true; disposition = 'EXECUTION_DISPOSITION_COMPLETED'
+            completion_evidence = 'available'; mp_execution = @{ state = 'MP_EXECUTION_STATE_SUCCEEDED'; mp_result_code = 2 } }
+        if ($fixture.unknownMp) {
+            $exitCode = 10; $envelope.exit_code = 10; $envelope.outcome = 'completion_evidence_unavailable'
+        }
+    }
     if ($fixture.missingReply -and $rpc -ceq $fixture.uncertainRpc) { return }
     @{ envelope = $envelope; exit_code = $exitCode }
 }
@@ -257,10 +303,12 @@ function Test-Scenario($Case) {
         sdk = 'STOPPED'; app = 'NOT_RUNNING'; owner = 'NONE'; changes = [Collections.Generic.List[string]]::new()
     }
     foreach ($key in $Case.setup.Keys) { $fixture[$key] = $Case.setup[$key] }
+    if ($fixture.app -ceq 'RUNNING' -and -not $fixture.appGeneration) { $fixture.appGeneration = 70 }
     $evidence = New-CliLifecycleEvidence
     $journal = [Collections.Generic.List[string]]::new()
     $scenario = @{
         Run = $Case.run; Surface = 'CLI'; Endpoint = $endpoint; Package = $package; Evidence = $evidence; Transport = $transport
+        RunState = @{ external_generation = $Case.midpointPin }
         Progress = { param($Row) $journal.Add(($Row | ConvertTo-Json -Depth 10 -Compress)) }
         AfterStart = { if ($fixture.rejectProof) { throw 'Offline worker proof unavailable.' } }
     }
@@ -271,6 +319,7 @@ function Test-Scenario($Case) {
     $lastCommand = if ($Case.lastCommand) { $Case.lastCommand } else { 'lifecycle status' }
     if ($evidence.failed_check -cne $Case.check -or ($fixture.changes -join ',') -cne $Case.changes -or
         $last.command -cne $lastCommand -or $journal.Count -ne (2 * $evidence.calls.Count) -or
+        [int]$fixture.mpCalls -ne [int]$Case.mpCalls -or
         ($evidence.secondary_cleanup_diagnostic_codes -join ',') -cne $Case.secondary -or
         ($record + ($journal -join '')) -clike "*$unsafe*") {
         throw "Offline case '$($Case.name)' differed. Commands: $($fixture.changes -join ','). Failure: $($evidence.failed_check). Cleanup: $($evidence.secondary_cleanup_diagnostic_codes -join ',')."
@@ -297,6 +346,9 @@ $preflights = @(
     @{ name = 'external application'; run = 'B'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL' }; check = 'owned_scenario_requires_no_spatial_analyzer' },
     @{ name = 'malformed state revision'; run = 'B'; setup = @{ invalidRevision = $true }; check = 'command_outcome' },
     @{ name = 'zero state revision'; run = 'B'; setup = @{ invalidRevision = '0' }; check = 'command_outcome' },
+    @{ name = 'contradictory stopped preflight'; run = 'B'; setup = @{ contradictInitial = $true }; check = 'command_outcome' },
+    @{ name = 'different external generation at midpoint'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; appGeneration = 71 };
+        midpointPin = 70; check = 'external_spatial_analyzer_required' },
     @{ name = 'CLI rejected a contradictory state read'; run = 'B'; setup = @{ rejectedRead = $true }; check = 'command_outcome';
         reply = @{ outcome = 'rejected_locally'; diagnostic_code = 'lifecycle-state-not-understood' } },
     @{ name = 'different server'; run = 'B'; setup = @{ otherServer = $true }; check = 'server_identity' },
@@ -327,8 +379,8 @@ $cleanups = @(
     @{ name = 'missing Close reply'; setup = @{ uncertainRpc = 'CloseOwnedSpatialAnalyzer'; uncertainCode = 16; missingReply = $true }; check = 'response'; changes = $close; secondary = '' },
     @{ name = 'owned cleanup'; setup = @{ failConnect = $true }; check = 'command_outcome'; changes = $close; secondary = '' },
     @{ name = 'replacement SDK'; setup = @{ failConnect = $true; replaceSdk = $true }; check = 'command_outcome'; changes = $connect; secondary = 'owned_cleanup_sdk_stop_unconfirmed' },
-    @{ name = 'external replacement app'; setup = @{ failConnect = $true; externalApp = $true }; check = 'command_outcome'; changes = $stop; secondary = 'owned_cleanup_application_generation_required' },
-    @{ name = 'replacement app generation'; setup = @{ failConnect = $true; replaceApp = $true }; check = 'command_outcome'; changes = $stop; secondary = 'owned_cleanup_application_generation_required' },
+    @{ name = 'external replacement app'; setup = @{ failConnect = $true; externalApp = $true }; check = 'command_outcome'; changes = $connect; secondary = 'owned_cleanup_sdk_stop_unconfirmed' },
+    @{ name = 'replacement app generation'; setup = @{ failConnect = $true; replaceApp = $true }; check = 'command_outcome'; changes = $connect; secondary = 'owned_cleanup_sdk_stop_unconfirmed' },
     @{ name = 'failed Stop with confirmed shutdown'; setup = @{ failConnect = $true; failStop = $true }; check = 'command_outcome'; changes = $close; secondary = 'cleanup_stop_failed' },
     @{ name = 'failed Stop still active'; setup = @{ failConnect = $true; failStop = $true; leaveSdk = $true }; check = 'command_outcome'; changes = $stop; secondary = 'cleanup_stop_failed,owned_cleanup_sdk_stop_unconfirmed' },
     @{ name = 'failed cleanup Close still open'; setup = @{ failConnect = $true; failClose = $true; leaveApp = $true }; check = 'command_outcome'; changes = $close; secondary = 'cleanup_close_failed,owned_spatial_analyzer_did_not_close' },
@@ -344,6 +396,13 @@ $cleanups = @(
     @{ name = 'Close timed out with named application exited'; setup = @{ failClose = $true; closeObservedExit = $true }; check = 'command_outcome'; changes = $close; secondary = '';
         reply = @{ outcome = 'lifecycle_failed'; completion = 'ended'; diagnostic_code = 'spatial-analyzer-shutdown-timeout' } },
     @{ name = 'replacement app before Close'; setup = @{ replaceAppAfterStop = $true }; check = 'spatial_analyzer_was_not_launched_owned'; changes = $stop; secondary = '' },
+    @{ name = 'contradictory stopped before Close'; setup = @{ contradictAfterStop = $true }; check = 'command_outcome'; changes = $stop; secondary = 'command_outcome' },
+    @{ name = 'contradictory stopped during cleanup'; setup = @{ failConnect = $true; contradictCleanup = $true }; check = 'command_outcome'; changes = $connect; secondary = 'command_outcome' },
+    @{ name = 'activated SDK mismatch'; setup = @{ activationMismatch = $true }; check = 'command_outcome'; changes = $start; secondary = 'command_outcome' },
+    @{ name = 'missing activated SDK claim at readiness'; setup = @{ missingReadyIdentity = $true }; check = 'command_outcome'; changes = $connect; secondary = 'command_outcome' },
+    @{ name = 'Close claims success without its effect'; setup = @{ wrongCloseEffect = $true }; check = 'owned_spatial_analyzer_did_not_close'; changes = $close; secondary = '' },
+    @{ name = 'refusal with unknown effect'; setup = @{ failConnect = $true; refusal = $true }; check = 'command_outcome'; changes = $connect; secondary = '' },
+    @{ name = 'malformed Start must not arm cleanup'; setup = @{ wrongStart = $true }; check = 'sdk_did_not_start_disconnected'; changes = $start; secondary = '' },
     @{ name = 'unproven worker'; setup = @{ rejectProof = $true }; check = 'after_start'; changes = $start; secondary = '' }
 )
 foreach ($case in $cleanups) {
@@ -354,4 +413,14 @@ foreach ($case in $cleanups) {
 Test-Scenario @{ name = 'external application left alone'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; failConnect = $true }
     check = 'command_outcome'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer,StopSpatialAnalyzerSdk'; secondary = '' }
 $count++
+foreach ($case in @(
+    @{ name = 'MP unknown despite completed disposition'; setup = @{ unknownMp = $true }; check = 'command_outcome'; mpCalls = 1 },
+    @{ name = 'different external association'; setup = @{ wrongAssociation = $true }; check = 'command_outcome' },
+    @{ name = 'missing external association'; setup = @{ noAssociation = $true }; check = 'sdk_did_not_become_execution_ready' }
+)) {
+    $case.run = 'A'; $case.setup.app = 'RUNNING'; $case.setup.owner = 'EXTERNAL'
+    $case.changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; $case.secondary = ''
+    Test-Scenario $case
+    $count++
+}
 Write-Host "Passed $count offline CLI lifecycle checks."
