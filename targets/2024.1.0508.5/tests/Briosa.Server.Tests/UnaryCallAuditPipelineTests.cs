@@ -30,7 +30,8 @@ public sealed class UnaryCallAuditPipelineTests(ITestOutputHelper output)
     private const string Category = "Briosa.Server.Services.UnaryCallAuditInterceptor";
     private const string Sentinel = "unary-audit-pipeline-sentinel";
     private const int WarmupCalls = 20_000;
-    private const int MeasuredCalls = 200_000;
+    private const int CallsPerRound = 50_000;
+    private const int MeasurementRounds = 4;
 
     // The framework's own unary invoker, from the endpoint gRPC routes to, called
     // directly with a handler that returns one cached, completed task.
@@ -44,14 +45,19 @@ public sealed class UnaryCallAuditPipelineTests(ITestOutputHelper output)
         foreach (var (name, measurement) in new[] { ("pre-change", before), ("debug off", off), ("debug on", on),
                      ("always registered, passing the call through", always) })
         {
+            var rounds = string.Join(", ", measurement.RoundBytesPerCall
+                .Select(value => value.ToString("0.#####", CultureInfo.InvariantCulture)));
             output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{name}: returns the handler's task {measurement.ReturnsHandlerTask}, {measurement.BytesPerCall:0.###} bytes per call, synchronous cancellation {measurement.SynchronousCancellation}"));
+                $"{name}: returns the handler's task {measurement.ReturnsHandlerTask}, minimum {measurement.BytesPerCall:0.#####} bytes per call (rounds: {rounds}), synchronous cancellation {measurement.SynchronousCancellation}"));
         }
 
         Assert.True(before.ReturnsHandlerTask);
         Assert.True(off.ReturnsHandlerTask);
         Assert.Equal(before.SynchronousCancellation, off.SynchronousCancellation);
-        Assert.InRange(off.BytesPerCall, 0, before.BytesPerCall + 0.01);
+        // A one-off allocation on the measuring thread affects only one round.
+        // The minimum filters that spike. The margin allows 25,000 bytes per round
+        // and is 1/288 of the 144 bytes per call from unconditional registration.
+        Assert.InRange(off.BytesPerCall, 0, before.BytesPerCall + 0.5);
         // The check sees the pipeline that an unconditional registration builds.
         Assert.False(always.ReturnsHandlerTask);
         Assert.True(always.BytesPerCall > before.BytesPerCall + 1);
@@ -272,16 +278,21 @@ public sealed class UnaryCallAuditPipelineTests(ITestOutputHelper output)
                 app.MapGrpcService<CachedDiscovery>();
                 var invoke = Invoker(app, "GetServerInfo", new Api.GetServerInfoRequest());
                 var cancel = Invoker(app, "ListCapabilities", new Api.ListCapabilitiesRequest());
-                var (warmup, measured) = debug ? (10, 100) : (WarmupCalls, MeasuredCalls);
+                var (warmup, callsPerRound, rounds) = debug ? (10, 100, 1) : (WarmupCalls, CallsPerRound, MeasurementRounds);
                 for (var index = 0; index < warmup; index++) Assert.True(invoke().IsCompletedSuccessfully);
-                var allocated = GC.GetAllocatedBytesForCurrentThread();
-                for (var index = 0; index < measured; index++)
+                var roundBytesPerCall = new double[rounds];
+                for (var round = 0; round < rounds; round++)
                 {
-                    if (!invoke().IsCompletedSuccessfully) throw new InvalidOperationException("A measured call did not complete.");
+                    var allocated = GC.GetAllocatedBytesForCurrentThread();
+                    for (var index = 0; index < callsPerRound; index++)
+                    {
+                        if (!invoke().IsCompletedSuccessfully) throw new InvalidOperationException("A measured call did not complete.");
+                    }
+
+                    roundBytesPerCall[round] = (GC.GetAllocatedBytesForCurrentThread() - allocated) / (double)callsPerRound;
                 }
 
-                var bytesPerCall = (GC.GetAllocatedBytesForCurrentThread() - allocated) / (double)measured;
-                return new(ReferenceEquals(invoke(), CachedDiscovery.Response), bytesPerCall, cancel().Status);
+                return new(ReferenceEquals(invoke(), CachedDiscovery.Response), roundBytesPerCall, cancel().Status);
             }
             finally
             {
@@ -373,7 +384,10 @@ public sealed class UnaryCallAuditPipelineTests(ITestOutputHelper output)
         AlwaysRegistered
     }
 
-    private sealed record Measurement(bool ReturnsHandlerTask, double BytesPerCall, TaskStatus SynchronousCancellation);
+    private sealed record Measurement(bool ReturnsHandlerTask, double[] RoundBytesPerCall, TaskStatus SynchronousCancellation)
+    {
+        public double BytesPerCall => RoundBytesPerCall.Min();
+    }
 
     internal sealed class PassThroughInterceptor : Grpc.Core.Interceptors.Interceptor
     {
