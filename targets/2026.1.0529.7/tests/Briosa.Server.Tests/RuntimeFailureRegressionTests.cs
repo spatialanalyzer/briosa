@@ -905,6 +905,118 @@ public sealed class RuntimeFailureRegressionTests
     // bound never decides an outcome however slowly the work is scheduled.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
 
+    [Fact]
+    public async Task WatchdogIncidentCanBeReplacedByAConsumerFailureOnTheSameGeneration()
+    {
+        var worker = new CoordinatedWorker { HoldExecution = true };
+        await using var workerLifetime = worker.ConfigureAwait(true);
+        using var telemetry = new BriosaTelemetry(new BriosaLogHealth());
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, observer) =>
+        {
+            if (ReferenceEquals(instrument.Meter, telemetry.Meter) &&
+                instrument.Name == "briosa.worker.exchange.duration")
+            {
+                observer.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, _, _, _) => throw new InvalidOperationException("Reporting fault."));
+        listener.Start();
+        var clock = new HeartbeatTestClock();
+        var watchdog = TimeSpan.FromSeconds(3);
+        var beforeReplacement = new TaskCompletionSource<SpatialAnalyzerSdkLifecycleState>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeRetirement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SpatialAnalyzerSdkLifecycleCoordinator coordinator = null!;
+        var supervisor = new WorkerProcessSupervisor(new Factory(worker),
+            new WorkerLifecyclePolicy(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(2)), TestDurationClasses.SyntheticQuickPolicy(watchdog, 2), clock, telemetry: telemetry)
+        {
+            ConsumerFailureRetirementHold = () =>
+            {
+                beforeReplacement.TrySetResult(coordinator.Current);
+                return resumeRetirement.Task;
+            }
+        };
+        await using var supervisorLifetime = supervisor.ConfigureAwait(true);
+        coordinator = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor,
+            new SpatialAnalyzerSdkLifecycleStateProjection(supervisor), new RunningLifecycleApplication());
+        await using var coordinatorLifetime = coordinator.ConfigureAwait(true);
+        var started = await coordinator.StartAsync(CancellationToken.None);
+        Assert.True(started.ReadyForMp);
+        var execution = supervisor.ExecuteAsync(Plain());
+        try
+        {
+            await worker.ExecutionEntered.Task.WaitAsync(HangGuard);
+            await clock.FireNextAsync(watchdog).WaitAsync(HangGuard);
+            var former = await beforeReplacement.Task.WaitAsync(HangGuard);
+            Assert.Equal(started.SdkGeneration, former.LastIncident.SdkGeneration);
+            Assert.Equal(SpatialAnalyzerSdkTerminationKind.WatchdogTerminated, former.LastIncident.TerminationKind);
+            Assert.Equal(ExecutionDisposition.StartedOutcomeUnknown, former.LastIncident.ExecutionDisposition);
+        }
+        finally
+        {
+            resumeRetirement.TrySetResult();
+            worker.ReleaseExecution.TrySetResult();
+        }
+
+        var outcome = await execution.WaitAsync(HangGuard);
+        Assert.Equal(WorkerExecutionDisposition.StartedOutcomeUnknown, outcome.ExecutionDisposition);
+        var current = coordinator.Current;
+        Assert.Equal(SpatialAnalyzerSdkState.Faulted, current.SdkState);
+        Assert.Equal(SpatialAnalyzerSdkRecoveryState.RecoveryAvailable, current.RecoveryState);
+        Assert.Equal(started.SdkGeneration, current.LastIncident.SdkGeneration);
+        Assert.Equal("worker-execution-consumer-failed", current.LastIncident.DiagnosticCode);
+        Assert.Equal(ExecutionDisposition.StartedOutcomeUnknown, current.LastIncident.ExecutionDisposition);
+        Assert.True(Cli.Engine.BridgeEngine.NeedsOperator(current, current.LastIncident));
+    }
+
+    [Fact]
+    public async Task StopThroughTheSdkCoordinatorWaitsForDispatchedWorkAndClosesTheQueue()
+    {
+        var worker = new CoordinatedWorker { HoldExecution = true };
+        await using var workerLifetime = worker.ConfigureAwait(true);
+        var supervisor = CreateSupervisor(worker);
+        await using var supervisorLifetime = supervisor.ConfigureAwait(true);
+        var coordinator = new SpatialAnalyzerSdkLifecycleCoordinator(supervisor,
+            new SpatialAnalyzerSdkLifecycleStateProjection(supervisor), new RunningLifecycleApplication());
+        await using var coordinatorLifetime = coordinator.ConfigureAwait(true);
+        var started = await coordinator.StartAsync(CancellationToken.None);
+        var active = supervisor.ExecuteAsync(Plain());
+        Task<SpatialAnalyzerSdkLifecycleState> stop;
+        Task<WorkerExecutionOutcome> queued;
+        try
+        {
+            await worker.ExecutionEntered.Task.WaitAsync(HangGuard);
+            stop = coordinator.StopAsync(started.SdkGeneration, CancellationToken.None);
+            Assert.False(stop.IsCompleted);
+            Assert.True(coordinator.Current.ReadyForMp);
+            queued = supervisor.ExecuteAsync(Plain());
+            Assert.False(queued.IsCompleted);
+        }
+        finally
+        {
+            worker.ReleaseExecution.TrySetResult();
+        }
+
+        Assert.Equal(WorkerExecutionDisposition.Completed, (await active.WaitAsync(HangGuard)).ExecutionDisposition);
+        Assert.Equal(SpatialAnalyzerSdkState.Stopped, (await stop.WaitAsync(HangGuard)).SdkState);
+        Assert.Equal(WorkerExecutionDisposition.NotStarted, (await queued.WaitAsync(HangGuard)).ExecutionDisposition);
+        Assert.Equal(1, worker.ExecuteCount);
+    }
+
+    private sealed class RunningLifecycleApplication : ISpatialAnalyzerLifecycleStateProvider
+    {
+        public Task<SpatialAnalyzerLifecycleState> GetCurrentAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new SpatialAnalyzerLifecycleState
+            {
+                StateRevision = 1,
+                ApplicationState = SpatialAnalyzerApplicationState.Running,
+                Ownership = SpatialAnalyzerOwnership.External,
+                ApplicationGeneration = 1
+            });
+    }
+
     private static WorkerMpCommand Plain() => new("regression.plain", "Regression", [], []);
 
     // Virtual time: the startup, shutdown, and watchdog deadlines never expire on

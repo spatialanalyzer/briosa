@@ -288,10 +288,14 @@ function Invoke-CliSmokeWithProfile {
         (Test-CliSmokeDirectoryWithin $realResultsPath $temp)) {
         throw 'Not started. The temporary directory overlaps the real results directory.'
     }
-    foreach ($dir in @($evidenceRoot, [IO.Path]::GetFullPath($EvidenceDirectory, (Get-Location).ProviderPath))) {
-        for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
-            if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
-                throw 'Not started. Evidence must be outside the repository.'
+    # Licensed evidence may contain SpatialAnalyzer data. The packaged fake-worker
+    # harness owns its output directory and can keep it under the checkout.
+    if ($Mode -ceq 'licensed') {
+        foreach ($dir in @($evidenceRoot, [IO.Path]::GetFullPath($EvidenceDirectory, (Get-Location).ProviderPath))) {
+            for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
+                if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
+                    throw 'Not started. Evidence must be outside the repository.'
+                }
             }
         }
     }
@@ -1027,7 +1031,7 @@ function Invoke-CliSmoke {
         Test-Check 'mcp_initialized' ((Test-CliSmokeEqual $init.protocolVersion '2025-11-25') -and $null -ne $init.capabilities.tools)
         Invoke-McpStep 'notifications/initialized'
         $list = Invoke-McpStep 'tools/list' @{}
-        Test-Check 'mcp_tools' ((Test-CliSmokeEqual ($list.tools.name -join ',') 'briosa_status,briosa_list_categories,briosa_search_operations,briosa_describe_operation,briosa_query') -and
+        Test-Check 'mcp_tools' ((Test-CliSmokeEqual ($list.tools.name -join ',') 'briosa_status,briosa_list_categories,briosa_search_operations,briosa_describe_operation,briosa_query,briosa_lifecycle_status') -and
             @($list.tools | Where-Object { $_.annotations.readOnlyHint -ne $true -or $_.annotations.destructiveHint -ne $false }).Count -eq 0)
 
         $mcpStatus = Invoke-SmokeTool 'briosa_status' @{}

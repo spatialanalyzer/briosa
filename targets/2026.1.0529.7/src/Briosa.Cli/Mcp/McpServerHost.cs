@@ -28,6 +28,8 @@ internal sealed record McpServerSettings(
     /// </summary>
     public const int DefaultMaximumInlineBytes = 16 * 1024;
 
+    public IReadOnlyList<string> Allowed { get; init; } = [];
+
     /// <summary>
     /// How long a write to standard output may still take once input has ended or the
     /// process was told to stop. A host that closed standard input and no longer reads
@@ -100,23 +102,23 @@ internal static class McpServerHost
         var diagnostics = new McpDiagnostics(error);
         using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var session = new AttachmentSession(settings.Endpoint, settings.Environment, settings.Connection,
-            diagnostics.Write, settings.NewAttachmentId, settings.Hooks);
+            diagnostics.Write, settings.NewAttachmentId, settings.Hooks) { Allowed = settings.Allowed };
         var dispatcher = new McpToolDispatcher(session, settings, diagnostics, shutdown.Token);
-        var incoming = new IncomingChecks();
+        var incoming = new IncomingChecks(settings.Allowed);
         var options = new McpServerOptions
         {
             ServerInfo = new Implementation { Name = ServerName, Version = Version() },
-            ServerInstructions = McpTools.Instructions,
+            ServerInstructions = McpTools.InstructionsFor(settings.Allowed),
             Capabilities = new ServerCapabilities { Tools = new ToolsCapability { ListChanged = false } },
             Handlers = new McpServerHandlers
             {
-                ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = McpTools.List() }),
+                ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = McpTools.List(settings.Allowed) }),
                 CallToolHandler = dispatcher.CallAsync
             }
         };
         options.Filters.Message.IncomingFilters.Add(incoming.Filter);
 
-        var stdout = new JsonRpcOutputStream(output, diagnostics.Write);
+        var stdout = new JsonRpcOutputStream(output, diagnostics.Write, session.BeginGenerationPublication);
         // Input ends: stop waiting for any call still in flight, as for a cancellation, and
         // stop waiting for a host that no longer reads.
         var stdin = new EndOfInputStream(input, () =>
@@ -173,7 +175,7 @@ internal static class McpServerHost
     /// error.</item>
     /// </list>
     /// </summary>
-    private sealed class IncomingChecks
+    private sealed class IncomingChecks(IReadOnlyList<string> allowed)
     {
         private int _initializeSeen;
 
@@ -230,13 +232,22 @@ internal static class McpServerHost
         // of which, names included, is valid Unicode.
         [SuppressMessage("Design", "CA1031:Do not catch general exception types",
             Justification = "Parameters that cannot be read are answered as invalid parameters.")]
-        private static bool IsReadableToolCall(JsonNode? parameters)
+        private bool IsReadableToolCall(JsonNode? parameters)
         {
             try
             {
                 if (parameters is not JsonObject members || members["name"] is not JsonValue name ||
-                    !name.TryGetValue<string>(out _) ||
-                    (members.TryGetPropertyValue("arguments", out var arguments) && arguments is not JsonObject))
+                    !name.TryGetValue<string>(out var toolName))
+                {
+                    return false;
+                }
+
+                if (McpLifecycleTools.IsHiddenChange(toolName, allowed))
+                {
+                    throw new McpProtocolException(McpProtocolMessages.UnknownTool, McpErrorCode.InvalidParams);
+                }
+
+                if (members.TryGetPropertyValue("arguments", out var arguments) && arguments is not JsonObject)
                 {
                     return false;
                 }
@@ -252,6 +263,10 @@ internal static class McpServerHost
 
                 return true;
             }
+            catch (McpProtocolException)
+            {
+                throw;
+            }
             catch (Exception)
             {
                 return false;
@@ -260,7 +275,7 @@ internal static class McpServerHost
     }
 }
 
-/// <summary>Whether the MP request of one call may have been handed to the transport.</summary>
+/// <summary>Whether a tool handed its changing request or MP request to the transport.</summary>
 internal sealed class SendSignal
 {
     private int _sent;
@@ -272,7 +287,7 @@ internal sealed class SendSignal
 
 /// <summary>
 /// Runs each tool call through the session and the shared engine. Once a call may have
-/// sent its MP request, nothing here reports it as unsent: a failure after that point
+/// sent its MP or lifecycle request, nothing here reports it as unsent: a failure after that point
 /// can at most make its outcome unknown.
 /// </summary>
 internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSettings settings, McpDiagnostics diagnostics,
@@ -284,7 +299,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!McpTools.TryFind(request.Params?.Name, out var tool))
+        if (!McpTools.TryFind(request.Params?.Name, out var tool, settings.Allowed))
         {
             throw new McpProtocolException(McpProtocolMessages.UnknownTool, McpErrorCode.InvalidParams);
         }
@@ -307,7 +322,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         var sent = new SendSignal();
         var outcome = arguments is null
             // Nothing is sent and the session is not touched: the call never reaches it.
-            ? new SessionOutcome(McpResults.ArgumentsRefused(tool, settings.Endpoint.Text), session.Current)
+            ? new SessionOutcome(McpResults.ArgumentsRefused(tool, settings.Endpoint.Text, settings.Allowed), session.Current)
             {
                 RequestsWritten = 0
             }
@@ -321,7 +336,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         catch (Exception)
         {
             diagnostics.Write(McpTools.Name(tool) + ": result-report-failed");
-            return McpResults.Unreportable(tool, outcome, sent.Sent);
+            return McpResults.Unreportable(tool, outcome, sent.Sent, settings.Allowed);
         }
     }
 
@@ -342,8 +357,8 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             // throws once it has handed a request to the transport. The send signal says
             // whether the call got that far all the same. What else it wrote is not known.
             var envelope = sent.Sent
-                ? McpResults.FaultAfterSend(tool, settings.Endpoint.Text)
-                : McpResults.InternalError(tool, settings.Endpoint.Text);
+                ? McpResults.FaultAfterSend(tool, settings.Endpoint.Text, settings.Allowed)
+                : McpResults.InternalError(tool, settings.Endpoint.Text, settings.Allowed);
             return new SessionOutcome(envelope, session.Current) { RequestsWritten = null };
         }
     }
@@ -358,7 +373,8 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
             {
                 diagnostics.Write(McpTools.Name(tool) + ": " + BridgeOutcomes.Name(outcome.Envelope.Outcome) +
                     (DiagnosticVocabulary.Printable(outcome.Envelope.Failure?["source"]?.GetValue<string>(),
-                        outcome.Envelope.Failure?["diagnostic_code"]?.GetValue<string>()) is { } code
+                        outcome.Envelope.Failure?["diagnostic_code"]?.GetValue<string>(),
+                        lifecycle: McpLifecycleTools.IsLifecycle(tool)) is { } code
                         ? " (" + code + ")"
                         : string.Empty));
             }
@@ -373,6 +389,7 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
         tool switch
         {
             McpTool.Status => (engine, token) => engine.StatusAsync(token),
+            McpTool.LifecycleStatus => (engine, token) => engine.LifecycleStatusAsync(settings.Allowed, token),
             McpTool.ListCategories => (engine, token) => engine.CategoriesAsync(token),
             McpTool.SearchOperations => (engine, token) => engine.SearchAsync(arguments.Query!, token),
             McpTool.DescribeOperation => (engine, token) => engine.DescribeAsync(arguments.OperationId!, token),
@@ -380,6 +397,10 @@ internal sealed class McpToolDispatcher(AttachmentSession session, McpServerSett
                 arguments.RequestJson, InputFile: null, OutputPath: null,
                 arguments.KeepResultLocal ? 0 : settings.MaximumInlineBytes, Deadline: null, Sending: sent.Mark,
                 KeepServerTextLocal: arguments.KeepResultLocal), token),
+            _ when McpLifecycleTools.Action(tool) is { } action => (engine, token) =>
+                engine.ChangeLifecycleAsync(new LifecycleRequest(action, arguments.ExpectedGeneration, settings.Allowed,
+                    GenerationShown: action == SdkLifecycleAction.Start ? null : session.SdkGenerationShownAsync,
+                    Sending: sent.Mark), token),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };
 }

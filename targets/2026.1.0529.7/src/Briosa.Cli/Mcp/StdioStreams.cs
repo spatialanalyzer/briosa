@@ -21,7 +21,8 @@ namespace Briosa.Cli.Mcp;
 /// error, when every entry is a revision this server supports. Once input has ended, a write that nobody reads is
 /// abandoned after a grace period, so the process can end.
 /// </summary>
-internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnostic) : Stream
+internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnostic,
+    Func<IReadOnlyList<ShownLifecycleGenerations>, Action<bool>>? beginGenerationPublication = null) : Stream
 {
     private static readonly JsonDocumentOptions LineOptions = new() { MaxDepth = 256 };
     private static readonly byte[] ByteOrderMark = [0xEF, 0xBB, 0xBF];
@@ -121,15 +122,23 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
             throw Abandoned();
         }
 
+        Action<bool>? finishPublication = null;
+        var written = false;
         try
         {
-            var ready = TakeMessages();
+            var generations = beginGenerationPublication is null ? null : new List<ShownLifecycleGenerations>();
+            var ready = TakeMessages(generations);
+            if (generations is { Count: > 0 })
+            {
+                finishPublication = beginGenerationPublication!(generations);
+            }
             if (ready.Length > 0)
             {
                 await inner.WriteAsync(ready, abandon).AsTask().WaitAsync(abandon).ConfigureAwait(false);
             }
 
             await inner.FlushAsync(abandon).WaitAsync(abandon).ConfigureAwait(false);
+            written = true;
         }
         catch (OperationCanceledException) when (abandon.IsCancellationRequested)
         {
@@ -137,7 +146,14 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
         }
         finally
         {
-            _writing.Release();
+            try
+            {
+                finishPublication?.Invoke(written);
+            }
+            finally
+            {
+                _writing.Release();
+            }
         }
     }
 
@@ -200,7 +216,7 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
 
     // Checks one line and returns the bytes to write for it: the line itself, or the line
     // with its error message replaced by a fixed one.
-    private static bool Inspect(byte[] line, out byte[] output)
+    private static bool Inspect(byte[] line, out byte[] output, List<ShownLifecycleGenerations>? generations = null)
     {
         output = line;
         if (line.Length == 0 || line.AsSpan().StartsWith(ByteOrderMark) || line[^1] == (byte)'\r' || !Utf8.IsValid(line))
@@ -253,6 +269,11 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
 
         if (!root.TryGetProperty("error", out var error))
         {
+            if (generations is not null && ShownLifecycleGenerations.Read(root.GetProperty("result")) is { } shown)
+            {
+                generations.Add(shown);
+            }
+
             return true;
         }
 
@@ -304,7 +325,7 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
     // last newline is part of a message that was never finished, and is dropped.
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A line that cannot be checked is dropped like any other that is not a message.")]
-    private byte[] TakeMessages()
+    private byte[] TakeMessages(List<ShownLifecycleGenerations>? generations)
     {
         byte[] pending;
         lock (_pendingLock)
@@ -329,7 +350,7 @@ internal sealed class JsonRpcOutputStream(Stream inner, Action<string> diagnosti
             byte[] output;
             try
             {
-                accepted = Inspect(line, out output);
+                accepted = Inspect(line, out output, generations);
             }
             catch (Exception)
             {

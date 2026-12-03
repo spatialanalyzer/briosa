@@ -55,6 +55,7 @@ internal sealed record ToolArguments(
     string? RequestJson,
     bool KeepResultLocal)
 {
+    public int ExpectedGeneration { get; init; }
     private static readonly string[] Effects = ["read_only", "mutating", "unknown"];
     private static readonly string[] Tiers = ["read_only", "read_only_restricted", "mutating", "excluded"];
 
@@ -106,11 +107,16 @@ internal sealed record ToolArguments(
         var arguments = tool switch
         {
             McpTool.Status => new ToolArguments(reader.AttachmentId("reattach_attachment_id"), null, null, null, false),
-            McpTool.ListCategories => new ToolArguments(null, null, null, null, false),
+            McpTool.ListCategories or McpTool.LifecycleStatus => new ToolArguments(null, null, null, null, false),
             McpTool.SearchOperations => new ToolArguments(null, ReadQuery(reader), null, null, false),
             McpTool.DescribeOperation => new ToolArguments(null, null, reader.OperationId("operation_id"), null, false),
             McpTool.Query => new ToolArguments(null, null, reader.OperationId("operation_id"), reader.Object("request"),
                 reader.Boolean("keep_result_local") ?? false),
+            McpTool.StartSdk => new ToolArguments(null, null, null, null, false),
+            _ when McpLifecycleTools.Action(tool) is not null => new ToolArguments(null, null, null, null, false)
+            {
+                ExpectedGeneration = reader.Integer(McpLifecycleTools.GenerationArgument, 1, int.MaxValue) ?? 0
+            },
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };
         violation = reader.Violation;
@@ -147,11 +153,12 @@ internal sealed record ToolArguments(
     private static string[] Properties(McpTool tool) => tool switch
     {
         McpTool.Status => ["reattach_attachment_id"],
-        McpTool.ListCategories => [],
+        McpTool.ListCategories or McpTool.LifecycleStatus or McpTool.StartSdk => [],
         McpTool.SearchOperations =>
             ["query", "category", "effect", "risk_flags", "tier", "include_denied", "validated_only", "offset", "limit"],
         McpTool.DescribeOperation => ["operation_id"],
         McpTool.Query => ["operation_id", "request", "keep_result_local"],
+        _ when McpLifecycleTools.Action(tool) is not null => [McpLifecycleTools.GenerationArgument],
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
 
@@ -159,6 +166,7 @@ internal sealed record ToolArguments(
     {
         McpTool.DescribeOperation => ["operation_id"],
         McpTool.Query => ["operation_id", "request"],
+        _ when tool != McpTool.StartSdk && McpLifecycleTools.Action(tool) is not null => [McpLifecycleTools.GenerationArgument],
         _ => []
     };
 

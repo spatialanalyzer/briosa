@@ -47,7 +47,11 @@ internal enum BridgeOutcome
     OutputWriteFailed,
 
     /// <summary>The CLI failed unexpectedly before sending any operation.</summary>
-    InternalError
+    InternalError,
+    LifecycleRefused,
+    LifecycleFailed,
+    LifecycleContinuing,
+    LifecycleOutcomeUnknown
 }
 
 internal static class BridgeOutcomes
@@ -70,6 +74,10 @@ internal static class BridgeOutcomes
         BridgeOutcome.StartedOutcomeUnknown => "started_outcome_unknown",
         BridgeOutcome.OutputWriteFailed => "output_write_failed",
         BridgeOutcome.InternalError => "internal_error",
+        BridgeOutcome.LifecycleRefused => "lifecycle_refused",
+        BridgeOutcome.LifecycleFailed => "lifecycle_failed",
+        BridgeOutcome.LifecycleContinuing => "lifecycle_continuing",
+        BridgeOutcome.LifecycleOutcomeUnknown => "lifecycle_outcome_unknown",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };
 }

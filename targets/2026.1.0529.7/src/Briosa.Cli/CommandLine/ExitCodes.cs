@@ -24,6 +24,10 @@ internal static class ExitCodes
         BridgeOutcome.CompletionEvidenceUnavailable => 10,
         BridgeOutcome.StartedOutcomeUnknown => 11,
         BridgeOutcome.OutputWriteFailed => 12,
+        BridgeOutcome.LifecycleRefused => 13,
+        BridgeOutcome.LifecycleFailed => 14,
+        BridgeOutcome.LifecycleContinuing => 15,
+        BridgeOutcome.LifecycleOutcomeUnknown => 16,
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };
 }
