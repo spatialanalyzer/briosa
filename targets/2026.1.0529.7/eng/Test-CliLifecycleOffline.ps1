@@ -124,6 +124,45 @@ if ($published.briosa_version -cne '0.12.0' -or
 }
 $count++
 
+$profileFixture = Join-Path $scratch 'profile/AppData/Local'
+$null = [IO.Directory]::CreateDirectory($profileFixture)
+$processFixture = Join-Path $scratch 'child.ps1'
+[IO.File]::WriteAllText($processFixture, @'
+param([string]$Marker)
+Start-Sleep -Seconds 3
+[IO.File]::WriteAllText($Marker, 'child survived')
+'@)
+$markers = @()
+foreach ($mode in @('CLI', 'MCP')) {
+    $marker = Join-Path $scratch "$mode-marker"
+    $markers += $marker
+    $info = New-CliLifecycleStartInfo (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-File', $processFixture, $marker) $profileFixture
+    $info.Environment['TEMP'] = $scratch
+    $info.Environment['TMP'] = $scratch
+    $info.Environment['APPDATA'] = Join-Path $scratch 'profile/AppData/Roaming'
+    if ($mode -ceq 'CLI') {
+        $caught = $null
+        try { $null = Invoke-CliLifecycleProcess $info 1 }
+        catch { $caught = $_.Exception }
+        if ($caught -isnot [TimeoutException] -or $null -eq $caught.Data['duration_to_abandonment'] -or
+            $caught.Data['client_exit_unconfirmed']) { throw 'One-shot client abandonment was not confirmed.' }
+    }
+    else {
+        $info.RedirectStandardInput = $true
+        $child = [Diagnostics.Process]::Start($info)
+        $wire = @{ mcp = $child; mcp_errors = $child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null) }
+        Assert-Rejected { Stop-CliLifecycleMcp $wire 1 } 'MCP did not exit after stdin closed.'
+        if ($wire.mcp -or $wire.client_exit_unconfirmed -or $null -eq $wire.mcp_exit_code) {
+            throw 'MCP client abandonment was not confirmed.'
+        }
+    }
+    $count++
+}
+Start-Sleep -Seconds 4
+if (@($markers | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+    throw 'A timed-out fake child continued after handoff.'
+}
+
 $package = [ordered]@{
     briosa_version = '0.12.0-fixture'; source_revision = 'a' * 40
     interop_fingerprint = 'sha256:' + ('b' * 64); spatial_analyzer_target = '2026.1.0529.7'
@@ -280,6 +319,12 @@ $transport = {
         }
     }
     if ($fixture.rejectedRead) { $envelope.data.spatial_analyzer_state = $null }
+    if ($fixture.abandonedConnect -and $rpc -ceq 'ConnectToSpatialAnalyzer') {
+        $abandoned = [TimeoutException]::new('Fake client abandoned.')
+        $abandoned.Data['duration_to_abandonment'] = [long]123
+        if ($fixture.clientUnconfirmed) { $abandoned.Data['client_exit_unconfirmed'] = $true }
+        throw $abandoned
+    }
     if ($rpc -ceq 'CloseOwnedSpatialAnalyzer' -and $fixture.wrongCloseEffect) {
         $envelope.data.spatial_analyzer_state = @{ application_state = 'SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING'
             ownership = 'SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED'; application_generation = 73
@@ -376,6 +421,10 @@ foreach ($action in @(
 }
 
 $cleanups = @(
+    @{ name = 'abandoned Connect with reaped client'; setup = @{ abandonedConnect = $true }; check = 'response'; changes = $connect; secondary = '';
+        reply = @{ duration_to_abandonment = $true; duration_ms = [long]123 } },
+    @{ name = 'abandoned Connect with client exit unconfirmed'; setup = @{ abandonedConnect = $true; clientUnconfirmed = $true };
+        check = 'response'; changes = $connect; secondary = ''; lastCommand = 'lifecycle connect-to-spatial-analyzer' },
     @{ name = 'missing Close reply'; setup = @{ uncertainRpc = 'CloseOwnedSpatialAnalyzer'; uncertainCode = 16; missingReply = $true }; check = 'response'; changes = $close; secondary = '' },
     @{ name = 'owned cleanup'; setup = @{ failConnect = $true }; check = 'command_outcome'; changes = $close; secondary = '' },
     @{ name = 'replacement SDK'; setup = @{ failConnect = $true; replaceSdk = $true }; check = 'command_outcome'; changes = $connect; secondary = 'owned_cleanup_sdk_stop_unconfirmed' },

@@ -361,6 +361,7 @@ function Start-ScenarioServer {
         [string]$WorkerStatePath,
         [string]$WorkerExitSignalPath,
         [switch]$OmitConnectedAttestation,
+        [switch]$AuditLifecycleReads,
         [switch]$AllowInteractiveUi
     )
 
@@ -382,6 +383,7 @@ function Start-ScenarioServer {
         "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version" = $(if ($useConnectedAttestation) { $targetVersion })
         "Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Reference" = $(if ($useConnectedAttestation) { "portable-fake-worker" })
         "Briosa__Logging__File__Directory" = $LogDirectory
+        "Logging__LogLevel__Briosa.Server.Services.UnaryCallAuditInterceptor" = $(if ($AuditLifecycleReads) { "Debug" })
     }
     $processArguments = @{
         FilePath = $ServerExecutable
@@ -1454,7 +1456,37 @@ function Stop-CliSdk {
     Assert-Condition ($stopped.data.sdk_state.sdk_state -ceq "SPATIAL_ANALYZER_SDK_STATE_STOPPED") "The SDK did not stop."
 }
 
-function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMismatch) {
+function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [int]$ApplicationRuns, [string]$Phase) {
+    $audit = Join-Path $scenarioRoot 'server.stdout.log'
+    $arrival = '\bLifecycleAuditLogger\[1303\] LifecycleRpcStarted .*\bRpc=(StartSpatialAnalyzerSdk|ConnectToSpatialAnalyzer|StopSpatialAnalyzerSdk|RecoverSpatialAnalyzerSdk|ReconnectToSpatialAnalyzer|LaunchSpatialAnalyzer|CloseOwnedSpatialAnalyzer)(?: |$)'
+    $read = '\bUnaryCallAuditInterceptor\[1601\] UnaryCallCompleted .*\bRpc=/briosa\.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState(?: |$)'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $lines = [IO.File]::ReadAllLines($audit)
+        $observed = @($lines -cmatch $read).Count
+        if ($observed -lt $ApplicationReads) { Start-Sleep -Milliseconds 100 }
+    } until ($observed -ge $ApplicationReads -or $timer.Elapsed.TotalSeconds -ge 5)
+    # The final read follows every change in this phase. Its audit line is a
+    # fence for the queued lifecycle arrivals, including unjournaled requests.
+    Assert-Condition ($observed -eq $ApplicationReads) "The packaged lifecycle read count differed after $Phase."
+    $counts = @{}
+    foreach ($line in $lines) {
+        if ($line -cmatch $arrival) { $counts[$Matches[1]]++ }
+    }
+    foreach ($rpc in @('StartSpatialAnalyzerSdk', 'ConnectToSpatialAnalyzer', 'StopSpatialAnalyzerSdk',
+            'LaunchSpatialAnalyzer', 'CloseOwnedSpatialAnalyzer', 'RecoverSpatialAnalyzerSdk', 'ReconnectToSpatialAnalyzer')) {
+        $expected = switch -CaseSensitive ($rpc) {
+            'LaunchSpatialAnalyzer' { $ApplicationRuns }
+            'CloseOwnedSpatialAnalyzer' { $ApplicationRuns }
+            'RecoverSpatialAnalyzerSdk' { 0 }
+            'ReconnectToSpatialAnalyzer' { 0 }
+            default { $SdkRuns }
+        }
+        Assert-Condition ([int]$counts[$rpc] -eq $expected) "Expected $expected $rpc arrivals after $Phase. Observed $([int]$counts[$rpc])."
+    }
+}
+
+function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFailure) {
     . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
     . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
     $wire = @{
@@ -1465,15 +1497,20 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMism
     $evidence = New-CliLifecycleEvidence
     $scenario = @{
         Run = $Run; Endpoint = $endpoint; Package = (Read-CliLifecyclePackage $packageRoot).identity; Evidence = $evidence
+        RunState = @{}
         Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
         AfterStart = { Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe }
+        EndMcp = { if ($wire.mcp) { Stop-CliLifecycleMcp $wire } }
     }
     $scenarioFailure = $null
     try {
         Invoke-CliLifecycleScenario @scenario -Surface CLI
         if ($Run -ceq 'A') {
+            Assert-FakeLifecycleArrivals 4 1 0 'CLI'
+            Invoke-CliLifecycleScenario @scenario -Surface CLI -ObserveOnly
             Start-CliLifecycleMcp $wire $evidence {}
             Invoke-CliLifecycleScenario @scenario -Surface MCP
+            Assert-FakeLifecycleArrivals 9 2 0 'MCP'
         }
     }
     catch { $scenarioFailure = $_ }
@@ -1483,11 +1520,12 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMism
             catch { if (-not $scenarioFailure) { $scenarioFailure = $_ } }
         }
     }
-    if ($RuntimeMismatch) {
+    if ($ConnectFailure) {
         Assert-Condition ($null -ne $scenarioFailure -and $evidence.failed_check -ceq 'command_outcome' -and
-            $evidence.calls[3].outcome -ceq 'lifecycle_failed' -and $evidence.calls[3].diagnostic_code -ceq 'runtime-identity-not-ready' -and
+            $evidence.calls[3].outcome -ceq 'lifecycle_failed' -and $evidence.calls[3].diagnostic_code -ceq 'sdk-connection-not-ready' -and
             $evidence.secondary_cleanup_diagnostic_codes.Count -eq 0) 'Expected the original Connect failure with successful pinned cleanup.'
         $expectedCommands = 'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle status,lifecycle stop-spatial-analyzer-sdk,lifecycle status,lifecycle close-owned-spatial-analyzer,lifecycle status'
+        Assert-FakeLifecycleArrivals 5 1 1 'cleanup'
     }
     else {
         if ($scenarioFailure) {
@@ -1496,8 +1534,9 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$RuntimeMism
             throw $scenarioFailure
         }
         $expectedCommands = if ($Run -ceq 'A') {
-            'lifecycle status,ops describe,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,call,lifecycle stop-spatial-analyzer-sdk,lifecycle status,mcp,initialize,notifications/initialized,briosa_lifecycle_status,briosa_describe_operation,briosa_start_spatial_analyzer_sdk,briosa_connect_to_spatial_analyzer,briosa_query,briosa_stop_spatial_analyzer_sdk,briosa_lifecycle_status'
+            'lifecycle status,ops describe,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle status,call,lifecycle stop-spatial-analyzer-sdk,lifecycle status,lifecycle status,mcp,initialize,notifications/initialized,briosa_lifecycle_status,briosa_describe_operation,briosa_start_spatial_analyzer_sdk,briosa_connect_to_spatial_analyzer,briosa_lifecycle_status,briosa_query,briosa_stop_spatial_analyzer_sdk,briosa_lifecycle_status'
         } else {
+            Assert-FakeLifecycleArrivals 4 1 1 'CLI'
             'lifecycle status,lifecycle launch-spatial-analyzer,lifecycle start-spatial-analyzer-sdk,lifecycle connect-to-spatial-analyzer,lifecycle stop-spatial-analyzer-sdk,lifecycle status,lifecycle close-owned-spatial-analyzer,lifecycle status'
         }
     }
@@ -2331,7 +2370,7 @@ try {
             [pscustomobject]@{ Name = "application-lifecycle-external"; Worker = "ready"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-ExternalApplicationCloseRefusal } },
             [pscustomobject]@{ Name = "licensed-lifecycle-fake-a"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario A } },
             [pscustomobject]@{ Name = "licensed-lifecycle-fake-b"; Worker = "runtime-verified-match"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B } },
-            [pscustomobject]@{ Name = "licensed-lifecycle-fake-cleanup"; Worker = "runtime-verified-mismatch"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B -RuntimeMismatch } },
+            [pscustomobject]@{ Name = "licensed-lifecycle-fake-cleanup"; Worker = "disconnected"; AllowInteractiveUi = $false; Disconnected = $null; Run = { Invoke-LicensedLifecycleFakeScenario B -ConnectFailure } },
             [pscustomobject]@{ Name = "inspection"; Worker = "ready"; AllowInteractiveUi = $true; Disconnected = { Invoke-DisconnectedCli }; Run = { Invoke-InspectionCli; Invoke-InspectionMcp } },
             [pscustomobject]@{ Name = "fixed-smoke-caller-restriction"; Worker = "cli-smoke-inline"; AllowInteractiveUi = $true; Disconnected = $null; Run = $null },
             [pscustomobject]@{ Name = "fixed-smoke-server-policy"; Worker = "cli-smoke-spill"; AllowInteractiveUi = $false; Disconnected = $null; Run = $null },
@@ -2380,6 +2419,7 @@ try {
                 WorkerStatePath = $workerStatePath
                 WorkerExitSignalPath = $workerExitSignalPath
                 OmitConnectedAttestation = $session.Name -clike "sdk-lifecycle-runtime-*" -or $session.Name -clike "licensed-lifecycle-fake-*"
+                AuditLifecycleReads = $session.Name -clike "licensed-lifecycle-fake-*"
                 SettingsRoot = $settingsRoot
                 LogDirectory = Join-Path $scenarioRoot "server-logs"
                 AllowInteractiveUi = $session.AllowInteractiveUi

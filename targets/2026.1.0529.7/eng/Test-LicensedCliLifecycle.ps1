@@ -82,6 +82,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
     $record = $null
     $profile = $null
     $wire = @{ run = $Run; endpoint = $Endpoint; mcp = $null; mcp_exit_code = $null }
+    $runState = @{}
     $failure = $null
     $evidenceIoFailed = $false
     $progress = {
@@ -142,21 +143,31 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         $wire.local_app_data = $profile.LocalAppData
         $scenario = @{
             Run = $Run; Endpoint = $Endpoint; Package = $package.identity; Evidence = $evidence; Progress = $progress
-            RunState = @{}
+            RunState = $runState
             Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
+            EndMcp = {
+                try { if ($wire.mcp) { Stop-CliLifecycleMcp $wire } }
+                finally {
+                    $evidence.mcp_process_exit_code = $wire.mcp_exit_code
+                    if ($wire.client_exit_unconfirmed) { $runState.client_exit_unconfirmed = $true }
+                }
+            }
         }
         Invoke-CliLifecyclePhases $Run -Cli {
             $phase.check = 'response'
             Invoke-CliLifecycleScenario @scenario -Surface CLI
         } -Consent {
             $phase.check = 'mcp_station_preconditions'
-            Read-CliLifecycleConsent -CanRead {
+            $confirmed = Read-CliLifecycleConsent -CanRead {
                 Test-CliLifecycleConsole ([Console]::IsInputRedirected) ([Environment]::UserInteractive) $Host.Name ([Environment]::GetCommandLineArgs())
             } -Read {
                 Write-Host 'Reconfirm that the reviewed package serves the port with its real worker, connected version attestation is absent, no other SDK client is attached, and the desk is exclusive.'
                 Write-Host 'Verify that the same single SpatialAnalyzer still owns the SDK communication ports and the SDK is stopped.'
                 Read-Host 'Enter CONFIRM to begin MCP'
             }
+            if (-not $confirmed) { return $false }
+            Invoke-CliLifecycleScenario @scenario -Surface CLI -ObserveOnly
+            return $true
         } -Mcp {
             & $confirmations 'MCP'
             $phase.check = 'mcp_start'
@@ -165,6 +176,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
         }
     }
     catch {
+        if ($_.Exception.Data['client_exit_unconfirmed']) { $runState.client_exit_unconfirmed = $true }
         if (-not $evidence.failed_check) { $evidence.failed_check = $phase.check }
         $failure = if ($evidence.failed_step) {
             "CLI lifecycle check failed at step $($evidence.failed_step), '$($evidence.failed_check)'."
@@ -177,6 +189,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             catch { $evidence.secondary_cleanup_diagnostic_codes.Add('mcp_cleanup') }
             $evidence.mcp_process_exit_code = $wire.mcp_exit_code
         }
+        if ($wire.client_exit_unconfirmed) { $runState.client_exit_unconfirmed = $true }
         if ($profile) {
             $profileRemoved = $false
             try { $profileRemoved = $profile.TryRemove() }
@@ -217,7 +230,12 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             if (-not $failure) { $failure = 'Could not publish CLI lifecycle evidence.' }
         }
     }
-    if ($failure) { throw $failure }
+    if ($failure) {
+        if ($runState.unresolved) { $failure += " Outcome unresolved for '$($runState.unresolved)'. Do not send it again." }
+        if ($runState.client_exit_unconfirmed) { $failure += ' Client exit is unconfirmed.' }
+        if ($runState.client_exit_unconfirmed -or $runState.station_state_unconfirmed) { $failure += ' Station state is unconfirmed.' }
+        throw $failure
+    }
     Write-Host "CLI lifecycle run $Run passed, $($evidence.calls.Count) steps. Evidence file $baseName.json."
 }
 

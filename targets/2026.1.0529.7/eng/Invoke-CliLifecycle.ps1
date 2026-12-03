@@ -233,7 +233,9 @@ function Invoke-CliLifecycleScenario {
         [scriptblock]$Transport,
         [scriptblock]$Progress = {},
         [scriptblock]$AfterStart = {},
-        [hashtable]$RunState = @{}
+        [scriptblock]$EndMcp = {},
+        [hashtable]$RunState = @{},
+        [switch]$ObserveOnly
     )
 
     Set-StrictMode -Off
@@ -290,6 +292,7 @@ function Invoke-CliLifecycleScenario {
             outcome = 'response_unavailable'
             exit_code = $null
             duration_ms = $null
+            duration_to_abandonment = $false
             transport = $null
             diagnostic_code = $null
             request = $null
@@ -305,13 +308,21 @@ function Invoke-CliLifecycleScenario {
         $Evidence.calls.Add($row)
         & $Progress $row
         if ($Spec.rpc) { $state.sent[$Spec.rpc] = $true }
-        if ($Spec.rpc -or $Spec.command -ceq 'call') { $state.unresolved = $row.command }
+        if ($Spec.rpc -or $Spec.command -ceq 'call') {
+            $state.unresolved = if ($Spec.command -ceq 'call') { $Spec.operation_id } else { $row.command }
+        }
         $state.uncertain = $true
         $state.check = 'response'
         $timer = [Diagnostics.Stopwatch]::StartNew()
+        $abandonedAt = $null
         try { $result = & $Transport $OnSurface $Spec $Arguments $row.step }
-        catch { $result = $null }
-        $row.duration_ms = $timer.ElapsedMilliseconds
+        catch {
+            $result = $null
+            $abandonedAt = $_.Exception.Data['duration_to_abandonment']
+            if ($_.Exception.Data['client_exit_unconfirmed']) { $RunState.client_exit_unconfirmed = $true }
+        }
+        $row.duration_to_abandonment = $null -ne $abandonedAt
+        $row.duration_ms = if ($row.duration_to_abandonment) { $abandonedAt } else { $timer.ElapsedMilliseconds }
         # Project any future per-request measurements from this reply here.
         $envelope = $result.envelope
         $facts = $envelope.data.request
@@ -506,8 +517,11 @@ function Invoke-CliLifecycleScenario {
 
     function Invoke-LifecycleCleanup {
         $state.cleanup = $true
+        $RunState.station_state_unconfirmed = $true
+        if ($RunState.client_exit_unconfirmed) { return }
         try {
             $observed = Invoke-LifecycleStep $status -OnSurface CLI
+            $RunState.station_state_unconfirmed = $false
             if ($state.uncertain) { return } # A read is for the operator's handoff only.
             $sdk = $observed.sdk_state
             if (-not (Test-SdkStopped $sdk)) {
@@ -516,9 +530,12 @@ function Invoke-CliLifecycleScenario {
                     (Test-AppPinned $observed.spatial_analyzer_state) -and
                     -not $state.sent.ContainsKey($stop.rpc)
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' $canStop
+                $RunState.station_state_unconfirmed = $true
                 try { Invoke-CheckedStop CLI }
                 catch { $Evidence.secondary_cleanup_diagnostic_codes.Add('cleanup_stop_failed') }
+                if ($RunState.client_exit_unconfirmed) { return }
                 $observed = Invoke-LifecycleStep $status -OnSurface CLI
+                $RunState.station_state_unconfirmed = $false
                 if ($state.uncertain) { return }
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' (Test-SdkStopped $observed.sdk_state)
             }
@@ -526,15 +543,24 @@ function Invoke-CliLifecycleScenario {
                 $app = $observed.spatial_analyzer_state
                 $canClose = (Test-AppPinned $app) -and -not $state.sent.ContainsKey($close.rpc)
                 Assert-LifecycleCheck 'owned_cleanup_application_generation_required' $canClose
+                $RunState.station_state_unconfirmed = $true
                 try {
                     Invoke-CheckedClose CLI
                 }
                 catch { $Evidence.secondary_cleanup_diagnostic_codes.Add('cleanup_close_failed') }
+                if ($RunState.client_exit_unconfirmed) { return }
                 $observed = Invoke-LifecycleStep $status -OnSurface CLI
+                $RunState.station_state_unconfirmed = $false
                 Assert-LifecycleCheck 'owned_spatial_analyzer_did_not_close' (Test-AppClosed $observed.spatial_analyzer_state)
             }
         }
         catch { $Evidence.secondary_cleanup_diagnostic_codes.Add($state.check) }
+    }
+
+    function Stop-PhaseClient {
+        if ($Surface -cne 'MCP' -or $state.mcpEnded) { return }
+        $state.mcpEnded = $true
+        & $EndMcp
     }
 
     try {
@@ -548,6 +574,7 @@ function Invoke-CliLifecycleScenario {
             Assert-LifecycleCheck 'external_spatial_analyzer_required' ((Test-AppPinned $before.spatial_analyzer_state) -and
                 (-not $RunState.external_generation -or $RunState.external_generation -eq $appPin))
             $RunState.external_generation = $appPin
+            if ($ObserveOnly) { return }
             $description = Invoke-LifecycleStep $describe
             Assert-LifecycleCheck 'read_only_operation_admitted' (
                 (Test-CliSmokeEqual $description.operation.operation_id $operation) -and
@@ -611,11 +638,20 @@ function Invoke-CliLifecycleScenario {
             Test-AppPinned $after.spatial_analyzer_state
         }
         Assert-LifecycleCheck 'final_application_state' $expectedApplication
+        $state.check = 'mcp_cleanup'
+        Stop-PhaseClient
     }
     catch {
         $Evidence.failed_check = $state.check
         $Evidence.failed_step = $Evidence.calls.Count
+        try { Stop-PhaseClient }
+        catch {
+            $state.uncertain = $true
+            $Evidence.secondary_cleanup_diagnostic_codes.Add('mcp_cleanup')
+        }
+        if ($Evidence.failed_check -ceq 'mcp_cleanup') { $state.uncertain = $true }
         if ($state.sent.Count -gt 0) { Invoke-LifecycleCleanup }
+        $RunState.unresolved = $state.unresolved
         throw "CLI lifecycle check failed at '$($Evidence.failed_check)'."
     }
 }
@@ -638,11 +674,12 @@ function New-CliLifecycleStartInfo([string]$Exe, [string[]]$Arguments, [string]$
 }
 
 function Invoke-CliLifecycleProcess($Info, [int]$TimeoutSeconds) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     $child = [Diagnostics.Process]::Start($Info)
     try {
         $output = $child.StandardOutput.ReadToEndAsync()
         $errors = $child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-        if (-not $child.WaitForExit($TimeoutSeconds * 1000)) { throw 'CLI child timed out.' }
+        if (-not $child.WaitForExit($TimeoutSeconds * 1000)) { throw [TimeoutException]::new('CLI child timed out.') }
         $drain = [TimeSpan]::FromSeconds(2)
         $null = $errors.WaitAsync($drain).GetAwaiter().GetResult()
         @{
@@ -650,7 +687,26 @@ function Invoke-CliLifecycleProcess($Info, [int]$TimeoutSeconds) {
             exit_code = $child.ExitCode
         }
     }
+    catch {
+        if (-not $child.HasExited -or $_.Exception -is [TimeoutException]) {
+            $_.Exception.Data['duration_to_abandonment'] = $timer.ElapsedMilliseconds
+        }
+        if (-not (Stop-OwnedCliLifecycleProcess $child)) { $_.Exception.Data['client_exit_unconfirmed'] = $true }
+        throw
+    }
     finally { $child.Dispose() }
+}
+
+function Stop-OwnedCliLifecycleProcess([Diagnostics.Process]$Child) {
+    # The handle comes from this script's Process.Start, never a PID lookup.
+    try {
+        if (-not $Child.HasExited) { $Child.Kill() }
+        return $Child.WaitForExit(5000)
+    }
+    catch {
+        try { return $Child.WaitForExit(5000) }
+        catch { return $false }
+    }
 }
 
 function Assert-CliLifecycleProfile([string]$LocalAppData) {
@@ -694,7 +750,17 @@ function Invoke-CliLifecycleWire($Wire, [string]$Surface, $Spec, $Arguments, [in
     if ($Surface -ceq 'MCP') {
         if ($Spec.operation_id) { $Arguments = @{ operation_id = $Spec.operation_id } }
         if ($Spec.command -ceq 'call') { $Arguments.request = @{} }
-        $result = Invoke-CliLifecycleMcpMessage $Wire 'tools/call' @{ name = $Spec.tool; arguments = $Arguments } $Id
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            $result = Invoke-CliLifecycleMcpMessage $Wire 'tools/call' @{ name = $Spec.tool; arguments = $Arguments } $Id
+        }
+        catch {
+            $failure = $_.Exception
+            $failure.Data['duration_to_abandonment'] = $timer.ElapsedMilliseconds
+            Stop-CliLifecycleMcp $Wire -Abandon
+            if ($Wire.client_exit_unconfirmed) { $failure.Data['client_exit_unconfirmed'] = $true }
+            throw
+        }
         return @{ envelope = $result.structuredContent; is_error = $result.isError; exit_code = $null }
     }
     $cliArguments = @($Spec.command.Split(' ')) + @('--endpoint', $Wire.endpoint)
@@ -722,7 +788,7 @@ function Start-CliLifecycleMcp($Wire, $Evidence, [scriptblock]$Progress) {
     foreach ($command in @('mcp', 'initialize', 'notifications/initialized')) {
         $row = [ordered]@{
             step = $Evidence.calls.Count + 1; surface = 'MCP'; command = $command
-            outcome = 'response_unavailable'; exit_code = $null; duration_ms = $null
+            outcome = 'response_unavailable'; exit_code = $null; duration_ms = $null; duration_to_abandonment = $false
         }
         $Evidence.calls.Add($row)
         & $Progress $row
@@ -753,21 +819,42 @@ function Start-CliLifecycleMcp($Wire, $Evidence, [scriptblock]$Progress) {
                 }
             }
         }
+        catch {
+            if ($Wire.mcp) {
+                $row.duration_ms = $timer.ElapsedMilliseconds
+                $row.duration_to_abandonment = $true
+                $failure = $_.Exception
+                Stop-CliLifecycleMcp $Wire -Abandon
+                if ($Wire.client_exit_unconfirmed) { $failure.Data['client_exit_unconfirmed'] = $true }
+            }
+            throw
+        }
         finally {
-            $row.duration_ms = $timer.ElapsedMilliseconds
+            if (-not $row.duration_to_abandonment) { $row.duration_ms = $timer.ElapsedMilliseconds }
             & $Progress $row
         }
     }
 }
 
-function Stop-CliLifecycleMcp($Wire) {
+function Stop-CliLifecycleMcp($Wire, [int]$TimeoutSeconds = 10, [switch]$Abandon) {
     $child = $Wire.mcp
     try {
+        if ($Abandon) {
+            $Wire.client_exit_unconfirmed = -not (Stop-OwnedCliLifecycleProcess $child)
+            if (-not $Wire.client_exit_unconfirmed) { $Wire.mcp_exit_code = $child.ExitCode }
+            return
+        }
         $child.StandardInput.Close()
-        if (-not $child.WaitForExit(10000)) { throw 'MCP did not exit after stdin closed.' }
+        if (-not $child.WaitForExit($TimeoutSeconds * 1000)) { throw 'MCP did not exit after stdin closed.' }
         $Wire.mcp_exit_code = $child.ExitCode
         $null = $Wire.mcp_errors.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult()
         if ($child.ExitCode -ne 0) { throw 'MCP exited with an error.' }
+    }
+    catch {
+        $Wire.client_exit_unconfirmed = -not (Stop-OwnedCliLifecycleProcess $child)
+        if (-not $Wire.client_exit_unconfirmed) { $Wire.mcp_exit_code = $child.ExitCode }
+        else { $_.Exception.Data['client_exit_unconfirmed'] = $true }
+        throw
     }
     finally {
         $child.Dispose()
