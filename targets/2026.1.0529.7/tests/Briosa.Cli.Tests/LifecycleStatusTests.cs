@@ -104,7 +104,8 @@ public sealed class LifecycleStatusTests
                 {
                     StateRevision = 4,
                     ApplicationState = SpatialAnalyzerApplicationState.NotRunning,
-                    Ownership = SpatialAnalyzerOwnership.None
+                    Ownership = SpatialAnalyzerOwnership.None,
+                    DiagnosticCode = "spatial-analyzer-not-running"
                 }
             }),
             _ => throw new InvalidOperationException("Unexpected RPC.")

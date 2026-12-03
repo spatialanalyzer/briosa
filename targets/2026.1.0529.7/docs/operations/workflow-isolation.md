@@ -32,7 +32,7 @@ The following inventory is an implementation guide, not a blanket classification
 
 Reference evidence may suggest a likely scope, but the operation pull request is where the execution scope and classification row become reviewed, tested, machine-enforced metadata.
 
-## SDK lifecycle changes on a shared station
+## Lifecycle changes on a shared station
 
 For SpatialAnalyzer `2026.1.0529.7`, `Briosa.Cli.exe` reads lifecycle state on
 Server 0.10.0 or later. The `sdk-lifecycle` grant enables SDK changes on Server
@@ -46,6 +46,20 @@ restart. MCP requires an earlier lifecycle result from its current attachment
 before accepting a generation. These checks bind `Briosa.Cli.exe` only. They
 provide neither caller ownership nor exclusive multi-call workflow access. See
 [SDK lifecycle commands](briosa-cli.md#sdk-lifecycle-commands).
+
+The `application-lifecycle` grant enables launch and normal close on Server
+0.10.2 or later for the same target. Any client can be affected when the
+server closes the application it launched, regardless of who requested the
+launch. The generation check guards against addressing a different application
+generation. Observations can become stale within a generation, and Close takes
+no expected state revision. The application transition gate serializes changes for
+all clients. Each separate RPC can still interleave with another client's work.
+
+The server can miss an eligible application it cannot inspect. It skips the
+scan for other processes while it holds a process it launched. Use a station
+set aside for unattended launch and attachment, with one SpatialAnalyzer
+installation and nobody else's work open. See the
+[application lifecycle commands](briosa-cli.md#application-lifecycle-commands).
 
 ## Worker replacement and future leases
 

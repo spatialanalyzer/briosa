@@ -133,7 +133,8 @@ internal sealed class BridgeEnvelope
         var builder = new StringBuilder("briosa-cli: ").Append(BridgeOutcomes.Name(Outcome));
         if (DiagnosticVocabulary.Printable(Failure?["source"]?.GetValue<string>(),
                 Failure?["diagnostic_code"]?.GetValue<string>(),
-                lifecycle: SdkLifecycleActions.Parse(Command) is not null) is { } code)
+                lifecycle: SdkLifecycleActions.Parse(Command) is not null ||
+                    ApplicationLifecycleActions.Parse(Command) is not null) is { } code)
         {
             builder.Append(" (").Append(code).Append(')');
         }

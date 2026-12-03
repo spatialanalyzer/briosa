@@ -39,6 +39,7 @@ Loopback is a reachability boundary, not an identity boundary. Any local process
 | Authorized local operator | Controls installation, configuration, SA startup, package selection, and process recovery |
 | Authorized local client | Uses a generated client and is permitted to invoke the curated API |
 | Local agent with the SDK lifecycle grant | Can change SDK readiness and generation for every program using the station |
+| Local agent with the application lifecycle grant | Can start the configured application or ask the server to close one it launched |
 | Untrusted local process or user | Can attempt to connect to loopback, flood requests, inspect same-user data, or alter user-writable configuration |
 | LAN or Internet attacker | Can scan or connect only if an operator, proxy, tunnel, firewall rule, or binding error exposes the endpoint |
 | Malicious or defective client | Can send malformed, oversized, concurrent, repeated, cancelled, or deadline-constrained requests |
@@ -88,10 +89,12 @@ The successful result path reverses the first four boundaries: SA produces MP re
 | T14 | Licensed CI runner executes untrusted code | License and machine compromise | Selected-workflow organization runner group, protected environment, trusted-main payload, no checkout on licensed runner | Hardware and license provisioning remain open in issue #20 |
 | T15 | Reflection reveals schemas for operations that policy does not admit | Local capability reconnaissance or mistaken authorization assumptions | Reflection requires a Debug build and `Development`; Release packages exclude its runtime; operation policy, identity, readiness, validation, worker isolation, and audit controls remain unchanged | Any trusted local process can inspect shipped protocol artifacts; reflection is discovery, not authorization |
 | T16 | Agent with `sdk-lifecycle` changes a station another program uses | Lost MP readiness, worker replacement, or a different SpatialAnalyzer attachment | Explicit CLI/MCP grant, expected SDK generation, state checks for known target ambiguity and operator action, and one submission per request | The rules bind `Briosa.Cli.exe` only. An agent with shell access or another local client can use the public lifecycle RPCs directly. A generation does not identify a server run. |
+| T17 | Agent with `application-lifecycle` launches or closes SpatialAnalyzer on a shared station | A desktop process opens under the server account or a normal close interrupts another program's work | Explicit CLI/MCP grant, configured executable, server-owned process and stopped SDK check for Close, exact application generation, one submission per request | Observations can become stale within an application generation. Close takes no expected state revision. The server can miss inaccessible processes and skips scanning while it owns a process. The grant binds `Briosa.Cli.exe` only. Set aside a station for unattended launch and attachment. |
 
 The lifecycle read works with Server 0.10.0 or later for SpatialAnalyzer
-`2026.1.0529.7`. SDK lifecycle changes require Server 0.10.2 or later for
-the same target. See [SDK lifecycle grant](../operations/briosa-mcp.md#sdk-lifecycle-grant).
+`2026.1.0529.7`. SDK and application lifecycle changes require Server 0.10.2
+or later for the same target. See the [SDK lifecycle grant](../operations/briosa-mcp.md#sdk-lifecycle-grant)
+and [application lifecycle grant](../operations/briosa-mcp.md#application-lifecycle-grant).
 
 ## Enforced endpoint configuration
 

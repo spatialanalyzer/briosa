@@ -32,7 +32,8 @@ internal sealed partial class BridgeEngine
         data["state_source"] = "read";
 
         var application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
-            () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.Understood).ConfigureAwait(false);
+            () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.ApplicationEvidenceUnderstood)
+            .ConfigureAwait(false);
         if (application is not null)
         {
             data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
@@ -47,12 +48,11 @@ internal sealed partial class BridgeEngine
         return envelope;
     }
 
-    internal static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed,
-        SdkLifecycleAction? action = null) => new()
+    internal static JsonObject CreateLifecycleData(IReadOnlyList<string> allowed, string? rpc = null) => new()
     {
         ["lifecycle_version"] = 1,
         ["allowed"] = new JsonArray(allowed.Select(value => (JsonNode)value).ToArray()),
-        ["request"] = action is { } change ? SdkLifecycleResult.CreateRequest(change) : null,
+        ["request"] = rpc is null ? null : LifecycleResult.CreateRequest(rpc),
         ["sdk_state"] = null,
         ["spatial_analyzer_state"] = null,
         ["state_source"] = null,
@@ -79,12 +79,12 @@ internal sealed partial class BridgeEngine
     }
 
     private static async Task<T?> ReadLifecycleStateAsync<T>(BridgeEnvelope envelope, string method,
-        Func<Task<T?>> read, Func<T, bool> understood) where T : class, IMessage
+        Func<Task<LifecycleResponse<T>>> read, Func<T, bool> understood) where T : class, IMessage
     {
         T? state;
         try
         {
-            state = await read().ConfigureAwait(false);
+            state = LifecycleStates.ReadEvidence(await read().ConfigureAwait(false), understood);
         }
         catch (RpcException exception)
         {
@@ -96,7 +96,7 @@ internal sealed partial class BridgeEngine
         }
 
         envelope.Transport = LifecycleTransport.Describe(method, StatusCode.OK);
-        if (state is null || !understood(state))
+        if (state is null)
         {
             envelope.Outcome = BridgeOutcome.RejectedLocally;
             envelope.Failure = Failure("cli", "lifecycle-state-not-understood");

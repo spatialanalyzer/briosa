@@ -6,29 +6,38 @@ namespace Briosa.Cli.Engine;
 internal sealed class LifecycleTransport(BriosaConnection connection)
 {
     private const string SdkService = "/briosa.SpatialAnalyzerSdkLifecycle/";
+    private const string ApplicationService = "/briosa.SpatialAnalyzerLifecycle/";
     public const string SdkStateMethod = SdkService + "GetSpatialAnalyzerSdkState";
-    public const string ApplicationStateMethod = "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState";
+    public const string ApplicationStateMethod = ApplicationService + "GetSpatialAnalyzerState";
 
     private readonly SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient _sdk = new(connection.Invoker);
     private readonly SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient _application = new(connection.Invoker);
 
-    public async Task<SpatialAnalyzerSdkLifecycleState?> ReadSdkAsync(CancellationToken cancellationToken)
-    {
-        using var call = _sdk.GetSpatialAnalyzerSdkStateAsync(new GetSpatialAnalyzerSdkStateRequest(),
-            deadline: DateTime.UtcNow.Add(BridgeContract.DiscoveryDeadline), cancellationToken: cancellationToken);
-        return (await call.ResponseAsync.ConfigureAwait(false)).State;
-    }
+    public Task<LifecycleResponse<SpatialAnalyzerSdkLifecycleState>> ReadSdkAsync(CancellationToken cancellationToken) =>
+        ReadAsync(_sdk.GetSpatialAnalyzerSdkStateAsync(new GetSpatialAnalyzerSdkStateRequest(),
+            deadline: DateTime.UtcNow.Add(BridgeContract.DiscoveryDeadline), cancellationToken: cancellationToken),
+            reply => reply.State);
 
-    public async Task<SpatialAnalyzerLifecycleState?> ReadApplicationAsync(GetServerInfoResponse info,
-        CancellationToken cancellationToken)
-    {
-        using var call = _application.GetSpatialAnalyzerStateAsync(new GetSpatialAnalyzerStateRequest(),
+    public Task<LifecycleResponse<SpatialAnalyzerLifecycleState>> ReadApplicationAsync(GetServerInfoResponse info,
+        CancellationToken cancellationToken) =>
+        ReadAsync(_application.GetSpatialAnalyzerStateAsync(new GetSpatialAnalyzerStateRequest(),
             deadline: DateTime.UtcNow.AddMilliseconds(ApplicationBound(info.LifecycleBounds) + 10_000L),
-            cancellationToken: cancellationToken);
-        return (await call.ResponseAsync.ConfigureAwait(false)).State;
-    }
+            cancellationToken: cancellationToken), reply => reply.State);
 
     public static string ChangingMethod(SdkLifecycleAction action) => SdkService + SdkLifecycleActions.Rpc(action);
+
+    public static string ChangingMethod(ApplicationLifecycleAction action) =>
+        ApplicationService + ApplicationLifecycleActions.Rpc(action);
+
+    public static long DeadlineMilliseconds(ApplicationLifecycleRequest request, LifecycleBounds? bounds) =>
+        request.Deadline is { } deadline
+            ? checked((long)deadline.TotalMilliseconds)
+            : UseBound(request.Action switch
+            {
+                ApplicationLifecycleAction.Launch => bounds?.LaunchSpatialAnalyzerMilliseconds,
+                ApplicationLifecycleAction.Close => bounds?.CloseOwnedSpatialAnalyzerMilliseconds,
+                _ => throw new ArgumentOutOfRangeException(nameof(request))
+            }, 30_000) + 10_000L;
 
     public static long DeadlineMilliseconds(LifecycleRequest request, LifecycleBounds? bounds) =>
         request.Deadline is { } deadline
@@ -43,7 +52,7 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
                 _ => throw new ArgumentOutOfRangeException(nameof(request))
             };
 
-    public Task<LifecycleResponse> ChangeAsync(LifecycleRequest request, DateTime deadline,
+    public Task<LifecycleResponse<SpatialAnalyzerSdkLifecycleState>> ChangeAsync(LifecycleRequest request, DateTime deadline,
         CancellationToken cancellationToken)
     {
         var generation = request.ExpectedGeneration;
@@ -71,13 +80,25 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
         };
     }
 
-    private static async Task<LifecycleResponse> ReadAsync<T>(AsyncUnaryCall<T> call,
-        Func<T, SpatialAnalyzerSdkLifecycleState?> state)
+    public Task<LifecycleResponse<SpatialAnalyzerLifecycleState>> ChangeAsync(ApplicationLifecycleRequest request,
+        DateTime deadline, CancellationToken cancellationToken) => request.Action switch
+    {
+        ApplicationLifecycleAction.Launch => ReadAsync(_application.LaunchSpatialAnalyzerAsync(
+            new LaunchSpatialAnalyzerRequest { StartMinimized = request.StartMinimized },
+            deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+        ApplicationLifecycleAction.Close => ReadAsync(_application.CloseOwnedSpatialAnalyzerAsync(
+            new CloseOwnedSpatialAnalyzerRequest { ExpectedApplicationGeneration = request.ExpectedGeneration },
+            deadline: deadline, cancellationToken: cancellationToken), reply => reply.State),
+        _ => throw new ArgumentOutOfRangeException(nameof(request))
+    };
+
+    private static async Task<LifecycleResponse<TState>> ReadAsync<T, TState>(AsyncUnaryCall<T> call,
+        Func<T, TState?> state) where TState : class
     {
         using (call)
         {
             var response = await call.ResponseAsync.ConfigureAwait(false);
-            return new LifecycleResponse(state(response), call.GetTrailers());
+            return new LifecycleResponse<TState>(state(response), call.GetTrailers());
         }
     }
 
@@ -94,10 +115,23 @@ internal sealed class LifecycleTransport(BriosaConnection connection)
     };
 }
 
-internal sealed record LifecycleResponse(SpatialAnalyzerSdkLifecycleState? State, Metadata Trailers);
+internal sealed record LifecycleResponse<TState>(TState? State, Metadata Trailers);
 
 internal static class LifecycleStates
 {
+    public static bool HasErrorTrailer(Metadata trailers, string? except = null) => trailers.Any(entry =>
+        !string.Equals(entry.Key, except, StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(entry.Key, ApplicationLifecycleResult.ErrorTrailer, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(entry.Key, BridgeContract.OperationErrorTrailer, StringComparison.OrdinalIgnoreCase)));
+
+    public static TState? ReadEvidence<TState>(LifecycleResponse<TState> reply, Func<TState, bool> understood)
+        where TState : class =>
+        HasErrorTrailer(reply.Trailers) ? null : Observed(reply.State, understood);
+
+    public static TState? Observed<TState>(TState? state, Func<TState, bool> understood) where TState : class =>
+        state is not null && understood(state) ? state : null;
+
     public static bool Understood(SpatialAnalyzerSdkLifecycleState state) =>
         state.StateRevision > 0 && state.SdkState != SpatialAnalyzerSdkState.Unspecified &&
         Enum.IsDefined(state.SdkState) &&
@@ -105,12 +139,24 @@ internal static class LifecycleStates
         state.ExecutionReadinessState != SpatialAnalyzerExecutionReadinessState.Unspecified &&
         Enum.IsDefined(state.ExecutionReadinessState) &&
         state.RecoveryState != SpatialAnalyzerSdkRecoveryState.Unspecified && Enum.IsDefined(state.RecoveryState) &&
-        HasExpectedSdkGeneration(state) &&
-        (!state.HasApplicationGeneration || state.ApplicationGeneration > 0) &&
+        HasExpectedSdkGeneration(state) && HasConsistentReadiness(state) &&
+        (!state.HasApplicationGeneration || state.ApplicationGeneration > 0 && state.HasSdkGeneration &&
+            state.ConnectionState == SpatialAnalyzerConnectionState.Connected) &&
         (state.LastIncident is not { } incident ||
             (incident.SdkGeneration > 0 && (!state.HasSdkGeneration || incident.SdkGeneration <= state.SdkGeneration) &&
                 incident.TerminationKind != SpatialAnalyzerSdkTerminationKind.Unspecified && Enum.IsDefined(incident.TerminationKind) &&
                 (!incident.HasExecutionDisposition || Enum.IsDefined(incident.ExecutionDisposition))));
+
+    private static bool HasConsistentReadiness(SpatialAnalyzerSdkLifecycleState state) =>
+        state.SdkState == SpatialAnalyzerSdkState.Ready
+            ? state is
+            {
+                ReadyForMp: true,
+                ConnectionState: SpatialAnalyzerConnectionState.Connected,
+                ExecutionReadinessState: SpatialAnalyzerExecutionReadinessState.ExecutionReady,
+                RecoveryState: SpatialAnalyzerSdkRecoveryState.NotRequired
+            }
+            : !state.ReadyForMp;
 
     // Hosting can publish STOPPING from the initial snapshot before any worker has started.
     private static bool HasExpectedSdkGeneration(SpatialAnalyzerSdkLifecycleState state) =>
@@ -134,4 +180,24 @@ internal static class LifecycleStates
         (state.ApplicationState is not (SpatialAnalyzerApplicationState.Starting or SpatialAnalyzerApplicationState.Running
             or SpatialAnalyzerApplicationState.Closing or SpatialAnalyzerApplicationState.Exited) || state.HasApplicationGeneration) &&
         (!state.HasApplicationGeneration || state.ApplicationGeneration > 0);
+
+    public static bool ApplicationEvidenceUnderstood(SpatialAnalyzerLifecycleState state) =>
+        Understood(state) && ((state.ApplicationState, state.Ownership, state.DiagnosticCode) switch
+        {
+            (SpatialAnalyzerApplicationState.NotRunning, SpatialAnalyzerOwnership.None, "spatial-analyzer-not-running")
+                or (SpatialAnalyzerApplicationState.Ambiguous, SpatialAnalyzerOwnership.None, "spatial-analyzer-selection-ambiguous")
+                or (SpatialAnalyzerApplicationState.Faulted, SpatialAnalyzerOwnership.None, "spatial-analyzer-launch-failed") =>
+                !state.HasApplicationGeneration,
+            (SpatialAnalyzerApplicationState.Starting, SpatialAnalyzerOwnership.None or SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-starting") => true,
+            (SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.External,
+                "external-spatial-analyzer-running" or "external-spatial-analyzer-unconfirmed") => true,
+            (SpatialAnalyzerApplicationState.Running, SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-running" or ApplicationLifecycleResult.CloseAttemptFailed) => true,
+            (SpatialAnalyzerApplicationState.Closing, SpatialAnalyzerOwnership.ServerLaunched,
+                "spatial-analyzer-closing") => true,
+            (SpatialAnalyzerApplicationState.Exited, SpatialAnalyzerOwnership.None, "owned-spatial-analyzer-exited" or
+                "external-spatial-analyzer-exited" or "spatial-analyzer-exited-during-startup") => true,
+            _ => false
+        });
 }

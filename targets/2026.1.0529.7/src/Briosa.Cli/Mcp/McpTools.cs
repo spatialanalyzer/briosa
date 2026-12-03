@@ -17,7 +17,9 @@ internal enum McpTool
     ConnectSdk,
     ReconnectSdk,
     RecoverSdk,
-    StopSdk
+    StopSdk,
+    LaunchApplication,
+    CloseApplication
 }
 
 /// <summary>
@@ -83,6 +85,12 @@ internal static class McpTools
         "When a lifecycle result says mcp.do_not_retry, read briosa_lifecycle_status before deciding what to do. " +
         "The operator starts and stops the Briosa server and manages the SpatialAnalyzer application.";
 
+    private const string ApplicationScope =
+        "The application-lifecycle grant enables launch and close on Server 0.10.2 or later for SA 2026.1.0529.7. " +
+        "Use a station set aside for unattended launch. Close names an application generation shown by an earlier " +
+        "lifecycle result in this attachment. After an unknown or continuing result, read briosa_lifecycle_status. " +
+        "Do not send Close again on the strength of a state read alone.";
+
     public const string Instructions =
         "Briosa inspects a live SpatialAnalyzer session through a Briosa server that is already running on this " +
         "computer. " + ObservationScope + "\n\n" +
@@ -111,11 +119,25 @@ internal static class McpTools
     private static readonly IReadOnlyList<Tool> Definitions = All.Select(Define).ToArray();
     private static readonly IReadOnlyList<Tool> GrantedDefinitions =
         [.. Definitions, .. McpLifecycleTools.Changes.Select(Define)];
+    private static readonly IReadOnlyList<Tool> ApplicationDefinitions =
+        McpLifecycleTools.ApplicationChanges.Select(Define).ToArray();
 
-    public static string InstructionsFor(IReadOnlyList<string> allowed) =>
-        allowed.Contains(BridgeGrants.SdkLifecycle)
-            ? Instructions.Replace(ObservationScope, GrantedScope, StringComparison.Ordinal)
-            : Instructions;
+    public static string InstructionsFor(IReadOnlyList<string> allowed)
+    {
+        var sdk = allowed.Contains(BridgeGrants.SdkLifecycle);
+        var application = allowed.Contains(BridgeGrants.ApplicationLifecycle);
+        if (!application)
+        {
+            return sdk ? Instructions.Replace(ObservationScope, GrantedScope, StringComparison.Ordinal) : Instructions;
+        }
+
+        var scope = sdk
+            ? "The sdk-lifecycle grant enables SDK changes for every program using this server. " +
+                "Use an SDK generation shown by an earlier lifecycle result in this attachment. " + ApplicationScope
+            : ApplicationScope;
+        return Instructions.Replace(ObservationScope, scope + " The operator starts and stops the Briosa server.",
+            StringComparison.Ordinal);
+    }
 
     public static string Name(McpTool tool) => tool switch
     {
@@ -137,15 +159,17 @@ internal static class McpTools
         McpTool.DescribeOperation => "ops describe",
         McpTool.Query => "call",
         McpTool.LifecycleStatus => "lifecycle status",
+        _ when McpLifecycleTools.ApplicationAction(tool) is { } action => ApplicationLifecycleActions.Command(action),
         _ => SdkLifecycleActions.Command(McpLifecycleTools.Action(tool) ?? throw new ArgumentOutOfRangeException(nameof(tool)))
     };
 
     public static bool TryFind(string? name, out McpTool tool, IReadOnlyList<string>? allowed = null)
     {
-        var tools = allowed?.Contains(BridgeGrants.SdkLifecycle) == true ? All.Concat(McpLifecycleTools.Changes) : All;
+        var tools = All.Concat(McpLifecycleTools.Changes).Concat(McpLifecycleTools.ApplicationChanges);
         foreach (var candidate in tools)
         {
-            if (string.Equals(Name(candidate), name, StringComparison.Ordinal))
+            if (string.Equals(Name(candidate), name, StringComparison.Ordinal) &&
+                (McpLifecycleTools.Grant(candidate) is not { } grant || allowed?.Contains(grant) == true))
             {
                 tool = candidate;
                 return true;
@@ -157,11 +181,37 @@ internal static class McpTools
     }
 
     /// <summary>The definitions <c>tools/list</c> returns, always in this order.</summary>
-    public static IList<Tool> List(IReadOnlyList<string>? allowed = null) =>
-        (allowed?.Contains(BridgeGrants.SdkLifecycle) == true ? GrantedDefinitions : Definitions).ToList();
+    public static IList<Tool> List(IReadOnlyList<string>? allowed = null)
+    {
+        var definitions = allowed?.Contains(BridgeGrants.SdkLifecycle) == true ? GrantedDefinitions : Definitions;
+        return allowed?.Contains(BridgeGrants.ApplicationLifecycle) == true
+            ? definitions.Concat(ApplicationDefinitions).ToList()
+            : definitions.ToList();
+    }
 
     private static Tool Define(McpTool tool)
     {
+        if (McpLifecycleTools.ApplicationAction(tool) is { } action)
+        {
+            var (changeTitle, changeDescription) = McpLifecycleTools.Describe(action);
+            var close = action == ApplicationLifecycleAction.Close;
+            return new Tool
+            {
+                Name = Name(tool),
+                Title = changeTitle,
+                Description = changeDescription + ContentStatement,
+                InputSchema = Parse(close ? McpLifecycleTools.ApplicationGenerationSchema : McpLifecycleTools.LaunchSchema),
+                Annotations = new ToolAnnotations
+                {
+                    Title = changeTitle,
+                    ReadOnlyHint = false,
+                    DestructiveHint = close,
+                    IdempotentHint = false,
+                    OpenWorldHint = false
+                }
+            };
+        }
+
         if (McpLifecycleTools.Action(tool) is { } change)
         {
             var (changeTitle, changeDescription) = McpLifecycleTools.Describe(change);

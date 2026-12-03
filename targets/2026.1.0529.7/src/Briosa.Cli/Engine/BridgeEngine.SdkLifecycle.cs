@@ -18,7 +18,7 @@ internal sealed partial class BridgeEngine
         {
             Endpoint = _endpoint.Text
         };
-        var data = CreateLifecycleData(request.Allowed, request.Action);
+        var data = CreateLifecycleData(request.Allowed, SdkLifecycleActions.Rpc(request.Action));
         envelope.Data = data;
         var facts = data["request"]!.AsObject();
         if (!request.Allowed.Contains(BridgeGrants.SdkLifecycle))
@@ -63,8 +63,11 @@ internal sealed partial class BridgeEngine
                     return envelope;
                 }
 
-                data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
-                data["state_source"] = "read";
+                if (LifecycleStates.ApplicationEvidenceUnderstood(application))
+                {
+                    data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
+                    data["state_source"] = "read";
+                }
             }
 
             var canClearFault = SdkLifecycleActions.CanClearFault(request.Action);
@@ -123,7 +126,7 @@ internal sealed partial class BridgeEngine
         catch (Exception) when (sent)
         {
             envelope.Transport = LifecycleTransport.Describe(method, StatusCode.Unknown);
-            SdkLifecycleResult.Unknown(envelope, facts, "cli", MpOutcome.FaultAfterSendCode);
+            LifecycleResult.Unknown(envelope, facts, "cli", MpOutcome.FaultAfterSendCode);
             return envelope;
         }
     }
@@ -132,8 +135,8 @@ internal sealed partial class BridgeEngine
     // A snapshot that could clear the hold needs complete evidence.
     private static bool AttachmentTargetUnderstood(SpatialAnalyzerLifecycleState state) =>
         state.DiagnosticCode == ExternalUnconfirmed ||
-        (LifecycleStates.Understood(state) && (state.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous ||
-            !string.IsNullOrWhiteSpace(state.DiagnosticCode)));
+        (state.ApplicationState == SpatialAnalyzerApplicationState.Ambiguous && LifecycleStates.Understood(state)) ||
+        LifecycleStates.ApplicationEvidenceUnderstood(state);
 
     private static SpatialAnalyzerSdkIncident? CurrentIncident(SpatialAnalyzerSdkLifecycleState state) =>
         state.HasSdkGeneration && state.LastIncident is { } incident && incident.SdkGeneration == state.SdkGeneration
@@ -190,7 +193,7 @@ internal sealed partial class BridgeEngine
         LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
         SpatialAnalyzerSdkLifecycleState before, string method, DateTime deadline, CancellationToken cancellationToken)
     {
-        LifecycleResponse? response = null;
+        LifecycleResponse<SpatialAnalyzerSdkLifecycleState>? response = null;
         RpcException? failure = null;
         try
         {
@@ -205,10 +208,8 @@ internal sealed partial class BridgeEngine
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
-            var state = response!.State;
-            if (state is null || !LifecycleStates.Understood(state) || !SdkLifecycleResult.Reached(request, state) ||
-                response.Trailers.Any(entry => string.Equals(entry.Key, SdkLifecycleResult.ErrorTrailer,
-                    StringComparison.OrdinalIgnoreCase)))
+            var state = LifecycleStates.Observed(response!.State, LifecycleStates.Understood);
+            if (state is null || !SdkLifecycleResult.Reached(request, state) || LifecycleStates.HasErrorTrailer(response.Trailers))
             {
                 if (state is not null)
                 {
@@ -216,7 +217,7 @@ internal sealed partial class BridgeEngine
                     data["state_source"] = "response";
                 }
 
-                SdkLifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
+                LifecycleResult.Unknown(envelope, facts, "cli", "lifecycle-evidence-conflict", "response");
                 await RefreshLifecycleAsync(envelope, data, lifecycle, connection, identityFailure: null, cancellationToken)
                     .ConfigureAwait(false);
                 return;
@@ -248,7 +249,7 @@ internal sealed partial class BridgeEngine
         if (error is null)
         {
             var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
-            SdkLifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
+            LifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
                 malformed ? "lifecycle-evidence-conflict" : code);
             return;
         }
@@ -296,11 +297,11 @@ internal sealed partial class BridgeEngine
                 info = null;
             }
 
-            var state = connection.Unusable || cancellationToken.IsCancellationRequested
+            var reply = connection.Unusable || cancellationToken.IsCancellationRequested
                 ? null
                 : await lifecycle.ReadSdkAsync(cancellationToken).ConfigureAwait(false);
-            if (info is not null && state is not null && LifecycleStates.Understood(state) &&
-                ServerAssessment.Assess(info).Verified)
+            var state = reply is null ? null : LifecycleStates.ReadEvidence(reply, LifecycleStates.Understood);
+            if (info is not null && state is not null && ServerAssessment.Assess(info).Verified)
             {
                 data["server_info"] = ProtocolJson.ToNode(info);
                 data["server_info_read"] = "after_request";

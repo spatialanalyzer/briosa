@@ -56,6 +56,7 @@ internal sealed record ToolArguments(
     bool KeepResultLocal)
 {
     public int ExpectedGeneration { get; init; }
+    public bool StartMinimized { get; init; }
     private static readonly string[] Effects = ["read_only", "mutating", "unknown"];
     private static readonly string[] Tiers = ["read_only", "read_only_restricted", "mutating", "excluded"];
 
@@ -113,6 +114,14 @@ internal sealed record ToolArguments(
             McpTool.Query => new ToolArguments(null, null, reader.OperationId("operation_id"), reader.Object("request"),
                 reader.Boolean("keep_result_local") ?? false),
             McpTool.StartSdk => new ToolArguments(null, null, null, null, false),
+            McpTool.LaunchApplication => new ToolArguments(null, null, null, null, false)
+            {
+                StartMinimized = reader.Boolean(McpLifecycleTools.StartMinimizedArgument) ?? false
+            },
+            McpTool.CloseApplication => new ToolArguments(null, null, null, null, false)
+            {
+                ExpectedGeneration = reader.Integer(McpLifecycleTools.ApplicationGenerationArgument, 1, int.MaxValue) ?? 0
+            },
             _ when McpLifecycleTools.Action(tool) is not null => new ToolArguments(null, null, null, null, false)
             {
                 ExpectedGeneration = reader.Integer(McpLifecycleTools.GenerationArgument, 1, int.MaxValue) ?? 0
@@ -158,6 +167,8 @@ internal sealed record ToolArguments(
             ["query", "category", "effect", "risk_flags", "tier", "include_denied", "validated_only", "offset", "limit"],
         McpTool.DescribeOperation => ["operation_id"],
         McpTool.Query => ["operation_id", "request", "keep_result_local"],
+        McpTool.LaunchApplication => [McpLifecycleTools.StartMinimizedArgument],
+        McpTool.CloseApplication => [McpLifecycleTools.ApplicationGenerationArgument],
         _ when McpLifecycleTools.Action(tool) is not null => [McpLifecycleTools.GenerationArgument],
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
@@ -166,6 +177,7 @@ internal sealed record ToolArguments(
     {
         McpTool.DescribeOperation => ["operation_id"],
         McpTool.Query => ["operation_id", "request"],
+        McpTool.CloseApplication => [McpLifecycleTools.ApplicationGenerationArgument],
         _ when tool != McpTool.StartSdk && McpLifecycleTools.Action(tool) is not null => [McpLifecycleTools.GenerationArgument],
         _ => []
     };

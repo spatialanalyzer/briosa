@@ -4,6 +4,7 @@ using Briosa.Server.Operations;
 using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
+using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using Action = Briosa.Cli.Engine.SdkLifecycleAction;
@@ -49,11 +50,12 @@ public sealed class CliLifecycleCoordinatorContractTests
         var (status, error) = await ReceiveFailureAsync(host, action, generation);
         Assert.Equal(code, error.DiagnosticCode);
         Assert.Equal(0, supervisor.Calls);
-        AssertResult(action, generation, status, error, error.State.StateRevision, Refused, 13,
-            "not_accepted", completion: null, effect: Effect(action, scenario));
-        AssertResult(action, generation, status, error, error.State.StateRevision - 1, Unknown, 16,
-            "unknown", "unknown", Effect(action, scenario));
-        AssertUnexpectedDiagnosticsAreUnknown(action, generation, status, error, Effect(action, scenario));
+        Assert.Multiple(
+            await ReplayResultAsync(action, generation, status, error, error.State.StateRevision, Refused, 13,
+                "not_accepted", completion: null, effect: Effect(action, scenario)),
+            await ReplayResultAsync(action, generation, status, error, error.State.StateRevision - 1, Unknown, 16,
+                "unknown", "unknown", Effect(action, scenario)),
+            await ReplayUnexpectedDiagnosticAsync(action, generation, status, error, Effect(action, scenario)));
     }
 
     [Theory]
@@ -73,9 +75,10 @@ public sealed class CliLifecycleCoordinatorContractTests
         var (status, error) = await ReceiveFailureAsync(host, action, generation);
         Assert.Equal(diagnostic, error.DiagnosticCode);
         Assert.Equal(0, supervisor.Calls);
-        AssertResult(action, generation, status, error, error.State.StateRevision - 1, Refused, 13,
-            "not_accepted", completion: null, effect: "not_reached");
-        AssertUnexpectedDiagnosticsAreUnknown(action, generation, status, error, "not_reached");
+        Assert.Multiple(
+            await ReplayResultAsync(action, generation, status, error, error.State.StateRevision - 1, Refused, 13,
+                "not_accepted", completion: null, effect: "not_reached"),
+            await ReplayUnexpectedDiagnosticAsync(action, generation, status, error, "not_reached"));
     }
 
     [Fact]
@@ -91,11 +94,12 @@ public sealed class CliLifecycleCoordinatorContractTests
             var (status, error) = await ReceiveFailureAsync(host, Action.Start, 0);
             Assert.Equal("sdk-lifecycle-transition-in-progress", error.DiagnosticCode);
             Assert.Equal(1, supervisor.Calls);
-            AssertResult(Action.Start, 0, status, error, error.State.StateRevision, Refused, 13,
-                "not_accepted", completion: null, effect: "not_reached");
-            AssertResult(Action.Start, 0, status, error, error.State.StateRevision - 1, Unknown, 16,
-                "unknown", "unknown", "not_reached");
-            AssertUnexpectedDiagnosticsAreUnknown(Action.Start, 0, status, error, "not_reached");
+            Assert.Multiple(
+                await ReplayResultAsync(Action.Start, 0, status, error, error.State.StateRevision, Refused, 13,
+                    "not_accepted", completion: null, effect: "not_reached"),
+                await ReplayResultAsync(Action.Start, 0, status, error, error.State.StateRevision - 1, Unknown, 16,
+                    "unknown", "unknown", "not_reached"),
+                await ReplayUnexpectedDiagnosticAsync(Action.Start, 0, status, error, "not_reached"));
         }
         finally
         {
@@ -140,8 +144,8 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.EndsWith("_" + kind, ProtocolJson.EnumNode(error.Kind).GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(failure == WorkerLifecycleFailure.IdentityRejected ? "runtime-identity-not-ready" :
             "unlisted-worker-code", error.DiagnosticCode);
-        AssertResult(action, 1, status, error, 37, Failed, 14, "accepted", "ended",
-            reached ? "reached" : "not_reached");
+        Assert.Multiple(await ReplayResultAsync(action, 1, status, error, 37, Failed, 14, "accepted", "ended",
+            reached ? "reached" : "not_reached"));
     }
 
     [Theory]
@@ -158,8 +162,8 @@ public sealed class CliLifecycleCoordinatorContractTests
         await using var host = await GrpcTestHost.StartSdkLifecycleAsync(coordinator);
         var (status, error) = await ReceiveFailureAsync(host, Action.Start, 0);
         Assert.Equal(diagnostic, error.DiagnosticCode);
-        AssertResult(Action.Start, 0, status, error, error.State.StateRevision, Unknown, 16,
-            "unknown", "unknown", "not_reached");
+        Assert.Multiple(await ReplayResultAsync(Action.Start, 0, status, error, error.State.StateRevision, Unknown, 16,
+            "unknown", "unknown", "not_reached"));
     }
 
     [Theory]
@@ -204,9 +208,9 @@ public sealed class CliLifecycleCoordinatorContractTests
             Assert.Equal(accepted ? "sdk-lifecycle-caller-stopped-waiting" : "sdk-lifecycle-request-withdrawn",
                 error.DiagnosticCode);
             Assert.Equal(accepted ? 1 : 0, supervisor.Calls);
-            AssertResult(Action.Start, 0, rpc.StatusCode, error, 36,
+            Assert.Multiple(await ReplayResultAsync(Action.Start, 0, rpc.StatusCode, error, 36,
                 accepted ? "lifecycle_continuing" : Unknown, accepted ? 15 : 16,
-                accepted ? "accepted" : "unknown", accepted ? "continuing" : "unknown", "not_reached");
+                accepted ? "accepted" : "unknown", accepted ? "continuing" : "unknown", "not_reached"));
         }
         finally
         {
@@ -228,9 +232,10 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.NotNull(error);
         Assert.Equal("sdk-recovery-mode-invalid", error.DiagnosticCode);
         Assert.Equal(0, supervisor.Calls);
-        AssertResult(Action.Recover, 1, rpc.StatusCode, error, error.State.StateRevision, Refused, 13,
-            "not_accepted", completion: null, effect: "not_reached");
-        AssertUnexpectedDiagnosticsAreUnknown(Action.Recover, 1, rpc.StatusCode, error, "not_reached");
+        Assert.Multiple(
+            await ReplayResultAsync(Action.Recover, 1, rpc.StatusCode, error, error.State.StateRevision, Refused, 13,
+                "not_accepted", completion: null, effect: "not_reached"),
+            await ReplayUnexpectedDiagnosticAsync(Action.Recover, 1, rpc.StatusCode, error, "not_reached"));
     }
 
     [Theory]
@@ -270,8 +275,8 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(action == Action.Start ? SpatialAnalyzerSdkState.Starting : SpatialAnalyzerSdkState.Running,
             error.State.SdkState);
         Assert.Equal(action == Action.Start ? before.StateRevision + 1 : before.StateRevision, error.State.StateRevision);
-        AssertResult(action, before.SdkGeneration, exception.StatusCode, error, before.StateRevision, Unknown, 16,
-            "unknown", "unknown", "not_reached");
+        Assert.Multiple(await ReplayResultAsync(action, before.SdkGeneration, exception.StatusCode, error,
+            before.StateRevision, Unknown, 16, "unknown", "unknown", "not_reached"));
     }
 
     [Theory]
@@ -280,9 +285,10 @@ public sealed class CliLifecycleCoordinatorContractTests
     [InlineData("reconnect")]
     [InlineData("recover")]
     [InlineData("stop")]
-    public void TypedWithdrawalNeverEstablishesNonAcceptance(string rpc)
+    public async Task TypedWithdrawalNeverEstablishesNonAcceptance(string rpc)
     {
         var action = Parse(rpc);
+        var checks = new List<System.Action>();
         foreach (var (status, kind) in new[]
         {
             (StatusCode.Cancelled, SpatialAnalyzerSdkLifecycleFailureKind.CallerCancelled),
@@ -297,9 +303,11 @@ public sealed class CliLifecycleCoordinatorContractTests
             };
             foreach (var revision in new[] { 36UL, 37UL, 38UL })
             {
-                AssertResult(action, 1, status, error, revision, Unknown, 16, "unknown", "unknown", "not_reached");
+                checks.Add(await ReplayResultAsync(action, 1, status, error, revision, Unknown, 16,
+                    "unknown", "unknown", "not_reached"));
             }
         }
+        Assert.Multiple([.. checks]);
     }
 
     [Fact]
@@ -319,10 +327,11 @@ public sealed class CliLifecycleCoordinatorContractTests
         Assert.Equal(SpatialAnalyzerSdkState.Starting, error.State.SdkState);
         Assert.True(error.State.StateRevision > before.StateRevision);
         Assert.Equal(1, error.State.SdkGeneration);
-        AssertResult(Action.Start, 0, status, error, before.StateRevision, Unknown, 16,
-            "unknown", "unknown", "not_reached");
-        AssertResult(Action.Start, 0, status, error, error.State.StateRevision, Refused, 13,
-            "not_accepted", completion: null, effect: "not_reached");
+        Assert.Multiple(
+            await ReplayResultAsync(Action.Start, 0, status, error, before.StateRevision, Unknown, 16,
+                "unknown", "unknown", "not_reached"),
+            await ReplayResultAsync(Action.Start, 0, status, error, error.State.StateRevision, Refused, 13,
+                "not_accepted", completion: null, effect: "not_reached"));
     }
 
     [Theory]
@@ -411,8 +420,8 @@ public sealed class CliLifecycleCoordinatorContractTests
             Assert.Equal(readinessState, error.State.ExecutionReadinessState);
             var mpReady = sdkState == SpatialAnalyzerSdkState.Ready;
             Assert.Equal(mpReady, error.State.ReadyForMp);
-            AssertResult(Action.Start, 0, status, error, before.StateRevision, Refused, 13,
-                "not_accepted", completion: null, effect: "reached");
+            Assert.Multiple(await ReplayResultAsync(Action.Start, 0, status, error, before.StateRevision, Refused, 13,
+                "not_accepted", completion: null, effect: "reached"));
             AssertGoals(error.State, running: true, ready: mpReady, stopped: false);
         }
         finally
@@ -524,8 +533,8 @@ public sealed class CliLifecycleCoordinatorContractTests
         hold.TrySetResult();
         Assert.Equal(diagnostic, error.DiagnosticCode);
         Assert.Equal(SpatialAnalyzerSdkState.Stopped, error.State.SdkState);
-        AssertResult(Action.Stop, started.SdkGeneration, status, error, started.StateRevision, Failed, 14,
-            "accepted", "ended", "reached");
+        Assert.Multiple(await ReplayResultAsync(Action.Stop, started.SdkGeneration, status, error,
+            started.StateRevision, Failed, 14, "accepted", "ended", "reached", started));
     }
 
     private static string Effect(Action action, string scenario) =>
@@ -603,30 +612,63 @@ public sealed class CliLifecycleCoordinatorContractTests
         }
     }
 
-    private static void AssertResult(Action action, int generation, StatusCode status, SpatialAnalyzerSdkLifecycleError error,
-        ulong previousRevision, string outcome, int exitCode, string acceptance, string? completion, string effect)
+    private static async Task<System.Action> ReplayResultAsync(Action action, int generation, StatusCode status,
+        SpatialAnalyzerSdkLifecycleError error, ulong previousRevision, string outcome, int exitCode, string acceptance,
+        string? completion, string effect, SpatialAnalyzerSdkLifecycleState? before = null)
     {
-        var envelope = new BridgeEnvelope(SdkLifecycleActions.Command(action), BridgeOutcome.Succeeded);
-        var facts = SdkLifecycleResult.CreateRequest(action);
-        facts["request_sent"] = true;
-        SdkLifecycleResult.ApplyError(envelope, facts, new LifecycleRequest(action, generation, []),
-            status, error, previousRevision);
-        Assert.Equal(outcome, BridgeOutcomes.Name(envelope.Outcome));
-        Assert.Equal(exitCode, ExitCodes.For(envelope.Outcome));
-        Assert.True(facts["request_sent"]!.GetValue<bool>());
-        Assert.Equal(acceptance, facts["acceptance"]!.GetValue<string>());
-        Assert.Equal(completion, facts["completion"]?.GetValue<string>());
-        Assert.Equal(effect, facts["effect"]!.GetValue<string>());
-        Assert.Null(envelope.Execution);
-        Assert.Null(envelope.Failure!["kind"]);
+        var pinned = action != Action.Start;
+        // A public command requires a positive pin. Replay the coordinator's
+        // missing-pin error as received evidence on a valid public request.
+        var requestGeneration = pinned ? int.Max(1, generation) : 0;
+        before ??= SpatialAnalyzerSdkLifecycleStateProjection.ToPublicState(Before(pinned ? "active" : "stopped"));
+        before.StateRevision = previousRevision;
+        if (pinned)
+        {
+            before.SdkGeneration = requestGeneration;
+        }
+
+        var command = SdkLifecycleActions.Command(action)["lifecycle ".Length..];
+        var method = LifecycleTransport.ChangingMethod(action);
+        var reply = new CliLifecycleReply(method, requestGeneration, new Status(status, error.DiagnosticCode),
+            new Metadata { { SdkLifecycleResult.ErrorTrailer, error.ToByteArray() } }, before);
+        await using var replay = await CliLifecycleReplyHost.StartAsync(reply);
+        var cli = await CliLifecycleReplyHost.CliAsync(replay.Endpoint, BridgeGrants.SdkLifecycle, command,
+            pinned ? SdkLifecycleActions.GenerationOption : null, requestGeneration);
+        Assert.Equal(method, Assert.Single(reply.Arrivals));
+        var mcp = await CliLifecycleReplyHost.McpAsync(replay.Endpoint, BridgeGrants.SdkLifecycle,
+            "briosa_" + command.Replace('-', '_'), pinned ? "expected_sdk_generation" : null, requestGeneration);
+        Assert.Equal(new[] { method, method }, reply.Arrivals.ToArray());
+        Assert.Equal(exitCode, cli.ExitCode);
+        Assert.Equal(outcome == Refused, mcp.IsError);
+        Assert.Equal(outcome != Refused, mcp.Result["mcp"]!["do_not_retry"]!.GetValue<bool>());
+
+        // Return the emitted-result assertions so every replay in the test runs
+        // and both surfaces are checked even when a result assertion fails.
+        return () => Assert.Multiple(
+            () => Check(cli.Result, "CLI"),
+            () => Check(mcp.Result, "MCP"));
+
+        void Check(System.Text.Json.Nodes.JsonObject envelope, string surface)
+        {
+            var row = $"{surface} {method} / {status} / {error.DiagnosticCode} / revision {previousRevision}";
+            var facts = envelope["data"]!["request"]!;
+            Assert.Multiple(
+                () => Assert.Equal(outcome, envelope["outcome"]!.GetValue<string>()),
+                () => Assert.True(facts["request_sent"]!.GetValue<bool>(), $"Expected request_sent for {row}."),
+                () => Assert.True(envelope["execution"] is null, $"Expected null execution for {row}."),
+                () => Assert.Equal(acceptance, facts["acceptance"]!.GetValue<string>()),
+                () => Assert.Equal(completion, facts["completion"]?.GetValue<string>()),
+                () => Assert.Equal(effect, facts["effect"]!.GetValue<string>()),
+                () => Assert.Null(envelope["failure"]!["kind"]));
+        }
     }
 
-    private static void AssertUnexpectedDiagnosticsAreUnknown(Action action, int generation, StatusCode status,
+    private static Task<System.Action> ReplayUnexpectedDiagnosticAsync(Action action, int generation, StatusCode status,
         SpatialAnalyzerSdkLifecycleError error, string effect)
     {
         var changed = error.Clone();
         changed.DiagnosticCode = "unlisted-refusal-code";
-        AssertResult(action, generation, status, changed, changed.State.StateRevision, Unknown, 16,
+        return ReplayResultAsync(action, generation, status, changed, changed.State.StateRevision, Unknown, 16,
             "unknown", "unknown", effect);
     }
 
