@@ -82,8 +82,8 @@ foreach ($file in @('Invoke-CliSmoke.ps1', 'Invoke-CliLifecycle.ps1')) {
 }
 $withheld = 'MCP confirmation was withheld.'
 foreach ($case in @(
-    @{ noLicensed = $true; error = 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest'; cli = 0; run = 'A' },
-    @{ noStation = $true; error = 'Not started. Review the four station preconditions'; cli = 0; run = 'A' },
+    @{ noLicensed = $true; answer = 'CONFIRM'; error = 'Not started. Pass -ConfirmLicensedSpatialAnalyzerTest'; cli = 0; run = 'A' },
+    @{ noStation = $true; answer = 'CONFIRM'; error = 'Not started. Review the four station preconditions'; cli = 0; run = 'A' },
     @{ run = ('A' + [char]0x200B); error = 'Not started. Provide -Run'; cli = 0 },
     @{ run = 'A'; answer = $null; read = 1; error = $withheld; cli = 1 },
     @{ run = 'A'; answer = 'wrong'; read = 1; error = $withheld; cli = 1 },
@@ -461,6 +461,7 @@ $transport = {
                 $envelope.failure = @{ source = 'server'; kind = 'OPERATION_FAILURE_KIND_POLICY_DENIED'; diagnostic_code = 'operation-policy-denied' }
                 $envelope.execution.disposition_source = 'operation_error'
                 $envelope.execution.disposition = 'EXECUTION_DISPOSITION_NOT_STARTED'
+                $envelope.execution.worker_generation = 0
                 $envelope.execution.mp_execution = $null
             }
             'outputs_incomplete' {

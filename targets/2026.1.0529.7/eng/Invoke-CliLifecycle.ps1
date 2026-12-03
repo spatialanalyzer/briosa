@@ -301,8 +301,10 @@ function Get-CliLifecycleMpDisposition($Envelope, $Spec, $Row, $SdkGeneration) {
     $deliveryFailed = Test-CliSmokeEqual $Row.outcome 'output_write_failed'
     $completed = Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_COMPLETED'
     $notStarted = Test-CliSmokeEqual $execution.disposition 'EXECUTION_DISPOSITION_NOT_STARTED'
+    $generation = $execution.worker_generation
+    $unassigned = $notStarted -and (Test-CliSmokeInteger $generation) -and $generation -eq 0
     if (-not (Test-CliSmokeEqual $execution.completion_evidence 'available') -or
-        ($null -ne $execution.worker_generation -and (Get-CliLifecycleGeneration $execution.worker_generation) -ne $SdkGeneration)) { return }
+        ($null -ne $generation -and -not $unassigned -and (Get-CliLifecycleGeneration $generation) -ne $SdkGeneration)) { return }
     if ($notStarted -and [object]::Equals($execution.request_sent, $false) -and
         (Get-CliSmokeToken $Row.outcome @('rejected_locally', 'server_unreachable', 'server_incompatible', 'usage_error', 'internal_error')) -and
         (Test-CliSmokeEqual $execution.disposition_source 'cli') -and $null -eq $execution.caller_restriction -and
@@ -668,9 +670,13 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Test-AppPinned($App) {
-        $ownership = if ((Test-CliSmokeEqual $Run 'A')) { 'EXTERNAL' } else { 'SERVER_LAUNCHED' }
+        $external = Test-CliSmokeEqual $Run 'A'
+        $ownership = if ($external) { 'EXTERNAL' } else { 'SERVER_LAUNCHED' }
+        $diagnostic = if ($external) { 'external-spatial-analyzer-running' } else { 'spatial-analyzer-running' }
         $appPin -and (Test-AppRunning $App $ownership) -and
-            (Get-CliLifecycleGeneration $App.application_generation) -eq $appPin
+            (Get-CliLifecycleGeneration $App.application_generation) -eq $appPin -and
+            ((Test-CliSmokeEqual $App.diagnostic_code $diagnostic) -or
+             ($state.sent.ContainsKey($close.rpc) -and (Test-CliSmokeEqual $App.diagnostic_code 'spatial-analyzer-close-not-accepted')))
     }
 
     function Test-PinnedReady($Data) {
