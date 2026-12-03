@@ -221,26 +221,32 @@ internal sealed class FakeReply
         context.Response.AppendTrailer("grpc-status", "0");
     });
 
-    /// <summary>Flushes headers, then waits for the test to release the message and final status.</summary>
-    public static FakeReply StagedUnary(IMessage? message, StatusCode status, Action beforeHeaders, Task finish) =>
+    /// <summary>Flushes headers, then lets the test release the message and final status separately.</summary>
+    public static FakeReply StagedUnary(IMessage? message, StatusCode status, Task releaseMessage,
+        Task? releaseStatus = null, Action? beforeHeaders = null) =>
         new(async context =>
         {
-            beforeHeaders();
+            beforeHeaders?.Invoke();
             context.Response.ContentType = "application/grpc";
             await context.Response.StartAsync().ConfigureAwait(false);
             await context.Response.Body.FlushAsync().ConfigureAwait(false);
             try
             {
-                await finish.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                await releaseMessage.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                if (message is not null)
+                {
+                    await WriteMessageAsync(context, message).ConfigureAwait(false);
+                }
+
+                if (releaseStatus is not null)
+                {
+                    await context.Response.Body.FlushAsync().ConfigureAwait(false);
+                    await releaseStatus.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
                 return;
-            }
-
-            if (message is not null)
-            {
-                await WriteMessageAsync(context, message).ConfigureAwait(false);
             }
 
             context.Response.AppendTrailer("grpc-status", ((int)status).ToString(CultureInfo.InvariantCulture));

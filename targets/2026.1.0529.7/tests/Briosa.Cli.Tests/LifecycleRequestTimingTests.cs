@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Briosa.Cli.Engine;
 using Briosa.Cli.Tests.Mcp;
+using Google.Protobuf;
 using Grpc.Core;
 using static Briosa.Cli.Tests.ApplicationLifecycleCommandTests;
 using static Briosa.Cli.Tests.SdkLifecycleCommandTests;
@@ -105,7 +106,7 @@ public sealed class LifecycleRequestTimingTests
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = status == StatusCode.OK ? new LaunchSpatialAnalyzerResponse { State = Running() } : null;
         var wireStatus = status == StatusCode.OK ? StatusCode.OK : StatusCode.FailedPrecondition;
-        server.Reply = _ => FakeReply.StagedUnary(reply, wireStatus, () => clock.Advance(12.5), finish.Task);
+        server.Reply = _ => FakeReply.StagedUnary(reply, wireStatus, finish.Task, beforeHeaders: () => clock.Advance(12.5));
 
         Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
         using var connection = new BriosaConnection(endpoint!);
@@ -141,6 +142,71 @@ public sealed class LifecycleRequestTimingTests
             Assert.Equal(status, Assert.IsType<RpcException>(failure).StatusCode);
         }
 
+        AssertLaunchTiming(timings, clock, statusName, elapsedMilliseconds: 140);
+    }
+
+    [Theory]
+    [InlineData(StatusCode.OK, "OK")]
+    [InlineData(StatusCode.FailedPrecondition, "FAILED_PRECONDITION")]
+    public async Task TimingIncludesRequestSerializationAndTheWaitForTrailers(StatusCode status, string statusName)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var clock = new HandlerClock(server, millisecondsPerCall: 0);
+        var releaseMessage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStatus = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var messageReceived = new TaskCompletionSource<LaunchSpatialAnalyzerResponse>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new LaunchSpatialAnalyzerResponse { State = Running() };
+        server.Reply = _ => FakeReply.StagedUnary(reply, status, releaseMessage.Task, releaseStatus.Task);
+
+        var method = new Method<LaunchSpatialAnalyzerRequest, LaunchSpatialAnalyzerResponse>(
+            MethodType.Unary, "briosa.SpatialAnalyzerLifecycle", "LaunchSpatialAnalyzer",
+            Marshallers.Create<LaunchSpatialAnalyzerRequest>(request =>
+            {
+                var bytes = request.ToByteArray();
+                clock.Advance(40);
+                return bytes;
+            }, LaunchSpatialAnalyzerRequest.Parser.ParseFrom),
+            Marshallers.Create<LaunchSpatialAnalyzerResponse>(response => response.ToByteArray(), bytes =>
+            {
+                var response = LaunchSpatialAnalyzerResponse.Parser.ParseFrom(bytes);
+                messageReceived.SetResult(response);
+                return response;
+            }));
+
+        Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
+        using var connection = new BriosaConnection(endpoint!);
+        using var timings = new LifecycleRequestTimings(clock);
+        using var call = connection.Invoker.AsyncUnaryCall(method, host: null, new CallOptions(),
+            new LaunchSpatialAnalyzerRequest());
+
+        var wait = TimeSpan.FromSeconds(15);
+        await call.ResponseHeadersAsync.WaitAsync(wait);
+        Assert.False(messageReceived.Task.IsCompleted);
+        clock.Advance(15);
+        releaseMessage.SetResult();
+
+        Assert.Equal(reply, await messageReceived.Task.WaitAsync(wait));
+        Assert.False(call.ResponseAsync.IsCompleted);
+        clock.Advance(125);
+        releaseStatus.SetResult();
+
+        if (status == StatusCode.OK)
+        {
+            Assert.Equal(reply, await call.ResponseAsync.WaitAsync(wait));
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<RpcException>(() => call.ResponseAsync.WaitAsync(wait));
+            Assert.Equal(status, failure.StatusCode);
+        }
+
+        AssertLaunchTiming(timings, clock, statusName, elapsedMilliseconds: 180);
+    }
+
+    private static void AssertLaunchTiming(LifecycleRequestTimings timings, HandlerClock clock, string status,
+        double elapsedMilliseconds)
+    {
         var envelope = new BridgeEnvelope("lifecycle launch-spatial-analyzer", BridgeOutcome.Succeeded)
         {
             Data = BridgeEngine.CreateLifecycleData([Grant], "LaunchSpatialAnalyzer")
@@ -148,7 +214,7 @@ public sealed class LifecycleRequestTimingTests
         timings.WriteTo(envelope);
         Assert.Equal([Launch], clock.Methods);
         var entry = Assert.Single(envelope.Data["grpc_requests"]!.AsArray());
-        AssertTiming(entry, Launch, statusName, elapsedMilliseconds: 140);
+        AssertTiming(entry, Launch, status, elapsedMilliseconds);
     }
 
     private static void AssertTimings(JsonNode data, string[] methods, int offset = 0, string lastStatus = "OK")
@@ -180,12 +246,12 @@ public sealed class LifecycleRequestTimingTests
         private long _timestamp;
         private int _calls;
 
-        public HandlerClock(FakeBriosaServer server)
+        public HandlerClock(FakeBriosaServer server, double millisecondsPerCall = MillisecondsPerCall)
         {
             server.HandlerEntered = method =>
             {
                 _methods.Enqueue(method);
-                Advance(Interlocked.Increment(ref _calls) * MillisecondsPerCall);
+                Advance(Interlocked.Increment(ref _calls) * millisecondsPerCall);
             };
         }
 
