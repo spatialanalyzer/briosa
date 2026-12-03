@@ -383,6 +383,7 @@ function Get-CliLifecycleGrpcRequests($Envelope, [string[]]$Reads, [string[]]$St
     $transport = $Envelope.transport
     if ($requests -isnot [object[]] -or ($ChangingMethod -and $facts.request_sent -isnot [bool])) { return }
     $sent = $ChangingMethod -and $facts.request_sent
+    if ($sent -and -not (Test-CliSmokeEqual $transport.method $ChangingMethod)) { return }
     $continuing = Test-CliSmokeEqual $Envelope.outcome 'lifecycle_continuing'
     $methods = if ($sent) {
         $Reads + $ChangingMethod
@@ -411,10 +412,10 @@ function Get-CliLifecycleGrpcRequests($Envelope, [string[]]$Reads, [string[]]$St
         foreach ($key in $entry.Keys) {
             if (-not (Get-CliSmokeToken $key @('method', 'status', 'elapsed_milliseconds'))) { return }
         }
-        $method = Get-CliSmokeToken $entry.method $Methods
+        $method = Get-CliSmokeToken $entry.method @($methods[$index])
         $status = Get-CliSmokeToken $entry.status $Statuses
         $elapsed = $entry.elapsed_milliseconds
-        if (-not (Test-CliSmokeEqual $method $methods[$index]) -or -not $status -or
+        if (-not $method -or -not $status -or
             (-not (Test-CliSmokeInteger $elapsed) -and $elapsed -isnot [double]) -or
             -not [double]::IsFinite($elapsed) -or $elapsed -lt 0) { return }
         $ok = Test-CliSmokeEqual $status 'OK'

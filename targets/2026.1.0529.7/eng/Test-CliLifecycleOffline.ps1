@@ -728,6 +728,9 @@ $timingEdits = [ordered]@{
     'non-finite duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = [double]::PositiveInfinity }
     'unknown gRPC status' = { param($Envelope, $Change) $Change.status = $unsafe }
     'gRPC status differs from transport' = { param($Envelope, $Change) $Change.status = 'CANCELLED' }
+    'sent change identifies a read as outer transport' = { param($Envelope)
+        $Envelope.transport = @{ method = $Envelope.data.grpc_requests[0].method; status = 'OK' }
+    }
     'missing timed change' = { param($Envelope, $Change)
         $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests | Where-Object { $_.method -ne $Change.method })
         $Envelope.transport = $Envelope.data.grpc_requests[0]
