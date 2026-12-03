@@ -1486,6 +1486,86 @@ function Assert-FakeLifecycleArrivals([int]$ApplicationReads, [int]$SdkRuns, [in
     }
 }
 
+function Assert-FakeLifecycleTimings($Rows, $Replies) {
+    $info = '/briosa.DiscoveryService/GetServerInfo'
+    $capabilities = '/briosa.DiscoveryService/ListCapabilities'
+    $sdkRead = '/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState'
+    $appRead = '/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState'
+    foreach ($row in $Rows) {
+        if ($row.command -cin @('lifecycle status', 'briosa_lifecycle_status')) {
+            $expected = @($info, $capabilities, $sdkRead, $appRead)
+        }
+        elseif ($row.Contains('request') -and $null -ne $row.request) {
+            $expected = @($info, $capabilities)
+            if ($row.request.rpc -ceq 'ConnectToSpatialAnalyzer') { $expected += $appRead }
+            if ($row.request.rpc -cnotin @('LaunchSpatialAnalyzer', 'CloseOwnedSpatialAnalyzer')) { $expected += $sdkRead }
+            $expected += @($row.transport.method, $info, $sdkRead)
+        }
+        else { continue }
+
+        $timings = $row.grpc_requests
+        $wireTimings = $Replies[[int]$row.step].envelope.data.grpc_requests
+        Assert-Condition ($timings -is [object[]] -and ($timings.method -join ',') -ceq ($expected -join ',') -and
+            $wireTimings -is [object[]] -and $wireTimings.Length -eq $expected.Count) 'Lifecycle gRPC dispatch order differed.'
+        for ($index = 0; $index -lt $expected.Count; $index++) {
+            $timing = $timings[$index]
+            $source = $wireTimings[$index]
+            $expectedStatus = if ($timing.method -ceq $row.transport.method) { $row.transport.status } else { 'OK' }
+            Assert-Condition ($timing.Count -eq 3 -and $source.Count -eq 3 -and $timing.method -ceq $source.method -and
+                $timing.status -ceq $expectedStatus -and $timing.status -ceq $source.status -and
+                $timing.elapsed_milliseconds -eq $source.elapsed_milliseconds -and
+                ([double]::IsFinite($timing.elapsed_milliseconds)) -and $timing.elapsed_milliseconds -ge 0) 'Lifecycle timing projection differed from the reply.'
+        }
+    }
+}
+
+function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
+    # Replay actual packaged replies in memory. Only Connect's reply changes.
+    # Use the original CLI read before MP as the observation at handoff.
+    $handoff = $Replies[5]
+    $mutations = [ordered]@{
+        'missing array' = { param($Envelope) $Envelope.data.Remove('grpc_requests') }
+        'extra member' = { param($Envelope, $Change) $Change.extra = 'fixture' }
+        'unexpected method' = { param($Envelope, $Change) $Change.method = '/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk' }
+        'duplicate changing method' = { param($Envelope, $Change) $Envelope.data.grpc_requests += $Change }
+        'negative duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = -1 }
+        'non-numeric duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = '1.25' }
+        'change reported as unsent' = { param($Envelope) $Envelope.data.request.request_sent = $false }
+    }
+    foreach ($surface in @('CLI', 'MCP')) {
+        $phase = @($Rows | Where-Object { $_.surface -ceq $surface -and $Replies.ContainsKey([int]$_.step) } | Select-Object -First 4)
+        foreach ($mutation in $mutations.GetEnumerator()) {
+            $evidence = New-CliLifecycleEvidence
+            $replay = @{} + $Scenario
+            $replay.Evidence = $evidence
+            $replay.RunState = @{}
+            $replay.AfterStart = {}
+            $replay.EndMcp = {}
+            $replay.Transport = {
+                param($ReplaySurface, $Spec, $Arguments, $Id)
+                if ($Id -eq 5 -and $ReplaySurface -ceq 'CLI' -and $Spec.command -ceq 'lifecycle status') { return $handoff }
+                if ($Id -gt 4 -or $ReplaySurface -cne $surface) { throw 'The timing replay dispatched beyond the expected phase.' }
+                $row = $phase[$Id - 1]
+                $command = if ($surface -ceq 'MCP') { $Spec.tool } else { $Spec.command }
+                if ($command -cne $row.command) { throw 'The timing replay dispatched an unexpected command.' }
+                $reply = $Replies[[int]$row.step]
+                if ($Id -ne 4) { return $reply }
+                $corrupt = ConvertFrom-CliSmokeJson ($reply | ConvertTo-Json -Depth 16 -Compress)
+                $change = $corrupt.envelope.data.grpc_requests | Where-Object { $_.method -ceq $Spec.method }
+                & $mutation.Value $corrupt.envelope $change
+                return $corrupt
+            }
+            $failure = $null
+            try { Invoke-CliLifecycleScenario @replay -Surface $surface }
+            catch { $failure = $_ }
+            Assert-Condition ($null -ne $failure -and $evidence.failed_check -ceq 'response' -and $evidence.failed_step -eq 4 -and
+                $evidence.calls.Count -eq 5 -and $null -eq $evidence.calls[3].grpc_requests -and
+                $evidence.calls[4].cleanup -and $evidence.calls[4].command -ceq 'lifecycle status' -and
+                $evidence.calls[4].grpc_requests.Count -eq 4 -and $replay.RunState.unresolved -ceq $phase[3].command) "Timing replay accepted $($mutation.Key) on $surface."
+        }
+    }
+}
+
 function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFailure) {
     . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
     . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
@@ -1495,10 +1575,16 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFail
         mcp = $null; mcp_exit_code = $null
     }
     $evidence = New-CliLifecycleEvidence
+    $replies = @{}
     $scenario = @{
         Run = $Run; Endpoint = $endpoint; Package = (Read-CliLifecyclePackage $packageRoot).identity; Evidence = $evidence
         RunState = @{}
-        Transport = { param($Surface, $Spec, $Arguments, $Id) Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id }
+        Transport = {
+            param($Surface, $Spec, $Arguments, $Id)
+            $reply = Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id
+            $replies[[int]$Id] = $reply
+            $reply
+        }
         AfterStart = { Assert-HarnessFakeWorker $workerProofPath $smokeWorkerExe }
         EndMcp = { if ($wire.mcp) { Stop-CliLifecycleMcp $wire } }
     }
@@ -1542,6 +1628,8 @@ function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFail
     }
     Assert-Condition (($evidence.calls.command -join ',') -ceq $expectedCommands -and
         @($evidence.calls | Where-Object { $null -eq $_.duration_ms }).Count -eq 0) 'The lifecycle sequence or whole-command timings differed.'
+    Assert-FakeLifecycleTimings $evidence.calls $replies
+    if ($Run -ceq 'A') { Assert-FakeLifecycleTimingHandoffs $scenario $evidence.calls $replies }
     if ($Run -ceq 'B') {
         Assert-ApplicationArrivals 1
     }

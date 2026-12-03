@@ -953,9 +953,10 @@ invalid input, and a server it could not verify or that is too old.
 
 The SDK and application lifecycle commands have been exercised against fakes
 in process and through the packaged server, including the scripted readiness
-and teardown sequences. The [licensed check](../testing/licensed-cli-lifecycle.md)
-is pending both authorized runs on SpatialAnalyzer 2026.1.0529.7 with the
-server-side connected-version probe from #479, planned for Server 0.12.0.
+and teardown sequences with per-request gRPC and whole-command timings. Both
+authorized runs of the [licensed check](../testing/licensed-cli-lifecycle.md)
+are pending on SpatialAnalyzer 2026.1.0529.7 with the server-side
+connected-version probe from #479, planned for Server 0.12.0.
 
 The recorded at-risk gaps are Recover after an induced worker fault,
 Reconnect after a failed Connect, Close at a SpatialAnalyzer save prompt,
