@@ -1527,6 +1527,16 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies) {
         'missing array' = { param($Envelope) $Envelope.data.Remove('grpc_requests') }
         'extra member' = { param($Envelope, $Change) $Change.extra = 'fixture' }
         'unexpected method' = { param($Envelope, $Change) $Change.method = '/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk' }
+        'unknown auxiliary method' = { param($Envelope) $Envelope.data.grpc_requests[0].method = 'private/raw-job-text' }
+        'unknown auxiliary status' = { param($Envelope)
+            $Envelope.data.server_info_read = 'before_request'
+            $Envelope.data.grpc_requests[-1].status = 'private/raw-job-text'
+            $Envelope.warnings = @(@{ code = 'lifecycle-refresh-failed' })
+        }
+        'failed prerequisite' = { param($Envelope) $Envelope.data.grpc_requests[2].status = 'UNAVAILABLE' }
+        'failed refresh reported complete' = { param($Envelope) $Envelope.data.grpc_requests[-1].status = 'UNAVAILABLE' }
+        'change alone' = { param($Envelope, $Change) $Envelope.data.grpc_requests = @($Change) }
+        'reversed timing order' = { param($Envelope) [array]::Reverse($Envelope.data.grpc_requests) }
         'duplicate changing method' = { param($Envelope, $Change) $Envelope.data.grpc_requests += $Change }
         'negative duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = -1 }
         'non-numeric duration' = { param($Envelope, $Change) $Change.elapsed_milliseconds = '1.25' }

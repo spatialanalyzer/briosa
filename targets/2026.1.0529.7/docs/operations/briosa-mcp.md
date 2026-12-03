@@ -310,9 +310,9 @@ The SDK and application lifecycle tools have been exercised against fakes in
 process and through the packaged server. The scripted SDK check records
 per-request gRPC timings from the tool result and measures the whole tool
 call. Its MCP phase is part of run A of the
-[licensed check](../testing/licensed-cli-lifecycle.md). Both authorized
-runs are pending. The
-[recorded at-risk gaps](briosa-cli.md#lifecycle-validation) include Launch and
+[licensed check](../testing/licensed-cli-lifecycle.md).
+Both licensed runs await separate authorization and have not been run.
+The [recorded at-risk gaps](briosa-cli.md#lifecycle-validation) include Launch and
 Close over MCP.
 
 ## Results
