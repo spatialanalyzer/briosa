@@ -86,7 +86,7 @@ function Get-CliLifecycleIdentity($Identity) {
 function Get-CliLifecycleState($Snapshot, [switch]$Application) {
     if ($Snapshot -isnot [Collections.IDictionary]) { return }
     $safe = [ordered]@{
-        state_revision = if ((Test-CliSmokeText $Snapshot.state_revision '\A(?:0|[1-9][0-9]{0,19})\z') -and
+        state_revision = if ((Test-CliSmokeText $Snapshot.state_revision '\A[1-9][0-9]{0,19}\z') -and
             [uint64]::TryParse($Snapshot.state_revision, [ref]([uint64]0))) { $Snapshot.state_revision }
         diagnostic_code = Get-CliLifecycleDiagnostic $Snapshot.diagnostic_code
     }
@@ -151,6 +151,12 @@ function Invoke-CliLifecycleScenario {
             (Test-CliSmokeEqual $server.interop_fingerprint $Package.interop_fingerprint)
     }
 
+    function Test-McpResultFlags($Result, [bool]$IsError, [bool]$DoNotRetry) {
+        [object]::Equals($Result.is_error, $IsError) -and
+            [object]::Equals($Result.envelope.mcp.is_error, $IsError) -and
+            [object]::Equals($Result.envelope.mcp.do_not_retry, $DoNotRetry)
+    }
+
     function Invoke-LifecycleStep($Spec, $Arguments = @{}, [string]$OnSurface = $Surface) {
         $state.check = 'progress_write'
         $row = [ordered]@{
@@ -185,6 +191,7 @@ function Invoke-CliLifecycleScenario {
         try { $result = & $Transport $OnSurface $Spec $Arguments $row.step }
         catch { $result = $null }
         $row.duration_ms = $timer.ElapsedMilliseconds
+        # Project any future per-request measurements from this reply here.
         $envelope = $result.envelope
         $facts = $envelope.data.request
         $info = $envelope.data.server_info
@@ -256,8 +263,7 @@ function Invoke-CliLifecycleScenario {
         $successful = ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 0) -and $row.outcome -ceq 'succeeded' -and
             $row.transport.method -ceq $Spec.method -and $row.transport.status -ceq 'OK' -and $null -eq $envelope.failure
         if ($OnSurface -ceq 'MCP') {
-            $successful = $successful -and [object]::Equals($result.is_error, $false) -and
-                [object]::Equals($envelope.mcp.is_error, $false) -and [object]::Equals($envelope.mcp.do_not_retry, $false)
+            $successful = $successful -and (Test-McpResultFlags $result $false $false)
         }
         if ($Spec.rpc) {
             $identified = (Test-CliSmokeEqual $facts.rpc $Spec.rpc) -and
@@ -265,13 +271,26 @@ function Invoke-CliLifecycleScenario {
                 $null -eq $envelope.execution -and ($facts.request_sent -is [bool])
             $ended = $identified -and $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
                 $row.request.acceptance -ceq 'accepted' -and $row.request.completion -ceq 'ended'
-            $successful = $successful -and $ended -and $row.request.effect -ceq 'reached' -and $row.request.evidence -ceq 'response'
-            $refused = $identified -and ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 13) -and $row.outcome -ceq 'lifecycle_refused' -and
+            $successful = $successful -and $ended -and $row.request.effect -ceq 'reached' -and
+                $row.request.evidence -ceq 'response' -and (Test-CliSmokeEqual $envelope.data.state_source 'response')
+            $typedFailure = $row.transport.status -and $row.transport.status -cne 'OK' -and
+                (Test-CliSmokeEqual $envelope.failure.source 'server') -and
+                $row.request.evidence -ceq 'lifecycle_error' -and (Test-CliSmokeEqual $envelope.data.state_source 'lifecycle_error')
+            $refused = $identified -and $typedFailure -and $row.outcome -ceq 'lifecycle_refused' -and
                 $facts.request_sent -and $row.transport.method -ceq $Spec.method -and
-                $row.request.acceptance -ceq 'not_accepted' -and $row.request.evidence -ceq 'lifecycle_error'
+                $row.request.acceptance -ceq 'not_accepted' -and $null -eq $facts.completion -and
+                $(if ($OnSurface -ceq 'MCP') { Test-McpResultFlags $result $true $false } else { $row.exit_code -eq 13 })
             $notSent = $identified -and -not $facts.request_sent -and $row.request.acceptance -ceq 'not_accepted' -and
-                $row.outcome -cin @('rejected_locally', 'server_unreachable')
-            $failed = $ended -and ($OnSurface -ceq 'MCP' -or $row.exit_code -eq 14) -and $row.outcome -ceq 'lifecycle_failed'
+                $row.request.evidence -ceq 'cli' -and $null -eq $facts.completion -and
+                $(if ($OnSurface -ceq 'MCP') {
+                    $row.outcome -cin @('rejected_locally', 'server_unreachable') -and (Test-McpResultFlags $result $true $false)
+                } else {
+                    ($row.outcome -ceq 'rejected_locally' -and $row.exit_code -eq 3) -or
+                        ($row.outcome -ceq 'server_unreachable' -and $row.exit_code -eq 4)
+                })
+            $failed = $ended -and $typedFailure -and $row.outcome -ceq 'lifecycle_failed' -and
+                $row.request.effect -cin @('reached', 'not_reached') -and
+                $(if ($OnSurface -ceq 'MCP') { Test-McpResultFlags $result $false $true } else { $row.exit_code -eq 14 })
             if ($row.exit_code -cnotin @(15, 16) -and ($successful -or $refused -or $notSent -or $failed)) {
                 $state.uncertain = $false
             }
@@ -289,6 +308,8 @@ function Invoke-CliLifecycleScenario {
         elseif ($Spec.command -ceq 'lifecycle status') {
             $successful = $successful -and (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and
                 $envelope.data.lifecycle_version -eq 1 -and $null -eq $facts -and $null -eq $envelope.execution -and
+                (Test-CliSmokeEqual $envelope.data.state_source 'read') -and
+                (Test-CliSmokeEqual $envelope.data.server_info_read 'before_request') -and
                 $null -ne $row.sdk_state.state_revision -and $null -ne $row.spatial_analyzer_state.state_revision
         }
         Assert-LifecycleCheck 'command_outcome' $successful
@@ -311,6 +332,14 @@ function Invoke-CliLifecycleScenario {
             (Test-CliSmokeEqual $App.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and $null -eq $App.application_generation
     }
 
+    function Test-AppClosed($App) {
+        (Test-AppAbsent $App) -or ($appPin -and
+            (Test-CliSmokeEqual $App.application_state 'SPATIAL_ANALYZER_APPLICATION_STATE_EXITED') -and
+            (Test-CliSmokeEqual $App.ownership 'SPATIAL_ANALYZER_OWNERSHIP_NONE') -and
+            (Test-CliSmokeEqual $App.diagnostic_code 'owned-spatial-analyzer-exited') -and
+            (Get-CliLifecycleGeneration $App.application_generation) -eq $appPin)
+    }
+
     function Invoke-LifecycleCleanup {
         $state.cleanup = $true
         try {
@@ -328,7 +357,7 @@ function Invoke-CliLifecycleScenario {
                 if ($state.uncertain) { return }
                 Assert-LifecycleCheck 'owned_cleanup_sdk_stop_unconfirmed' (Test-SdkStopped $observed.sdk_state)
             }
-            if ($Run -ceq 'B' -and -not (Test-AppAbsent $observed.spatial_analyzer_state)) {
+            if ($Run -ceq 'B' -and -not (Test-AppClosed $observed.spatial_analyzer_state)) {
                 $app = $observed.spatial_analyzer_state
                 $canClose = $appPin -and (Test-AppRunning $app 'SERVER_LAUNCHED') -and
                     (Get-CliLifecycleGeneration $app.application_generation) -eq $appPin -and
@@ -339,7 +368,7 @@ function Invoke-CliLifecycleScenario {
                 }
                 catch { $Evidence.secondary_cleanup_diagnostic_codes.Add('cleanup_close_failed') }
                 $observed = Invoke-LifecycleStep $status -OnSurface CLI
-                Assert-LifecycleCheck 'owned_spatial_analyzer_did_not_close' (Test-AppAbsent $observed.spatial_analyzer_state)
+                Assert-LifecycleCheck 'owned_spatial_analyzer_did_not_close' (Test-AppClosed $observed.spatial_analyzer_state)
             }
         }
         catch { $Evidence.secondary_cleanup_diagnostic_codes.Add($state.check) }
@@ -400,6 +429,13 @@ function Invoke-CliLifecycleScenario {
         $stopped = Invoke-LifecycleStep $stop $pin
         Assert-LifecycleCheck 'sdk_stopped' (Test-SdkStopped $stopped.sdk_state)
         if ($Run -ceq 'B') {
+            $state.uncertain = $true
+            $beforeClose = Invoke-LifecycleStep $status
+            Assert-LifecycleCheck 'sdk_stopped' (Test-SdkStopped $beforeClose.sdk_state)
+            $app = $beforeClose.spatial_analyzer_state
+            Assert-LifecycleCheck 'spatial_analyzer_was_not_launched_owned' (
+                (Test-AppRunning $app 'SERVER_LAUNCHED') -and (Get-CliLifecycleGeneration $app.application_generation) -eq $appPin)
+            $state.uncertain = $false
             $null = Invoke-LifecycleStep $close @{ expected_application_generation = $appPin }
         }
         $after = Invoke-LifecycleStep $status

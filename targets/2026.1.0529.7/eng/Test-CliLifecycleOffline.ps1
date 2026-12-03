@@ -49,6 +49,7 @@ $transport = {
     $outcome = 'succeeded'
     $failure = $null
     $methodStatus = 'OK'
+    $stateSource = if ($rpc) { 'response' } else { 'read' }
     if ($rpc) {
         $facts = @{ rpc = $rpc; request_sent = $true; acceptance = 'accepted'; completion = 'ended'
             effect = 'reached'; evidence = 'response'; deadline_milliseconds = 5000 }
@@ -69,27 +70,49 @@ $transport = {
             'StopSpatialAnalyzerSdk' {
                 if ($Arguments.expected_sdk_generation -ne 19) { throw 'Fixture expected SDK generation.' }
                 if (-not $fixture.leaveSdk) { $fixture.sdk = 'STOPPED'; $fixture.sdkGeneration = $null }
+                if ($fixture.replaceAppAfterStop) { $fixture.appGeneration = 73 }
             }
             'CloseOwnedSpatialAnalyzer' {
                 if ($Arguments.expected_application_generation -ne 72) { throw 'Fixture expected application generation.' }
-                if (-not $fixture.leaveApp) { $fixture.app = 'NOT_RUNNING'; $fixture.owner = 'NONE'; $fixture.appGeneration = $null }
+                if ($fixture.closeObservedExit) { $fixture.app = 'EXITED'; $fixture.owner = 'NONE' }
+                elseif (-not $fixture.leaveApp) { $fixture.app = 'NOT_RUNNING'; $fixture.owner = 'NONE'; $fixture.appGeneration = $null }
             }
         }
         if ($rpc -ceq $fixture.uncertainRpc) {
             $exitCode = $fixture.uncertainCode
             $outcome = if ($exitCode -eq 15) { 'lifecycle_continuing' } else { 'lifecycle_outcome_unknown' }
-            $facts.completion = if ($exitCode -eq 15) { 'continuing' } else { 'unknown' }
+            $facts.acceptance = if ($exitCode -eq 15) { 'accepted' } else { 'unknown' }
+            $facts.completion = if ($fixture.timeout) { 'server_stopped_waiting' }
+            elseif ($exitCode -eq 15) { 'continuing' }
+            else { 'unknown' }
             $facts.effect = 'unknown'
+            $facts.evidence = if ($fixture.contradiction) { 'response' } else { 'lifecycle_error' }
+            $stateSource = $facts.evidence
+            $methodStatus = if ($fixture.timeout) { 'DEADLINE_EXCEEDED' } elseif ($fixture.contradiction) { 'OK' } else { 'CANCELLED' }
+            $failure = @{
+                source = if ($fixture.contradiction) { 'cli' } else { 'server' }
+                diagnostic_code = if ($fixture.diagnostic) { $fixture.diagnostic } else { $unsafe }
+                message = $unsafe
+            }
         }
         elseif (($rpc -ceq 'ConnectToSpatialAnalyzer' -and $fixture.failConnect) -or
             ($rpc -ceq 'StopSpatialAnalyzerSdk' -and $fixture.failStop) -or
             ($rpc -ceq 'CloseOwnedSpatialAnalyzer' -and $fixture.failClose)) {
             $exitCode = 14; $outcome = 'lifecycle_failed'; $facts.effect = 'not_reached'; $facts.evidence = 'lifecycle_error'
-        }
-        if ($exitCode -ne 0) {
-            $failure = @{ diagnostic_code = $unsafe; message = $unsafe }
+            $stateSource = $facts.evidence
+            $failure = @{ source = 'server'; diagnostic_code = $unsafe; message = $unsafe }
             $methodStatus = 'FAILED_PRECONDITION'
+            if ($rpc -ceq 'CloseOwnedSpatialAnalyzer' -and $fixture.closeObservedExit) {
+                $methodStatus = 'DEADLINE_EXCEEDED'
+                $failure.diagnostic_code = 'spatial-analyzer-shutdown-timeout'
+                $facts.effect = 'reached'
+            }
         }
+    }
+    elseif ($Spec.command -ceq 'lifecycle status' -and $fixture.rejectedRead) {
+        $exitCode = 3
+        $outcome = 'rejected_locally'
+        $failure = @{ source = 'cli'; diagnostic_code = 'lifecycle-state-not-understood' }
     }
     $ready = $fixture.sdk -ceq 'READY'
     $identity = if ($fixture.attested) {
@@ -108,18 +131,24 @@ $transport = {
         endpoint = $endpoint; server = $server; transport = @{ method = $Spec.method; status = $methodStatus }; failure = $failure
         data = @{
             lifecycle_version = 1; request = $facts; raw_path = $unsafe
+            state_source = $stateSource
             server_info_read = if ($rpc) { 'after_request' } else { 'before_request' }
             server_info = @{ ready_for_mp = $ready; connected_spatial_analyzer_identity = $identity }
             sdk_state = @{
                 sdk_state = "SPATIAL_ANALYZER_SDK_STATE_$($fixture.sdk)"; sdk_generation = $fixture.sdkGeneration
-                application_generation = $fixture.appGeneration; ready_for_mp = $ready
-                state_revision = if ($fixture.invalidRevision) { $true } else { '2' }
+                application_generation = if ($ready) { $fixture.appGeneration }
+                ready_for_mp = $ready
+                state_revision = if ($fixture.invalidRevision) { $fixture.invalidRevision } else { '2' }
                 connection_state = if ($ready) { 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED' } else { 'SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED' }
             }
             spatial_analyzer_state = @{
                 application_state = "SPATIAL_ANALYZER_APPLICATION_STATE_$($fixture.app)"; ownership = "SPATIAL_ANALYZER_OWNERSHIP_$($fixture.owner)"
                 application_generation = $fixture.appGeneration; state_revision = '3'
-                diagnostic_code = if ($fixture.unconfirmed) { 'external-spatial-analyzer-unconfirmed' } else { $unsafe }
+                diagnostic_code = if ($fixture.unconfirmed) { 'external-spatial-analyzer-unconfirmed' }
+                elseif ($fixture.app -ceq 'EXITED') { 'owned-spatial-analyzer-exited' }
+                elseif ($fixture.app -ceq 'NOT_RUNNING') { 'spatial-analyzer-not-running' }
+                elseif ($fixture.owner -ceq 'EXTERNAL') { 'external-spatial-analyzer-running' }
+                else { 'spatial-analyzer-running' }
             }
         }
     }
@@ -129,6 +158,7 @@ $transport = {
             admission = if ($fixture.denyOperation) { 'OPERATION_ADMISSION_DENIED_PROFILE' } else { 'OPERATION_ADMISSION_ADMITTED' }
         }
     }
+    if ($fixture.rejectedRead) { $envelope.data.spatial_analyzer_state = $null }
     if ($fixture.missingReply -and $rpc -ceq $fixture.uncertainRpc) { return }
     @{ envelope = $envelope; exit_code = $exitCode }
 }
@@ -156,6 +186,15 @@ function Test-Scenario($Case) {
         ($record + ($journal -join '')) -clike "*$unsafe*") {
         throw "Offline case '$($Case.name)' differed. Commands: $($fixture.changes -join ','). Failure: $($evidence.failed_check). Cleanup: $($evidence.secondary_cleanup_diagnostic_codes -join ',')."
     }
+    if ($Case.reply) {
+        $recorded = $evidence.calls[$evidence.failed_step - 1]
+        foreach ($key in $Case.reply.Keys) {
+            $actual = if ($key -eq 'completion') { $recorded.request.completion } else { $recorded[$key] }
+            if (-not [object]::Equals($actual, $Case.reply[$key])) {
+                throw "Offline case '$($Case.name)' recorded a different $key."
+            }
+        }
+    }
 }
 
 $launch = 'LaunchSpatialAnalyzer'
@@ -168,6 +207,9 @@ $preflights = @(
     @{ name = 'unconfirmed application'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unconfirmed = $true }; check = 'external_spatial_analyzer_required' },
     @{ name = 'external application'; run = 'B'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL' }; check = 'owned_scenario_requires_no_spatial_analyzer' },
     @{ name = 'malformed state revision'; run = 'B'; setup = @{ invalidRevision = $true }; check = 'command_outcome' },
+    @{ name = 'zero state revision'; run = 'B'; setup = @{ invalidRevision = '0' }; check = 'command_outcome' },
+    @{ name = 'CLI rejected a contradictory state read'; run = 'B'; setup = @{ rejectedRead = $true }; check = 'command_outcome';
+        reply = @{ outcome = 'rejected_locally'; diagnostic_code = 'lifecycle-state-not-understood' } },
     @{ name = 'different server'; run = 'B'; setup = @{ otherServer = $true }; check = 'server_identity' },
     @{ name = 'attestation visible before Start'; run = 'A'; setup = @{ attested = $true }; check = 'connected_spatial_analyzer_attestation_not_absent' },
     @{ name = 'read denied'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; denyOperation = $true };
@@ -202,6 +244,17 @@ $cleanups = @(
     @{ name = 'failed Stop still active'; setup = @{ failConnect = $true; failStop = $true; leaveSdk = $true }; check = 'command_outcome'; changes = $stop; secondary = 'cleanup_stop_failed,owned_cleanup_sdk_stop_unconfirmed' },
     @{ name = 'failed cleanup Close still open'; setup = @{ failConnect = $true; failClose = $true; leaveApp = $true }; check = 'command_outcome'; changes = $close; secondary = 'cleanup_close_failed,owned_spatial_analyzer_did_not_close' },
     @{ name = 'failed run Close still open'; setup = @{ failClose = $true; leaveApp = $true }; check = 'command_outcome'; changes = $close; secondary = 'owned_cleanup_application_generation_required' },
+    @{ name = 'Launch withdrawn'; setup = @{ uncertainRpc = 'LaunchSpatialAnalyzer'; uncertainCode = 16; diagnostic = 'application-lifecycle-request-withdrawn' }; check = 'command_outcome'; changes = $launch; secondary = '';
+        reply = @{ outcome = 'lifecycle_outcome_unknown'; completion = 'unknown'; diagnostic_code = 'application-lifecycle-request-withdrawn' } },
+    @{ name = 'Launch continuing'; setup = @{ uncertainRpc = 'LaunchSpatialAnalyzer'; uncertainCode = 15; diagnostic = 'application-lifecycle-caller-stopped-waiting' }; check = 'command_outcome'; changes = $launch; secondary = '';
+        reply = @{ outcome = 'lifecycle_continuing'; completion = 'continuing'; diagnostic_code = 'application-lifecycle-caller-stopped-waiting' } },
+    @{ name = 'contradictory Close reply'; setup = @{ uncertainRpc = 'CloseOwnedSpatialAnalyzer'; uncertainCode = 16; diagnostic = 'lifecycle-evidence-conflict'; contradiction = $true }; check = 'command_outcome'; changes = $close; secondary = '';
+        reply = @{ outcome = 'lifecycle_outcome_unknown'; completion = 'unknown'; diagnostic_code = 'lifecycle-evidence-conflict' } },
+    @{ name = 'unfamiliar Close timeout diagnostic with application absent'; setup = @{ uncertainRpc = 'CloseOwnedSpatialAnalyzer'; uncertainCode = 15; timeout = $true }; check = 'command_outcome'; changes = $close; secondary = '';
+        reply = @{ outcome = 'lifecycle_continuing'; completion = 'server_stopped_waiting'; diagnostic_code = $null } },
+    @{ name = 'Close timed out with named application exited'; setup = @{ failClose = $true; closeObservedExit = $true }; check = 'command_outcome'; changes = $close; secondary = '';
+        reply = @{ outcome = 'lifecycle_failed'; completion = 'ended'; diagnostic_code = 'spatial-analyzer-shutdown-timeout' } },
+    @{ name = 'replacement app before Close'; setup = @{ replaceAppAfterStop = $true }; check = 'spatial_analyzer_was_not_launched_owned'; changes = $stop; secondary = '' },
     @{ name = 'unproven worker'; setup = @{ rejectProof = $true }; check = 'after_start'; changes = $start; secondary = '' }
 )
 foreach ($case in $cleanups) {
