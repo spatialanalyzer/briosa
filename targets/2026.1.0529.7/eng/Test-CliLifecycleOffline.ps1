@@ -508,7 +508,7 @@ $transport = {
     }
     if ($Surface -ceq 'MCP') {
         $envelope.Remove('exit_code')
-        $isError = $exitCode -in @(3, 6)
+        $isError = $exitCode -in @(3, 4, 5, 6, 13)
         $envelope.mcp = @{ tool = $Spec.tool; is_error = $isError; do_not_retry = -not $isError -and $exitCode -ne 0
             session = @{ state = 'attached'; attachment_id = '0102030405060708' } }
         return @{ envelope = $envelope; is_error = $isError }
@@ -611,7 +611,7 @@ $stop = "$connect,StopSpatialAnalyzerSdk"
 $close = "$stop,CloseOwnedSpatialAnalyzer"
 $preflights = @(
     @{ name = 'SDK active'; run = 'A'; setup = @{ sdk = 'RUNNING'; sdkGeneration = 7 }; check = 'sdk_stopped' },
-    @{ name = 'unconfirmed application'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unconfirmed = $true }; check = 'external_spatial_analyzer_required' },
+    @{ name = 'unconfirmed application'; run = 'A'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unconfirmed = $true }; check = 'command_outcome' },
     @{ name = 'external application'; run = 'B'; setup = @{ app = 'RUNNING'; owner = 'EXTERNAL' }; check = 'owned_scenario_requires_no_spatial_analyzer' },
     @{ name = 'malformed state revision'; run = 'B'; setup = @{ invalidRevision = $true }; check = 'command_outcome' },
     @{ name = 'zero state revision'; run = 'B'; setup = @{ invalidRevision = '0' }; check = 'command_outcome' },
@@ -821,6 +821,7 @@ foreach ($surface in @('CLI', 'MCP')) {
                 $Envelope.data.request.request_sent = $false; $Envelope.data.request.evidence = 'cli'
                 $Envelope.data.request.acceptance = 'not_accepted'; $Envelope.data.request.completion = $null
                 $Envelope.data.request.effect = $null; $Envelope.data.state_source = 'read'
+                $Envelope.data.request.deadline_milliseconds = $null
                 $Envelope.data.server_info_read = 'before_request'
                 $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..3])
                 $Envelope.transport = @{ method = $Envelope.data.grpc_requests[-1].method; status = 'OK' }

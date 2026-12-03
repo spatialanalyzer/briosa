@@ -2,7 +2,7 @@
 param(
     [string]$Run,
     [string]$PackageDirectory,
-    [uri]$ServerAddress,
+    [string]$ServerAddress,
     [string]$EvidenceDirectory,
     [string]$ScriptCommit,
     [switch]$ConfirmLicensedSpatialAnalyzerTest,
@@ -131,7 +131,7 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             exclusive_station = $true
         }
         $evidence.operator_confirmations.Add($confirmation)
-        & $progress $confirmation
+        Write-CliLifecycleProgress $progress $confirmation $runState
     }
     try {
         Initialize-CliSmokeProfile
@@ -226,24 +226,8 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
             try { $progressFile.Dispose() }
             catch { $evidenceIoFailed = $true }
         }
-        if (Test-CliSmokeEqual $evidence.failed_check 'progress_write') { $evidenceIoFailed = $true }
         if ($record) {
-            $evidence.passed = -not $failure -and -not $evidenceIoFailed
-            if (-not $evidence.passed -and -not $evidence.handoff) { $evidence.handoff = New-CliLifecycleHandoff }
-            try {
-                $json = $evidence | ConvertTo-Json -Depth 12
-                $record.Write([Text.Encoding]::UTF8.GetBytes($json + [Environment]::NewLine))
-                $record.Flush($true)
-            }
-            catch { $evidenceIoFailed = $true }
-            finally {
-                try { $record.Dispose() }
-                catch { $evidenceIoFailed = $true }
-            }
-            if (-not $evidenceIoFailed) {
-                try { [IO.File]::Move($temporaryRecordPath, $recordPath) }
-                catch { $evidenceIoFailed = $true }
-            }
+            $evidenceIoFailed = Complete-CliLifecycleRecord $evidence $record $temporaryRecordPath $recordPath $runState ([bool]$failure) $evidenceIoFailed
         }
         if ($evidenceIoFailed) {
             Write-Warning "Could not publish CLI lifecycle evidence. Use $baseName.progress.jsonl and the console. The temporary record is unpublished." -WarningAction Continue
@@ -274,7 +258,8 @@ Invoke-CliLifecycleEntry $ConfirmLicensedSpatialAnalyzerTest.IsPresent $ConfirmS
     Assert-CliLifecycleReviewedCheckout $ScriptCommit $PSScriptRoot
     . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
     . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
-    $endpoint = Get-CliSmokeEndpoint $ServerAddress
+    $address = $null
+    $endpoint = if ([uri]::TryCreate($ServerAddress, [UriKind]::Absolute, [ref]$address)) { Get-CliSmokeEndpoint $address }
     if (-not $endpoint) { throw 'Not started. Use a loopback HTTP address with its explicit port.' }
     Invoke-LicensedCliLifecycle $validatedRun $PackageDirectory $endpoint $EvidenceDirectory $ScriptCommit
 }
