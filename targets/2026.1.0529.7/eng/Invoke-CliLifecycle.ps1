@@ -762,7 +762,8 @@ function Invoke-CliLifecycleScenario {
         $identified = $Spec.rpc -and (Test-CliSmokeEqual $facts.rpc $Spec.rpc) -and
             (Test-CliSmokeInteger $envelope.data.lifecycle_version) -and $envelope.data.lifecycle_version -eq 1 -and
             $null -eq $envelope.execution -and ($facts.request_sent -is [bool])
-        $unsentFacts = $responseMatches -and $revisionsMatch -and $identified -and -not $facts.request_sent -and
+        $unsentFacts = $responseMatches -and -not $RunState.client_exit_unconfirmed -and $revisionsMatch -and
+            $identified -and -not $facts.request_sent -and
             (Test-CliSmokeEqual $envelope.endpoint $Endpoint) -and (Test-CliSmokeEqual $facts.evidence 'cli') -and
             (Test-CliSmokeEqual $facts.acceptance 'not_accepted') -and $null -eq $facts.completion -and $null -eq $facts.effect -and
             $null -eq $facts.failure_kind -and $null -eq $facts.recovery_guidance -and $null -eq $facts.deadline_milliseconds -and
@@ -1179,6 +1180,7 @@ function Invoke-CliLifecycleProcess($Info, [int]$TimeoutSeconds, $ClientState = 
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Register-CliLifecycleDispatch $ClientState ($lifecycle -and -not $status) $grantFreeStatus
     if ($null -ne $ClientState) { $ClientState.client_exit_unconfirmed = $true }
+    $failure = $null
     $child = & $StartProcess $Info
     try {
         $output = $child.StandardOutput.ReadToEndAsync()

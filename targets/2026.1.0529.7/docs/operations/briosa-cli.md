@@ -965,7 +965,7 @@ Stop while another client's call is in flight, recovery after a dialog held a
 call, loss of the SDK process, SpatialAnalyzer closed while connected, a
 competing SDK client, a second SpatialAnalyzer beside one the server launched,
 Launch and Close over MCP, a server restart between a state read and change,
-and servers older than the one used for the licensed check.
+and servers older than the one selected for the licensed check.
 
 ## What is not here yet
 
