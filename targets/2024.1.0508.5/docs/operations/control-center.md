@@ -62,9 +62,15 @@ runtime, stop the SDK and make sure SpatialAnalyzer 2024.1.0508.5 is the first
 eligible instance to open so it owns SDK communication. Start the SDK, then
 connect again. The server can stay running.
 
-If Briosa cannot read the connected SA version, stop the server and supply
-optional connected SA fallback evidence in **Connection setup** if you can verify
-the running application.
+If **Overview** shows **Version identity unavailable** for the connected SA
+while the SDK is connected, check the server log for
+`ConnectedSaVersionUnrecognized` (event 1204) for the current SDK generation.
+That event confirms the probe succeeded but Briosa could not recognize the
+version text. If you see it, independently verify which SpatialAnalyzer
+instance owns SDK communication. If its release matches the target, stop the
+server and save the version and its evidence reference in **Connection
+setup**. If the probe failed or timed out, refresh **Overview** and follow its
+recovery guidance.
 
 For an operator-attested SDK or connected SA mismatch, stop the server and
 correct the fallback at its source.
@@ -76,8 +82,8 @@ correct the fallback at its source.
   the corrected environment before starting the server again. The tray process
   retains the environment it had when it started.
 
-If Briosa still cannot read the version, readiness requires verified matching
-fallback evidence. After restarting the server, start the SDK and connect.
+After changing fallback evidence, start the server again, start the SDK and
+connect.
 
 Only **Ready for commands** means that current execution readiness is established.
 Inspect **Overview** for attachment, SDK/SA evidence sources and match states,
@@ -166,4 +172,8 @@ automatic update. Close the controller and stop its owned server before removal.
 Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2024.1.0508.5`; package removal preserves them.
 
-The target has portable fake-worker and package/UI checks. Live connection, instrument behavior, and fault recovery have not been validated against SA 2024.1.0508.5. Earlier 2026 observations do not establish 2024 runtime compatibility.
+The target has portable fake-worker and package/UI checks. The
+[2026-12-02 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md)
+exercised connection and readiness on a matching station. Instrument behavior and
+fault recovery have not been validated against SA 2024.1.0508.5. Earlier 2026
+observations do not establish 2024 runtime compatibility.
