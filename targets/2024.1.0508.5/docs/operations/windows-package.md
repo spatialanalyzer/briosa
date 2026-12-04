@@ -1,6 +1,6 @@
 # Windows x64 package
 
-Briosa release archives contain a self-contained .NET 10 Windows x64 server and worker for one exact SpatialAnalyzer target. The initial artifact name is:
+Briosa release archives contain a self-contained .NET 10 Windows x64 server, worker, and Control Center (with its launcher) for one exact SpatialAnalyzer target. The initial artifact name is:
 
 ```text
 briosa-<briosa-version>-sa-2024.1.0508.5-win-x64.zip
@@ -42,7 +42,7 @@ It prints JSON containing Briosa, protocol, target-SA, source, and interop ident
 
 The package also includes `Briosa.ControlCenter.exe`. Interactive launches show
 an optional tray companion; use `--Briosa:Desktop:Mode=Disabled` for headless use.
-See [Control Center](control-center.md) (or `CONTROL-CENTER.md` in the ZIP) for
+See [Control Center](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/control-center.md) (or `CONTROL-CENTER.md` in the ZIP) for
 ownership, lifecycle controls, activity, and support export.
 
 The packaged default binds unencrypted HTTP/2 to loopback only at `127.0.0.1:50051`:
@@ -53,7 +53,7 @@ The packaged default binds unencrypted HTTP/2 to loopback only at `127.0.0.1:500
 
 The server reads its packaged `appsettings.json`, including the operation admission profile, from the package directory regardless of the current working directory. Only an explicit `--contentRoot`, `ASPNETCORE_CONTENTROOT`, or `DOTNET_CONTENTROOT` selects a different configuration directory.
 
-The default SpatialAnalyzer SDK target is `localhost`. That configured target identifies where Briosa connects; it does not identify the activated SDK or connected application release. The worker observes the file/product version of the SDK process uniquely created during activation and, once the activated SDK matches, reads the connected SA version during the readiness probe (`Make a System String` with `SA Version`). On a matching station no operator attestation is needed. Supply an operator attestation version/reference pair through Control Center's Connection setup or the configuration documented in [the health and discovery guide](health-and-discovery.md) only as a fallback when runtime evidence is unavailable (for example, if the probe returns unrecognized text). Runtime evidence takes precedence over attestation in both directions: earlier servers could admit a different SA release on the strength of a target-version attestation, whereas when this probe recognizes a different release Briosa refuses MP work even with that attestation. The 2024 probe passed a local licensed check on a matching station on 2026-12-02 and stays **Provisional** until the vendor confirms the version text it reads. See the [SA 2024 validation record](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/development/sa2024-compatibility.md). Missing evidence remains live but not ready; a verified mismatch cannot be overridden.
+The default SpatialAnalyzer SDK target is `localhost`. That configured target identifies where Briosa connects; it does not identify the activated SDK or connected application release. The worker observes the file/product version of the SDK process uniquely created during activation and, once the activated SDK matches, reads the connected SA version during the readiness probe (`Make a System String` with `SA Version`). On a matching station no operator attestation is needed. Supply an operator attestation version/reference pair through Control Center's Connection setup or the configuration documented in [the health and discovery guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/health-and-discovery.md) only as a fallback when runtime evidence is unavailable (for example, if the probe returns unrecognized text). Runtime evidence takes precedence over attestation in both directions: earlier servers could admit a different SA release on the strength of a target-version attestation, whereas when this probe recognizes a different release Briosa refuses MP work even with that attestation. The 2024 probe passed a local licensed check on a matching station on 2026-12-02 and stays **Provisional** until the vendor confirms the version text it reads. See the [SA 2024 validation record](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/development/sa2024-compatibility.md). Missing evidence remains live but not ready; a verified mismatch cannot be overridden.
 
 The public endpoint has one authoritative configuration surface: `Briosa:Endpoint:Address` and `Briosa:Endpoint:Port`. The address must be an IPv4 or IPv6 loopback IP literal. Generic ASP.NET Core URL settings, configured Kestrel endpoints, hostnames, wildcards, LAN addresses, and public addresses are rejected at startup.
 
@@ -133,7 +133,7 @@ The server chooses each request's execution budget from its effective duration c
 | `Briosa__SpatialAnalyzer__ApplicationStartupTimeout` | `LaunchSpatialAnalyzer`: the wait for the launched application's main window | 30 seconds | 10 minutes |
 | `Briosa__SpatialAnalyzer__ApplicationShutdownTimeout` | `CloseOwnedSpatialAnalyzer`: the wait for the owned application to exit after a normal close request | 30 seconds | 10 minutes |
 
-Connect uses the startup bound twice. It bounds `ConnectEx`, and, after a successful readiness probe, the check that the application generation observed before `ConnectEx` is still current (the application association). A Connect therefore takes up to twice `StartupTimeout` plus `ReadinessProbeTimeout`, plus a liveness check and forced worker cleanup on failure, which have fixed 5-second bounds: 60 seconds to a typed failure at the defaults. Increasing `StartupTimeout` by one second raises the published Connect allowance by two seconds. First-party clients size their startup budget from these bounds, as the shared client behavioral contract (`docs/architecture/client-library-behavioral-contract.md` in the Briosa repository) describes.
+Connect uses the startup bound twice. It bounds `ConnectEx`, and, after a successful readiness probe, the check that the application generation observed before `ConnectEx` is still current (the application association). A Connect therefore takes up to twice `StartupTimeout` plus `ReadinessProbeTimeout`, plus a liveness check and forced worker cleanup on failure, which have fixed 5-second bounds: 60 seconds to a typed failure at the defaults. Increasing `StartupTimeout` by one second raises the published Connect allowance by two seconds. First-party clients use these bounds to set their startup waits.
 
 Every execution budget is enforced by the same watchdog. When it expires after dispatch, the supervisor terminates the worker, reports `OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT` with `EXECUTION_DISPOSITION_STARTED_OUTCOME_UNKNOWN`, and requires explicit SDK recovery. If a SpatialAnalyzer modal dialog is open at that moment, the diagnostic is `sa-modal-dialog-open`; see [SpatialAnalyzer interaction mode](#spatialanalyzer-interaction-mode). The interrupted operation is never replayed. An operation without a reviewed duration class does not execute: the call is rejected as a policy denial before dispatch, with `EXECUTION_DISPOSITION_NOT_STARTED` and the diagnostic `operation-duration-unreviewed`.
 
@@ -203,7 +203,7 @@ runtime policy is applied; they are not duplicated in package metadata.
 
 ## Build locally
 
-From a clean repository checkout:
+From the target directory (`targets/2024.1.0508.5/`) of a clean repository checkout:
 
 ```powershell
 ./eng/New-WindowsPackage.ps1 -Version 0.1.0
@@ -213,7 +213,7 @@ The script uses locked `win-x64` restores, clean self-contained publishes, deter
 
 `Test-WindowsPackage.ps1` builds the archive twice and requires identical ZIP hashes. It also requires the same `descriptor/briosa.protoset` bytes in both builds and in a protocol artifact built from the same source revision. Its startup check explicitly selects the vendor-independent worker test host, so it never activates or connects to SpatialAnalyzer.
 
-The Debug source-host composition is not a packaging input. The Release package script continues to publish server and worker independently, then merges their reviewed runtime cohorts. Package verification requires the production worker and approved interop assembly while rejecting `launchSettings.json`, `appsettings.Development.json`, and the Debug user-secrets project identity.
+The Debug source-host composition is not a packaging input. The Release package script continues to publish server, worker, Control Center, and its launcher independently, then merges their reviewed runtime cohorts. Package verification requires the production worker and approved interop assembly while rejecting `launchSettings.json`, `appsettings.Development.json`, and the Debug user-secrets project identity.
 
 Run `./eng/Test-WindowsPackage.ps1 -Version 0.1.0-test` to build twice and verify identical archive hashes, the protocol descriptor, all checksums, manifest/default configuration, offline diagnostics, and host launch without SpatialAnalyzer.
 
