@@ -59,13 +59,14 @@ eligible instance to open so it owns SDK communication. Start the SDK, then
 connect again. The server can stay running.
 
 If **Overview** shows **Version identity unavailable** for the connected SA
-while the SDK is connected, the readiness probe completed but Briosa did not
-recognize the version text. The server log records this as
-`ConnectedSaVersionUnrecognized` (event 1204). Verify independently which
-SpatialAnalyzer instance owns SDK communication. If its release matches the
-target, stop the server and save the version and its evidence reference in
-**Connection setup**. A probe that fails or times out is a different case:
-saved evidence does not help, so follow the recovery guidance in **Overview**.
+while the SDK is connected, check the server log for
+`ConnectedSaVersionUnrecognized` (event 1204) for the current SDK generation.
+That event confirms the probe succeeded but Briosa could not recognize the
+version text. If you see it, independently verify which SpatialAnalyzer
+instance owns SDK communication. If its release matches the target, stop the
+server and save the version and its evidence reference in **Connection
+setup**. If the probe failed or timed out, refresh **Overview** and follow its
+recovery guidance.
 
 For an operator-attested SDK or connected SA mismatch, stop the server and
 correct the fallback at its source.
