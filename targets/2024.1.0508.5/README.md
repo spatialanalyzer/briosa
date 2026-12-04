@@ -4,13 +4,15 @@ Briosa is an open-source gRPC bridge around the Hexagon SpatialAnalyzer SDK. It 
 
 Briosa does not include SpatialAnalyzer, its SDK, or a license. SpatialAnalyzer must be installed, licensed, and running separately.
 
+Briosa Server [0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0) automatically verifies the version of the connected SpatialAnalyzer on a matching station. This check stays Provisional until the vendor confirms the format and meaning of the version text that SpatialAnalyzer returns. See the [Control Center](docs/operations/control-center.md) and [health and discovery](docs/operations/health-and-discovery.md) guides for fallback and mismatch handling. The Windows package includes Briosa Server and Control Center. CLI support is tracked in [#447](https://github.com/spatialanalyzer/briosa/issues/447) and [#498](https://github.com/spatialanalyzer/briosa/issues/498).
+
 ## Validation status
 
 Server [0.8.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.8.0) includes this independent SA 2024.1.0508.5 product. Six read-only operations and basic lifecycle behavior passed [local licensed checks](docs/testing/evidence/local-functional-2026-09-17.md); broader runtime coverage remains outstanding. The [compatibility review](docs/development/sa2024-compatibility.md) explains the selected surface, exact-target differences, evidence provenance, and original release gates. The [instrument guide](docs/operations/legacy-instruments.md) documents the three additional instrument operations and their unexecuted opt-in scenarios.
 
 ## Current API
 
-The current exact target is SpatialAnalyzer `2024.1.0508.5`. The handwritten [protobuf contracts](proto/briosa) and [operation registry](src/Briosa.Server/Operations/SpatialAnalyzerApi.cs) define the compiled MP surface; `DiscoveryService/ListCapabilities` reports the runtime-policy-admitted subset. Inventory entries, retained evidence, former catalog entries, prose lists, and code present only in Git history are not supported operations.
+The current exact target is SpatialAnalyzer `2024.1.0508.5`. The handwritten [protobuf definitions](proto/briosa) and [operation registry](src/Briosa.Server/Operations/SpatialAnalyzerApi.cs) define the compiled MP surface; `DiscoveryService/ListCapabilities` reports the runtime-policy-admitted subset. Inventory entries, retained evidence, former catalog entries, prose lists, and code present only in Git history are not supported operations.
 
 The wire package is `briosa` and the generated C# namespace is `Briosa`; the exact SA release belongs to this product and its artifact identity, not to public RPC or type names. The handwritten server mappings are under [src/Briosa.Server/Operations](src/Briosa.Server/Operations). The [operation and workflow guide index](docs/operations/README.md) organizes this target's guides.
 
