@@ -1,0 +1,1613 @@
+{
+  "server": {
+    "briosa_version": "0.12.0",
+    "source_revision": "4e443becb0a5db2d510d198d5b6a902e76a6699a",
+    "interop_fingerprint": "sha256:E2CDB8A2AA53B55CC96C94D91D537CA1C1F25A39402CF91ABF11B053464B9F42",
+    "spatial_analyzer_target": "2026.1.0529.7"
+  },
+  "calls": [
+    {
+      "step": 1,
+      "surface": "CLI",
+      "command": "lifecycle status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 427,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "1",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 112.7069
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 9.8044
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 3.9234
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 9.089
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "surface": "CLI",
+      "command": "ops describe",
+      "operation_id": "analysis_operations.get_number_of_collections",
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 1187,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.DiscoveryService/ListCapabilities",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": null,
+      "spatial_analyzer_state": null,
+      "server_info": null,
+      "mp_code": null,
+      "disposition": null
+    },
+    {
+      "step": 3,
+      "surface": "CLI",
+      "command": "lifecycle start-spatial-analyzer-sdk",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 1861,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/StartSpatialAnalyzerSdk",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "StartSpatialAnalyzerSdk",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 55000
+      },
+      "sdk_state": {
+        "state_revision": "4",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_RUNNING",
+        "sdk_generation": 1,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": null,
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 107.9635
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 10.8987
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 3.1046
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/StartSpatialAnalyzerSdk",
+          "status": "OK",
+          "elapsed_milliseconds": 1474.573
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 1.1081
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.5378
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "surface": "CLI",
+      "command": "lifecycle connect-to-spatial-analyzer",
+      "operation_id": null,
+      "expected_sdk_generation": 1,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 487,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/ConnectToSpatialAnalyzer",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "ConnectToSpatialAnalyzer",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 100000
+      },
+      "sdk_state": {
+        "state_revision": "7",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_READY",
+        "sdk_generation": 1,
+        "application_generation": 1,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED",
+        "ready_for_mp": true
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": true,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 111.3724
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 7.6211
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 8.87
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 2.7266
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/ConnectToSpatialAnalyzer",
+          "status": "OK",
+          "elapsed_milliseconds": 76.3875
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.8543
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.6347
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "surface": "CLI",
+      "command": "lifecycle status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 391,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "7",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_READY",
+        "sdk_generation": 1,
+        "application_generation": 1,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED",
+        "ready_for_mp": true
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": true,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 109.8811
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 8.0907
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 3.0657
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 8.743
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "surface": "CLI",
+      "command": "call",
+      "operation_id": "analysis_operations.get_number_of_collections",
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 1236,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.AnalysisOperations/GetNumberOfCollections",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": null,
+      "spatial_analyzer_state": null,
+      "server_info": null,
+      "mp_code": 2,
+      "disposition": "completed"
+    },
+    {
+      "step": 7,
+      "surface": "CLI",
+      "command": "lifecycle stop-spatial-analyzer-sdk",
+      "operation_id": null,
+      "expected_sdk_generation": 1,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 420,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "StopSpatialAnalyzerSdk",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 55000
+      },
+      "sdk_state": {
+        "state_revision": "9",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": null,
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 109.2606
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 7.8538
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 3.0115
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk",
+          "status": "OK",
+          "elapsed_milliseconds": 32.7318
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.7704
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.5586
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "surface": "CLI",
+      "command": "lifecycle status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 394,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "9",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 111.1991
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 8.1933
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 2.9248
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 8.3747
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "surface": "CLI",
+      "command": "lifecycle status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": 0,
+      "duration_ms": 384,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "9",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 108.9472
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 7.5877
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 2.6777
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 7.9863
+        }
+      ]
+    },
+    {
+      "step": 10,
+      "surface": "MCP",
+      "command": "mcp",
+      "outcome": "launched",
+      "exit_code": null,
+      "duration_ms": 9,
+      "duration_to_abandonment": false
+    },
+    {
+      "step": 11,
+      "surface": "MCP",
+      "command": "initialize",
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 218,
+      "duration_to_abandonment": false
+    },
+    {
+      "step": 12,
+      "surface": "MCP",
+      "command": "notifications/initialized",
+      "outcome": "sent",
+      "exit_code": null,
+      "duration_ms": 0,
+      "duration_to_abandonment": false
+    },
+    {
+      "step": 13,
+      "surface": "MCP",
+      "command": "briosa_lifecycle_status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 330,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "9",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 95.8804
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 7.4971
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 2.8405
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 11.4779
+        }
+      ]
+    },
+    {
+      "step": 14,
+      "surface": "MCP",
+      "command": "briosa_describe_operation",
+      "operation_id": "analysis_operations.get_number_of_collections",
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 833,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.DiscoveryService/ListCapabilities",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": null,
+      "spatial_analyzer_state": null,
+      "server_info": null,
+      "mp_code": null,
+      "disposition": null
+    },
+    {
+      "step": 15,
+      "surface": "MCP",
+      "command": "briosa_start_spatial_analyzer_sdk",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 658,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/StartSpatialAnalyzerSdk",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "StartSpatialAnalyzerSdk",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 55000
+      },
+      "sdk_state": {
+        "state_revision": "12",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_RUNNING",
+        "sdk_generation": 2,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": null,
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.7293
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 2.4712
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.5546
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/StartSpatialAnalyzerSdk",
+          "status": "OK",
+          "elapsed_milliseconds": 637.6931
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.9494
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.5373
+        }
+      ]
+    },
+    {
+      "step": 16,
+      "surface": "MCP",
+      "command": "briosa_connect_to_spatial_analyzer",
+      "operation_id": null,
+      "expected_sdk_generation": 2,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 90,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/ConnectToSpatialAnalyzer",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "ConnectToSpatialAnalyzer",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 100000
+      },
+      "sdk_state": {
+        "state_revision": "15",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_READY",
+        "sdk_generation": 2,
+        "application_generation": 1,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED",
+        "ready_for_mp": true
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": true,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.9672
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 2.8235
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 7.1016
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.5589
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/ConnectToSpatialAnalyzer",
+          "status": "OK",
+          "elapsed_milliseconds": 55.6917
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.7743
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.4462
+        }
+      ]
+    },
+    {
+      "step": 17,
+      "surface": "MCP",
+      "command": "briosa_lifecycle_status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 21,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "15",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_READY",
+        "sdk_generation": 2,
+        "application_generation": 1,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED",
+        "ready_for_mp": true
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": true,
+        "activated_sdk_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": "2026.1.0529.7",
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_EXACT_MATCH"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.8619
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 2.782
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.6836
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 6.5418
+        }
+      ]
+    },
+    {
+      "step": 18,
+      "surface": "MCP",
+      "command": "briosa_query",
+      "operation_id": "analysis_operations.get_number_of_collections",
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 379,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.AnalysisOperations/GetNumberOfCollections",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": null,
+      "spatial_analyzer_state": null,
+      "server_info": null,
+      "mp_code": 2,
+      "disposition": "completed"
+    },
+    {
+      "step": 19,
+      "surface": "MCP",
+      "command": "briosa_stop_spatial_analyzer_sdk",
+      "operation_id": null,
+      "expected_sdk_generation": 2,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 36,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": {
+        "rpc": "StopSpatialAnalyzerSdk",
+        "request_sent": true,
+        "acceptance": "accepted",
+        "completion": "ended",
+        "effect": "reached",
+        "evidence": "response",
+        "deadline_milliseconds": 55000
+      },
+      "sdk_state": {
+        "state_revision": "17",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": null,
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.8623
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 2.4824
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.6457
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/StopSpatialAnalyzerSdk",
+          "status": "OK",
+          "elapsed_milliseconds": 21.5667
+        },
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.4862
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.3299
+        }
+      ]
+    },
+    {
+      "step": 20,
+      "surface": "MCP",
+      "command": "briosa_lifecycle_status",
+      "operation_id": null,
+      "expected_sdk_generation": null,
+      "expected_application_generation": null,
+      "outcome": "succeeded",
+      "exit_code": null,
+      "duration_ms": 17,
+      "duration_to_abandonment": false,
+      "transport": {
+        "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+        "status": "OK"
+      },
+      "diagnostic_code": null,
+      "request": null,
+      "sdk_state": {
+        "state_revision": "17",
+        "diagnostic_code": null,
+        "sdk_state": "SPATIAL_ANALYZER_SDK_STATE_STOPPED",
+        "sdk_generation": null,
+        "application_generation": null,
+        "connection_state": "SPATIAL_ANALYZER_CONNECTION_STATE_DISCONNECTED",
+        "ready_for_mp": false
+      },
+      "spatial_analyzer_state": {
+        "state_revision": "2",
+        "diagnostic_code": null,
+        "application_state": "SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING",
+        "ownership": "SPATIAL_ANALYZER_OWNERSHIP_EXTERNAL",
+        "application_generation": 1
+      },
+      "server_info": {
+        "ready_for_mp": false,
+        "activated_sdk_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        },
+        "connected_spatial_analyzer_identity": {
+          "version": null,
+          "source": "RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE",
+          "match_state": "RUNTIME_IDENTITY_MATCH_STATE_UNAVAILABLE"
+        }
+      },
+      "mp_code": null,
+      "disposition": null,
+      "grpc_requests": [
+        {
+          "method": "/briosa.DiscoveryService/GetServerInfo",
+          "status": "OK",
+          "elapsed_milliseconds": 0.7319
+        },
+        {
+          "method": "/briosa.DiscoveryService/ListCapabilities",
+          "status": "OK",
+          "elapsed_milliseconds": 2.5326
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerSdkLifecycle/GetSpatialAnalyzerSdkState",
+          "status": "OK",
+          "elapsed_milliseconds": 0.425
+        },
+        {
+          "method": "/briosa.SpatialAnalyzerLifecycle/GetSpatialAnalyzerState",
+          "status": "OK",
+          "elapsed_milliseconds": 6.773
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "step": 1,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 1,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 1,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 1,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 1,
+      "name": "external_spatial_analyzer_required",
+      "passed": true
+    },
+    {
+      "step": 2,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 2,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 2,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 2,
+      "name": "read_only_operation_admitted",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "sdk_did_not_start_disconnected",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "connected_spatial_analyzer_attestation_not_absent",
+      "passed": true
+    },
+    {
+      "step": 3,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 4,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 4,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 4,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 4,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 5,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 5,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 5,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 5,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 6,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 6,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 6,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 7,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 7,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 7,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 7,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 8,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 8,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 8,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 8,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 8,
+      "name": "final_application_state",
+      "passed": true
+    },
+    {
+      "step": 9,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 9,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 9,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 9,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 9,
+      "name": "external_spatial_analyzer_required",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 13,
+      "name": "external_spatial_analyzer_required",
+      "passed": true
+    },
+    {
+      "step": 14,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 14,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 14,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 14,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 14,
+      "name": "read_only_operation_admitted",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "sdk_did_not_start_disconnected",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "connected_spatial_analyzer_attestation_not_absent",
+      "passed": true
+    },
+    {
+      "step": 15,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 16,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 16,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 16,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 16,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 16,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 17,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 17,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 17,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 17,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 17,
+      "name": "sdk_did_not_become_execution_ready",
+      "passed": true
+    },
+    {
+      "step": 18,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 18,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 18,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 18,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 19,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 19,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 19,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 19,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 19,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "response",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "server_identity",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "mcp_session_attached",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "command_outcome",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "sdk_stopped",
+      "passed": true
+    },
+    {
+      "step": 20,
+      "name": "final_application_state",
+      "passed": true
+    }
+  ],
+  "secondary_cleanup_diagnostic_codes": [],
+  "handoff": null,
+  "mcp_process_exit_code": 0,
+  "failed_check": null,
+  "failed_step": null,
+  "passed": true,
+  "evidence_kind": "licensed",
+  "run": "A",
+  "script_commit": "4e443becb0a5db2d510d198d5b6a902e76a6699a",
+  "script_sha256": {
+    "Test-LicensedCliLifecycle.ps1": "4567CDB6A18AAE53A76CB27D1EA0F46DA414FC414D24668FA792053F4D7A87D4",
+    "Invoke-CliLifecycle.ps1": "45982F67C29595385907987A224C1C92C8A21673600FF87A2F9E4B2D6EBFCF1E",
+    "Invoke-CliSmoke.ps1": "E5C0A8053C90B2FEAEA710C25015E54F3D443EFF772886BDFC524E205BD21DCF"
+  },
+  "package_files": {
+    "Briosa.Cli.exe": {
+      "sha256": "7F5E317D0508AD49900B6D2C41FB3C866B78E36C2BBBF2E6832161FFEFC41DC8"
+    },
+    "Briosa.Server.exe": {
+      "sha256": "453F2BB39E5749159A8F39F33E7DE1E158CAD3B9175C761F356D339D6773D6EE"
+    },
+    "manifest.json": {
+      "sha256": "68C342698BB26B0F5236BCC866C71A64981346BC3B679CC7B19B152263A97797"
+    },
+    "files.sha256": {
+      "sha256": "8EE1CB3E54713F1FFF7579768BAE9A7603F54DA8B7DB37EE590AB7ED933B0A10"
+    }
+  },
+  "operator_confirmations": [
+    {
+      "surface": "CLI",
+      "package_serves_port": true,
+      "connected_spatial_analyzer_attestation_omitted": true,
+      "no_other_sdk_client": true,
+      "exclusive_station": true
+    },
+    {
+      "surface": "MCP",
+      "package_serves_port": true,
+      "connected_spatial_analyzer_attestation_omitted": true,
+      "no_other_sdk_client": true,
+      "exclusive_station": true
+    }
+  ],
+  "package": {
+    "briosa_version": "0.12.0",
+    "source_revision": "4e443becb0a5db2d510d198d5b6a902e76a6699a",
+    "interop_fingerprint": "sha256:E2CDB8A2AA53B55CC96C94D91D537CA1C1F25A39402CF91ABF11B053464B9F42",
+    "spatial_analyzer_target": "2026.1.0529.7"
+  }
+}

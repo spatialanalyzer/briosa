@@ -319,11 +319,17 @@ describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 The SDK and application lifecycle tools have been exercised against fakes in
 process and through the packaged server. The scripted SDK check records
 per-request gRPC timings from the tool result and measures the whole tool
-call. Its MCP phase is part of run A of the
-[licensed check](../testing/licensed-cli-lifecycle.md).
-Both licensed runs await separate authorization and have not been run.
-The [recorded at-risk gaps](briosa-cli.md#lifecycle-validation) include Launch and
-Close over MCP.
+call. On 2026-12-04, both runs of the
+[licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed
+Server 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7
+([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle
+status`, Start, Connect, Stop, and one read-only query
+(`analysis_operations.get_number_of_collections`) through the CLI and through
+MCP (Run A), and Launch and Close through the CLI (Run B), with runtime
+verification of both the activated SDK and the connected SpatialAnalyzer. The
+[recorded at-risk gaps](briosa-cli.md#lifecycle-validation) remain tested against
+fakes only and include Launch and Close over MCP, Reconnect, Recover, and the
+failure, dialog, contention, restart, and older-server cases.
 
 ## Results
 
@@ -890,14 +896,26 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- Validation of the lifecycle tools against a licensed SpatialAnalyzer
-  installation. They have been tested against an in-process fake server and, from
-  the built package, against the packaged server with its fake worker
-  (`eng/Test-CliScenarios.ps1`). The licensed lifecycle check is pending
-  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)). In the signed
-  Server 0.11.0 smoke check on SpatialAnalyzer 2026.1.0529.7, three read-only MP
-  calls through the CLI and three through MCP completed with MP code 2
-  ([signed run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
+- Licensed validation of the remaining lifecycle gaps listed under
+  [lifecycle validation](briosa-cli.md#lifecycle-validation) (including Launch
+  and Close over MCP, Reconnect, Recover, and failure, dialog, contention,
+  restart, and older-server cases). These scenarios still lack licensed
+  validation; portable coverage uses an in-process fake server and, for selected
+  scenarios, the packaged Briosa server with a fake worker and a fake
+  SpatialAnalyzer application (`eng/Test-CliScenarios.ps1`). On the signed Server
+  0.12.0 build for SpatialAnalyzer 2026.1.0529.7, `lifecycle status`, Start,
+  Connect, Stop, and one read-only query passed through the CLI and through MCP,
+  and Launch and Close passed through the CLI
+  ([licensed lifecycle record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)).
+  For the read-only commands and read-only MCP tools, a separate signed Server
+  0.12.0 smoke check exercised ordinary status, discovery, and six read-only MP
+  calls (three through the CLI and three through MCP, each completing with MP
+  code 2, without running `lifecycle status`;
+  [signed 0.12.0 run](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7416841321)),
+  in addition to the earlier signed Server 0.11.0 smoke check where three
+  read-only MP calls through the CLI and three through MCP completed with MP
+  code 2
+  ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
 - The `2024.1.0508.5` target.
