@@ -146,6 +146,8 @@ option that turns on its effect when the field is omitted has
 
 ## SDK lifecycle commands
 
+The SDK and application lifecycle commands first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7.
+
 `lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
 `2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
 same target. Each changing command takes `--allow sdk-lifecycle`. Available
