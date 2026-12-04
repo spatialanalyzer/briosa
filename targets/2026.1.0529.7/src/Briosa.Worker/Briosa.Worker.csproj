@@ -6,6 +6,8 @@
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <Prefer32Bit>false</Prefer32Bit>
     <Description>Disposable SpatialAnalyzer SDK worker process.</Description>
+    <!-- The SDK's default declarations plus long-path awareness (#519). -->
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
     <SpatialAnalyzerInteropPath>$(MSBuildThisFileDirectory)..\..\interop\SpatialAnalyzer\2026.1.0529.7\Briosa.SpatialAnalyzer.Interop.dll</SpatialAnalyzerInteropPath>
   </PropertyGroup>
 

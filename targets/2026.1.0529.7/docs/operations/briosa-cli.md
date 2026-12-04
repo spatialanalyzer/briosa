@@ -393,7 +393,9 @@ does not apply. Standard error carries at most one value-free line, such as
 code is not 0. It names a diagnostic code only when the code is one of the CLI's
 own or one of the server's documented codes; any other code the server sent is
 shown as `server-diagnostic` there, and stays in `failure.diagnostic_code` as
-data.
+data. This assumes a package directory that the
+[package guide](windows-package.md#verify-and-extract) supports; from any other, the
+.NET host can write lines of its own, naming the directory, before the CLI starts.
 
 | Member | Meaning |
 | --- | --- |

@@ -22,6 +22,8 @@ Verify the downloaded ZIP against its adjacent `.sha256` file before extraction.
 
 The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
 
+Keep the full path of the extracted directory, the one that holds `Briosa.Server.exe`, at 175 characters or fewer; `C:\Briosa\briosa-<briosa-version>-sa-2026.1.0529.7-win-x64` is well within it. Every packaged file then stays within the 260-character Windows path limit, whatever the machine's settings. Where Windows long paths are enabled (`LongPathsEnabled` set to 1), the executables of releases after Server 0.12.0 also run from deeper directories, because they declare long-path awareness. Where long paths are disabled, the Windows path limit applies.
+
 See `licenses/README.md` and `licenses/index.json` for the included third-party
 components, versions, copyright attributions, licenses and notices.
 The Microsoft runtime files listed under `perFileLicenses` carry Microsoft's
