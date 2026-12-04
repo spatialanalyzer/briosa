@@ -10,7 +10,9 @@ published on 2026-11-28, and
 [Server 0.11.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.11.0),
 published on 2026-11-30, they declare major 3, revision 2. See
 [revision 2](#revision-2) and the [Server 0.11.0 record](#server-0110).
-Both targets declare [revision 3](#revision-3) for the planned Server 0.12.0.
+Both targets declare [revision 3](#revision-3) starting with
+[Server 0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0),
+published on 2026-12-04. See the [Server 0.12.0 record](#server-0120).
 [Server 0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0)
 was published on 2026-11-21 at 03:03 UTC (tag `v0.10.0` at
 `ee16784d9fdaf67ce7d7bb0b68609a98fe403e1c`), with the first-party clients at
@@ -180,7 +182,7 @@ used the operator's confirmation of the connected SpatialAnalyzer version.
 
 ## Revision 3
 
-The planned Server 0.12.0 raises the declared revision of both exact-SA targets
+Server 0.12.0 raises the declared revision of both exact-SA targets
 from 2 to 3. During readiness, the server uses the bounded `Make a System String`
 probe with the `SA Version` choice to identify the connected SpatialAnalyzer
 release and prove the execution channel. A runtime-verified mismatch blocks MP
@@ -219,8 +221,61 @@ protobuf fields, enum values, and diagnostic codes are unchanged. The published
 0.5.x clients require major 3, minimum revision 0, and work unchanged. The
 published 0.4.0 clients require major 2 and remain incompatible.
 
-The [compatibility matrix](../../compatibility/matrix.json) records 3.2 until
-the Server 0.12.0 release evidence is added.
+The [compatibility matrix](../../compatibility/matrix.json) kept recording 3.2
+until the Server 0.12.0 release evidence was recorded; it now records 3.3. See
+the Server 0.12.0 release record below for the published packages and
+retained-client results.
+
+### Server 0.12.0
+
+[Server 0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0)
+was published on 2026-12-04 at 16:06:14 UTC (tag `v0.12.0` at
+`4e443becb0a5db2d510d198d5b6a902e76a6699a`). Both exact targets declare
+contract major 3, revision 3. On both targets, the readiness probe reads the
+connected SpatialAnalyzer version at runtime, as described above. The
+SpatialAnalyzer 2026.1.0529.7 Windows package also adds lifecycle status and
+opt-in SDK and application lifecycle commands to the JSON CLI and local stdio
+MCP server ([Epic #493](https://github.com/spatialanalyzer/briosa/issues/493)).
+The public protobuf messages, fields, enum values, and RPCs match Server
+0.11.0. Two comment blocks changed in each target's `discovery.proto`, so each
+target's `descriptor/briosa.protoset` has a new SHA-256.
+
+The [release run](https://github.com/spatialanalyzer/briosa/actions/runs/47269723151)
+passed all 30 jobs on its first attempt, and no job was rerun. Its
+retained-client gate produced
+[20 reports](../../compatibility/evidence/2026-12-04/) for the
+[compatibility matrix](../../compatibility/matrix.json). The 14 accepted
+client packages passed 224 fake-SDK scenario runs, and six published 0.4.0
+client packages rejected Server 0.12.0 before launch. Before publication, the
+signed-draft acceptance recorded 20 of 20 successful client-selection probes
+with Servers 0.9.2, 0.11.0, and 0.12.0 installed and 20 of 20 after removing
+0.12.0. With a fake worker and no saved connected-SA version, each signed
+server reported a runtime-verified match and became ready for MP work. With a
+fake worker that returned the other target's release, Connect was refused with
+`runtime-identity-not-ready`. The versions in those two checks came from the
+fake worker. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7410868779)
+
+The release gate and the signed-draft acceptance used a fake SDK. On
+2026-12-04, a separate licensed smoke check ran the signed CLI and MCP server
+against the signed Server 0.12.0 from the same Windows package for
+SpatialAnalyzer 2026.1.0529.7, connected to a licensed SpatialAnalyzer
+2026.1.0529.7. It passed 26 steps in one run, including six read-only MP calls
+that completed with MP code 2. The signed server reported the activated SDK
+and the connected SpatialAnalyzer as 2026.1.0529.7, each verified at runtime
+and each an exact match. One nonfatal check did not pass because the server's
+interaction mode was left unchanged rather than set to Silent. No lifecycle
+command has been run against a licensed SpatialAnalyzer; that check is
+tracked in
+[#497](https://github.com/spatialanalyzer/briosa/issues/497). Nothing licensed
+ran against the signed 2024.1.0508.5 package. Reading the connected version
+stays **Provisional** until the vendor confirms the format and meaning of the
+`SA Version` text.
+[Licensed smoke record](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7416841321)
+
+| SpatialAnalyzer target | Windows server ZIP SHA-256 | Protocol ZIP SHA-256 | Client conformance ZIP SHA-256 | `descriptor/briosa.protoset` SHA-256 |
+| --- | --- | --- | --- | --- |
+| 2026.1.0529.7 | `5e08223575fe80a882708a8ad3e9c5c1a3ac54c3e67d8f1cd7b2ebdb9f420914` | `856644a56c573f8f37a12600cbd18d7faa58ed420a0683f279202eefbed94452` | `1e08aa6371d02ff87d8c955e4a43961184ab35f77eff7d51dcd96e4c1bd25314` | `087741893e8b309d28f48f54d84d800edc77ae1b02c9a9cdaee7cd7649a0ea6e` |
+| 2024.1.0508.5 | `265ce93c4f9f07b446bf209714b8a3b20471ac9f9f38809e241ad21f1cd363ac` | `f30e8894d3f8b192ad9ed05b6884b97b79b4962b772a18d6b4d8a11e6b42e1bb` | `19ab3cb4e72f87218fa79cafde0cc68dcb2e7de1cd78026ab543c04643e72d5b` | `954e17bf5d9f608b8d9ec70c11c4af73cecb615becbae923ed88838a8f0512a5` |
 
 ## Protocol checkpoint
 
