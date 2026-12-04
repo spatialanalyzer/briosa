@@ -1573,11 +1573,13 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies, $FreshOb
             $failure = $null
             try { Invoke-CliLifecycleScenario @replay -Surface $surface }
             catch { $failure = $_ }
+            $expectedMessage = " The CLI reported outcome '$($phase[3].outcome)' for '$($phase[3].command)'. Do not send it again."
             Assert-Condition ($null -ne $failure -and $evidence.failed_check -ceq 'response' -and $evidence.failed_step -eq 4 -and
                 $evidence.calls.Count -eq 5 -and $null -eq $evidence.calls[3].grpc_requests -and
                 $evidence.handoff.passed -eq (-not $staleHandoff) -and $evidence.handoff.step -eq 5 -and $evidence.handoff.changes_sent -eq 0 -and
                 $evidence.calls[4].command -ceq 'lifecycle status' -and
-                $evidence.calls[4].grpc_requests.Count -eq 4 -and $replay.RunState.unresolved -ceq $phase[3].command) "Timing replay accepted $($mutation.Key) on $surface."
+                $evidence.calls[4].grpc_requests.Count -eq 4 -and
+                (Test-CliSmokeEqual (Get-CliLifecycleHandoffText $replay.RunState) $expectedMessage)) "Timing replay accepted $($mutation.Key) on $surface."
         }
     }
 }

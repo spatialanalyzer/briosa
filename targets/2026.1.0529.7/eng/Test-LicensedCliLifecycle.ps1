@@ -236,7 +236,6 @@ function Invoke-LicensedCliLifecycle([string]$Run, [string]$PackageDirectory, [s
     }
     if ($failure) {
         $failure += Get-CliLifecycleHandoffText $runState
-        if ($runState.unresolved) { $failure += " Outcome unresolved for '$($runState.unresolved)'. Do not send it again." }
         if ($runState.client_exit_unconfirmed) { $failure += ' Client exit is unconfirmed.' }
         $failure += Get-CliLifecycleStationHandoffText $runState
         throw $failure

@@ -69,6 +69,9 @@ $count++
 # top-level invocation and the runner's actual CLI, midpoint and MCP call sites.
 $runner = $ast.Find({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and
     $Node.Name -ceq 'Invoke-LicensedCliLifecycle' }, $false)
+$reportFailure = [scriptblock]::Create(($runner.Body.EndBlock.Statements | Where-Object {
+    $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Clauses[0].Item1.Extent.Text -ceq '$failure'
+}).Extent.Text)
 $consoleReader = $ast.Find({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and
     $Node.Name -ceq 'Get-CliLifecycleConsoleObservation' }, $false)
 $phasesCall = $runner.Body.Find({ param($Node) $Node -is [Management.Automation.Language.CommandAst] -and
@@ -555,6 +558,9 @@ $transport = {
         & $fixture.replyEdit $envelope $Spec
         $exitCode = $envelope.exit_code
     }
+    if ($fixture.unreadableReply -and $rpc -ceq $fixture.uncertainRpc) {
+        return @{ envelope = @($envelope); exit_code = $exitCode }
+    }
     if ($Surface -ceq 'MCP') {
         $envelope.Remove('exit_code')
         $isError = $exitCode -in @(1, 2, 3, 4, 5, 6, 13)
@@ -638,7 +644,6 @@ function Test-Scenario($Case) {
         $last.command -cne $lastCommand -or $journal.Count -ne $progressRows -or
         [int]$fixture.mpCalls -ne [int]$Case.mpCalls -or
         ($evidence.secondary_cleanup_diagnostic_codes -join ',') -cne $Case.secondary -or
-        ($Case.ContainsKey('resolved') -and (-not $scenario.RunState.unresolved) -ne $Case.resolved) -or
         ($record + ($journal -join '')) -clike "*$unsafe*") {
         throw "Offline case '$($Case.name)' differed. Commands: $($fixture.changes -join ','). Failure: $($evidence.failed_check). Client disposal: $($evidence.secondary_cleanup_diagnostic_codes -join ',')."
     }
@@ -659,12 +664,16 @@ function Test-Scenario($Case) {
             throw "Offline case '$($Case.name)' recorded different request timings."
         }
     }
-    if ($Case.ContainsKey('handoff')) {
-        $handoffText = Get-CliLifecycleHandoffText $scenario.RunState
-        $matches = if ($Case.handoff) { Test-CliSmokeEqual $handoffText $Case.handoff } else { -not $handoffText }
-        if (-not $matches -or
-            $evidence.calls[$evidence.failed_step - 1].grpc_requests.Count -ne $Case.handoffTimingCount) {
-            throw "Offline case '$($Case.name)' reported a different handoff."
+    if ($Case.ContainsKey('failedTimingCount') -and
+        $evidence.calls[$evidence.failed_step - 1].grpc_requests.Count -ne $Case.failedTimingCount) {
+        throw "Offline case '$($Case.name)' recorded different request timings in the failed row."
+    }
+    if ($Case.ContainsKey('failureMessage')) {
+        $failure = 'Offline lifecycle failure.'
+        $expected = $failure + $Case.failureMessage + (Get-CliLifecycleStationHandoffText $RunState)
+        $printed = try { & $reportFailure } catch { $_.Exception.Message }
+        if (-not (Test-CliSmokeEqual $printed $expected)) {
+            throw "Offline case '$($Case.name)' printed a different failure message."
         }
     }
 }
@@ -746,23 +755,23 @@ $failureCases = @(
     @{ name = 'Close claims success without its effect'; setup = @{ wrongCloseEffect = $true }; check = 'owned_spatial_analyzer_did_not_close'; changes = $close; secondary = '' },
     @{ name = 'refusal with unknown effect'; setup = @{ failConnect = $true; refusal = $true }; check = 'command_outcome'; changes = $connect; secondary = '' },
     @{ name = 'refusal with continuing diagnostic'; setup = @{ failConnect = $true; refusal = $true; falseRefusal = $true }
-        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1 },
     @{ name = 'connection error with Stop failure kind'; setup = @{ failConnect = $true; wrongFailureKind = $true }
-        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1 },
     @{ name = 'ready SDK attached to external application on run B'; setup = @{ readyWrongOwner = $true }
-        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'command_outcome'; changes = $connect; secondary = ''; handoffReads = 1 },
     @{ name = 'Launch discovery claims an active connected SDK'; setup = @{ inconsistentLaunch = $true }
-        check = 'command_outcome'; changes = $launch; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'command_outcome'; changes = $launch; secondary = ''; handoffReads = 1 },
     @{ name = 'fresh discovery describes a different package'; setup = @{ otherDiscovery = $true }
-        check = 'server_identity'; changes = $launch; secondary = ''; handoffReads = 1; resolved = $false
+        check = 'server_identity'; changes = $launch; secondary = ''; handoffReads = 1
         trustedState = $true; stationText = " Final status showed SDK STOPPED (matches this run's Start generation: no) and SpatialAnalyzer RUNNING (matches this run's Launch generation: unconfirmed)." },
     @{ name = 'attestation only visible after Start'; setup = @{ attestedAfterStart = $true }
-        check = 'connected_spatial_analyzer_attestation_not_absent'; changes = $start; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'connected_spatial_analyzer_attestation_not_absent'; changes = $start; secondary = ''; handoffReads = 1 },
     @{ name = 'legacy attestation contradicts Start identity'; setup = @{ legacyAttestation = $true }
-        check = 'connected_spatial_analyzer_attestation_not_absent'; changes = $start; secondary = ''; handoffReads = 1; resolved = $false },
+        check = 'connected_spatial_analyzer_attestation_not_absent'; changes = $start; secondary = ''; handoffReads = 1 },
     @{ name = 'activated identity unavailable after Start'; setup = @{ missingActivation = $true }
         check = 'sdk_did_not_become_execution_ready'; changes = $start
-        secondary = ''; handoffReads = 1; resolved = $true },
+        secondary = ''; handoffReads = 1 },
     @{ name = 'another actor stopped the SDK before handoff'; setup = @{ missingActivation = $true; externalStop = $true }
         check = 'sdk_did_not_become_execution_ready'; changes = $start; secondary = ''
         trustedState = $true; stationText = " Final status showed SDK STOPPED (matches this run's Start generation: no) and SpatialAnalyzer RUNNING (matches this run's Launch generation: yes)." },
@@ -781,9 +790,9 @@ Test-Scenario @{ name = 'external application left alone'; run = 'A'; setup = @{
 $count++
 foreach ($case in @(
     @{ name = 'MP unknown despite completed disposition'; setup = @{ mpOutcome = 'completion_evidence_unavailable' }
-        check = 'command_outcome'; mpCalls = 1; resolved = $false; reply = @{ disposition = 'outcome-unknown' } },
+        check = 'command_outcome'; mpCalls = 1; reply = @{ disposition = 'outcome-unknown' } },
     @{ name = 'MP worker generation differs'; setup = @{ wrongMpGeneration = $true }
-        check = 'command_outcome'; mpCalls = 1; resolved = $false; reply = @{ disposition = 'outcome-unknown' } },
+        check = 'command_outcome'; mpCalls = 1; reply = @{ disposition = 'outcome-unknown' } },
     @{ name = 'different external association'; setup = @{ wrongAssociation = $true }; check = 'command_outcome' },
     @{ name = 'missing external association'; setup = @{ noAssociation = $true }; check = 'sdk_did_not_become_execution_ready' },
     @{ name = 'external application replaced before MP'; setup = @{ replaceBeforeCall = $true }; check = 'sdk_did_not_become_execution_ready' }
@@ -813,7 +822,7 @@ foreach ($mpCase in @(
         Test-Scenario @{ name = "proven MP $($mpCase.outcome) over $surface"; run = 'A'; surface = $surface
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; mpOutcome = $mpCase.outcome }
             check = 'command_outcome'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'
-            secondary = ''; mpCalls = 1; resolved = $true; reply = @{ disposition = $mpCase.disposition }; handoffReads = 1 }
+            secondary = ''; mpCalls = 1; reply = @{ disposition = $mpCase.disposition }; handoffReads = 1 }
         $count++
     }
 }
@@ -859,7 +868,7 @@ foreach ($surface in @('CLI', 'MCP')) {
         Test-Scenario @{ name = "$($edit.Key) over $surface"; run = 'A'; surface = $surface
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'; timingEdit = $edit.Value }
             check = 'response'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''
-            handoffReads = 1; resolved = $false; reply = @{ grpc_requests = $null }; timingCount = 4 }
+            handoffReads = 1; reply = @{ grpc_requests = $null }; timingCount = 4 }
         $count++
     }
 }
@@ -877,7 +886,6 @@ Test-Scenario @{ name = 'empty timing list for a command that made no requests';
 $count++
 
 foreach ($surface in @('CLI', 'MCP')) {
-    $command = if ($surface -eq 'CLI') { 'lifecycle connect-to-spatial-analyzer' } else { 'briosa_connect_to_spatial_analyzer' }
     $connectChanges = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'
     Test-Scenario @{ name = "Connect refused before dispatch over $surface"; run = 'A'; surface = $surface
         setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'; unsentConnect = $true
@@ -893,8 +901,8 @@ foreach ($surface in @('CLI', 'MCP')) {
                 $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..3])
                 $Envelope.transport = @{ method = $Envelope.data.grpc_requests[-1].method; status = 'OK' }
             } }
-        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1; resolved = $true
-        handoff = " Command '$command' was refused before it was sent."; handoffTimingCount = 4 }
+        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1
+        failedTimingCount = 4 }
     $count++
     Test-Scenario @{ name = "Connect acknowledged before a failed refresh over $surface"; run = 'A'; surface = $surface
         setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'
@@ -903,8 +911,8 @@ foreach ($surface in @('CLI', 'MCP')) {
                 $Envelope.data.grpc_requests[-1].status = 'UNAVAILABLE'
                 $Envelope.warnings = @(@{ code = 'lifecycle-refresh-failed'; message = $unsafe })
             } }
-        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1; resolved = $true
-        handoff = " Change '$command' was acknowledged. Its refresh did not verify the station state."; handoffTimingCount = 7 }
+        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1
+        failedTimingCount = 7 }
     $count++
     foreach ($timedStatus in @('OK', 'UNAVAILABLE')) {
     Test-Scenario @{ name = "post-send client fault retains $timedStatus timing over $surface"; run = 'A'; surface = $surface
@@ -928,8 +936,8 @@ foreach ($surface in @('CLI', 'MCP')) {
                 }
             } }
         check = $(if ($surface -eq 'MCP') { 'server_identity' } else { 'command_outcome' })
-        changes = $connectChanges; secondary = ''; handoffReads = 1; resolved = $false
-        handoff = $null; handoffTimingCount = $(if ($surface -eq 'MCP') { 7 } else { 5 }) }
+        changes = $connectChanges; secondary = ''; handoffReads = 1
+        failedTimingCount = $(if ($surface -eq 'MCP') { 7 } else { 5 }) }
     $count++
     }
     Test-Scenario @{ name = "interrupted Connect without refresh over $surface"; run = 'A'; surface = $surface
@@ -943,8 +951,8 @@ foreach ($surface in @('CLI', 'MCP')) {
                 $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..4])
                 $Envelope.failure = @{ source = 'transport' }
             } }
-        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1; resolved = $false
-        handoff = $null; handoffTimingCount = 5 }
+        check = 'command_outcome'; changes = $connectChanges; secondary = ''; handoffReads = 1
+        failedTimingCount = 5 }
     $count++
 }
 foreach ($revisionKind in @('sdk_state', 'spatial_analyzer_state')) {
@@ -955,7 +963,7 @@ foreach ($revisionKind in @('sdk_state', 'spatial_analyzer_state')) {
         } } }
     $count++
     Test-Scenario @{ name = "pre-Close $revisionKind revision regresses"; run = 'B'; changes = $stop; secondary = ''
-        check = 'command_outcome'; handoffReads = 1; trustedState = $false; resolved = $true
+        check = 'command_outcome'; handoffReads = 1; trustedState = $false
         setup = @{ replyEdit = { param($Envelope, $Spec)
             $snapshot = $Envelope.data[$revisionKind]
             if ($snapshot) {
@@ -964,7 +972,7 @@ foreach ($revisionKind in @('sdk_state', 'spatial_analyzer_state')) {
         } } }
     $count++
     Test-Scenario @{ name = "$revisionKind revision regresses only on handoff"; run = 'B'; changes = $connect; secondary = ''
-        check = 'command_outcome'; handoffReads = 1; trustedState = $false; resolved = $true
+        check = 'command_outcome'; handoffReads = 1; trustedState = $false
         setup = @{ failConnect = $true; replyEdit = { param($Envelope)
             $snapshot = $Envelope.data[$revisionKind]
             if ($snapshot) { $snapshot.state_revision = if ($evidence.failed_check) { '99' } else { '100' } }
@@ -973,7 +981,7 @@ foreach ($revisionKind in @('sdk_state', 'spatial_analyzer_state')) {
 }
 foreach ($confirmedExit in @($false, $true)) {
     Test-Scenario @{ name = "client timeout and disposal fault, exit confirmed=$confirmedExit"; run = 'A'
-        changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; check = 'response'; resolved = $false
+        changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; check = 'response'
         lastCommand = $(if ($confirmedExit) { 'lifecycle status' } else { 'lifecycle connect-to-spatial-analyzer' })
         handoffReads = [int]$confirmedExit; trustedState = $confirmedExit
         setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; compoundProcessFault = $true; confirmedExit = $confirmedExit } }
@@ -1000,7 +1008,6 @@ foreach ($write in @('pending', 'completed')) {
     $count++
 }
 foreach ($surface in @('CLI', 'MCP')) {
-    $command = if ($surface -ceq 'CLI') { 'lifecycle connect-to-spatial-analyzer' } else { 'briosa_connect_to_spatial_analyzer' }
     foreach ($defect in @('future generation', 'invalid termination', 'invalid disposition', 'older generation')) {
         $validIncident = $defect -ceq 'older generation'
         Test-Scenario @{ name = "Start incident $defect over $surface"; run = 'A'; surface = $surface; secondary = ''
@@ -1008,7 +1015,7 @@ foreach ($surface in @('CLI', 'MCP')) {
             lastCommand = $(if ($validIncident -and $surface -ceq 'MCP') { 'briosa_lifecycle_status' } else { 'lifecycle status' })
             changes = $(if ($validIncident) { 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer,StopSpatialAnalyzerSdk' }
                 else { 'StartSpatialAnalyzerSdk' })
-            mpCalls = [int]$validIncident; handoffReads = [int](-not $validIncident); resolved = $validIncident
+            mpCalls = [int]$validIncident; handoffReads = [int](-not $validIncident)
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
                 timingEdit = { param($Envelope)
                     $Envelope.data.sdk_state.last_incident = @{
@@ -1051,16 +1058,12 @@ foreach ($surface in @('CLI', 'MCP')) {
         $isRefusal = $caseKind -cin @('empty refusal', 'earlier OK')
         $local = $caseKind -ceq 'local response source'
         $removedTrace = $caseKind -ceq 'earlier OK'
-        $withholdMessage = $caseKind -cin @('unsent response source', 'unsent error source', 'unsent snapshot after a failed read', 'local response source')
         $checkRevision = $caseKind -cin @('regressed prerequisite', 'equal prerequisite', 'unverified prerequisite')
         Test-Scenario @{ name = "$caseKind before dispatch over $surface"; run = 'A'; surface = $surface
             changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
             check = $(if ($removedTrace) { 'response' } elseif ($caseKind -cin @('empty refusal', 'unverified prerequisite')) { 'server_identity' }
                 else { 'command_outcome' })
-            resolved = -not ($removedTrace -or $withholdMessage)
-            handoff = $(if ($caseKind -ceq 'empty refusal') { " Command '$command' was refused before it was sent." }
-                elseif (-not ($removedTrace -or $withholdMessage)) { " Command '$command' was not sent." })
-            handoffTimingCount = $(if ($caseKind -ceq 'incompatible') { 2 }
+            failedTimingCount = $(if ($caseKind -ceq 'incompatible') { 2 }
                 elseif ($caseKind -cnotin @('empty refusal', 'earlier OK')) { 4 } else { 0 })
             reply = @{ request_sent = $false; acceptance = 'not_accepted'; effect = $null }
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
@@ -1112,11 +1115,10 @@ foreach ($surface in @('CLI', 'MCP')) {
         $count++
     }
     foreach ($refusalCase in @('unknown diagnostic', 'future incident', 'older incident')) {
-        $recognized = $refusalCase -ceq 'older incident'
         Test-Scenario @{ name = "server refusal $refusalCase over $surface"; run = 'A'; surface = $surface
             changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
-            check = 'command_outcome'; resolved = $recognized
-            handoff = $(if ($recognized) { " Command '$command' was refused by the server." }); handoffTimingCount = 7
+            check = 'command_outcome'
+            failedTimingCount = 7
             reply = @{ request_sent = $true; acceptance = 'not_accepted'; effect = 'not_reached' }
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
                 timingEdit = { param($Envelope, $Change)
@@ -1141,9 +1143,8 @@ foreach ($surface in @('CLI', 'MCP')) {
         $cancellation = $early -ceq 'cancel after deadline'
         Test-Scenario @{ name = "$early with no changing RPC over $surface"; run = 'A'; surface = $surface
             changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
-            check = $(if ($cancellation) { 'command_outcome' } else { 'server_identity' }); resolved = $true
-            handoff = $(if ($cancellation) { " Command '$command' was refused before it was sent." } else { " Command '$command' was not sent." })
-            handoffTimingCount = $(if ($cancellation) { 4 } else { 0 })
+            check = $(if ($cancellation) { 'command_outcome' } else { 'server_identity' })
+            failedTimingCount = $(if ($cancellation) { 4 } else { 0 })
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
                 timingEdit = { param($Envelope)
                     $Envelope.data.request = @{ rpc = 'ConnectToSpatialAnalyzer'; request_sent = $false
@@ -1172,13 +1173,13 @@ foreach ($surface in @('CLI', 'MCP')) {
     }
     Test-Scenario @{ name = "Connect claims no association and supplies one over $surface"; run = 'A'; surface = $surface
         changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
-        check = 'command_outcome'; resolved = $false
+        check = 'command_outcome'
         setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'ConnectToSpatialAnalyzer'
             timingEdit = { param($Envelope) $Envelope.warnings = @(@{ code = 'application-not-associated' }) } } }
     $count++
 }
 Test-Scenario @{ name = 'Start cannot supply an application snapshot'; run = 'A'
-    changes = 'StartSpatialAnalyzerSdk'; secondary = ''; handoffReads = 1; check = 'command_outcome'; resolved = $false
+    changes = 'StartSpatialAnalyzerSdk'; secondary = ''; handoffReads = 1; check = 'command_outcome'
     setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
         timingEdit = { param($Envelope)
             $Envelope.data.spatial_analyzer_state = @{ application_state = 'SPATIAL_ANALYZER_APPLICATION_STATE_RUNNING'
@@ -1187,16 +1188,15 @@ Test-Scenario @{ name = 'Start cannot supply an application snapshot'; run = 'A'
         } } }
 $count++
 Test-Scenario @{ name = 'status contradicts its application observation'; run = 'B'; changes = ''; secondary = ''
-    check = 'command_outcome'; handoffReads = 0; resolved = $true
+    check = 'command_outcome'; handoffReads = 0
     setup = @{ replyEdit = { param($Envelope)
         $Envelope.warnings = @(@{ code = 'sdk-connected-application-not-running' })
     } } }
 $count++
 foreach ($surface in @('CLI', 'MCP')) {
-    $startCommand = if ($surface -ceq 'CLI') { 'lifecycle start-spatial-analyzer-sdk' } else { 'briosa_start_spatial_analyzer_sdk' }
     Test-Scenario @{ name = "retained SDK prerequisite over $surface"; run = 'A'; surface = $surface
         check = 'command_outcome'; changes = 'StartSpatialAnalyzerSdk'; secondary = ''; handoffReads = 1
-        trustedState = $false; resolved = $true; handoff = " Command '$startCommand' was refused before it was sent."; handoffTimingCount = 3
+        trustedState = $false; failedTimingCount = 3
         setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
             replyEdit = { param($Envelope)
                 if ($evidence.failed_check) { $Envelope.data.sdk_state.state_revision = '199' }
@@ -1226,7 +1226,6 @@ foreach ($surface in @('CLI', 'MCP')) {
         foreach ($kind in @('local refusal', 'failed discovery', 'server refusal')) {
             foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance', 'diagnostic', 'diagnostic type')) {
                 $sent = $kind -ceq 'server refusal'
-                $attemptKnown = $defect -ceq 'none'
                 $timingCount = if ($sent) {
                     if ($action.rpc -ceq 'ConnectToSpatialAnalyzer') { 7 } elseif ($sdkRpc) { 6 } else { 5 }
                 } elseif ($kind -ceq 'local refusal') { 0 } else { 1 }
@@ -1273,21 +1272,42 @@ foreach ($surface in @('CLI', 'MCP')) {
                             }
                         } }
                     check = $(if ($sent) { 'command_outcome' } else { 'server_identity' })
-                    changes = $action.changes; secondary = ''; handoffReads = 1; mpCalls = $mpCalls; resolved = $attemptKnown
-                    handoff = $(if ($attemptKnown) { switch -CaseSensitive ($kind) {
-                        'local refusal' { " Command '$label' was refused before it was sent." }
-                        'failed discovery' { " Command '$label' was not sent." }
-                        'server refusal' { " Command '$label' was refused by the server." }
-                    } })
-                    handoffTimingCount = $timingCount }
+                    changes = $action.changes; secondary = ''; handoffReads = 1; mpCalls = $mpCalls
+                    failedTimingCount = $timingCount }
                 $count++
             }
+        }
+        foreach ($replyKind in @('reported failure', 'reported success with bad timings', 'unknown outcome', 'missing outcome',
+            'non-string outcome', 'unreadable reply', 'missing reply')) {
+            $reported = switch -CaseSensitive ($replyKind) {
+                'reported failure' { 'lifecycle_outcome_unknown' }
+                'reported success with bad timings' { 'succeeded' }
+            }
+            Test-Scenario @{ name = "$($action.rpc) $replyKind over $surface"; run = $action.run; surface = $surface
+                setup = @{ app = $(if ($sdkRpc) { 'RUNNING' } else { 'NOT_RUNNING' })
+                    owner = $(if ($sdkRpc) { 'EXTERNAL' } else { 'NONE' })
+                    uncertainRpc = $action.rpc; uncertainCode = 16; timingRpc = $action.rpc
+                    missingReply = $replyKind -ceq 'missing reply'; unreadableReply = $replyKind -ceq 'unreadable reply'
+                    timingEdit = { param($Envelope)
+                        switch -CaseSensitive ($replyKind) {
+                            'reported success with bad timings' { $Envelope.outcome = 'succeeded'; $Envelope.data.grpc_requests = $null }
+                            'unknown outcome' { $Envelope.outcome = $unsafe }
+                            'missing outcome' { $null = $Envelope.Remove('outcome') }
+                            'non-string outcome' { $Envelope.outcome = @('lifecycle_outcome_unknown') }
+                        }
+                    } }
+                check = $(if ($replyKind -cin @('reported success with bad timings', 'unreadable reply', 'missing reply')) { 'response' }
+                    else { 'command_outcome' })
+                changes = $action.changes; secondary = ''; handoffReads = 1; mpCalls = $mpCalls
+                failureMessage = $(if ($reported) { " The CLI reported outcome '$reported' for '$label'. Do not send it again." }
+                    else { " Outcome unresolved for '$label'. Do not send it again." }) }
+            $count++
         }
     }
     foreach ($foreignOutcome in @('rejected_locally', 'server_unreachable', 'lifecycle_refused')) {
         Test-Scenario @{ name = "status cannot report $foreignOutcome for a change over $surface"; run = 'A'; surface = $surface
-            check = 'command_outcome'; changes = ''; secondary = ''; handoffReads = 0; resolved = $true; handoff = $null
-            handoffTimingCount = 4
+            check = 'command_outcome'; changes = ''; secondary = ''; handoffReads = 0
+            failedTimingCount = 4; failureMessage = ''
             lastCommand = $(if ($surface -ceq 'CLI') { 'lifecycle status' } else { 'briosa_lifecycle_status' })
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingEdit = { param($Envelope)
                 $Envelope.outcome = $foreignOutcome
@@ -1306,12 +1326,11 @@ foreach ($surface in @('CLI', 'MCP')) {
         @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'sdk-state-prevents-spatial-analyzer-launch'; guidance = 'STOP_SDK_FIRST' },
         @{ rpc = 'CloseOwnedSpatialAnalyzer'; slug = 'close-owned-spatial-analyzer'; changes = $close; diagnostic = 'application-generation-stale'; guidance = 'REFRESH_STATE' }
     )) {
-        $label = if ($surface -ceq 'CLI') { "lifecycle $($transition.slug)" } else { 'briosa_' + $transition.slug.Replace('-', '_') }
         foreach ($ownedStarting in @($false, $true)) {
             Test-Scenario @{ name = "$($transition.diagnostic) with STARTING owned=$ownedStarting over $surface"
                 run = 'B'; surface = $surface; check = 'command_outcome'; changes = $transition.changes; secondary = ''
-                handoffReads = 1; resolved = $ownedStarting; handoff = $(if ($ownedStarting) { " Command '$label' was refused by the server." })
-                handoffTimingCount = 5
+                handoffReads = 1
+                failedTimingCount = 5
                 setup = @{ timingRpc = $transition.rpc; timingEdit = { param($Envelope, $Change)
                     $Envelope.outcome = 'lifecycle_refused'; $Envelope.exit_code = 13
                     $Change.status = if ($transition.rpc -ceq 'CloseOwnedSpatialAnalyzer') { 'ABORTED' } else { 'FAILED_PRECONDITION' }
@@ -1334,7 +1353,7 @@ foreach ($surface in @('CLI', 'MCP')) {
 }
 foreach ($action in @(@{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch }, @{ rpc = 'CloseOwnedSpatialAnalyzer'; changes = $close })) {
     Test-Scenario @{ name = "$($action.rpc) supplies an SDK snapshot"; run = 'B'; check = 'command_outcome'
-        changes = $action.changes; secondary = ''; handoffReads = 1; resolved = $false
+        changes = $action.changes; secondary = ''; handoffReads = 1
         setup = @{ timingRpc = $action.rpc; timingEdit = { param($Envelope)
             if ($Envelope.data.request.rpc -eq 'CloseOwnedSpatialAnalyzer') {
                 # Even a coherent stopped snapshot is an unexpected member.
