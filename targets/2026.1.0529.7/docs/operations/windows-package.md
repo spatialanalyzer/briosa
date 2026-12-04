@@ -190,13 +190,20 @@ The descriptor describes the schema, which does not depend on configuration. `Li
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer session
 through this package's running server: as a command line that writes one JSON document
 per command, and, as `Briosa.Cli.exe mcp`, as a local stdio MCP server for AI hosts. It
-runs read-only operations only, and only attaches: it never starts a server, the SDK or
-SpatialAnalyzer. Its `version` and `help` work offline, and the MCP server starts and lists
-its tools without a Briosa server. Status and discovery need a running Briosa server, not
+runs read-only MP operations. Without a grant it only attaches and reads. Started with
+`--allow sdk-lifecycle` or `--allow application-lifecycle`, it can also ask the running
+server to start, connect, reconnect, recover and stop the SDK, and to launch
+SpatialAnalyzer or close the SpatialAnalyzer that the server launched (see the
+[CLI guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/briosa-cli.md)).
+It never starts a Briosa server. These lifecycle commands have been tested against fake
+servers only and have not yet been run against a licensed SpatialAnalyzer
+([issue #497](https://github.com/spatialanalyzer/briosa/issues/497)). Its `version` and
+`help` work offline, and the MCP server starts and lists its tools without a Briosa
+server. Status, lifecycle status and discovery need a running Briosa server, not
 SpatialAnalyzer. Running an MP operation needs a separately installed and licensed
-SpatialAnalyzer 2026.1.0529.7 that the server is connected to and ready for. See `docs/operations/briosa-cli.md` and `docs/operations/briosa-mcp.md`
-in the Briosa repository; the MCP page gives a host configuration for an installed
-package.
+SpatialAnalyzer 2026.1.0529.7 that the server is connected to and ready for. See
+`docs/operations/briosa-cli.md` and `docs/operations/briosa-mcp.md` in the Briosa
+repository; the MCP page gives a host configuration for an installed package.
 
 It sits at the package root and runs on the same bundled runtime as the server. It adds
 six files to the server's own:
