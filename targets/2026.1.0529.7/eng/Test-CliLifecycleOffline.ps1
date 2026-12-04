@@ -1495,14 +1495,36 @@ foreach ($action in @(@{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch }, @{ 
 }
 $count++
 
-foreach ($document in @('operations/briosa-cli.md', 'operations/briosa-mcp.md', 'testing/licensed-cli-lifecycle.md')) {
-    $guide = Get-Content -Raw -LiteralPath (Join-Path $targetRoot "docs/$document")
-    if (-not $guide.Contains('Both licensed runs await separate authorization and have not been run.', [StringComparison]::Ordinal) -or
+$docPins = [ordered]@{
+    'operations/briosa-cli.md' = @(
+        'On 2026-12-04, both runs of the [licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed Server 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7 ([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle status`, Start, Connect, Stop, and one read-only query (`analysis_operations.get_number_of_collections`) through the CLI and through MCP, and Launch and Close through the CLI, with runtime verification of both the activated SDK and the connected SpatialAnalyzer.',
+        'The recorded at-risk gaps remain tested against fakes only:'
+    )
+    'operations/briosa-mcp.md' = @(
+        'On 2026-12-04, both runs of the [licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed Server 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7 ([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle status`, Start, Connect, Stop, and one read-only query (`analysis_operations.get_number_of_collections`) through the CLI and through MCP (Run A), and Launch and Close through the CLI (Run B), with runtime verification of both the activated SDK and the connected SpatialAnalyzer.',
+        'The [recorded at-risk gaps](briosa-cli.md#lifecycle-validation) remain tested against fakes only'
+    )
+    'testing/licensed-cli-lifecycle.md' = @(
+        'Run A and Run B passed on 2026-12-04 against the signed Briosa 0.12.0 Windows package on licensed SpatialAnalyzer `2026.1.0529.7` ([record](evidence/cli-lifecycle-licensed-2026-12-04.md)). Every future run still requires separate maintainer authorization.'
+    )
+}
+foreach ($document in $docPins.Keys) {
+    $guide = (Get-Content -Raw -LiteralPath (Join-Path $targetRoot "docs/$document")) -replace '\s+', ' '
+    if ($guide.Contains('Both licensed runs await separate authorization and have not been run.', [StringComparison]::Ordinal) -or
         $guide.Contains('Both authorized', [StringComparison]::Ordinal)) {
-        throw 'Lifecycle documentation must state that each run still awaits authorization and execution.'
+        throw "Lifecycle documentation '$document' still carries outdated pending-run wording."
+    }
+    foreach ($sentence in $docPins[$document]) {
+        if (-not $guide.Contains($sentence, [StringComparison]::Ordinal)) {
+            throw "Lifecycle documentation '$document' must state what was run and what remains tested against fakes only."
+        }
     }
     $count++
 }
+if (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'docs/testing/evidence/cli-lifecycle-licensed-2026-12-04.md') -PathType Leaf)) {
+    throw 'Lifecycle documentation must link to a committed licensed check record.'
+}
+$count++
 $procedure = Get-Content -Raw -LiteralPath (Join-Path $targetRoot 'docs/testing/licensed-cli-lifecycle.md')
 if (-not (Test-CliSmokeText $procedure '(?m)^.*New-WindowsPackage\.ps1 -Version 0\.12\.0.*\(\.\./\.\./\.\./\.\./README\.md#build-a-target\)') -or
     -not (Test-CliSmokeText (Get-Content -Raw -LiteralPath (Join-Path $targetRoot '../../README.md')) '(?m)^## Build a target\r?$')) {
