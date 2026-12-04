@@ -163,7 +163,7 @@ Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2026.1.0529.7`; package removal preserves them.
 
 The implementation has fake-worker and Windows package/UI coverage. The
-[2026-09-15 local licensed check](../testing/evidence/control-center-local-2026-09-15.md)
+[2026-09-15 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/testing/evidence/control-center-local-2026-09-15.md)
 also exercised desktop connection and read-only commands against the exact target.
 In a [2026-12-01 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-01.md),
 a locally built package reached **Ready for commands** with nothing saved in
