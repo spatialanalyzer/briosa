@@ -1,0 +1,4 @@
+# Preserve raw licensed CLI lifecycle evidence files byte-for-byte, including CRLF
+# line endings written on Windows, so committed copies keep matching their SHA-256 hashes.
+briosa-cli-lifecycle-licensed-*.json -text -eol -whitespace
+briosa-cli-lifecycle-licensed-*.progress.jsonl -text -eol -whitespace

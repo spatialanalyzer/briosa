@@ -966,29 +966,44 @@ invalid input, and a server it could not verify or that is too old.
 
 The SDK and application lifecycle commands have been exercised against fakes
 in process and through the packaged server, including the scripted readiness
-and teardown sequences with per-request gRPC and whole-command timings. The
-[licensed check](../testing/licensed-cli-lifecycle.md) targets SpatialAnalyzer
-2026.1.0529.7 with the server-side connected-version probe from #479,
-in Server 0.12.0.
-Both licensed runs await separate authorization and have not been run.
+and teardown sequences with per-request gRPC and whole-command timings. On
+2026-12-04, both runs of the
+[licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed
+Server 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7
+([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle
+status`, Start, Connect, Stop, and one read-only query
+(`analysis_operations.get_number_of_collections`) through the CLI and through
+MCP, and Launch and Close through the CLI, with runtime verification of both
+the activated SDK and the connected SpatialAnalyzer.
 
-The recorded at-risk gaps are Recover after an induced worker fault,
-Reconnect after a failed Connect, Close at a SpatialAnalyzer save prompt,
-Stop while another client's call is in flight, recovery after a dialog held a
-call, loss of the SDK process, SpatialAnalyzer closed while connected, a
-competing SDK client, a second SpatialAnalyzer beside one the server launched,
-Launch and Close over MCP, a server restart between a state read and change,
+The recorded at-risk gaps remain tested against fakes only: Recover after an
+induced worker fault, Reconnect after a failed Connect, Close at a
+SpatialAnalyzer save prompt, Stop while another client's call is in flight,
+recovery after a dialog held a call, loss of the SDK process, SpatialAnalyzer
+closed while connected, a competing SDK client, a second SpatialAnalyzer beside
+one the server launched, Launch and Close over MCP, a server restart between a
+state read and change,
 and servers older than the one selected for the licensed check.
 
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- Validation of the lifecycle commands against a licensed SpatialAnalyzer
-  installation. They have been tested against an in-process fake server and, from
-  the built package, against the packaged server with its fake worker
-  (`eng/Test-CliScenarios.ps1`). The licensed lifecycle check is pending
-  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)). In the signed
-  Server 0.11.0 smoke check on SpatialAnalyzer 2026.1.0529.7, three read-only MP
-  calls through the CLI and three through MCP completed with MP code 2
-  ([signed run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
+- Licensed validation of the remaining lifecycle gaps listed under
+  [lifecycle validation](#lifecycle-validation) (including Reconnect, Recover,
+  Launch and Close over MCP, and failure, dialog, contention, restart, and
+  older-server cases), which remain tested against fakes in process and from the
+  built package (`eng/Test-CliScenarios.ps1`). On the signed Server 0.12.0 build
+  for SpatialAnalyzer 2026.1.0529.7, `lifecycle status`, Start, Connect, Stop,
+  and one read-only query passed through the CLI and through MCP, and Launch and
+  Close passed through the CLI
+  ([licensed lifecycle record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)).
+  For the read-only commands and read-only MCP tools, a separate signed Server
+  0.12.0 smoke check exercised ordinary status, discovery, and six read-only MP
+  calls (three through the CLI and three through MCP, each completing with MP
+  code 2, without running `lifecycle status`;
+  [signed 0.12.0 run](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7416841321)),
+  in addition to the earlier signed Server 0.11.0 smoke check where three
+  read-only MP calls through the CLI and three through MCP completed with MP
+  code 2
+  ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
 - The `2024.1.0508.5` target.
