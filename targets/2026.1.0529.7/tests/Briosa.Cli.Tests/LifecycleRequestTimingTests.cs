@@ -104,32 +104,47 @@ public sealed class LifecycleRequestTimingTests
         await using var server = await FakeBriosaServer.StartAsync();
         var clock = new HandlerClock(server);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reply = status == StatusCode.OK ? new LaunchSpatialAnalyzerResponse { State = Running() } : null;
+        var cancel = status == StatusCode.Cancelled;
+        var reply = status == StatusCode.OK || cancel ? new LaunchSpatialAnalyzerResponse { State = Running() } : null;
         var wireStatus = status == StatusCode.OK ? StatusCode.OK : StatusCode.FailedPrecondition;
-        server.Reply = _ => FakeReply.StagedUnary(reply, wireStatus, finish.Task, beforeHeaders: () => clock.Advance(12.5));
+        // A cancelled call receives its message and never its status.
+        var holdStatus = cancel ? new TaskCompletionSource().Task : null;
+        server.Reply = _ => FakeReply.StagedUnary(reply, wireStatus, finish.Task, holdStatus,
+            beforeHeaders: () => clock.Advance(12.5));
 
         Assert.True(LoopbackEndpoint.TryParse(server.Endpoint, out var endpoint));
         using var connection = new BriosaConnection(endpoint!);
         using var caller = new CancellationTokenSource();
         using var timings = new LifecycleRequestTimings(clock);
-        var lifecycle = new SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient(connection.Invoker);
+        // The caller cancels from the response parser, on the gRPC client's own thread, after
+        // the message and before the status. Cancelling from the test's thread right after the
+        // headers races the client while it opens the response body: when the cancellation
+        // disposes the response first, the client reports INTERNAL or UNAVAILABLE (#517).
+        var method = new Method<LaunchSpatialAnalyzerRequest, LaunchSpatialAnalyzerResponse>(
+            MethodType.Unary, "briosa.SpatialAnalyzerLifecycle", "LaunchSpatialAnalyzer",
+            Marshallers.Create<LaunchSpatialAnalyzerRequest>(request => request.ToByteArray(),
+                LaunchSpatialAnalyzerRequest.Parser.ParseFrom),
+            Marshallers.Create<LaunchSpatialAnalyzerResponse>(response => response.ToByteArray(), bytes =>
+            {
+                var response = LaunchSpatialAnalyzerResponse.Parser.ParseFrom(bytes);
+                if (cancel)
+                {
+                    caller.Cancel();
+                }
+
+                return response;
+            }));
         // Use the real gRPC deadline. The clock advanced below measures the call but does not drive it.
-        using var call = lifecycle.LaunchSpatialAnalyzerAsync(new LaunchSpatialAnalyzerRequest(),
+        using var call = connection.Invoker.AsyncUnaryCall(method, host: null, new CallOptions(
             deadline: status == StatusCode.DeadlineExceeded ? DateTime.UtcNow.AddSeconds(6) : null,
-            cancellationToken: caller.Token);
+            cancellationToken: caller.Token), new LaunchSpatialAnalyzerRequest());
 
         await call.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.False(call.ResponseAsync.IsCompleted);
         clock.Advance(125);
-        switch (status)
+        if (status != StatusCode.DeadlineExceeded)
         {
-            case StatusCode.OK:
-            case StatusCode.FailedPrecondition:
-                finish.SetResult();
-                break;
-            case StatusCode.Cancelled:
-                await caller.CancelAsync();
-                break;
+            finish.SetResult();
         }
 
         var failure = await Record.ExceptionAsync(() => call.ResponseAsync.WaitAsync(TimeSpan.FromSeconds(15)));
