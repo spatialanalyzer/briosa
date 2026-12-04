@@ -263,10 +263,13 @@ SpatialAnalyzer 2026.1.0529.7, connected to a licensed SpatialAnalyzer
 that completed with MP code 2. The signed server reported the activated SDK
 and the connected SpatialAnalyzer as 2026.1.0529.7, each verified at runtime
 and each an exact match. One nonfatal check did not pass because the server's
-interaction mode was left unchanged rather than set to Silent. No lifecycle
-command has been run against a licensed SpatialAnalyzer; that check is
-tracked in
-[#497](https://github.com/spatialanalyzer/briosa/issues/497). Nothing licensed
+interaction mode was left unchanged rather than set to Silent. Later on
+2026-12-04, a separate licensed lifecycle check on that signed 2026.1.0529.7
+build passed status, Start, Connect, Stop, and one read-only query over the CLI
+and MCP, and Launch and Close over the CLI, with the remaining lifecycle gaps
+tested against fakes only
+([licensed lifecycle record](../../targets/2026.1.0529.7/docs/testing/evidence/cli-lifecycle-licensed-2026-12-04.md),
+[#497](https://github.com/spatialanalyzer/briosa/issues/497)). Nothing licensed
 ran against the signed 2024.1.0508.5 package. Reading the connected version
 stays **Provisional** until the vendor confirms the format and meaning of the
 `SA Version` text.

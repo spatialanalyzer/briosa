@@ -899,8 +899,9 @@ SDK advertises a `logging` capability; this server sends no log messages through
 - Licensed validation of the remaining lifecycle gaps listed under
   [lifecycle validation](briosa-cli.md#lifecycle-validation) (including Launch
   and Close over MCP, Reconnect, Recover, and failure, dialog, contention,
-  restart, and older-server cases), which remain tested against fakes in process
-  and from the built package (`eng/Test-CliScenarios.ps1`). On the signed Server
+  restart, and older-server cases), which remain tested against an in-process
+  fake server and against the packaged server with a fake worker and a fake
+  SpatialAnalyzer application (`eng/Test-CliScenarios.ps1`). On the signed Server
   0.12.0 build for SpatialAnalyzer 2026.1.0529.7, `lifecycle status`, Start,
   Connect, Stop, and one read-only query passed through the CLI and through MCP,
   and Launch and Close passed through the CLI
