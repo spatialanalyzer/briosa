@@ -962,6 +962,24 @@ invalid input, and a server it could not verify or that is too old.
   never contain request or result values; `failure` holds codes, field names, and
   positions only.
 
+## Lifecycle validation
+
+The SDK and application lifecycle commands have been exercised against fakes
+in process and through the packaged server, including the scripted readiness
+and teardown sequences with per-request gRPC and whole-command timings. The
+[licensed check](../testing/licensed-cli-lifecycle.md) targets SpatialAnalyzer
+2026.1.0529.7 with the server-side connected-version probe from #479,
+in Server 0.12.0.
+Both licensed runs await separate authorization and have not been run.
+
+The recorded at-risk gaps are Recover after an induced worker fault,
+Reconnect after a failed Connect, Close at a SpatialAnalyzer save prompt,
+Stop while another client's call is in flight, recovery after a dialog held a
+call, loss of the SDK process, SpatialAnalyzer closed while connected, a
+competing SDK client, a second SpatialAnalyzer beside one the server launched,
+Launch and Close over MCP, a server restart between a state read and change,
+and servers older than the one selected for the licensed check.
+
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
