@@ -1000,6 +1000,25 @@ foreach ($write in @('pending', 'completed')) {
 }
 foreach ($surface in @('CLI', 'MCP')) {
     $command = if ($surface -ceq 'CLI') { 'lifecycle connect-to-spatial-analyzer' } else { 'briosa_connect_to_spatial_analyzer' }
+    foreach ($defect in @('future generation', 'invalid termination', 'invalid disposition', 'older generation')) {
+        $validIncident = $defect -ceq 'older generation'
+        Test-Scenario @{ name = "Start incident $defect over $surface"; run = 'A'; surface = $surface; secondary = ''
+            check = $(if (-not $validIncident) { 'command_outcome' })
+            lastCommand = $(if ($validIncident -and $surface -ceq 'MCP') { 'briosa_lifecycle_status' } else { 'lifecycle status' })
+            changes = $(if ($validIncident) { 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer,StopSpatialAnalyzerSdk' }
+                else { 'StartSpatialAnalyzerSdk' })
+            mpCalls = [int]$validIncident; handoffReads = [int](-not $validIncident); resolved = $validIncident
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
+                timingEdit = { param($Envelope)
+                    $Envelope.data.sdk_state.last_incident = @{
+                        sdk_generation = if ($defect -ceq 'future generation') { 20 } else { 18 }
+                        termination_kind = if ($defect -ceq 'invalid termination') { 'SPATIAL_ANALYZER_SDK_TERMINATION_KIND_UNSPECIFIED' }
+                            else { 'SPATIAL_ANALYZER_SDK_TERMINATION_KIND_SDK_PROCESS_EXITED' }
+                        execution_disposition = if ($defect -ceq 'invalid disposition') { 'invalid' } else { 'EXECUTION_DISPOSITION_COMPLETED' }
+                    }
+                } } }
+        $count++
+    }
     foreach ($caseKind in @('transport', 'incompatible', 'empty refusal', 'earlier OK')) {
         $isRefusal = $caseKind -cin @('empty refusal', 'earlier OK')
         $contradictory = $caseKind -ceq 'earlier OK'
@@ -1033,8 +1052,9 @@ foreach ($surface in @('CLI', 'MCP')) {
                 } } }
         $count++
     }
-    foreach ($recognized in @($false, $true)) {
-        Test-Scenario @{ name = "server refusal over $surface, recognized=$recognized"; run = 'A'; surface = $surface
+    foreach ($refusalCase in @('unknown diagnostic', 'future incident', 'older incident')) {
+        $recognized = $refusalCase -ceq 'older incident'
+        Test-Scenario @{ name = "server refusal $refusalCase over $surface"; run = 'A'; surface = $surface
             changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
             check = 'command_outcome'; resolved = $recognized
             handoff = $(if ($recognized) { " Command '$command' was refused by the server." }); handoffTimingCount = 7
@@ -1043,13 +1063,17 @@ foreach ($surface in @('CLI', 'MCP')) {
                 timingEdit = { param($Envelope, $Change)
                     $Envelope.outcome = 'lifecycle_refused'; $Envelope.exit_code = 13
                     $Change.status = 'NOT_FOUND'; $Envelope.transport.status = $Change.status
-                    $Envelope.failure = @{ source = 'server'; diagnostic_code = if ($recognized) {
+                    $Envelope.failure = @{ source = 'server'; diagnostic_code = if ($refusalCase -cne 'unknown diagnostic') {
                         'spatial-analyzer-application-not-found' } else { 'sdk-lifecycle-caller-stopped-waiting' } }
                     $Envelope.data.state_source = 'lifecycle_error'
                     $Envelope.data.request.acceptance = 'not_accepted'; $Envelope.data.request.completion = $null
                     $Envelope.data.request.effect = 'not_reached'; $Envelope.data.request.evidence = 'lifecycle_error'
                     $Envelope.data.request.failure_kind = 'SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_APPLICATION_NOT_FOUND'
                     $Envelope.data.request.recovery_guidance = 'LIFECYCLE_RECOVERY_GUIDANCE_RETRY_AFTER_STATE_CHANGE'
+                    $Envelope.data.sdk_state.last_incident = @{
+                        sdk_generation = if ($refusalCase -ceq 'future incident') { 20 } else { 18 }
+                        termination_kind = 'SPATIAL_ANALYZER_SDK_TERMINATION_KIND_SDK_PROCESS_EXITED'
+                    }
                 } } }
         $count++
     }

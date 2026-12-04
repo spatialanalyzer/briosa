@@ -162,6 +162,17 @@ function Test-CliLifecycleSdkSnapshot($Sdk, $Safe) {
         -not (Test-CliSmokeText $Sdk.execution_readiness_state '\ASPATIAL_ANALYZER_EXECUTION_READINESS_STATE_(UNVERIFIED|VERIFYING|EXECUTION_READY|COMPETING_CLIENT_SUSPECTED|OPERATOR_RECOVERY_REQUIRED)\z')) {
         return $false
     }
+    if ($null -ne $Sdk.last_incident) {
+        $incident = $Sdk.last_incident
+        $incidentGeneration = Get-CliLifecycleGeneration $incident.sdk_generation
+        if ($incident -isnot [Collections.IDictionary] -or -not $incidentGeneration -or
+            ($Safe.sdk_generation -and $incidentGeneration -gt $Safe.sdk_generation) -or
+            -not (Test-CliSmokeText $incident.termination_kind '\ASPATIAL_ANALYZER_SDK_TERMINATION_KIND_(START_FAILED|SDK_PROCESS_EXITED|SDK_CONNECTION_LOST|WORKER_PROCESS_EXITED|CONTROL_CHANNEL_LOST|WATCHDOG_TERMINATED)\z') -or
+            ($incident.Contains('execution_disposition') -and
+             -not (Test-CliSmokeText $incident.execution_disposition '\AEXECUTION_DISPOSITION_(UNSPECIFIED|NOT_STARTED|STARTED_OUTCOME_UNKNOWN|COMPLETED)\z'))) {
+            return $false
+        }
+    }
     $stopped = Test-CliSmokeEqual $Safe.sdk_state 'SPATIAL_ANALYZER_SDK_STATE_STOPPED'
     $connected = Test-CliSmokeEqual $Safe.connection_state 'SPATIAL_ANALYZER_CONNECTION_STATE_CONNECTED'
     $ready = Test-CliSmokeEqual $Safe.sdk_state 'SPATIAL_ANALYZER_SDK_STATE_READY'
@@ -999,7 +1010,8 @@ function Invoke-CliLifecycleScenario {
             return (Test-CliLifecycleCoherentState $Data $Package.spatial_analyzer_target)
         }
         $sdk = Get-CliLifecycleState $Data.sdk_state
-        if (-not $sdk.state_revision -or -not (Test-CliSmokeEqual $Data.sdk_state.recovery_state 'SPATIAL_ANALYZER_SDK_RECOVERY_STATE_NOT_REQUIRED')) {
+        if (-not (Test-CliLifecycleSdkSnapshot $Data.sdk_state $sdk) -or
+            -not (Test-CliSmokeEqual $Data.sdk_state.recovery_state 'SPATIAL_ANALYZER_SDK_RECOVERY_STATE_NOT_REQUIRED')) {
             return $false
         }
         if (Test-CliSmokeEqual $Spec.rpc $connect.rpc) {
