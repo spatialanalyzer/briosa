@@ -712,22 +712,36 @@ public sealed class WorkerProcessSupervisorTests
         Assert.Equal(supervisor.Current, supervisor.History[^1]);
     }
 
+    // Each cycle completes on the worker's own Ready, verification and Stopped
+    // replies. On the virtual clock no startup, probe or shutdown bound can expire
+    // while a loaded runner is still launching or stopping the fake worker (#522).
     [Fact]
     public async Task LifecycleHistoryRetainsOnlyTheReviewedCapacity()
     {
         const int historyCapacity = 6;
+        var clock = new HeartbeatTestClock();
         await using var supervisor = CreateSupervisor(
             _ => CreateLaunch("normal"),
             CreatePolicy(
                 heartbeatInterval: TimeSpan.FromSeconds(10),
-                lifecycleHistoryCapacity: historyCapacity));
+                lifecycleHistoryCapacity: historyCapacity),
+            timeProvider: clock);
 
-        for (var cycle = 0; cycle < 5; cycle++)
+        try
         {
-            Assert.True((await supervisor.StartAsync()).Succeeded, supervisor.Current.DiagnosticCode);
-            await supervisor.StopAsync();
-            Assert.InRange(supervisor.History.Count, 1, historyCapacity);
-            Assert.Equal(supervisor.Current, supervisor.History[^1]);
+            for (var cycle = 0; cycle < 5; cycle++)
+            {
+                Assert.True((await StartWithinProcessBound(supervisor)).Succeeded, supervisor.Current.DiagnosticCode);
+                await supervisor.StopAsync().WaitAsync(ProcessBound);
+                Assert.InRange(supervisor.History.Count, 1, historyCapacity);
+                Assert.Equal(supervisor.Current, supervisor.History[^1]);
+            }
+        }
+        catch
+        {
+            // Lets disposal finish if a worker hangs: only virtual bounds can end it.
+            clock.Advance(TimeSpan.FromHours(9));
+            throw;
         }
 
         Assert.Equal(historyCapacity, supervisor.History.Count);
