@@ -27,7 +27,7 @@ Published 0.4.0 clients reject Server 0.12.0 before launch. Keep Server 0.9.2 in
 
 For the 2024 target, earlier local licensed checks covered six read-only operations, two string-setter operations, and basic lifecycle behavior. Broader runtime coverage remains outstanding. See the [compatibility and validation record](targets/2024.1.0508.5/docs/development/sa2024-compatibility.md).
 
-Each target subtree owns its solution, protobuf contract, server, worker, tests, tools, dependency pins, interop boundary, reference evidence, packaging scripts, and target-specific documentation. Target projects must not reference projects or source from another target. A running server is built for exactly one SA release and controls one active SDK/SA instance; there is no runtime SA-version selector.
+Each target subtree owns its solution, protobuf definitions, server, worker, tests, tools, dependency pins, interop boundary, reference evidence, packaging scripts, and target-specific documentation. Target projects must not reference projects or source from another target. A running server is built for exactly one SA release and controls one active SDK/SA instance; there is no runtime SA-version selector.
 
 A Briosa semantic release such as `1.2.3` produces one server artifact and one protocol artifact per supported target. Artifact and client-package names carry the SA release, while public RPC names and generated language namespaces remain stable to make ordinary SA upgrades straightforward.
 

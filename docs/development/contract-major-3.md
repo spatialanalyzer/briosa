@@ -144,7 +144,7 @@ read the header; making it do so is
 
 The [compatibility matrix](../../compatibility/matrix.json) kept recording 3.1
 until the Server 0.10.2 release evidence was recorded
-([#468](https://github.com/spatialanalyzer/briosa/pull/468)); it now records 3.2.
+([#468](https://github.com/spatialanalyzer/briosa/pull/468)); it recorded 3.2 through Server 0.11.0.
 The evidence is the 20 reports of the
 [release run](https://github.com/spatialanalyzer/briosa/actions/runs/46093557613)
 under `compatibility/evidence/2026-11-28/`, described in the

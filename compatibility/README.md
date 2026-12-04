@@ -225,9 +225,9 @@ published `0.4.0` packages rejected Server 0.11.0 before launch.
 
 The [2026-11-30 reports](evidence/2026-11-30/) match the CI artifacts after
 conversion to LF line endings. Their server hashes match the published
-conformance ZIPs. The matrix records 202 evidence-backed pairs, including 160
-released-package pairs with 1,378 accepted scenario runs and 42
-development-candidate pairs. The twenty new reports cover fake-SDK conformance
+conformance ZIPs. After Server 0.11.0, the matrix contained 202
+evidence-backed pairs, including 160 released-package pairs with 1,378
+accepted scenario runs and 42 development-candidate pairs. The twenty new reports cover fake-SDK conformance
 and pre-launch rejection.
 
 The signed-draft installer acceptance also checked side-by-side selection
