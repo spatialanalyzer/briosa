@@ -1019,23 +1019,42 @@ foreach ($surface in @('CLI', 'MCP')) {
                 } } }
         $count++
     }
-    foreach ($caseKind in @('transport', 'incompatible', 'empty refusal', 'earlier OK')) {
+    foreach ($caseKind in @('transport', 'incompatible', 'empty refusal', 'earlier OK', 'regressed prerequisite', 'equal prerequisite',
+        'unverified prerequisite', 'unsent response source', 'unsent error source', 'unsent snapshot after a failed read', 'local response source')) {
         $isRefusal = $caseKind -cin @('empty refusal', 'earlier OK')
-        $contradictory = $caseKind -ceq 'earlier OK'
+        $local = $caseKind -ceq 'local response source'
+        $removedTrace = $caseKind -ceq 'earlier OK'
+        $withholdMessage = $caseKind -cin @('unsent response source', 'unsent error source', 'unsent snapshot after a failed read', 'local response source')
+        $checkRevision = $caseKind -cin @('regressed prerequisite', 'equal prerequisite', 'unverified prerequisite')
         Test-Scenario @{ name = "$caseKind before dispatch over $surface"; run = 'A'; surface = $surface
             changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
-            check = $(if ($contradictory) { 'response' } else { 'command_outcome' }); resolved = -not $contradictory
+            check = $(if ($removedTrace) { 'response' } elseif ($caseKind -cin @('empty refusal', 'unverified prerequisite')) { 'server_identity' }
+                else { 'command_outcome' })
+            resolved = -not ($removedTrace -or $withholdMessage)
             handoff = $(if ($caseKind -ceq 'empty refusal') { " Command '$command' was refused before it was sent." }
-                elseif (-not $contradictory) { " Command '$command' was not sent." })
-            handoffTimingCount = $(if ($caseKind -cin @('transport', 'incompatible')) { 4 } else { 0 })
+                elseif (-not ($removedTrace -or $withholdMessage)) { " Command '$command' was not sent." })
+            handoffTimingCount = $(if ($caseKind -ceq 'incompatible') { 2 }
+                elseif ($caseKind -cnotin @('empty refusal', 'earlier OK')) { 4 } else { 0 })
             reply = @{ request_sent = $false; acceptance = 'not_accepted'; effect = $null }
             setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
+                replyEdit = { param($Envelope, $Spec)
+                    if ($checkRevision -and $Envelope.data.spatial_analyzer_state) {
+                        $Envelope.data.spatial_analyzer_state.state_revision = if ($Spec.rpc) { '200' }
+                            elseif (-not $evidence.failed_check) { '150' }
+                            elseif ($caseKind -ceq 'equal prerequisite') { '200' } else { '199' }
+                        if ($Spec.rpc -and $caseKind -ceq 'unverified prerequisite') {
+                            $Envelope.data.server_info.version.source_revision = 'c' * 40
+                        }
+                    }
+                }
                 timingEdit = { param($Envelope)
-                    $Envelope.outcome = if ($isRefusal) { 'rejected_locally' }
+                    $Envelope.outcome = if ($isRefusal -or $local) { 'rejected_locally' }
                         elseif ($caseKind -ceq 'incompatible') { 'server_incompatible' } else { 'server_unreachable' }
-                    $Envelope.exit_code = if ($isRefusal) { 3 } elseif ($caseKind -ceq 'incompatible') { 5 } else { 4 }
-                    $Envelope.failure = if ($isRefusal -or $caseKind -ceq 'incompatible') {
-                        @{ source = 'cli'; diagnostic_code = 'lifecycle-application-not-identified' }
+                    $Envelope.exit_code = if ($isRefusal -or $local) { 3 } elseif ($caseKind -ceq 'incompatible') { 5 } else { 4 }
+                    $Envelope.failure = if ($caseKind -ceq 'incompatible') {
+                        @{ source = 'cli'; diagnostic_code = 'capabilities-target-mismatch' }
+                    } elseif ($isRefusal -or $local) {
+                        @{ source = 'cli'; diagnostic_code = 'client-cancelled-before-send' }
                     } else { @{ source = 'transport'; diagnostic_code = 'lifecycle-read-failed' } }
                     $Envelope.data.request = @{ rpc = 'ConnectToSpatialAnalyzer'; request_sent = $false
                         evidence = 'cli'; acceptance = 'not_accepted' }
@@ -1044,12 +1063,25 @@ foreach ($surface in @('CLI', 'MCP')) {
                     if ($caseKind -ceq 'empty refusal') {
                         $Envelope.data.grpc_requests = @()
                         $Envelope.transport = $null
+                        $Envelope.server = $null
+                        $Envelope.data.server_info = $null; $Envelope.data.server_info_read = $null
+                        $Envelope.data.state_source = $null; $Envelope.data.sdk_state = $null; $Envelope.data.spatial_analyzer_state = $null
+                    } elseif ($caseKind -ceq 'incompatible') {
+                        $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..1])
+                        $Envelope.transport = $Envelope.data.grpc_requests[-1]
+                        $Envelope.data.state_source = $null; $Envelope.data.sdk_state = $null; $Envelope.data.spatial_analyzer_state = $null
                     } else {
                         $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..3])
-                        if ($caseKind -cne 'incompatible') { $Envelope.data.grpc_requests[-1].status = 'UNAVAILABLE' }
-                        $Envelope.transport = if ($contradictory) { $Envelope.data.grpc_requests[0] } else { $Envelope.data.grpc_requests[-1] }
+                        if (-not $local) {
+                            $Envelope.data.grpc_requests[-1].status = 'UNAVAILABLE'
+                            if ($caseKind -cne 'unsent snapshot after a failed read') { $Envelope.data.sdk_state = $null }
+                        }
+                        if ($caseKind -cin @('unsent response source', 'local response source')) { $Envelope.data.state_source = 'response' }
+                        if ($caseKind -ceq 'unsent error source') { $Envelope.data.state_source = 'lifecycle_error' }
+                        $Envelope.transport = if ($removedTrace) { $Envelope.data.grpc_requests[0] } else { $Envelope.data.grpc_requests[-1] }
                     }
-                } } }
+                } }
+            trustedState = $caseKind -cne 'regressed prerequisite' }
         $count++
     }
     foreach ($refusalCase in @('unknown diagnostic', 'future incident', 'older incident')) {
@@ -1133,6 +1165,127 @@ Test-Scenario @{ name = 'status contradicts its application observation'; run = 
         $Envelope.warnings = @(@{ code = 'sdk-connected-application-not-running' })
     } } }
 $count++
+foreach ($surface in @('CLI', 'MCP')) {
+    $startCommand = if ($surface -ceq 'CLI') { 'lifecycle start-spatial-analyzer-sdk' } else { 'briosa_start_spatial_analyzer_sdk' }
+    Test-Scenario @{ name = "retained SDK prerequisite over $surface"; run = 'A'; surface = $surface
+        check = 'command_outcome'; changes = 'StartSpatialAnalyzerSdk'; secondary = ''; handoffReads = 1
+        trustedState = $false; resolved = $true; handoff = " Command '$startCommand' was refused before it was sent."; handoffTimingCount = 3
+        setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingRpc = 'StartSpatialAnalyzerSdk'
+            replyEdit = { param($Envelope)
+                if ($evidence.failed_check) { $Envelope.data.sdk_state.state_revision = '199' }
+                elseif ($null -eq $Envelope.data.request) { $fixture.beforeStartSdk = $Envelope.data.sdk_state }
+            }
+            timingEdit = { param($Envelope)
+                $fixture.sdk = 'STOPPED'; $fixture.sdkGeneration = $null
+                $Envelope.data.sdk_state = $fixture.beforeStartSdk.Clone()
+                $Envelope.data.sdk_state.state_revision = '200'
+                $Envelope.outcome = 'rejected_locally'; $Envelope.exit_code = 3
+                $Envelope.failure = @{ source = 'cli'; diagnostic_code = 'client-cancelled-before-send' }
+                $Envelope.data.request = @{ rpc = 'StartSpatialAnalyzerSdk'; request_sent = $false; evidence = 'cli'; acceptance = 'not_accepted' }
+                $Envelope.data.state_source = 'read'; $Envelope.data.server_info_read = 'before_request'
+                $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..2]); $Envelope.transport = $Envelope.data.grpc_requests[-1]
+            } } }
+    $count++
+    foreach ($action in @(
+        @{ rpc = 'StartSpatialAnalyzerSdk'; name = 'start-spatial-analyzer-sdk'; run = 'A'; changes = 'StartSpatialAnalyzerSdk' },
+        @{ rpc = 'ConnectToSpatialAnalyzer'; name = 'connect-to-spatial-analyzer'; run = 'A'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer' },
+        @{ rpc = 'StopSpatialAnalyzerSdk'; name = 'stop-spatial-analyzer-sdk'; run = 'A'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer,StopSpatialAnalyzerSdk' },
+        @{ rpc = 'LaunchSpatialAnalyzer'; name = 'launch-spatial-analyzer'; run = 'B'; changes = $launch },
+        @{ rpc = 'CloseOwnedSpatialAnalyzer'; name = 'close-owned-spatial-analyzer'; run = 'B'; changes = $close }
+    )) {
+        $label = if ($surface -ceq 'CLI') { "lifecycle $($action.name)" } else { 'briosa_' + $action.name.Replace('-', '_') }
+        $sdkRpc = $action.run -ceq 'A'
+        $mpCalls = [int]($action.rpc -ceq 'StopSpatialAnalyzerSdk')
+        foreach ($kind in @('local refusal', 'failed discovery', 'server refusal')) {
+            foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance')) {
+                $sent = $kind -ceq 'server refusal'
+                $attemptKnown = $defect -ceq 'none'
+                $timingCount = if ($sent) {
+                    if ($action.rpc -ceq 'ConnectToSpatialAnalyzer') { 7 } elseif ($sdkRpc) { 6 } else { 5 }
+                } elseif ($kind -ceq 'local refusal') { 0 } else { 1 }
+                Test-Scenario @{ name = "$($action.rpc) $kind with $defect over $surface"; run = $action.run; surface = $surface
+                    setup = @{ app = $(if ($sdkRpc) { 'RUNNING' } else { 'NOT_RUNNING' })
+                        owner = $(if ($sdkRpc) { 'EXTERNAL' } else { 'NONE' })
+                        unsentConnect = $sent -and $action.rpc -ceq 'ConnectToSpatialAnalyzer'; timingRpc = $action.rpc
+                        timingEdit = { param($Envelope, $Change)
+                            if ($sent) {
+                                $Change.status = 'ABORTED'; $Envelope.transport.status = 'ABORTED'
+                                $Envelope.outcome = 'lifecycle_refused'; $Envelope.exit_code = 13
+                                $kindPrefix = if ($sdkRpc) { 'SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_' }
+                                    else { 'SPATIAL_ANALYZER_LIFECYCLE_FAILURE_KIND_' }
+                                $Envelope.data.request.acceptance = 'not_accepted'; $Envelope.data.request.completion = $null
+                                $Envelope.data.request.effect = if ($action.rpc -ceq 'ConnectToSpatialAnalyzer') { 'not_reached' } else { 'reached' }
+                                $Envelope.data.request.evidence = 'lifecycle_error'; $Envelope.data.state_source = 'lifecycle_error'
+                                $Envelope.data.request.failure_kind = $kindPrefix + 'STATE_CONFLICT'
+                                $Envelope.data.request.recovery_guidance = 'LIFECYCLE_RECOVERY_GUIDANCE_REFRESH_STATE'
+                                $Envelope.failure = @{ source = 'server'; diagnostic_code = if ($sdkRpc) { 'sdk-lifecycle-transition-in-progress' }
+                                    else { 'application-lifecycle-transition-in-progress' } }
+                            } else {
+                                $Envelope.outcome = if ($kind -ceq 'local refusal') { 'rejected_locally' } else { 'server_unreachable' }
+                                $Envelope.exit_code = if ($kind -ceq 'local refusal') { 3 } else { 4 }
+                                $Envelope.failure = if ($kind -ceq 'local refusal') { @{ source = 'cli'; diagnostic_code = 'lifecycle-not-allowed' } }
+                                    else { @{ source = 'transport'; diagnostic_code = 'server-unreachable' } }
+                                $Envelope.data.request = @{ rpc = $action.rpc; request_sent = $false; evidence = 'cli'; acceptance = 'not_accepted' }
+                                $Envelope.data.state_source = $null; $Envelope.data.server_info_read = $null
+                                $Envelope.data.sdk_state = $null; $Envelope.data.spatial_analyzer_state = $null
+                                $Envelope.server = $null; $Envelope.data.server_info = $null
+                                if ($kind -ceq 'local refusal') { $Envelope.data.grpc_requests = @(); $Envelope.transport = $null }
+                                else {
+                                    $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0])
+                                    $Envelope.data.grpc_requests[0].status = 'UNAVAILABLE'
+                                    $Envelope.transport = $Envelope.data.grpc_requests[0]
+                                }
+                            }
+                            switch -CaseSensitive ($defect) {
+                                'outcome' { $Envelope.outcome = 'lifecycle_outcome_unknown' }
+                                'exit or flags' { $Envelope.exit_code = 16 }
+                                'request facts' { $Envelope.data.request.completion = 'unknown' }
+                                'response provenance' { $Envelope.data.state_source = 'response' }
+                            }
+                        } }
+                    check = $(if ($sent) { 'command_outcome' } else { 'server_identity' })
+                    changes = $action.changes; secondary = ''; handoffReads = 1; mpCalls = $mpCalls; resolved = $attemptKnown
+                    handoff = $(if ($attemptKnown) { switch -CaseSensitive ($kind) {
+                        'local refusal' { " Command '$label' was refused before it was sent." }
+                        'failed discovery' { " Command '$label' was not sent." }
+                        'server refusal' { " Command '$label' was refused by the server." }
+                    } })
+                    handoffTimingCount = $timingCount }
+                $count++
+            }
+        }
+    }
+    foreach ($transition in @(
+        @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'spatial-analyzer-already-running'; guidance = 'REFRESH_STATE' },
+        @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'sdk-state-prevents-spatial-analyzer-launch'; guidance = 'STOP_SDK_FIRST' },
+        @{ rpc = 'CloseOwnedSpatialAnalyzer'; slug = 'close-owned-spatial-analyzer'; changes = $close; diagnostic = 'application-generation-stale'; guidance = 'REFRESH_STATE' }
+    )) {
+        $label = if ($surface -ceq 'CLI') { "lifecycle $($transition.slug)" } else { 'briosa_' + $transition.slug.Replace('-', '_') }
+        foreach ($ownedStarting in @($false, $true)) {
+            Test-Scenario @{ name = "$($transition.diagnostic) with STARTING owned=$ownedStarting over $surface"
+                run = 'B'; surface = $surface; check = 'command_outcome'; changes = $transition.changes; secondary = ''
+                handoffReads = 1; resolved = $ownedStarting; handoff = $(if ($ownedStarting) { " Command '$label' was refused by the server." })
+                handoffTimingCount = 5
+                setup = @{ timingRpc = $transition.rpc; timingEdit = { param($Envelope, $Change)
+                    $Envelope.outcome = 'lifecycle_refused'; $Envelope.exit_code = 13
+                    $Change.status = if ($transition.rpc -ceq 'CloseOwnedSpatialAnalyzer') { 'ABORTED' } else { 'FAILED_PRECONDITION' }
+                    $Envelope.transport.status = $Change.status
+                    $Envelope.failure = @{ source = 'server'; diagnostic_code = $transition.diagnostic }
+                    $Envelope.data.request.acceptance = 'not_accepted'; $Envelope.data.request.completion = $null
+                    $Envelope.data.request.effect = 'not_reached'; $Envelope.data.request.evidence = 'lifecycle_error'
+                    $Envelope.data.request.failure_kind = 'SPATIAL_ANALYZER_LIFECYCLE_FAILURE_KIND_STATE_CONFLICT'
+                    $Envelope.data.request.recovery_guidance = 'LIFECYCLE_RECOVERY_GUIDANCE_' + $transition.guidance
+                    $Envelope.data.state_source = 'lifecycle_error'
+                    $Envelope.data.spatial_analyzer_state.application_state = 'SPATIAL_ANALYZER_APPLICATION_STATE_STARTING'
+                    $Envelope.data.spatial_analyzer_state.diagnostic_code = 'spatial-analyzer-starting'
+                    $Envelope.data.spatial_analyzer_state.application_generation = 73
+                    $Envelope.data.spatial_analyzer_state.ownership = if ($ownedStarting) { 'SPATIAL_ANALYZER_OWNERSHIP_SERVER_LAUNCHED' }
+                        else { 'SPATIAL_ANALYZER_OWNERSHIP_NONE' }
+                } } }
+            $count++
+        }
+    }
+}
 foreach ($action in @(@{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch }, @{ rpc = 'CloseOwnedSpatialAnalyzer'; changes = $close })) {
     Test-Scenario @{ name = "$($action.rpc) supplies an SDK snapshot"; run = 'B'; check = 'command_outcome'
         changes = $action.changes; secondary = ''; handoffReads = 1; resolved = $false
