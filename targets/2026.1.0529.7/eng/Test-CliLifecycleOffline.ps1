@@ -884,6 +884,7 @@ foreach ($surface in @('CLI', 'MCP')) {
             timingEdit = { param($Envelope)
                 $Envelope.outcome = 'rejected_locally'; $Envelope.exit_code = 3
                 $Envelope.failure = @{ source = 'cli'; diagnostic_code = 'lifecycle-application-not-identified' }
+                $Envelope.data.spatial_analyzer_state.diagnostic_code = 'external-spatial-analyzer-unconfirmed'
                 $Envelope.data.request.request_sent = $false; $Envelope.data.request.evidence = 'cli'
                 $Envelope.data.request.acceptance = 'not_accepted'; $Envelope.data.request.completion = $null
                 $Envelope.data.request.effect = $null; $Envelope.data.state_source = 'read'
@@ -1197,7 +1198,7 @@ foreach ($surface in @('CLI', 'MCP')) {
         $sdkRpc = $action.run -ceq 'A'
         $mpCalls = [int]($action.rpc -ceq 'StopSpatialAnalyzerSdk')
         foreach ($kind in @('local refusal', 'failed discovery', 'server refusal')) {
-            foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance')) {
+            foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance', 'diagnostic')) {
                 $sent = $kind -ceq 'server refusal'
                 $attemptKnown = $defect -ceq 'none'
                 $timingCount = if ($sent) {
@@ -1224,7 +1225,7 @@ foreach ($surface in @('CLI', 'MCP')) {
                                 $Envelope.outcome = if ($kind -ceq 'local refusal') { 'rejected_locally' } else { 'server_unreachable' }
                                 $Envelope.exit_code = if ($kind -ceq 'local refusal') { 3 } else { 4 }
                                 $Envelope.failure = if ($kind -ceq 'local refusal') { @{ source = 'cli'; diagnostic_code = 'lifecycle-not-allowed' } }
-                                    else { @{ source = 'transport'; diagnostic_code = 'server-unreachable' } }
+                                    else { @{ source = 'transport'; diagnostic_code = 'transport-unavailable' } }
                                 $Envelope.data.request = @{ rpc = $action.rpc; request_sent = $false; evidence = 'cli'; acceptance = 'not_accepted' }
                                 $Envelope.data.state_source = $null; $Envelope.data.server_info_read = $null
                                 $Envelope.data.sdk_state = $null; $Envelope.data.spatial_analyzer_state = $null
@@ -1241,6 +1242,7 @@ foreach ($surface in @('CLI', 'MCP')) {
                                 'exit or flags' { $Envelope.exit_code = 16 }
                                 'request facts' { $Envelope.data.request.completion = 'unknown' }
                                 'response provenance' { $Envelope.data.state_source = 'response' }
+                                'diagnostic' { $Envelope.failure.diagnostic_code = 'lifecycle-evidence-conflict' }
                             }
                         } }
                     check = $(if ($sent) { 'command_outcome' } else { 'server_identity' })
@@ -1254,6 +1256,23 @@ foreach ($surface in @('CLI', 'MCP')) {
                 $count++
             }
         }
+    }
+    foreach ($foreignOutcome in @('rejected_locally', 'server_unreachable', 'lifecycle_refused')) {
+        Test-Scenario @{ name = "status cannot report $foreignOutcome for a change over $surface"; run = 'A'; surface = $surface
+            check = 'command_outcome'; changes = ''; secondary = ''; handoffReads = 0; resolved = $true; handoff = $null
+            handoffTimingCount = 4
+            lastCommand = $(if ($surface -ceq 'CLI') { 'lifecycle status' } else { 'briosa_lifecycle_status' })
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; timingEdit = { param($Envelope)
+                $Envelope.outcome = $foreignOutcome
+                $Envelope.exit_code = switch -CaseSensitive ($foreignOutcome) {
+                    'rejected_locally' { 3 }
+                    'server_unreachable' { 4 }
+                    'lifecycle_refused' { 13 }
+                }
+                $Envelope.data.request = @{ rpc = 'StartSpatialAnalyzerSdk'; request_sent = $foreignOutcome -ceq 'lifecycle_refused'
+                    acceptance = 'not_accepted' }
+            } } }
+        $count++
     }
     foreach ($transition in @(
         @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'spatial-analyzer-already-running'; guidance = 'REFRESH_STATE' },

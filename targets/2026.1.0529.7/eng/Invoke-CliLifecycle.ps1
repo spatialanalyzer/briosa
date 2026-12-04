@@ -876,19 +876,58 @@ function Invoke-CliLifecycleScenario {
             (-not $isMcp -or ((Test-CliSmokeEqual $envelope.mcp.tool $Spec.tool) -and (Test-McpResultFlags $result $true $false)))
         $refusedBeforeSend = $unsentFacts -and (Test-CliSmokeEqual $row.outcome 'rejected_locally') -and
             (Test-CliSmokeEqual $envelope.failure.source 'cli') -and ($isMcp -or $row.exit_code -eq 3) -and
-            ($row.grpc_requests.Count -eq 0 -or (Test-CliSmokeEqual $row.transport.status 'OK') -or
-             $beforeSendCancellation)
+            $(switch -CaseSensitive ($envelope.failure.diagnostic_code) {
+                'client-cancelled-before-send' { $true }
+                'lifecycle-not-allowed' { $earlyFailure }
+                'session-invalid' { $isMcp -and $earlyFailure }
+                'lifecycle-state-not-understood' {
+                    (Test-CliSmokeEqual $row.transport.status 'OK') -and
+                        (((Test-CliSmokeEqual $row.transport.method $sdkReadMethod) -and $null -eq $data.sdk_state) -or
+                         ((Test-CliSmokeEqual $row.transport.method $appReadMethod) -and $null -eq $data.spatial_analyzer_state))
+                }
+                'lifecycle-application-not-identified' {
+                    (Test-CliSmokeEqual $Spec.rpc $connect.rpc) -and $sdkPrerequisite -and
+                        ($null -eq $data.spatial_analyzer_state -or
+                         (Test-CliSmokeEqual $data.spatial_analyzer_state.application_state 'SPATIAL_ANALYZER_APPLICATION_STATE_AMBIGUOUS') -or
+                         (Test-CliSmokeEqual $data.spatial_analyzer_state.diagnostic_code 'external-spatial-analyzer-unconfirmed'))
+                }
+                'lifecycle-generation-not-read' {
+                    $isMcp -and (Get-CliSmokeToken $Spec.rpc @($connect.rpc, $stop.rpc, $close.rpc)) -and
+                        $row.grpc_requests.Count -eq $reads.Count -and (Test-CliSmokeEqual $row.transport.status 'OK')
+                }
+                'lifecycle-operator-action-required' {
+                    (Test-CliSmokeEqual $Spec.rpc $stop.rpc) -and $sdkPrerequisite -and
+                        (Test-CliSmokeEqual $data.sdk_state.sdk_state 'SPATIAL_ANALYZER_SDK_STATE_FAULTED')
+                }
+            })
+        $atDiscovery = Get-CliSmokeToken $row.transport.method @($infoMethod, $capabilitiesMethod)
+        $unreachableStatus = Get-CliSmokeToken $row.transport.status @('UNAVAILABLE', 'DEADLINE_EXCEEDED', 'INTERNAL', 'UNKNOWN', 'CANCELLED')
+        $transportDiagnostic = if ($row.transport.status) { 'transport-' + $row.transport.status.ToLowerInvariant().Replace('_', '-') }
         $transportFailedBeforeSend = $unsentFacts -and (Test-CliSmokeEqual $row.outcome 'server_unreachable') -and
             (Test-CliSmokeEqual $envelope.failure.source 'transport') -and ($isMcp -or $row.exit_code -eq 4) -and
-            $row.transport.status -and -not (Test-CliSmokeEqual $row.transport.status 'OK')
+            $row.transport.status -and -not (Test-CliSmokeEqual $row.transport.status 'OK') -and
+            $(if ($atDiscovery) { $unreachableStatus -and ((Test-CliSmokeEqual $envelope.failure.diagnostic_code $transportDiagnostic) -or
+                (Test-CliSmokeEqual $envelope.failure.diagnostic_code 'server-connection-replaced')) }
+                else { Test-CliSmokeEqual $envelope.failure.diagnostic_code 'lifecycle-read-failed' })
         $incompatibleBeforeSend = $unsentFacts -and (Test-CliSmokeEqual $row.outcome 'server_incompatible') -and
-            ($isMcp -or $row.exit_code -eq 5) -and
-            (Get-CliSmokeToken $row.transport.method @($infoMethod, $capabilitiesMethod)) -and
-            $(if (Test-CliSmokeEqual $envelope.failure.source 'cli') { (Test-CliSmokeEqual $row.transport.status 'OK') -or
-                ((Test-CliSmokeEqual $row.transport.status 'RESOURCE_EXHAUSTED') -and
-                 (Test-CliSmokeEqual $envelope.failure.diagnostic_code 'discovery-response-too-large')) }
+            ($isMcp -or $row.exit_code -eq 5) -and $atDiscovery -and
+            $(if (Test-CliSmokeEqual $envelope.failure.source 'cli') {
+                switch -CaseSensitive ($row.transport.status) {
+                    'OK' {
+                        if (Test-CliSmokeEqual $row.transport.method $infoMethod) {
+                            Get-CliSmokeToken $envelope.failure.diagnostic_code @('server-target-mismatch', 'server-protocol-package-mismatch',
+                                'server-compatibility-missing', 'server-compatibility-major-unsupported')
+                        } else {
+                            Get-CliSmokeToken $envelope.failure.diagnostic_code @('capabilities-target-mismatch', 'capabilities-inconsistent',
+                                'lifecycle-server-too-old')
+                        }
+                    }
+                    'RESOURCE_EXHAUSTED' { Test-CliSmokeEqual $envelope.failure.diagnostic_code 'discovery-response-too-large' }
+                }
+            }
                 else { (Test-CliSmokeEqual $envelope.failure.source 'transport') -and
-                    -not (Get-CliSmokeToken $row.transport.status @('OK', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'INTERNAL', 'UNKNOWN', 'CANCELLED')) })
+                    -not $unreachableStatus -and -not (Test-CliSmokeEqual $row.transport.status 'OK') -and
+                    (Test-CliSmokeEqual $envelope.failure.diagnostic_code $transportDiagnostic) })
         $mcpInternalBeforeSend = $unsentFacts -and $earlyFailure -and $isMcp -and
             (Test-CliSmokeEqual $row.outcome 'internal_error') -and (Test-CliSmokeEqual $envelope.failure.source 'cli') -and
             (Get-CliSmokeToken $envelope.failure.diagnostic_code @('client-internal-error', 'result-report-failed'))
@@ -924,6 +963,7 @@ function Invoke-CliLifecycleScenario {
         $state.check = 'progress_write'
         Write-CliLifecycleProgress $Progress $row $RunState
         if ($responseMatches -and $serverMatches -and $attachmentMatches -and $null -ne $info -and -not $RunState.client_exit_unconfirmed -and
+            ($infoPrerequisite -or ($connectAppRead -and (Test-CliSmokeEqual $data.server_info_read 'after_request'))) -and
             ($identified -or ($isStatus -and $null -eq $facts -and $null -eq $envelope.execution -and $infoPrerequisite -and
                 (Test-CliSmokeInteger $data.lifecycle_version) -and $data.lifecycle_version -eq 1))) {
             # A completed read can establish its own revision even if a later
