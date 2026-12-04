@@ -566,6 +566,28 @@ $transport = {
         $isError = $exitCode -in @(1, 2, 3, 4, 5, 6, 13)
         $envelope.mcp = @{ tool = $Spec.tool; is_error = $isError; do_not_retry = -not $isError -and $exitCode -ne 0
             session = @{ state = 'attached'; attachment_id = '0102030405060708' } }
+        if ($fixture.mcpBoundary -and $Spec.tool -ceq $fixture.mcpBoundary) {
+            $sink = [pscustomobject]@{ attempts = $fixture.stdinAttempts; journal = $journal; fault = [bool]$fixture.failMcpWrite }
+            $sink | Add-Member ScriptMethod WriteLineAsync {
+                param($Line)
+                $request = ConvertFrom-CliSmokeJson $Line
+                $pending = ConvertFrom-CliSmokeJson $this.journal[$this.journal.Count - 1]
+                $this.attempts.Add(@{ id = $request.id; tool = $request.params.name; pending = $pending })
+                if ($this.fault) { return [Threading.Tasks.Task]::FromException([IO.IOException]::new('Offline stdin write failed.')) }
+                [Threading.Tasks.Task]::CompletedTask
+            }
+            $sink | Add-Member ScriptMethod FlushAsync { [Threading.Tasks.Task]::CompletedTask }
+            $reply = @{ jsonrpc = '2.0'; id = $Id; result = @{ structuredContent = $envelope; isError = $isError } }
+            $child = [Diagnostics.Process]::new()
+            $child | Add-Member -Force NoteProperty StandardInput $sink
+            $child | Add-Member -Force NoteProperty StandardOutput ([IO.StringReader]::new(($reply | ConvertTo-Json -Depth 16 -Compress)))
+            $child | Add-Member -Force NoteProperty HasExited $true
+            $child | Add-Member -Force NoteProperty ExitCode 0
+            $child | Add-Member -Force ScriptMethod WaitForExit { param($Ms) $true }
+            $wire = @{ mcp = $child }
+            try { return (Invoke-CliLifecycleWire $wire $Surface $Spec $Arguments $Id) }
+            finally { if ($wire.mcp) { $child.Dispose() } }
+        }
         return @{ envelope = $envelope; is_error = $isError }
     }
     @{ envelope = $envelope; exit_code = $exitCode }
@@ -577,6 +599,7 @@ function Test-Scenario($Case) {
         dispatches = [Collections.Generic.List[object]]::new()
     }
     foreach ($key in $Case.setup.Keys) { $fixture[$key] = $Case.setup[$key] }
+    if ($fixture.mcpBoundary) { $fixture.stdinAttempts = [Collections.Generic.List[object]]::new() }
     if ($fixture.app -ceq 'RUNNING' -and -not $fixture.appGeneration) { $fixture.appGeneration = 70 }
     $evidence = New-CliLifecycleEvidence
     $journal = [Collections.Generic.List[string]]::new()
@@ -591,8 +614,11 @@ function Test-Scenario($Case) {
                 (($null -eq $Row.duration_ms) -eq ($fixture.handoffProgress -ceq 'pending'))) {
                 throw 'Offline handoff progress write failed.'
             }
+            if ($fixture.failProgress -and $Row.command -ceq $fixture.failProgress -and
+                (($null -ne $Row.duration_ms) -eq [bool]$fixture.failProgressAfterReply)) {
+                throw 'Offline progress write failed.'
+            }
             $journal.Add(($Row | ConvertTo-Json -Depth 10 -Compress))
-            if ($fixture.failProgress -and $Row.command -ceq $fixture.failProgress) { throw 'Offline progress write failed.' }
         }
         AfterStart = { if ($fixture.rejectProof) { throw 'Offline worker proof unavailable.' } }
         EndMcp = { if ($fixture.failEndMcp) { throw 'Offline MCP shutdown failed.' } }
@@ -629,7 +655,8 @@ function Test-Scenario($Case) {
             throw "Offline case '$($Case.name)' reported an untrusted observation."
         }
     }
-    $progressRows = 2 * $evidence.calls.Count - [bool]$fixture.failProgress
+    $progressRows = 2 * $evidence.calls.Count
+    if ($fixture.failProgress) { $progressRows -= if ($fixture.failProgressAfterReply) { 1 } else { 2 } }
     if ($fixture.handoffProgress) {
         $progressRows -= if ($fixture.handoffProgress -ceq 'pending') { 2 } else { 1 }
         $tempRecord = Join-Path $scratch "handoff-$($fixture.handoffProgress).tmp"
@@ -667,6 +694,15 @@ function Test-Scenario($Case) {
     if ($Case.ContainsKey('failedTimingCount') -and
         $evidence.calls[$evidence.failed_step - 1].grpc_requests.Count -ne $Case.failedTimingCount) {
         throw "Offline case '$($Case.name)' recorded different request timings in the failed row."
+    }
+    if ($Case.ContainsKey('stdinAttempts')) {
+        $attempts = $fixture.stdinAttempts
+        if ($attempts.Count -ne $Case.stdinAttempts -or ($attempts.Count -eq 1 -and
+            ($attempts[0].id -ne $evidence.failed_step -or $attempts[0].pending.step -ne $evidence.failed_step -or
+             $attempts[0].tool -cne $fixture.mcpBoundary -or $attempts[0].pending.command -cne $fixture.mcpBoundary -or
+             $null -ne $attempts[0].pending.duration_ms))) {
+            throw "Offline case '$($Case.name)' had a different MCP stdin write or pending row."
+        }
     }
     if ($Case.ContainsKey('failureMessage')) {
         $failure = 'Offline lifecycle failure.'
@@ -776,7 +812,8 @@ $failureCases = @(
         check = 'sdk_did_not_become_execution_ready'; changes = $start; secondary = ''
         trustedState = $true; stationText = " Final status showed SDK STOPPED (matches this run's Start generation: no) and SpatialAnalyzer RUNNING (matches this run's Launch generation: yes)." },
     @{ name = 'progress write failed after Launch'; setup = @{ failProgress = 'lifecycle start-spatial-analyzer-sdk' }
-        check = 'progress_write'; changes = $launch; secondary = ''; trustedState = $false; lastCommand = 'lifecycle start-spatial-analyzer-sdk' },
+        check = 'progress_write'; changes = $launch; secondary = ''; trustedState = $false; lastCommand = 'lifecycle start-spatial-analyzer-sdk'
+        failureMessage = '' },
     @{ name = 'malformed Start leaves the generation unconfirmed'; setup = @{ wrongStart = $true }; check = 'sdk_did_not_start_disconnected'; changes = $start; secondary = '' },
     @{ name = 'unproven worker'; setup = @{ rejectProof = $true }; check = 'after_start'; changes = $start; secondary = '' }
 )
@@ -1223,6 +1260,30 @@ foreach ($surface in @('CLI', 'MCP')) {
         $label = if ($surface -ceq 'CLI') { "lifecycle $($action.name)" } else { 'briosa_' + $action.name.Replace('-', '_') }
         $sdkRpc = $action.run -ceq 'A'
         $mpCalls = [int]($action.rpc -ceq 'StopSpatialAnalyzerSdk')
+        $faults = @('pending write', 'completed write')
+        if ($surface -ceq 'MCP') { $faults += 'stdin write' }
+        foreach ($fault in $faults) {
+            $pendingFault = $fault -ceq 'pending write'
+            $stdinFault = $fault -ceq 'stdin write'
+            $case = @{ name = "$($action.rpc) $fault fails over $surface"; run = $action.run; surface = $surface
+                setup = @{ app = $(if ($sdkRpc) { 'RUNNING' } else { 'NOT_RUNNING' })
+                    owner = $(if ($sdkRpc) { 'EXTERNAL' } else { 'NONE' })
+                    failProgress = $(if (-not $stdinFault) { $label })
+                    failProgressAfterReply = $fault -ceq 'completed write'
+                    mcpBoundary = $(if ($surface -ceq 'MCP') { $label })
+                    failMcpWrite = $stdinFault }
+                changes = $(if ($pendingFault) { ($action.changes.Split(',') | Select-Object -SkipLast 1) -join ',' }
+                    else { $action.changes })
+                check = $(if ($stdinFault) { 'response' } else { 'progress_write' })
+                lastCommand = $(if (-not $stdinFault) { $label })
+                secondary = ''; handoffReads = [int]$stdinFault; mpCalls = $mpCalls
+                failureMessage = $(if ($stdinFault) { " Outcome unresolved for '$label'. Do not send it again." }
+                    elseif (-not $pendingFault) { " The CLI reported outcome 'succeeded' for '$label'. Do not send it again." }
+                    else { '' }) }
+            if ($surface -ceq 'MCP') { $case.stdinAttempts = [int](-not $pendingFault) }
+            Test-Scenario $case
+            $count++
+        }
         foreach ($kind in @('local refusal', 'failed discovery', 'server refusal')) {
             foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance', 'diagnostic', 'diagnostic type')) {
                 $sent = $kind -ceq 'server refusal'
@@ -1303,6 +1364,13 @@ foreach ($surface in @('CLI', 'MCP')) {
                     else { " Outcome unresolved for '$label'. Do not send it again." }) }
             $count++
         }
+    }
+    if ($surface -ceq 'MCP') {
+        Test-Scenario @{ name = 'Start pending write fails after Launch over MCP'; run = 'B'; surface = 'MCP'
+            setup = @{ failProgress = 'briosa_start_spatial_analyzer_sdk'; mcpBoundary = 'briosa_start_spatial_analyzer_sdk' }
+            check = 'progress_write'; changes = $launch; secondary = ''; handoffReads = 0
+            lastCommand = 'briosa_start_spatial_analyzer_sdk'; failureMessage = ''; stdinAttempts = 0 }
+        $count++
     }
     foreach ($foreignOutcome in @('rejected_locally', 'server_unreachable', 'lifecycle_refused')) {
         Test-Scenario @{ name = "status cannot report $foreignOutcome for a change over $surface"; run = 'A'; surface = $surface

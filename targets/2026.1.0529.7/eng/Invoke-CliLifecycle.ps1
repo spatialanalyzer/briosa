@@ -709,6 +709,7 @@ function Invoke-CliLifecycleScenario {
     }
 
     function Invoke-LifecycleStep($Spec, $Arguments = @{}, [string]$OnSurface = $Surface) {
+        if (-not $state.handingOff) { $state.changing_step = $null }
         $isStatus = Test-CliSmokeEqual $Spec.command $status.command
         $isLifecycle = $isStatus -or $Spec.rpc
         $sdkRequest = $Spec.rpc -and $Spec.method.StartsWith($sdkService + '/', [StringComparison]::Ordinal)
@@ -737,12 +738,12 @@ function Invoke-CliLifecycleScenario {
         if ($Spec.rpc -and $state.sent.ContainsKey($Spec.rpc)) {
             throw 'The changing command was already issued in this phase.'
         }
-        if (-not $state.handingOff) {
-            $state.changing_step = if ($Spec.rpc) { @{ command = $row.command; outcome = $null } }
-        }
         $Evidence.calls.Add($row)
         Write-CliLifecycleProgress $Progress $row $RunState
-        if ($Spec.rpc) { $state.sent[$Spec.rpc] = $true }
+        if ($Spec.rpc) {
+            $state.sent[$Spec.rpc] = $true
+            $state.changing_step = @{ command = $row.command; outcome = $null }
+        }
         if (Test-CliSmokeEqual $Spec.command 'call') { $state.unresolved_mp = $Spec.operation_id }
         $state.check = 'response'
         $timer = [Diagnostics.Stopwatch]::StartNew()
