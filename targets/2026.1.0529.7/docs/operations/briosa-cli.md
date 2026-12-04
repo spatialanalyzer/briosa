@@ -9,14 +9,23 @@ hosts; see [Briosa MCP server](briosa-mcp.md).
 The CLI runs read-only MP operations. SDK and application lifecycle commands
 require separate grants. What works depends on what is running:
 
-- **Nothing else:** `version` and `help` work offline. A `status`, `ops` or `call` command
+- **Nothing else:** `version` and `help` work offline. A `status`, `lifecycle`, `ops` or `call` command
   that passes the checks the CLI makes before sending anything reports that the Briosa
   server could not be reached (`server_unreachable`). One that fails them, for example
   with an invalid operation ID, is refused first (`usage_error` or `rejected_locally`),
   and nothing is sent.
-- **A running Briosa server:** `status`, `ops categories`, `ops search` and `ops describe`
+- **A running Briosa server:** `status`, `lifecycle status`, `ops categories`, `ops search` and `ops describe`
   work whether or not SpatialAnalyzer is connected; `status` reports whether the server is
   ready for MP work.
+- **Lifecycle changes:** the `lifecycle` commands that start, connect, reconnect, recover
+  or stop the SDK (`lifecycle start-spatial-analyzer-sdk`,
+  `lifecycle connect-to-spatial-analyzer`, `lifecycle reconnect-to-spatial-analyzer`,
+  `lifecycle recover-spatial-analyzer-sdk` and `lifecycle stop-spatial-analyzer-sdk`)
+  need `--allow sdk-lifecycle`. Those that launch SpatialAnalyzer or close the one the
+  server launched (`lifecycle launch-spatial-analyzer` and
+  `lifecycle close-owned-spatial-analyzer`) need `--allow application-lifecycle`.
+  `lifecycle status` works with Server 0.10.0 or later; the changing commands need
+  Server 0.10.2 or later.
 - **MP work:** `call` runs an MP operation in SpatialAnalyzer, which needs a separately
   installed and licensed SpatialAnalyzer 2026.1.0529.7 that the Briosa server is connected
   to and ready for. Until it is, the server does not start the operation and says why.
@@ -148,7 +157,9 @@ option that turns on its effect when the field is omitted has
 
 `lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
 `2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
-same target. Each changing command takes `--allow sdk-lifecycle`. Available
+same target. The SDK and application lifecycle commands first ship in the
+Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7. Each changing
+command takes `--allow sdk-lifecycle`. Available
 grant values are fixed. An unknown or repeated value is a usage error. A
 missing grant rejects the command with `lifecycle-not-allowed` before it
 sends anything.
@@ -639,6 +650,8 @@ outputs, or whole result, the server could not deliver, for example
 | 11 | `started_outcome_unknown` | The server reported `STARTED_OUTCOME_UNKNOWN`. The operation may have run. |
 | 12 | `output_write_failed` | The operation completed, as its own evidence established, but its result could not be delivered as requested: the `--output` file failed, even if a spill copy holds the result, or the [delivery state](#delivery-states) is not `inline` or `file`. When completion is not established and the write also fails, the outcome stays `completion_evidence_unavailable` (exit code 10), and `data.result_delivery_error` records the failed write. |
 
+Lifecycle commands add exit codes 13 to 16; see [lifecycle results](#lifecycle-results).
+
 After exit codes 10 and 11, check SpatialAnalyzer's state before trying again.
 The CLI never retries, and running the call again is a new call, not a recovery.
 For `call`, pressing `Ctrl+C` while waiting for an MP reply stops the wait.
@@ -952,7 +965,12 @@ invalid input, and a server it could not verify or that is too old.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- Validation against a licensed SpatialAnalyzer installation. The CLI has been
-  tested against an in-process fake server and, from the built package, against the
-  packaged server with its fake worker (`eng/Test-CliScenarios.ps1`).
+- Validation of the lifecycle commands against a licensed SpatialAnalyzer
+  installation. They have been tested against an in-process fake server and, from
+  the built package, against the packaged server with its fake worker
+  (`eng/Test-CliScenarios.ps1`). A scripted licensed check is prepared
+  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)) and has not been
+  run. The read-only commands were run against a licensed SpatialAnalyzer
+  2026.1.0529.7 in a smoke check of the signed Server 0.11.0 package
+  ([#486](https://github.com/spatialanalyzer/briosa/issues/486)).
 - The `2024.1.0508.5` target.
