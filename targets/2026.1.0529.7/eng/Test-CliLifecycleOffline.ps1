@@ -1020,6 +1020,32 @@ foreach ($surface in @('CLI', 'MCP')) {
                 } } }
         $count++
     }
+    foreach ($handoffRevision in @('199', '201')) {
+        $freshHandoff = $handoffRevision -ceq '201'
+        Test-Scenario @{ name = "unconfirmed prerequisite at 200, confirmed handoff at $handoffRevision over $surface"; run = 'A'; surface = $surface
+            check = 'command_outcome'; changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''
+            handoffReads = 1; trustedState = $freshHandoff
+            stationText = $(if ($freshHandoff) {
+                " Final status showed SDK RUNNING (matches this run's Start generation: yes) and SpatialAnalyzer RUNNING (matches this run's Launch generation: no)."
+            } else { ' Station state is unconfirmed.' })
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
+                timingEdit = { param($Envelope)
+                    $Envelope.outcome = 'rejected_locally'; $Envelope.exit_code = 3
+                    $Envelope.failure = @{ source = 'cli'; diagnostic_code = 'lifecycle-application-not-identified' }
+                    $Envelope.data.request = @{ rpc = 'ConnectToSpatialAnalyzer'; request_sent = $false; evidence = 'cli'; acceptance = 'not_accepted' }
+                    $Envelope.data.state_source = 'read'; $Envelope.data.server_info_read = 'before_request'
+                    $Envelope.data.spatial_analyzer_state.state_revision = '200'
+                    $Envelope.data.spatial_analyzer_state.diagnostic_code = 'external-spatial-analyzer-unconfirmed'
+                    $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0..3])
+                    $Envelope.transport = $Envelope.data.grpc_requests[-1]
+                }
+                replyEdit = { param($Envelope, $Spec)
+                    if ($Spec.command -ceq 'lifecycle status') {
+                        $Envelope.data.spatial_analyzer_state.state_revision = if ($evidence.failed_check) { $handoffRevision } else { '199' }
+                    }
+                } } }
+        $count++
+    }
     foreach ($caseKind in @('transport', 'incompatible', 'empty refusal', 'earlier OK', 'regressed prerequisite', 'equal prerequisite',
         'unverified prerequisite', 'unsent response source', 'unsent error source', 'unsent snapshot after a failed read', 'local response source')) {
         $isRefusal = $caseKind -cin @('empty refusal', 'earlier OK')

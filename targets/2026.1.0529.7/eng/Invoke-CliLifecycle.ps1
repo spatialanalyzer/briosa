@@ -973,8 +973,7 @@ function Invoke-CliLifecycleScenario {
             if ($sdkPrerequisite -and [uint64]$row.sdk_state.state_revision -ge [uint64]$RunState.sdk_revision) {
                 $RunState.sdk_revision = [uint64]$row.sdk_state.state_revision
             }
-            if ($appPrerequisite -and [uint64]$row.spatial_analyzer_state.state_revision -ge [uint64]$RunState.application_revision -and
-                -not (Test-CliSmokeEqual $data.spatial_analyzer_state.diagnostic_code 'external-spatial-analyzer-unconfirmed')) {
+            if ($appPrerequisite -and [uint64]$row.spatial_analyzer_state.state_revision -ge [uint64]$RunState.application_revision) {
                 $RunState.application_revision = [uint64]$row.spatial_analyzer_state.state_revision
             }
         }
