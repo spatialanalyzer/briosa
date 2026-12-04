@@ -20,9 +20,16 @@ application grant adds two. What works depends on what is running:
   (`reattach-attachment-id-mismatch`), and any other call once the session is `invalid`
   (`session-invalid`); see [reattaching](#reattaching).
 - **A running Briosa server**, for example started from the Control Center:
-  `briosa_status`, `briosa_list_categories`, `briosa_search_operations` and
-  `briosa_describe_operation` work whether or not SpatialAnalyzer is connected;
-  `briosa_status` reports whether the server is ready for MP work.
+  `briosa_status`, `briosa_lifecycle_status`, `briosa_list_categories`,
+  `briosa_search_operations` and `briosa_describe_operation` work without a grant
+  whether or not SpatialAnalyzer is connected; `briosa_status` reports whether the
+  server is ready for MP work. The seven changing lifecycle tools
+  (`briosa_start_spatial_analyzer_sdk`, `briosa_connect_to_spatial_analyzer`,
+  `briosa_reconnect_to_spatial_analyzer`, `briosa_recover_spatial_analyzer_sdk`,
+  `briosa_stop_spatial_analyzer_sdk`, `briosa_launch_spatial_analyzer` and
+  `briosa_close_owned_spatial_analyzer`) appear only when the MCP process starts
+  with the matching `--allow` option (`--allow sdk-lifecycle` or
+  `--allow application-lifecycle`).
 - **MP work:** `briosa_query` runs an MP operation in SpatialAnalyzer, which needs a
   separately installed and licensed SpatialAnalyzer 2026.1.0529.7 that the Briosa server is
   connected to and ready for. Until it is, the server does not start the operation and
@@ -75,6 +82,7 @@ host or edits a host's configuration.
 | --- | --- |
 | `--endpoint URL` | The Briosa server, `http://127.0.0.1:50051` by default. The same rules as the CLI: `http://`, an IP loopback address (`127.0.0.0/8` or `[::1]`), and an explicit port. Hostnames, including `localhost`, are rejected. |
 | `--max-inline-bytes N` | The cap on result JSON that `briosa_query` returns to the model, 0 to 4,194,304 bytes. Defaults to 16,384; see [result size](#result-size). |
+| `--allow sdk-lifecycle`, `--allow application-lifecycle` | Repeatable with distinct values. Each grant makes its group of changing lifecycle tools visible in `tools/list`. Without its grant, a changing tool is not listed and a call returns an `Unknown tool.` protocol error before argument validation. See [SDK lifecycle grant](#sdk-lifecycle-grant) and [application lifecycle grant](#application-lifecycle-grant). |
 
 Standard output carries JSON-RPC from its first byte, so a command line the server
 cannot use is reported on standard error only, as one value-free line such as
@@ -199,8 +207,10 @@ host uses a cloud-hosted model.
 
 `briosa_lifecycle_status` is available by default and works with Server 0.10.0
 or later for SpatialAnalyzer `2026.1.0529.7`. The five changing tools require
-Server 0.10.2 or later for that target. Start the MCP process with explicit
-permission to control the shared station.
+Server 0.10.2 or later for that target. The SDK and application lifecycle tools
+first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer
+2026.1.0529.7. Start the MCP process with explicit permission to control the
+shared station.
 
 ```powershell
 .\Briosa.Cli.exe mcp --allow sdk-lifecycle
@@ -868,9 +878,14 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- Validation against a licensed SpatialAnalyzer installation. The server has been
-  tested against an in-process fake server and, from the built package, against the
-  packaged server with its fake worker.
+- Validation of the lifecycle tools against a licensed SpatialAnalyzer
+  installation. They have been tested against an in-process fake server and, from
+  the built package, against the packaged server with its fake worker
+  (`eng/Test-CliScenarios.ps1`). A scripted licensed check is prepared
+  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)) and has not been
+  run. The read-only tools were run against a licensed SpatialAnalyzer
+  2026.1.0529.7 in a smoke check of the signed Server 0.11.0 package
+  ([#486](https://github.com/spatialanalyzer/briosa/issues/486)).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
 - The `2024.1.0508.5` target.
