@@ -92,7 +92,7 @@ cannot use is reported on standard error only, as one value-free line such as
 | ---: | --- |
 | 0 | Standard input closed, or the process was told to stop with `Ctrl+C`. |
 | 1 | The server failed unexpectedly (`internal_error (mcp-server-failed)`). |
-| 2 | The command line could not be read, or `--max-inline-bytes` is out of range. |
+| 2 | Invalid command line, including an invalid `--max-inline-bytes` value or an unknown or repeated `--allow` value. |
 | 3 | The endpoint is not a loopback IP endpoint (`endpoint-not-loopback`). |
 
 ## Operation and lifecycle access
@@ -851,7 +851,8 @@ are all of them:
   for the endpoint): `usage_error (usage-unknown-option)`, `usage_error
   (usage-missing-value)` (such as `--endpoint` with no value), `usage_error
   (usage-duplicate-option)`, `usage_error (usage-unexpected-argument)`, `usage_error
-  (usage-invalid-value)` for `--max-inline-bytes`, and `rejected_locally
+  (usage-invalid-value)` for an invalid `--max-inline-bytes` value or an unknown or
+  repeated `--allow` value, and `rejected_locally
   (endpoint-not-loopback)`; and `internal_error (mcp-server-failed)` when the server
   fails unexpectedly (exit 1).
 
@@ -881,11 +882,11 @@ SDK advertises a `logging` capability; this server sends no log messages through
 - Validation of the lifecycle tools against a licensed SpatialAnalyzer
   installation. They have been tested against an in-process fake server and, from
   the built package, against the packaged server with its fake worker
-  (`eng/Test-CliScenarios.ps1`). A scripted licensed check is prepared
-  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)) and has not been
-  run. The read-only tools were run against a licensed SpatialAnalyzer
-  2026.1.0529.7 in a smoke check of the signed Server 0.11.0 package
-  ([#486](https://github.com/spatialanalyzer/briosa/issues/486)).
+  (`eng/Test-CliScenarios.ps1`). The licensed lifecycle check is pending
+  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)). In the signed
+  Server 0.11.0 smoke check on SpatialAnalyzer 2026.1.0529.7, three read-only MP
+  calls through the CLI and three through MCP completed with MP code 2
+  ([signed run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
 - The `2024.1.0508.5` target.

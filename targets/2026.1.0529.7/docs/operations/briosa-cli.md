@@ -158,8 +158,8 @@ option that turns on its effect when the field is omitted has
 `lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
 `2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
 same target. The SDK and application lifecycle commands first ship in the
-Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7. Each changing
-command takes `--allow sdk-lifecycle`. Available
+Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7. Each of the
+five SDK changes below requires `--allow sdk-lifecycle`. Available
 grant values are fixed. An unknown or repeated value is a usage error. A
 missing grant rejects the command with `lifecycle-not-allowed` before it
 sends anything.
@@ -968,9 +968,9 @@ invalid input, and a server it could not verify or that is too old.
 - Validation of the lifecycle commands against a licensed SpatialAnalyzer
   installation. They have been tested against an in-process fake server and, from
   the built package, against the packaged server with its fake worker
-  (`eng/Test-CliScenarios.ps1`). A scripted licensed check is prepared
-  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)) and has not been
-  run. The read-only commands were run against a licensed SpatialAnalyzer
-  2026.1.0529.7 in a smoke check of the signed Server 0.11.0 package
-  ([#486](https://github.com/spatialanalyzer/briosa/issues/486)).
+  (`eng/Test-CliScenarios.ps1`). The licensed lifecycle check is pending
+  ([#497](https://github.com/spatialanalyzer/briosa/issues/497)). In the signed
+  Server 0.11.0 smoke check on SpatialAnalyzer 2026.1.0529.7, three read-only MP
+  calls through the CLI and three through MCP completed with MP code 2
+  ([signed run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
 - The `2024.1.0508.5` target.

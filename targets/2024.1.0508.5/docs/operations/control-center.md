@@ -62,9 +62,14 @@ runtime, stop the SDK and make sure SpatialAnalyzer 2024.1.0508.5 is the first
 eligible instance to open so it owns SDK communication. Start the SDK, then
 connect again. The server can stay running.
 
-If Briosa cannot read the connected SA version, stop the server and supply
-optional connected SA fallback evidence in **Connection setup** if you can verify
-the running application.
+If **Overview** shows **Version identity unavailable** for the connected SA
+while the SDK is connected, the readiness probe completed but Briosa did not
+recognize the version text. The server log records this as
+`ConnectedSaVersionUnrecognized` (event 1204). Verify independently which
+SpatialAnalyzer instance owns SDK communication. If its release matches the
+target, stop the server and save the version and its evidence reference in
+**Connection setup**. A probe that fails or times out is a different case:
+saved evidence does not help, so follow the recovery guidance in **Overview**.
 
 For an operator-attested SDK or connected SA mismatch, stop the server and
 correct the fallback at its source.
@@ -76,8 +81,8 @@ correct the fallback at its source.
   the corrected environment before starting the server again. The tray process
   retains the environment it had when it started.
 
-If Briosa still cannot read the version, readiness requires verified matching
-fallback evidence. After restarting the server, start the SDK and connect.
+After changing fallback evidence, start the server again, start the SDK and
+connect.
 
 Only **Ready for commands** means that current execution readiness is established.
 Inspect **Overview** for attachment, SDK/SA evidence sources and match states,

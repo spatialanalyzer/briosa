@@ -133,7 +133,7 @@ The server chooses each request's execution budget from its effective duration c
 | `Briosa__SpatialAnalyzer__ApplicationStartupTimeout` | `LaunchSpatialAnalyzer`: the wait for the launched application's main window | 30 seconds | 10 minutes |
 | `Briosa__SpatialAnalyzer__ApplicationShutdownTimeout` | `CloseOwnedSpatialAnalyzer`: the wait for the owned application to exit after a normal close request | 30 seconds | 10 minutes |
 
-Connect uses the startup bound twice. It bounds `ConnectEx`, and, after a successful readiness probe, the check that the application generation observed before `ConnectEx` is still current (the application association). A Connect therefore takes up to twice `StartupTimeout` plus `ReadinessProbeTimeout`, plus a liveness check and forced worker cleanup on failure, which have fixed 5-second bounds: 60 seconds to a typed failure at the defaults. Raising `StartupTimeout` lengthens every Connect by twice the increase. First-party clients size their startup budget from these bounds, as the shared client behavioral contract (`docs/architecture/client-library-behavioral-contract.md` in the Briosa repository) describes.
+Connect uses the startup bound twice. It bounds `ConnectEx`, and, after a successful readiness probe, the check that the application generation observed before `ConnectEx` is still current (the application association). A Connect therefore takes up to twice `StartupTimeout` plus `ReadinessProbeTimeout`, plus a liveness check and forced worker cleanup on failure, which have fixed 5-second bounds: 60 seconds to a typed failure at the defaults. Increasing `StartupTimeout` by one second raises the published Connect allowance by two seconds. First-party clients size their startup budget from these bounds, as the shared client behavioral contract (`docs/architecture/client-library-behavioral-contract.md` in the Briosa repository) describes.
 
 Every execution budget is enforced by the same watchdog. When it expires after dispatch, the supervisor terminates the worker, reports `OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT` with `EXECUTION_DISPOSITION_STARTED_OUTCOME_UNKNOWN`, and requires explicit SDK recovery. If a SpatialAnalyzer modal dialog is open at that moment, the diagnostic is `sa-modal-dialog-open`; see [SpatialAnalyzer interaction mode](#spatialanalyzer-interaction-mode). The interrupted operation is never replayed. An operation without a reviewed duration class does not execute: the call is rejected as a policy denial before dispatch, with `EXECUTION_DISPOSITION_NOT_STARTED` and the diagnostic `operation-duration-unreviewed`.
 
@@ -170,7 +170,7 @@ With any value other than `Unchanged`, each worker generation runs Set Interacti
 
 Use standard gRPC health checks named `briosa.liveness` and `briosa.readiness`. See `HEALTH-AND-DISCOVERY.md` for discovery and response semantics.
 
-If startup reports `OPERATOR_RECOVERY_REQUIRED`, do not repeatedly restart Briosa. Close affected SDK clients, establish a clean SpatialAnalyzer instance that owns the SDK ports, and then restart Briosa once to perform the explicit recovery cycle. If the diagnostic is `sa-modal-dialog-open`, first read and dismiss the dialog in SpatialAnalyzer.
+If readiness reports `OPERATOR_RECOVERY_REQUIRED`, do not repeatedly restart Briosa. Inspect the station first. For `sa-modal-dialog-open`, read and dismiss the dialog in SpatialAnalyzer. Resolve any competing SDK client and verify which SpatialAnalyzer instance owns the SDK ports. When the SDK state allows recovery, request SDK recovery for the faulted generation (**Recover SDK** in Control Center), then connect. Restarting Briosa does not perform this recovery: a restarted server has no SDK generation, so start the SDK, then connect.
 
 ## Protocol descriptor
 
@@ -190,20 +190,21 @@ The descriptor describes the schema, which does not depend on configuration. `Li
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer session
 through this package's running server: as a command line that writes one JSON document
 per command, and, as `Briosa.Cli.exe mcp`, as a local stdio MCP server for AI hosts. It
-runs read-only MP operations. Without a grant it only attaches and reads. Started with
-`--allow sdk-lifecycle` or `--allow application-lifecycle`, it can also ask the running
-server to start, connect, reconnect, recover and stop the SDK, and to launch
-SpatialAnalyzer or close the SpatialAnalyzer that the server launched (see the
-[CLI guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/briosa-cli.md)).
-It never starts a Briosa server. These lifecycle commands have been tested against fake
-servers only and have not yet been run against a licensed SpatialAnalyzer
-([issue #497](https://github.com/spatialanalyzer/briosa/issues/497)). Its `version` and
+runs read-only MP operations. Without a grant it only attaches and reads. With
+`--allow sdk-lifecycle`, it can ask the running server to start, connect, reconnect,
+recover or stop the SDK. With `--allow application-lifecycle`, it can ask the server to
+launch SpatialAnalyzer or close the instance that server launched. It never starts a
+Briosa server. Lifecycle tests used an in-process fake server and the packaged Briosa
+server with a fake worker and application. The licensed SpatialAnalyzer lifecycle check
+is pending ([#497](https://github.com/spatialanalyzer/briosa/issues/497)). Its `version` and
 `help` work offline, and the MCP server starts and lists its tools without a Briosa
 server. Status, lifecycle status and discovery need a running Briosa server, not
 SpatialAnalyzer. Running an MP operation needs a separately installed and licensed
-SpatialAnalyzer 2026.1.0529.7 that the server is connected to and ready for. See
-`docs/operations/briosa-cli.md` and `docs/operations/briosa-mcp.md` in the Briosa
-repository; the MCP page gives a host configuration for an installed package.
+SpatialAnalyzer 2026.1.0529.7 that the server is connected to and ready for. The
+[CLI guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/briosa-cli.md)
+describes the commands. The
+[MCP guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/briosa-mcp.md#starting-it)
+includes a host configuration for the installed package.
 
 It sits at the package root and runs on the same bundled runtime as the server. It adds
 six files to the server's own:
@@ -266,4 +267,4 @@ Run `./eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1
 
 ## Release production
 
-Releases are dispatched on `main`. Dispatching the release workflow with a version such as `0.1.0` runs the verified package build, signs it after the maintainer approves the signing deployment, and retains the ZIP, checksum, and provenance manifest as workflow artifacts. With `publish: true` it also creates a draft GitHub Release holding those files and the runtime-neutral protocol ZIP, checksum, and provenance manifest described in the [protocol artifact guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/protocol-artifacts.md). Publishing the reviewed draft creates the `v0.1.0` tag. A dispatch on any other branch is an unsigned dry run and never creates a release.
+Releases are dispatched on `main` with a version higher than the existing stable releases. An open `release/<major>.<minor>` branch can also produce a signed hotfix when the commit and version meet that line's release rules. A dispatch on any other branch is an unsigned dry run and never creates a release. The release workflow runs the verified package build, signs it after the maintainer approves the signing deployment, and retains the ZIP, checksum, and provenance manifest as workflow artifacts. With `publish: true` it also creates a draft GitHub Release holding those files and the runtime-neutral protocol ZIP, checksum, and provenance manifest described in the [protocol artifact guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/protocol-artifacts.md). Publishing the reviewed draft creates its release tag if that tag does not already exist.
