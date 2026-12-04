@@ -2,7 +2,7 @@
 
 Briosa is an open-source gRPC bridge around the Hexagon SpatialAnalyzer SDK. It exposes SpatialAnalyzer MP commands as strongly typed, language-neutral RPCs while keeping COM and SDK state inside a separately supervised Windows worker process.
 
-Briosa does not include SpatialAnalyzer, its SDK, or a license. SpatialAnalyzer must be installed, licensed, and running separately.
+Briosa does not include SpatialAnalyzer, its SDK, or a license. Install and license the matching SpatialAnalyzer separately. SpatialAnalyzer must be running before the SDK connects.
 
 Briosa Server [0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0) automatically verifies the version of the connected SpatialAnalyzer on a matching station. This check stays Provisional until the vendor confirms the format and meaning of the version text that SpatialAnalyzer returns. See the [Control Center](docs/operations/control-center.md) and [health and discovery](docs/operations/health-and-discovery.md) guides for fallback and mismatch handling. The 0.12.0 Windows package includes opt-in CLI and MCP lifecycle controls, which were tested only against fake servers. See the [CLI](docs/operations/briosa-cli.md) and [MCP server](docs/operations/briosa-mcp.md) guides.
 
