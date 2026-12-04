@@ -8,14 +8,14 @@ This record documents the licensed CLI and MCP lifecycle check of
 **Result: both runs passed.** Run A exercised `lifecycle status`, Start,
 Connect, one read-only MP operation
 (`analysis_operations.get_number_of_collections`), and Stop against an already
-running external SpatialAnalyzer `2026.1.0529.7` instance over the CLI (`8`
-initial steps plus `1` post-consent midpoint read) and then over a local stdio
-MCP session (`11` steps, `83` of `83` recorded checks passed). Run B exercised
-`lifecycle status`, Launch (minimized), Start, Connect, Stop, and Close over the
-CLI starting with no SpatialAnalyzer running (`8` steps, `37` of `37` recorded
-checks passed). In both runs the server verified both the activated SDK and the
-connected SpatialAnalyzer as `2026.1.0529.7` at runtime with no operator
-attestation configured.
+running external SpatialAnalyzer `2026.1.0529.7` instance over the CLI and then
+over a local stdio MCP session. The CLI phase had nine steps and the MCP phase
+eleven; all 83 checks passed across Run A, 40 on the CLI and 43 on MCP. Run B
+exercised `lifecycle status`, Launch (minimized), Start, Connect, Stop, and
+Close over the CLI starting with no SpatialAnalyzer running (`8` steps, `37` of
+`37` recorded checks passed). In both runs the server verified both the
+activated SDK and the connected SpatialAnalyzer as `2026.1.0529.7` at runtime
+with no operator attestation configured.
 
 Both runs' raw JSON records and progress logs are committed unchanged beside
 this summary:
@@ -32,10 +32,25 @@ recorded.
 ## Authorization, build, and session
 
 Both runs took place on 2026-12-04 on one licensed SpatialAnalyzer
-`2026.1.0529.7` installation on the maintainer's Windows x64 desktop. Before
-both runs a read-only `lifecycle status` showed the expected starting state. No
-other Briosa work started a server, worker, or SDK client on the machine during
-either run.
+`2026.1.0529.7` installation on the maintainer's Windows x64 desktop.
+
+- **Recorded in the evidence files:** Each run's first step is a read-only
+  `lifecycle status`. Run A began with an external SpatialAnalyzer already
+  running and the SDK stopped; Run B began with no SpatialAnalyzer running and
+  the SDK stopped. Each phase recorded all four `operator_confirmations` flags
+  as `true`: `package_serves_port`,
+  `connected_spatial_analyzer_attestation_omitted`, `no_other_sdk_client`, and
+  `exclusive_station`.
+- **Operator account, not recorded in the evidence files:** Before Run A, the
+  maintainer opened SpatialAnalyzer `2026.1.0529.7` and stopped the SDK,
+  started the Run A script at an interactive console, and typed `CONFIRM` at
+  the midpoint. For Run B, the maintainer authorized the run and confirmed the
+  station preconditions, and the script was started non-interactively by the
+  orchestrating agent on that authorization, as the procedure's Run B command
+  allows. Before each run, the orchestrating agent made one read-only
+  `lifecycle status` read to check the starting state. Other Briosa work on the
+  machine was asked to start no server, worker, or SDK client during the runs
+  and reported that it had not.
 
 | Item | Value |
 | --- | --- |
@@ -43,8 +58,6 @@ either run.
 | Server and package identity (`server`, `package`) | `briosa_version` `0.12.0`, `spatial_analyzer_target` `2026.1.0529.7`, `source_revision` `4e443becb0a5db2d510d198d5b6a902e76a6699a`, `interop_fingerprint` `sha256:E2CDB8A2AA53B55CC96C94D91D537CA1C1F25A39402CF91ABF11B053464B9F42` |
 | Package file fingerprints (`package_files`) | `Briosa.Cli.exe` `7F5E317D0508AD49900B6D2C41FB3C866B78E36C2BBBF2E6832161FFEFC41DC8`; `Briosa.Server.exe` `453F2BB39E5749159A8F39F33E7DE1E158CAD3B9175C761F356D339D6773D6EE`; `manifest.json` `68C342698BB26B0F5236BCC866C71A64981346BC3B679CC7B19B152263A97797`; `files.sha256` `8EE1CB3E54713F1FFF7579768BAE9A7603F54DA8B7DB37EE590AB7ED933B0A10` |
 | Check script (`script_commit`, `script_sha256`) | `eng/Test-LicensedCliLifecycle.ps1` checked out at `4e443becb0a5db2d510d198d5b6a902e76a6699a`: `Test-LicensedCliLifecycle.ps1` `4567CDB6A18AAE53A76CB27D1EA0F46DA414FC414D24668FA792053F4D7A87D4`; `Invoke-CliLifecycle.ps1` `45982F67C29595385907987A224C1C92C8A21673600FF87A2F9E4B2D6EBFCF1E`; `Invoke-CliSmoke.ps1` `E5C0A8053C90B2FEAEA710C25015E54F3D443EFF772886BDFC524E205BD21DCF` |
-| Run A execution | The maintainer opened SpatialAnalyzer `2026.1.0529.7`, stopped the SDK, started the script at an interactive console, and typed `CONFIRM` at the midpoint prompt between the CLI and MCP phases |
-| Run B execution | No SpatialAnalyzer was running. The maintainer authorized the run and confirmed the station preconditions; the script was then started non-interactively by the orchestrating agent on that authorization, as the procedure's Run B command allows |
 
 ### Recorded operator confirmations
 
@@ -60,8 +73,10 @@ Each phase recorded all four station-precondition flags in
 ## Run A: external SpatialAnalyzer, CLI then MCP (`--allow sdk-lifecycle`)
 
 In the tables below, whole-command duration is `calls[].duration_ms` (in
-milliseconds, measured across CLI process invocation through exit or MCP request
-send through response). Changing gRPC request duration is
+milliseconds): CLI commands include process exit; MCP requests include receipt
+of the response; the MCP process-launch row measures start-up, and the
+`notifications/initialized` row measures sending and flushing the notification.
+Changing gRPC request duration is
 `calls[].grpc_requests[].elapsed_milliseconds` (in milliseconds, measured by the
 CLI's monotonic clock) for the entry matching `calls[].transport.method` on steps
 that sent a changing lifecycle RPC (`calls[].request` non-null). All durations

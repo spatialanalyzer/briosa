@@ -991,8 +991,9 @@ and servers older than the one selected for the licensed check.
 - Licensed validation of the remaining lifecycle gaps listed under
   [lifecycle validation](#lifecycle-validation) (including Reconnect, Recover,
   Launch and Close over MCP, and failure, dialog, contention, restart, and
-  older-server cases), which remain tested against an in-process fake server and
-  against the packaged server with a fake worker and a fake SpatialAnalyzer
+  older-server cases). These scenarios still lack licensed validation; portable
+  coverage uses an in-process fake server and, for selected scenarios, the
+  packaged Briosa server with a fake worker and a fake SpatialAnalyzer
   application (`eng/Test-CliScenarios.ps1`). On the signed Server 0.12.0 build
   for SpatialAnalyzer 2026.1.0529.7, `lifecycle status`, Start, Connect, Stop,
   and one read-only query passed through the CLI and through MCP, and Launch and
