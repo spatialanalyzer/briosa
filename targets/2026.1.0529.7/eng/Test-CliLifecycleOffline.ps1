@@ -1198,7 +1198,7 @@ foreach ($surface in @('CLI', 'MCP')) {
         $sdkRpc = $action.run -ceq 'A'
         $mpCalls = [int]($action.rpc -ceq 'StopSpatialAnalyzerSdk')
         foreach ($kind in @('local refusal', 'failed discovery', 'server refusal')) {
-            foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance', 'diagnostic')) {
+            foreach ($defect in @('none', 'outcome', 'exit or flags', 'request facts', 'response provenance', 'diagnostic', 'diagnostic type')) {
                 $sent = $kind -ceq 'server refusal'
                 $attemptKnown = $defect -ceq 'none'
                 $timingCount = if ($sent) {
@@ -1243,6 +1243,7 @@ foreach ($surface in @('CLI', 'MCP')) {
                                 'request facts' { $Envelope.data.request.completion = 'unknown' }
                                 'response provenance' { $Envelope.data.state_source = 'response' }
                                 'diagnostic' { $Envelope.failure.diagnostic_code = 'lifecycle-evidence-conflict' }
+                                'diagnostic type' { $Envelope.failure.diagnostic_code = @($Envelope.failure.diagnostic_code) }
                             }
                         } }
                     check = $(if ($sent) { 'command_outcome' } else { 'server_identity' })

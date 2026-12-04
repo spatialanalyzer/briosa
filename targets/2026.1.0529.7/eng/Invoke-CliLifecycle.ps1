@@ -366,7 +366,8 @@ function Test-CliLifecycleServerRefusal($Rpc, $Status, $Facts, $Diagnostic, $Sna
     $sdk = $Rpc.EndsWith('Sdk', [StringComparison]::Ordinal) -or (Test-CliSmokeEqual $Rpc 'ConnectToSpatialAnalyzer')
     $prefix = if ($sdk) { 'SPATIAL_ANALYZER_SDK_LIFECYCLE_FAILURE_KIND_' } else { 'SPATIAL_ANALYZER_LIFECYCLE_FAILURE_KIND_' }
     $guidance = 'LIFECYCLE_RECOVERY_GUIDANCE_'
-    if ($Facts.failure_kind -isnot [string] -or -not $Facts.failure_kind.StartsWith($prefix, [StringComparison]::Ordinal) -or
+    if ($Diagnostic -isnot [string] -or
+        $Facts.failure_kind -isnot [string] -or -not $Facts.failure_kind.StartsWith($prefix, [StringComparison]::Ordinal) -or
         $Facts.recovery_guidance -isnot [string] -or -not $Facts.recovery_guidance.StartsWith($guidance, [StringComparison]::Ordinal)) { return $false }
     $tuple = @($Status, $Facts.failure_kind.Substring($prefix.Length), $Facts.recovery_guidance.Substring($guidance.Length), $Diagnostic) -join '|'
     $starting = Test-CliSmokeEqual $Snapshot.application_state 'SPATIAL_ANALYZER_APPLICATION_STATE_STARTING'
@@ -876,6 +877,7 @@ function Invoke-CliLifecycleScenario {
             (-not $isMcp -or ((Test-CliSmokeEqual $envelope.mcp.tool $Spec.tool) -and (Test-McpResultFlags $result $true $false)))
         $refusedBeforeSend = $unsentFacts -and (Test-CliSmokeEqual $row.outcome 'rejected_locally') -and
             (Test-CliSmokeEqual $envelope.failure.source 'cli') -and ($isMcp -or $row.exit_code -eq 3) -and
+            $envelope.failure.diagnostic_code -is [string] -and
             $(switch -CaseSensitive ($envelope.failure.diagnostic_code) {
                 'client-cancelled-before-send' { $true }
                 'lifecycle-not-allowed' { $earlyFailure }
