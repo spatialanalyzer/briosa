@@ -167,5 +167,6 @@ The implementation has fake-worker and Windows package/UI coverage. The
 also exercised desktop connection and read-only commands against the exact target.
 In a [2026-12-01 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-01.md),
 a locally built package reached **Ready for commands** with nothing saved in
-**Connection setup**.
+**Connection setup**. The SA 2026 readiness probe stays **Provisional** until the
+vendor confirms the version text it reads.
 Neither check establishes live fault-recovery behavior or compatibility with other SA releases.

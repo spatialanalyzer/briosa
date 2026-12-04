@@ -166,4 +166,8 @@ automatic update. Close the controller and stop its owned server before removal.
 Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2024.1.0508.5`; package removal preserves them.
 
-The target has portable fake-worker and package/UI checks. Live connection, instrument behavior, and fault recovery have not been validated against SA 2024.1.0508.5. Earlier 2026 observations do not establish 2024 runtime compatibility.
+The target has portable fake-worker and package/UI checks. The
+[2026-12-02 local licensed check](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/testing/evidence/connected-sa-version-packaged-match-2026-12-02.md)
+exercised connection and readiness on a matching station. Instrument behavior and
+fault recovery have not been validated against SA 2024.1.0508.5. Earlier 2026
+observations do not establish 2024 runtime compatibility.
