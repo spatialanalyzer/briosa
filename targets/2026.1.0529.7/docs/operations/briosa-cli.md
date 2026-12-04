@@ -146,8 +146,6 @@ option that turns on its effect when the field is omitted has
 
 ## SDK lifecycle commands
 
-The SDK and application lifecycle commands first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7.
-
 `lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
 `2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
 same target. Each changing command takes `--allow sdk-lifecycle`. Available
@@ -957,8 +955,8 @@ The SDK and application lifecycle commands have been exercised against fakes
 in process and through the packaged server, including the scripted readiness
 and teardown sequences with per-request gRPC and whole-command timings. The
 [licensed check](../testing/licensed-cli-lifecycle.md) targets SpatialAnalyzer
-2026.1.0529.7 with the server-side connected-version probe from #479, planned
-for Server 0.12.0.
+2026.1.0529.7 with the server-side connected-version probe from #479,
+in Server 0.12.0.
 Both licensed runs await separate authorization and have not been run.
 
 The recorded at-risk gaps are Recover after an induced worker fault,
@@ -972,5 +970,7 @@ and servers older than the one selected for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- Licensed validation of the CLI's MP smoke sequence.
+- Validation against a licensed SpatialAnalyzer installation. The CLI has been
+  tested against an in-process fake server and, from the built package, against the
+  packaged server with its fake worker (`eng/Test-CliScenarios.ps1`).
 - The `2024.1.0508.5` target.

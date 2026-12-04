@@ -197,8 +197,6 @@ host uses a cloud-hosted model.
 
 ## SDK lifecycle grant
 
-The SDK and application lifecycle tools first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7.
-
 `briosa_lifecycle_status` is available by default and works with Server 0.10.0
 or later for SpatialAnalyzer `2026.1.0529.7`. The five changing tools require
 Server 0.10.2 or later for that target. Start the MCP process with explicit
