@@ -671,7 +671,7 @@ function Test-Scenario($Case) {
     if ($Case.ContainsKey('failureMessage')) {
         $failure = 'Offline lifecycle failure.'
         $expected = $failure + $Case.failureMessage + (Get-CliLifecycleStationHandoffText $RunState)
-        $printed = try { & $reportFailure } catch { $_.Exception.Message }
+        $printed = try { . $reportFailure } catch { $_.Exception.Message }
         if (-not (Test-CliSmokeEqual $printed $expected)) {
             throw "Offline case '$($Case.name)' printed a different failure message."
         }
@@ -1322,9 +1322,9 @@ foreach ($surface in @('CLI', 'MCP')) {
         $count++
     }
     foreach ($transition in @(
-        @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'spatial-analyzer-already-running'; guidance = 'REFRESH_STATE' },
-        @{ rpc = 'LaunchSpatialAnalyzer'; slug = 'launch-spatial-analyzer'; changes = $launch; diagnostic = 'sdk-state-prevents-spatial-analyzer-launch'; guidance = 'STOP_SDK_FIRST' },
-        @{ rpc = 'CloseOwnedSpatialAnalyzer'; slug = 'close-owned-spatial-analyzer'; changes = $close; diagnostic = 'application-generation-stale'; guidance = 'REFRESH_STATE' }
+        @{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch; diagnostic = 'spatial-analyzer-already-running'; guidance = 'REFRESH_STATE' },
+        @{ rpc = 'LaunchSpatialAnalyzer'; changes = $launch; diagnostic = 'sdk-state-prevents-spatial-analyzer-launch'; guidance = 'STOP_SDK_FIRST' },
+        @{ rpc = 'CloseOwnedSpatialAnalyzer'; changes = $close; diagnostic = 'application-generation-stale'; guidance = 'REFRESH_STATE' }
     )) {
         foreach ($ownedStarting in @($false, $true)) {
             Test-Scenario @{ name = "$($transition.diagnostic) with STARTING owned=$ownedStarting over $surface"
