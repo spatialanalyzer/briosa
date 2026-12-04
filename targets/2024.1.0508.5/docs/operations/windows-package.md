@@ -12,7 +12,7 @@ briosa-<briosa-version>-sa-2024.1.0508.5-win-x64.zip
 - SpatialAnalyzer 2024.1.0508.5 installed separately.
 - A valid SpatialAnalyzer license appropriate for the operations you perform.
 - SpatialAnalyzer running before Briosa can become ready for MP execution.
-- Runtime-verified exact identity for the activated SDK and connected application (observed automatically on a matching station in Server releases after 0.11.0, planned as 0.12.0, with optional per-claim operator attestation backed by retained evidence only when runtime evidence is unavailable).
+- Runtime-verified exact identity for the activated SDK and connected application (observed automatically on a matching station in Server 0.12.0 and later, with optional per-claim operator attestation backed by retained evidence only when runtime evidence is unavailable).
 
 SpatialAnalyzer, its installer, SDK executable, original type library, license material, and vendor documentation are not included. Briosa can start and report liveness without SpatialAnalyzer, but readiness remains not serving until its worker connects and completes the bounded execution-channel probe.
 
