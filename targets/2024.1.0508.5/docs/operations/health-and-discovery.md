@@ -23,7 +23,7 @@ The standard empty service name returns the aggregate health state. Deployment p
 
 ### Execution-channel verification
 
-Live SA 2024.1.0508.5 experiments showed that a second SDK client can report a successful `ConnectEx` while blocking indefinitely in `ExecuteStep`. Briosa therefore treats successful attachment as `Unverified` and does not admit ordinary MP work.
+Live SA 2026.1.0529.7 experiments showed that a second SDK client can report a successful `ConnectEx` while blocking indefinitely in `ExecuteStep`. That check has not been repeated on SA 2024.1.0508.5. This target applies the same rule: Briosa treats successful attachment as `Unverified` and does not admit ordinary MP work.
 
 After an explicit connect request and an exact-match activated-SDK check, the server sends a dedicated private verification request once per SDK attachment. A known activated-SDK mismatch rejects public Connect before attachment with `FAILED_PRECONDITION`, `IDENTITY_MISMATCH`, diagnostic `activated-sdk-version-mismatch`, and guidance `CORRECT_ENVIRONMENT`. An attachment whose SDK identity is unavailable reports `runtime-identity-not-ready` on Connect, and a pre-connected Start that cannot probe succeeds with a supervised, unverified worker and diagnostic `worker-ready-identity-not-ready`. No probe is sent in any of these cases. Only the readiness probe supplies a connected-SA version; a worker `Ready` or `Connect` reply that already claims one is refused (`worker-startup-failed` or `sdk-connection-control-failed`). Otherwise the worker performs the worker-internal MP step `Make a System String` (`String Content` = `SA Version`, no format string) through the normal SDK sequence on its owning STA. Because the probe is internal to the worker, public operation policy (including denying `construction_operations.make_system_string`), auditing, and duration classes do not apply to it; the public `GetWorkingDirectory` and `MakeSystemString` RPCs are unchanged. The worker checks MP result code `2` and the expected output shape, then strictly matches the entire returned text by ordinal ASCII comparison against `SA `, four dot-separated groups of 1 to 8 ASCII digits (keeping vendor zero padding such as `0529`), and ` ( x64 )`, at most 128 characters. The raw text is discarded inside the worker, never logged, and never leaves the worker; only the canonical four-part version is published.
 
@@ -51,7 +51,7 @@ The configured target is never substituted for an unobserved runtime version. Ru
 
 ### Operator attestation when runtime evidence is unavailable
 
-The production adapter observes the file/product version of the SDK process uniquely created during activation (without inferring it from COM registration or the configured target), and in Server releases after 0.11.0 (planned as 0.12.0) on this target the readiness probe reads the connected SA application's version at runtime via `Make a System String` (`SA Version`). On a normal matching station, no operator attestation is required. Earlier servers could admit a different SA release on the strength of a target-version attestation; when this probe recognizes a different release, Briosa refuses MP work even with that attestation. The 2024 probe passed a local licensed check on a matching station on 2026-12-02 and stays **Provisional** until the vendor confirms the version text it reads. See the [SA 2024 validation record](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/development/sa2024-compatibility.md). Operator attestation remains an optional fallback only when runtime evidence is unavailable: for the activated SDK if its process version cannot be observed, or for the connected SA if the readiness probe returns MP code `2` with text in an unrecognized format. If either effective identity is missing or mismatched, Briosa remains live but fails readiness and rejects MP admission with a not-started unavailable outcome. An operator may attest either claim independently; omit both pairs when runtime verification succeeds:
+The production adapter observes the file/product version of the SDK process uniquely created during activation (without inferring it from COM registration or the configured target), and in Server 0.12.0 and later on this target the readiness probe reads the connected SA application's version at runtime via `Make a System String` (`SA Version`). On a normal matching station, no operator attestation is required. Earlier servers could admit a different SA release on the strength of a target-version attestation; when this probe recognizes a different release, Briosa refuses MP work even with that attestation. The 2024 probe passed a local licensed check on a matching station on 2026-12-02 and stays **Provisional** until the vendor confirms the version text it reads. See the [SA 2024 validation record](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/development/sa2024-compatibility.md). Operator attestation remains an optional fallback only when runtime evidence is unavailable: for the activated SDK if its process version cannot be observed, or for the connected SA if the readiness probe returns MP code `2` with text in an unrecognized format. If either effective identity is missing or mismatched, Briosa remains live but fails readiness and rejects MP admission with a not-started unavailable outcome. An operator may attest either claim independently; omit both pairs when runtime verification succeeds:
 
 ```json
 {
@@ -76,7 +76,7 @@ The production adapter observes the file/product version of the SDK process uniq
 }
 ```
 
-Each configured claim requires both `Version` and `Reference`; a partial pair fails startup. The reference identifies separately retained evidence and must not contain a path, credential, license value, or sensitive host detail. It is validated for presence but never returned by discovery or written to default logs. Record the version actually supported by the evidence rather than copying the package target as an assumption. See the [runtime boundary](../../../../docs/architecture/runtime-boundary-and-lifecycle.md) for precedence and release-gate limits.
+Each configured claim requires both `Version` and `Reference`; a partial pair fails startup. The reference identifies separately retained evidence and must not contain a path, credential, license value, or sensitive host detail. It is validated for presence but never returned by discovery or written to default logs. Record the version actually supported by the evidence rather than copying the package target as an assumption. See the [runtime boundary](https://github.com/spatialanalyzer/briosa/blob/main/docs/architecture/runtime-boundary-and-lifecycle.md) for precedence and release-gate limits.
 
 Debug source hosting enables the standard .NET user-secrets provider for these same four keys. User-secrets keeps the local values out of tracked settings and launch profiles, but it is not an evidence vault; retain the independently established evidence elsewhere. Release builds do not carry the user-secrets project identity. The complete source command and configuration procedure is tracked in issue #120.
 
@@ -128,7 +128,7 @@ The response reports the active policy:
 | `admission_profile` | The resolved profile name: `read-only`, `standard`, `device`, or `full`. |
 | `policy_fingerprint` | The value-free `sha256:<hex>` policy fingerprint that startup also records in the audit log. It covers every admission input: the policy semantics version, the profile and its definition, the isolation mode, flag settings, overrides, and for every registered operation its descriptor metadata (MP step, effect, replay safety, execution scope, and author risk flags), reviewed classification, and request options. Any change to an input changes the fingerprint, and two servers with equal fingerprints make the same static admission decisions. It never reveals a configured value. |
 
-Each entry includes its stable operation ID, gRPC service and RPC, fully qualified method, [MP step](#mp-step), reviewed read-only/mutating/unknown effect classification, replay safety, and execution scope, plus its reviewed classification row from [`OperationClassification.cs`](../../src/Briosa.Server/Security/OperationClassification.cs):
+Each entry includes its stable operation ID, gRPC service and RPC, fully qualified method, [MP step](#mp-step), reviewed read-only/mutating/unknown effect classification, replay safety, and execution scope, plus its reviewed classification row from [`OperationClassification.cs`](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/src/Briosa.Server/Security/OperationClassification.cs):
 
 | Field | Values |
 | --- | --- |
@@ -147,7 +147,7 @@ Server 0.10.0 sends neither `policy_denial` nor `request_options`, and clients b
 
 Server 0.10.2 and later set it on every entry, admitted or denied. Earlier servers leave it empty, and clients that predate the field ignore it. It never affects admission. `policy_fingerprint` already covered each operation's MP step, so reporting the step left the fingerprint unchanged.
 
-Discovery advertises the static row. A request option can still turn on operator UI or leave device work running at call time; the server then decides that request with the added `interactive_ui` flag or as an exclusive workflow, and can deny an advertised operation. See [request options](command-policy-and-auditing.md#request-options).
+Discovery advertises the static row. A request option can still turn on operator UI or leave device work running at call time; the server then decides that request with the added `interactive_ui` flag or as an exclusive workflow, and can deny an advertised operation. See [request options](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/command-policy-and-auditing.md#request-options).
 
 Set `include_denied` to `true` to list every registered operation instead, so a client can explain why one is unavailable. Admitted entries are unchanged. Each denied entry carries its classification row and the precedence step that denied it:
 
@@ -161,7 +161,7 @@ Set `include_denied` to `true` to list every registered operation instead, so a 
 
 A denied entry is not callable; the call returns the typed `PermissionDenied` outcome. The denial reason names a precedence step, never a configured value.
 
-On Server 0.10.1 and later, each denied entry also carries `policy_denial`, the same detail that a denied call carries in its typed error (see [typed denial detail](command-policy-and-auditing.md#typed-denial-detail)):
+On Server 0.10.1 and later, each denied entry also carries `policy_denial`, the same detail that a denied call carries in its typed error (see [typed denial detail](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/command-policy-and-auditing.md#typed-denial-detail)):
 
 | `policy_denial` field | Meaning |
 | --- | --- |
@@ -170,7 +170,7 @@ On Server 0.10.1 and later, each denied entry also carries `policy_denial`, the 
 | `admission_profile` | Only for `PROFILE`: the active profile. A profile denial names no flag, because the profile or its `read-only` effect filter can exclude an operation for more than one reason. |
 | `request_option_field` | The request field that decided, when a request option did. An entry's own row decision never names one. |
 
-Discovery never reports `CALLER_PROFILE` or `CALLER_FLAG`, or the caller fields of the detail. It does not read the `briosa-caller-restriction` header, so it lists the server's own decisions; a call that sends the header can be denied for an operation listed as admitted (see [caller restriction](command-policy-and-auditing.md#caller-restriction)).
+Discovery never reports `CALLER_PROFILE` or `CALLER_FLAG`, or the caller fields of the detail. It does not read the `briosa-caller-restriction` header, so it lists the server's own decisions; a call that sends the header can be denied for an operation listed as admitted (see [caller restriction](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/command-policy-and-auditing.md#caller-restriction)).
 
 ### Request options in discovery
 
@@ -186,6 +186,6 @@ On Server 0.10.1 and later, `request_options` lists the operation's reviewed req
 
 The options of an admitted operation appear in the default response too. For example, under `standard` the default response lists `QueryPointsToObjects` as `ADMITTED`, and its `show_results_dialog` option as `DENIED_PROFILE` with `request_option_field` set. The per-option decision answers that one question only. The server decides a request that turns on several options with all of them together, and then names the first option of the deciding effect in its reviewed order. When the operation's own row is denied, an option can keep that decision without naming a field, or change it when a step of higher precedence applies: a `BACKGROUND_WORK` option is `DENIED_EXCLUSIVE` even when an override denies the operation. Clients do not pre-validate requests from this description; the server still decides each request.
 
-Serialization covers one MP sequence, not a workflow spanning RPCs. See the [workflow-isolation guide](workflow-isolation.md) before coordinating multiple operations through one target.
+Serialization covers one MP sequence, not a workflow spanning RPCs. See the [workflow-isolation guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/workflow-isolation.md) before coordinating multiple operations through one target.
 
 Discovery does not expose hostnames, ports, process IDs, status codes, raw diagnostics, license information, credentials, MP arguments, returned values, or the complete installed SpatialAnalyzer command inventory.
