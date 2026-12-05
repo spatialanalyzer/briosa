@@ -97,6 +97,14 @@ stays **Provisional** until the vendor confirms the format. See the
 The [instrument scenarios](../docs/operations/legacy-instruments.md) are separately
 opt-in and require approved hardware fixtures.
 
+`Test-LicensedCliSmoke.ps1` is the entry point for a licensed smoke check of the
+packaged CLI and MCP server. It refuses to start without
+`-ConfirmLicensedSpatialAnalyzerTest` and a checkout that matches the reviewed
+commit. `Test-CliScenarios.ps1` sends the same fixed requests to a fake worker in
+its two `fixed-smoke-*` sessions and records the SHA-256 of both smoke scripts.
+No licensed CLI smoke run has been made on SA `2024.1.0508.5`; one needs the
+maintainer's separate authorization.
+
 `Test-LicensedRunnerState.ps1` and `Verify-LicensedRunnerWorkflow.ps1` protect the separately dispatched self-hosted runner workflow.
 
 ## Binding facts
