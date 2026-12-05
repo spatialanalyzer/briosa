@@ -102,7 +102,7 @@ internal sealed partial class BridgeEngine
             failure = exception;
         }
 
-        _afterSend?.Invoke();
+        _afterSend?.Invoke(cancellationToken);
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
@@ -114,14 +114,14 @@ internal sealed partial class BridgeEngine
             var foreign = LifecycleStates.HasErrorTrailer(failure.Trailers, ApplicationLifecycleResult.ErrorTrailer);
             if (error is null)
             {
-                var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
                 if (malformed || foreign)
                 {
                     ApplicationLifecycleResult.Conflict(envelope, facts, request, state: null, "lifecycle_error");
                 }
                 else
                 {
-                    UnknownApplicationResult(envelope, facts, request.Action, "transport", code);
+                    UnknownApplicationResult(envelope, facts, request.Action, "transport",
+                        ChangeTransportCode(connection, failure.StatusCode, cancellationToken));
                 }
                 return;
             }

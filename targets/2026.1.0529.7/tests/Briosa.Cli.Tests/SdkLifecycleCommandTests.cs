@@ -97,7 +97,7 @@ public sealed class SdkLifecycleCommandTests
         };
         server.Reply = call => call.Path == Read ? SdkRead(State(SpatialAnalyzerSdkState.Stopped)) : reply;
         var environment = condition == "fault"
-            ? BridgeEnvironment.Default with { AfterSend = () => throw new InvalidOperationException("private-value") }
+            ? BridgeEnvironment.Default with { AfterSend = _ => throw new InvalidOperationException("private-value") }
             : null;
 
         var run = await CliRun.RunAsync(Arguments("start-spatial-analyzer-sdk", server), environment);
@@ -137,7 +137,8 @@ public sealed class SdkLifecycleCommandTests
         await cancellation.CancelAsync();
 
         var run = await pending;
-        Assert.Equal(changing ? 16 : 4, run.ExitCode);
+        Assert.Equal(changing ? 16 : 3, run.ExitCode);
+        Assert.Equal(changing ? "transport-cancelled" : "client-cancelled-before-send", run.DiagnosticCode);
         Assert.Equal(changing, RequestSent(run));
         Assert.Equal(changing ? "unknown" : "not_accepted", Fact(run, "acceptance"));
         Assert.Equal(heldMethod, run.Envelope["transport"]!["method"]!.GetValue<string>());

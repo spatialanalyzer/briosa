@@ -10,7 +10,9 @@ namespace Briosa.Cli.Engine;
 /// Where result files go, and the clock that names them. Spill files go in the
 /// directory <see cref="SpillComponents"/> names below <see cref="SpillBase"/>; every
 /// component below the base is managed and verified by the CLI. Tests may replace the
-/// SHA-256 computation, and may inject a fault right after an MP request was sent.
+/// SHA-256 computation, and may run code right after an MP or lifecycle changing request
+/// returned, before its outcome is read, given the caller's token: to inject a fault, or
+/// to cancel at that fixed point.
 /// </summary>
 internal sealed record BridgeEnvironment(
     IResultFileSystem Files,
@@ -18,7 +20,7 @@ internal sealed record BridgeEnvironment(
     IReadOnlyList<string> SpillComponents,
     TimeProvider Time,
     Func<byte[], byte[]>? Sha256 = null,
-    Action? AfterSend = null)
+    Action<CancellationToken>? AfterSend = null)
 {
     public static BridgeEnvironment Default { get; } = new(ResultFileSystem.Instance, ResultFileSystem.DefaultSpillBase,
         ResultFileSystem.DefaultSpillComponents, TimeProvider.System);
@@ -78,7 +80,7 @@ internal sealed partial class BridgeEngine
     private readonly LoopbackEndpoint _endpoint;
     private readonly ResultDelivery _delivery;
     private readonly BriosaConnection? _attachment;
-    private readonly Action? _afterSend;
+    private readonly Action<CancellationToken>? _afterSend;
 
     /// <summary>
     /// One engine serves one attached loopback endpoint. Without an
@@ -476,7 +478,7 @@ internal sealed partial class BridgeEngine
 
         try
         {
-            _afterSend?.Invoke();
+            _afterSend?.Invoke(cancellationToken);
             return Conclude(envelope, connection, call, observation, request, output, data);
         }
         catch (Exception)

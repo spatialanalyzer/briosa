@@ -160,7 +160,7 @@ public sealed class ApplicationLifecycleCommandTests
             _ => FakeReply.Ok(new CloseOwnedSpatialAnalyzerResponse { State = NotRunning() })
         };
         var environment = scenario == "fault"
-            ? BridgeEnvironment.Default with { AfterSend = () => throw new InvalidOperationException("private-value") }
+            ? BridgeEnvironment.Default with { AfterSend = _ => throw new InvalidOperationException("private-value") }
             : null;
         var run = await CliRun.RunAsync(Arguments(CloseCommand, server, "--expected-application-generation", "1"), environment);
 
