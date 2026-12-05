@@ -42,6 +42,18 @@ function Add-CiStep([string]$Copy, [string[]]$Lines) {
     Set-Text "$Copy/.github/workflows/ci.yml" "      - name: Build solution`n" (($Lines -join "`n") + "`n`n      - name: Build solution`n")
 }
 
+# Removes one target leg from the package-smoke job's matrix alone: only that job's text
+# is edited, whatever else it or another job sets.
+function Remove-PackageLeg([string]$Copy, [string]$Leg) {
+    $path = "$Copy/.github/workflows/ci.yml"
+    $text = [IO.File]::ReadAllText($path)
+    $job = [regex]::Match($text, '(?ms)^  package-smoke:\n.*?(?=^  [A-Za-z0-9_-]+:\n|\z)')
+    if (-not $job.Success) { throw "Fixture text was not found in ${path}: the package-smoke job" }
+    $entry = "          - sa_version: $Leg`n            path: targets/$Leg`n"
+    if (-not $job.Value.Contains($entry, [StringComparison]::Ordinal)) { throw "Fixture text was not found in ${path}: $entry" }
+    [IO.File]::WriteAllText($path, $text.Remove($job.Index, $job.Length).Insert($job.Index, $job.Value.Replace($entry, '')))
+}
+
 function Invoke-Checker([string]$Copy) {
     & $checker -WorkflowPath (Join-Path $Copy '.github/workflows/ci.yml') -RepositoryRoot $Copy 6>$null | Out-Null
 }
@@ -131,10 +143,6 @@ try {
     $cliStep = "      - name: Run packaged CLI and MCP scenarios`n" +
         "        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1`n" +
         "          -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-`${{ matrix.target.sa_version }}-win-x64.zip`n`n"
-    $packageLegs = "    name: SA `${{ matrix.target.sa_version }} package and protocol smoke`n    runs-on: windows-latest`n" +
-        "    timeout-minutes: 25`n    strategy:`n      fail-fast: false`n      matrix:`n        target:`n" +
-        "          - sa_version: 2026.1.0529.7`n            path: targets/2026.1.0529.7`n" +
-        "          - sa_version: 2024.1.0508.5`n            path: targets/2024.1.0508.5`n"
     Assert-Rejected 'CI without the CLI scenarios' {
         param($c) Set-Text "$c/.github/workflows/ci.yml" $cliStep ''
     } "$cliRule.*the package job runs them 0 times"
@@ -144,8 +152,7 @@ try {
                 "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '$leg'`n        shell: pwsh`n"
         } "$cliRule.*their step has the keys name, if, shell, run, not name, shell and run"
         Assert-Rejected "a package job without the $leg leg" {
-            param($c) Set-Text "$c/.github/workflows/ci.yml" $packageLegs `
-                $packageLegs.Replace("          - sa_version: $leg`n            path: targets/$leg`n", '')
+            param($c) Remove-PackageLeg $c $leg
         } "$cliRule.*the package job has no $([regex]::Escape($leg)) leg"
     }
     Assert-Rejected 'CLI scenarios after the diagnostics upload' {

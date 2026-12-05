@@ -322,6 +322,9 @@ packaged server with a fake worker and a fake SpatialAnalyzer application. The
 packaged check records per-request gRPC timings from the tool result. No
 licensed run of the MCP server on this target has been made; see
 [validation on this target](briosa-cli.md#validation-on-this-target).
+Run A of the [licensed check](../testing/licensed-cli-lifecycle.md) covers
+`lifecycle status`, Start, Connect, Stop, and one query through MCP. Both
+licensed runs await separate authorization and have not been run.
 
 ## Results
 
