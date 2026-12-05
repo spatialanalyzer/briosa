@@ -1034,6 +1034,16 @@ are not evidence for this target. The licensed checks of this target's server,
 listed in the [SA 2024 validation record](../development/sa2024-compatibility.md),
 did not use the CLI.
 
+The [licensed check](../testing/licensed-cli-lifecycle.md) defines two runs on a
+licensed SpatialAnalyzer `2024.1.0508.5` station. Run A covers `lifecycle
+status`, Start, Connect, Stop, and one read-only query
+(`analysis_operations.get_number_of_collections`) through the CLI and through
+MCP. Run B covers Launch and Close through the CLI. Both licensed runs await
+separate authorization and have not been run. Even after both have run, these
+cases would remain tested against fakes only: Recover, Reconnect, Launch and
+Close over MCP, the failure, dialog, contention, and restart cases, and
+servers older than the one selected for the licensed check.
+
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.

@@ -206,7 +206,6 @@ jobs:
         run: ./eng/Test-HarnessServerConfiguration.ps1
 
       - name: Test CLI lifecycle check offline
-        if: matrix.target.sa_version == '2026.1.0529.7'
         shell: pwsh
         run: ./eng/Test-CliLifecycleOffline.ps1
 
