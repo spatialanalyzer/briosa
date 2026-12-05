@@ -903,4 +903,3 @@ SDK advertises a `logging` capability; this server sends no log messages through
   [validation on this target](briosa-cli.md#validation-on-this-target).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
-- The `2026.1.0529.7` target.

@@ -190,8 +190,13 @@ SpatialAnalyzer version itself. Its readiness probe runs once per attachment,
 after the activated SDK version matches, by its process version or by evidence
 the operator saved. On Connect:
 
-- Before the probe, `server_info.connected_spatial_analyzer_identity.source` is
-  `RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE`.
+- After the SDK starts and before the probe,
+  `server_info.connected_spatial_analyzer_identity.source` depends on what the
+  operator saved. With no connected-SpatialAnalyzer version saved, it is
+  `RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE`. With one saved, it is
+  `RUNTIME_IDENTITY_EVIDENCE_SOURCE_OPERATOR_ATTESTATION`, and `match_state`
+  compares the saved version with this target. In both cases `ready_for_mp` is
+  still false.
 - When the probe reads `2024.1.0508.5`, Connect reaches readiness for MP work
   with no connected-SpatialAnalyzer version saved by the operator. `status` and
   `lifecycle status` report the version as runtime-verified
@@ -201,9 +206,10 @@ the operator saved. On Connect:
   `lifecycle_failed`, exit 14, `runtime-identity-not-ready`. The identity's
   `match_state` is `RUNTIME_IDENTITY_MATCH_STATE_MISMATCH`, and
   `ready_for_mp` is false.
-- A connected-SpatialAnalyzer version the operator saved is used only when the
-  probe succeeds but returns text the server does not recognize. Runtime
-  evidence otherwise takes precedence over it.
+- A connected-SpatialAnalyzer version the operator saved admits MP work only
+  when it matches this target and the probe succeeds but returns text the
+  server does not recognize. Runtime evidence otherwise takes precedence over
+  it.
 
 With Server 0.10.0 to 0.11.0 for this target, Connect reaches readiness only
 where the operator saved connected-SpatialAnalyzer version evidence. The probe
@@ -1034,4 +1040,3 @@ did not use the CLI.
 - A licensed run of the CLI and MCP server on SpatialAnalyzer `2024.1.0508.5`,
   for read-only calls and lifecycle changes alike. It is a separate, separately
   authorized step.
-- The `2026.1.0529.7` target.
