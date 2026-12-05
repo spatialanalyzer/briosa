@@ -684,9 +684,18 @@ it, the same as the CLI's first `Ctrl+C`:
   unknown (`completion_evidence_unavailable`, `client-cancelled`): SpatialAnalyzer may
   still run the read. Discovery cancelled before the changing request leaves
   that request unsent. For `briosa_query`, cancelling discovery before the MP
-  request gives `rejected_locally` with `client-cancelled-before-send`.
+  request gives `rejected_locally` with `client-cancelled-before-send`. A
+  lifecycle tool gives the same when the host cancels it during discovery or
+  during a lifecycle state read before the changing request. This includes
+  `briosa_lifecycle_status`.
 - If the host cancels the changing RPC after hand-off, the SDK or application
-  change may still take effect for every client. Cancelling the refresh after a terminal
+  change may still take effect for every client. If the request ends with a bare
+  gRPC status, the outcome is `lifecycle_outcome_unknown` with
+  `transport-cancelled`, whatever status the gRPC client observed. Standard
+  error shows it, for example
+  `briosa_start_spatial_analyzer_sdk: lifecycle_outcome_unknown (transport-cancelled)`.
+  A typed reply or an OK response that arrived first keeps its outcome.
+  Cancelling the refresh after a terminal
   lifecycle reply preserves the outcome in that reply. Any change the server
   completed still stands. The host gets no tool response. Cancellation before
   the HTTP/2 stream opens can leave the attachment usable. An abandoned stream

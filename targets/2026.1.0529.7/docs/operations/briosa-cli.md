@@ -199,7 +199,11 @@ SDK state before submission.
   other than not started. Ask the operator to inspect the station. A different
   incident with an unknown outcome, such as a worker exit during a call, can
   allow recovery with `earlier-command-may-have-run`.
-- A failed prerequisite read returns `server_unreachable`. An unrecognized
+- A failed prerequisite read returns `server_unreachable` with
+  `lifecycle-read-failed`. If the caller cancelled the read, for example with
+  `Ctrl+C`, the result is `rejected_locally` (exit 3) with
+  `client-cancelled-before-send`, and no change was sent. `lifecycle status`
+  reports its own reads the same way. An unrecognized
   lifecycle state returns `lifecycle-state-not-understood`. The lifecycle read
   emits `sdk-connected-application-not-running` if the SDK reports a
   connection while the server observes that SpatialAnalyzer is absent or exited.
@@ -263,7 +267,7 @@ does not authorize sending Close again.
 | The shutdown bound expired with any other state. | Exit 15 with `server_stopped_waiting` and `unknown` effect. The server's close request returned true and it did not observe exit of the named generation. |
 | A typed `application-lifecycle-request-withdrawn` arrives for Launch. | Exit 16. A fault while the caller cancels can produce this diagnostic after start. |
 | A typed `application-lifecycle-caller-stopped-waiting` arrives for Launch. | Exit 15 with `continuing`. The server finishes the accepted launch under its startup bound. |
-| The caller's own cancellation or deadline gives a bare status after hand-off. | Exit 16. Close has no separate acceptance point at the server. |
+| The caller's own cancellation or deadline gives a bare status after hand-off. | Exit 16. Close has no separate acceptance point at the server. A cancellation reports `transport-cancelled`, whatever status the client observed. |
 
 ## Lifecycle results
 
@@ -312,7 +316,12 @@ After a terminal typed reply the CLI refreshes `GetServerInfo` and then SDK
 state. A failed refresh adds `lifecycle-refresh-failed` and preserves the
 request's outcome. Interrupting the refresh preserves the outcome established by
 the terminal reply. If `Ctrl+C` interrupts the changing request after hand-off
-and no trustworthy reply arrives, read lifecycle state before choosing a next action.
+and the request ends with a bare gRPC status, the result is exit 16 with
+`transport-cancelled`. `transport.status` and `grpc_requests` keep the status
+the gRPC client observed. It can be `INTERNAL` or `UNAVAILABLE` when the
+cancellation lands as the response begins to arrive. A typed reply or an OK
+response that arrived first keeps its outcome. Either way, read lifecycle state
+before choosing a next action.
 Guidance on identity evidence uses the refreshed information
 only when the last state read matches the generation and revision in the reply.
 On Server releases containing the runtime version probe, recognized connected
@@ -641,7 +650,7 @@ outputs, or whole result, the server could not deliver, for example
 | 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved. |
 | 1 | `internal_error` | The CLI failed unexpectedly before sending any operation. |
 | 2 | `usage_error` | The command line could not be read. Nothing was sent. When present, `data.usage` shows the current `help` text. |
-| 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
+| 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending, including cancellation during a lifecycle state read. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
 | 4 | `server_unreachable` | The server could not be reached, or discovery failed with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, or `UNKNOWN`. No operation was sent. |
 | 5 | `server_incompatible` | The server answered but the CLI could not use it for this command. Causes include an [unsupported server version or target](#server-versions), an incompatible server reply, an inconsistent listing (`capabilities-inconsistent` indicates a duplicate operation ID or method, a row whose method differs from its service and RPC, or an operation ID that does not [name its method](#the-operation-and-its-method)), a discovery reply that declares a message larger than the CLI accepts (`discovery-response-too-large`), or another discovery status such as `RESOURCE_EXHAUSTED` without that evidence (`transport-resource-exhausted`). No operation was sent. |
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
