@@ -1208,6 +1208,26 @@ foreach ($surface in @('CLI', 'MCP')) {
                 } } }
         $count++
     }
+    if ($surface -ceq 'MCP') {
+        # The MCP reporting fallback before the change was sent copies the timed reads.
+        Test-Scenario @{ name = 'pre-send reporting fallback keeps its read timing over MCP'; run = 'A'; surface = $surface
+            changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
+            check = 'server_identity'; failedTimingCount = 1
+            reply = @{ outcome = 'internal_error'; request_sent = $false; acceptance = 'not_accepted'; effect = $null }
+            setup = @{ app = 'RUNNING'; owner = 'EXTERNAL'; unsentConnect = $true; timingRpc = 'ConnectToSpatialAnalyzer'
+                timingEdit = { param($Envelope)
+                    $Envelope.outcome = 'internal_error'; $Envelope.exit_code = 1
+                    $Envelope.failure = @{ source = 'cli'; diagnostic_code = 'result-report-failed' }
+                    $Envelope.server = $null; $Envelope.transport = $null
+                    $Envelope.data.request = @{ rpc = 'ConnectToSpatialAnalyzer'; request_sent = $false; acceptance = 'not_accepted'
+                        completion = $null; effect = $null; evidence = 'cli'; failure_kind = $null; recovery_guidance = $null
+                        deadline_milliseconds = $null }
+                    $Envelope.data.server_info = $null; $Envelope.data.server_info_read = $null
+                    $Envelope.data.state_source = $null; $Envelope.data.sdk_state = $null; $Envelope.data.spatial_analyzer_state = $null
+                    $Envelope.data.grpc_requests = @($Envelope.data.grpc_requests[0])
+                } } }
+        $count++
+    }
     Test-Scenario @{ name = "Connect claims no association and supplies one over $surface"; run = 'A'; surface = $surface
         changes = 'StartSpatialAnalyzerSdk,ConnectToSpatialAnalyzer'; secondary = ''; handoffReads = 1
         check = 'command_outcome'
