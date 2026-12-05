@@ -14,7 +14,7 @@ namespace Briosa.Cli.Tests;
 /// </summary>
 public sealed class ProtocolRoundTripTests
 {
-    private const int RegisteredOperationCount = 1018;
+    private const int RegisteredOperationCount = 987;
     private static readonly JsonParser ResultParser = new(JsonParser.Settings.Default.WithIgnoreUnknownFields(false));
 
     [Fact]

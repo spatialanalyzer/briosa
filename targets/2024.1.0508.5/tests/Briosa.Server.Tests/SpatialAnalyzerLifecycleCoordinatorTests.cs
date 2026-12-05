@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Briosa.Server.Tests;
 
-public sealed class SpatialAnalyzerLifecycleCoordinatorTests
+public sealed partial class SpatialAnalyzerLifecycleCoordinatorTests
 {
     // A distinct bound, so the virtual clock can tell it from the window poll.
     private static readonly TimeSpan ApplicationStartupTimeout = TimeSpan.FromSeconds(7);
@@ -708,12 +708,15 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
         FakeSdkStateProvider? sdk = null,
         TimeProvider? timeProvider = null,
         TimeSpan? startupTimeout = null,
-        ILogger<SpatialAnalyzerLifecycleCoordinator>? logger = null) =>
+        ILogger<SpatialAnalyzerLifecycleCoordinator>? logger = null,
+        TimeSpan? shutdownTimeout = null,
+        string? installationDiagnostic = null,
+        bool requireInstalledIdentity = false) =>
         new(
             new SpatialAnalyzerApplicationOptions(
                 executablePath,
                 startupTimeout ?? TimeSpan.FromSeconds(1),
-                TimeSpan.FromSeconds(1)),
+                shutdownTimeout ?? TimeSpan.FromSeconds(1), requireInstalledIdentity, installationDiagnostic),
             platform,
             sdk ?? new FakeSdkStateProvider(global::Briosa.SpatialAnalyzerSdkState.Stopped),
             timeProvider ?? TimeProvider.System,
@@ -758,7 +761,13 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
 
         public bool WindowReadyAtStart { get; init; } = true;
 
+        public bool ExitAtStart { get; init; }
+
         public int Starts { get; private set; }
+
+        public int Scans { get; private set; }
+
+        public Action? Starting { get; init; }
 
         // Runs during each scan, which the coordinator performs before accepting a launch.
         public Action? Observing { get; set; }
@@ -766,6 +775,7 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
         public IReadOnlyList<SpatialAnalyzerProcessObservation> ObserveEligibleProcesses(
             string executablePath)
         {
+            Scans++;
             Observing?.Invoke();
             return [.. Observations];
         }
@@ -786,7 +796,13 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
             LastArguments = [.. startInfo.ArgumentList];
             LastUseShellExecute = startInfo.UseShellExecute;
             Starts++;
+            Starting?.Invoke();
             StartedProcess = new FakeOwnedProcess { WindowReady = WindowReadyAtStart };
+            if (ExitAtStart)
+            {
+                StartedProcess.Exit();
+            }
+
             return StartedProcess;
         }
     }
@@ -794,10 +810,12 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
     private sealed class FakeOwnedProcess : ISpatialAnalyzerOwnedProcess
     {
         private volatile bool _windowReady;
+        private volatile bool _hasExited;
+        private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public SpatialAnalyzerProcessIdentity Identity { get; } = new(51, 5200);
 
-        public bool HasExited { get; private set; }
+        public bool HasExited => _hasExited;
 
         // The test shows the main window while a launch waits for it.
         public bool WindowReady
@@ -810,15 +828,60 @@ public sealed class SpatialAnalyzerLifecycleCoordinatorTests
 
         public bool CloseRequested { get; private set; }
 
+        public int CloseDeliveries { get; private set; }
+        public bool AcceptClose { get; set; } = true;
+        public bool ExitOnClose { get; set; } = true;
+        public bool DropWindowOnClose { get; set; }
+        public bool ExitOnWaitCancellation { get; set; }
+        public TaskCompletionSource CloseWaitStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CloseWaitCancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public bool RequestClose()
         {
             CloseRequested = true;
-            HasExited = true;
+            if (!AcceptClose || HasExited)
+            {
+                return false;
+            }
+
+            CloseDeliveries++;
+            if (DropWindowOnClose)
+            {
+                WindowReady = false;
+            }
+
+            if (ExitOnClose)
+            {
+                Exit();
+            }
+
             return true;
         }
 
-        public Task WaitForExitAsync(CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public async Task WaitForExitAsync(CancellationToken cancellationToken)
+        {
+            CloseWaitStarted.TrySetResult();
+            try
+            {
+                await _exit.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                if (ExitOnWaitCancellation)
+                {
+                    Exit();
+                }
+
+                CloseWaitCancelled.TrySetResult();
+                throw;
+            }
+        }
+
+        public void Exit()
+        {
+            _hasExited = true;
+            _exit.TrySetResult();
+        }
 
         public bool Disposed { get; private set; }
 

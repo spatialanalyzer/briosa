@@ -18,10 +18,12 @@ internal sealed class GrpcTestHost : IAsyncDisposable
     private GrpcTestHost(WebApplication app)
     {
         this.app = app;
-        Channel = GrpcChannel.ForAddress(Assert.Single(app.Urls));
+        Endpoint = Assert.Single(app.Urls);
+        Channel = GrpcChannel.ForAddress(Endpoint);
     }
 
     public GrpcChannel Channel { get; }
+    public string Endpoint { get; }
 
     public static async Task<GrpcTestHost> StartAsync<TService>(IWorkerCommandExecutor worker)
         where TService : class
@@ -46,12 +48,20 @@ internal sealed class GrpcTestHost : IAsyncDisposable
         => await StartAsync(services => services.AddSingleton(coordinator),
             app => app.MapGrpcService<SpatialAnalyzerSdkLifecycleService>()).ConfigureAwait(true);
 
+    public static async Task<GrpcTestHost> StartApplicationLifecycleAsync(SpatialAnalyzerLifecycleCoordinator coordinator,
+        Action<WebApplication>? configure = null)
+        => await StartAsync(services => services.AddSingleton(coordinator), app =>
+        {
+            configure?.Invoke(app);
+            app.MapGrpcService<SpatialAnalyzerLifecycleService>();
+        }).ConfigureAwait(true);
+
     /// <summary>Hosts the public discovery service exactly as it projects the supplied state.</summary>
     public static async Task<GrpcTestHost> StartDiscoveryAsync(ServerDiscoveryService discovery)
         => await StartAsync(services => services.AddSingleton(discovery),
             app => app.MapGrpcService<ServerDiscoveryService>()).ConfigureAwait(true);
 
-    private static async Task<GrpcTestHost> StartAsync(
+    internal static async Task<GrpcTestHost> StartAsync(
         Action<IServiceCollection> configureServices,
         Action<WebApplication> mapServices)
     {

@@ -177,7 +177,7 @@ public sealed class ReviewRoundTwoTests
     public void EveryRegisteredOperationIdNamesItsOwnMethodAndNoOther()
     {
         var operations = ServerProjection.AllCapabilities.Operations;
-        Assert.Equal(1018, operations.Count);
+        Assert.Equal(987, operations.Count);
         Assert.Equal(operations.Select(row => row.OperationId).Order(StringComparer.Ordinal),
             GenuineResponses.Operations.Select(operation => operation.OperationId).Order(StringComparer.Ordinal));
         Assert.All(operations, row => Assert.True(BridgeEngine.NamesMethod(row.OperationId, row.GrpcService, row.Rpc), row.OperationId));

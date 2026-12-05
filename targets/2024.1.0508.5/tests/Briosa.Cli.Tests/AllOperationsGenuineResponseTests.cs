@@ -29,7 +29,7 @@ public sealed class AllOperationsGenuineResponseTests(ITestOutputHelper output)
         var groups = new Dictionary<string, int>(StringComparer.Ordinal);
         var cases = new Dictionary<string, int>(StringComparer.Ordinal);
         var operations = GenuineResponses.Operations;
-        Assert.Equal(1018, operations.Count);
+        Assert.Equal(987, operations.Count);
         foreach (var operation in operations)
         {
             foreach (var (label, reply) in Replies(operation))

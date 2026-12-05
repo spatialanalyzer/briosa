@@ -27,6 +27,7 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         Channel.CreateUnbounded<WorkerControlMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _waitingForExit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkerConnectionSnapshot _connection;
     private int _exited;
 
@@ -172,8 +173,13 @@ internal sealed class ScriptedWorkerProcess : IWorkerProcess
         }
     }
 
-    public Task WaitForExitAsync(CancellationToken cancellationToken = default) =>
-        _exit.Task.WaitAsync(cancellationToken);
+    public Task WaitingForExit => _waitingForExit.Task;
+
+    public Task WaitForExitAsync(CancellationToken cancellationToken = default)
+    {
+        _waitingForExit.TrySetResult();
+        return _exit.Task.WaitAsync(cancellationToken);
+    }
 
     public ValueTask TerminateAsync(CancellationToken cancellationToken = default)
     {

@@ -12,10 +12,10 @@ public sealed class BridgeTierTests(ITestOutputHelper output)
 {
     private static readonly IReadOnlyDictionary<BridgeTier, int> PinnedCounts = new Dictionary<BridgeTier, int>
     {
-        [BridgeTier.ReadOnly] = 184,
+        [BridgeTier.ReadOnly] = 180,
         [BridgeTier.ReadOnlyRestricted] = 17,
-        [BridgeTier.Mutating] = 645,
-        [BridgeTier.Excluded] = 172
+        [BridgeTier.Mutating] = 630,
+        [BridgeTier.Excluded] = 160
     };
 
     [Fact]
