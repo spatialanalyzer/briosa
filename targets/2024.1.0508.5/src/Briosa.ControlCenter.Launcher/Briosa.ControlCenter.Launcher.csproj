@@ -4,6 +4,8 @@
     <PlatformTarget>x64</PlatformTarget><RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <AssemblyName>Briosa.ControlCenter</AssemblyName>
     <ApplicationIcon>../Briosa.ControlCenter/Assets/AppIcon/briosa.ico</ApplicationIcon>
+    <!-- The SDK's default declarations plus long-path awareness (#519). -->
+    <ApplicationManifest>../app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <!-- Shared with the server and worker in the package directory; see Directory.Packages.props. -->
