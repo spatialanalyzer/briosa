@@ -63,14 +63,14 @@ foreach ($gate in @(
     }
 }
 
-# The SA 2026.1.0529.7 package ships Briosa.Cli.exe, and ordinary CI runs its packaged CLI
-# and MCP scenarios (#445) on that target's package leg only: the 2024.1.0508.5 package has
-# no CLI yet (#447). The step comes after the package build and before the diagnostics
+# The SA 2026.1.0529.7 and 2024.1.0508.5 packages both ship Briosa.Cli.exe, and ordinary
+# CI runs the packaged CLI and MCP scenarios (#445, #447) on every leg of the package job,
+# with no condition. The step comes after the package build and before the diagnostics
 # upload, which keeps its output on failure. Read as parsed YAML in the subset
 # WorkflowYaml.psm1 accepts; a construct outside it fails here with its file and line.
 Import-Module (Join-Path $PSScriptRoot 'WorkflowYaml.psm1') -Force
 $cliScenarioRun = './eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-${{ matrix.target.sa_version }}-win-x64.zip'
-$cliScenarioCondition = "matrix.target.sa_version == '2026.1.0529.7'"
+$cliScenarioLegs = @('2026.1.0529.7', '2024.1.0508.5')
 $cliFindings = [Collections.Generic.List[string]]::new()
 $ciYaml = ConvertFrom-WorkflowYaml -Path $resolvedWorkflowPath
 foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
@@ -82,7 +82,9 @@ foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
         continue
     }
     $legs = @($jobEntry.Value['strategy']['matrix']['target'] | ForEach-Object { $_['sa_version'] })
-    if ($legs -cnotcontains '2026.1.0529.7') { $cliFindings.Add('the package job has no 2026.1.0529.7 leg') }
+    foreach ($leg in $cliScenarioLegs) {
+        if ($legs -cnotcontains $leg) { $cliFindings.Add("the package job has no $leg leg") }
+    }
     if ($cli.Count -ne 1) {
         $cliFindings.Add("the package job runs them $($cli.Count) times")
         continue
@@ -92,8 +94,7 @@ foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
     # either, no other condition, and a command with nothing appended that could hide a
     # failure ('|| true', 'exit 0').
     if ($jobEntry.Value.Contains('continue-on-error')) { $cliFindings.Add('the package job continues on error') }
-    if ((@($step.Keys) -join ',') -cne 'name,if,shell,run') { $cliFindings.Add("their step has the keys $(@($step.Keys) -join ', '), not name, if, shell and run") }
-    if ([string]$step['if'] -cne $cliScenarioCondition) { $cliFindings.Add("their step's condition is not ""$cliScenarioCondition""") }
+    if ((@($step.Keys) -join ',') -cne 'name,shell,run') { $cliFindings.Add("their step has the keys $(@($step.Keys) -join ', '), not name, shell and run") }
     if ([string]$step['shell'] -cne 'pwsh') { $cliFindings.Add('their step does not use pwsh') }
     if ($runs[$cli[0]] -cne $cliScenarioRun) { $cliFindings.Add("their step does not run '$cliScenarioRun'") }
     $build = [Array]::FindIndex([string[]]$runs, [Predicate[string]] { param($run) $run -match '^\./eng/Test-WindowsPackage\.ps1\b' })
@@ -106,7 +107,7 @@ foreach ($jobEntry in @($ciYaml['jobs'].GetEnumerator())) {
     if ($upload -lt $cli[0]) { $cliFindings.Add('the client scenario diagnostics upload does not follow them') }
 }
 if ($cliFindings.Count -gt 0) {
-    throw "Ordinary CI workflow must run the packaged CLI and MCP scenarios once, in the package job's SA 2026.1.0529.7 leg, after the package build and before the diagnostics upload: $($cliFindings -join '; ')."
+    throw "Ordinary CI workflow must run the packaged CLI and MCP scenarios once, on every leg of the package job, which has the SA 2026.1.0529.7 and 2024.1.0508.5 legs, after the package build and before the diagnostics upload: $($cliFindings -join '; ')."
 }
 
 $resolvedRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)
@@ -293,6 +294,6 @@ foreach ($file in Get-ChildItem -LiteralPath $githubDirectory -Recurse -File -In
 Write-Host (
     "Ordinary CI workflow runs pull-request validation once, limits push validation to main, " +
     "cancels superseded runs, retains read-only contents permission, and runs the reviewed table gates. " +
-    "The SA 2026.1.0529.7 package leg runs the packaged CLI and MCP scenarios. " +
+    "Every package leg, SA 2026.1.0529.7 and 2024.1.0508.5, runs the packaged CLI and MCP scenarios. " +
     "Every dotnet test in CI, the release workflow and the eng scripts reports a hung test host. " +
     "External workflow and composite actions use immutable commit SHAs.")

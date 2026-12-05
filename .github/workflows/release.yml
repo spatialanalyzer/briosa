@@ -208,7 +208,6 @@ jobs:
           -PackagePath "artifacts/release/briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.target.sa_version }}-win-x64.zip"
 
       - name: Run packaged CLI and MCP scenarios
-        if: matrix.target.sa_version == '2026.1.0529.7'
         shell: pwsh
         run: >
           ./eng/Test-CliScenarios.ps1
@@ -312,7 +311,6 @@ jobs:
           Assert-ReleaseSignatures "artifacts/final-verification/$env:PRODUCT" 'David Lucas'
           Get-ChildItem artifacts/unsigned -File | Where-Object { -not $_.Name.StartsWith($env:PRODUCT + '.') } | Copy-Item -Destination artifacts/signed
       - name: Verify the signed CLI in the final archive
-        if: matrix.sa_version == '2026.1.0529.7'
         shell: pwsh
         env:
           PRODUCT: briosa-${{ needs.version.outputs.value }}-sa-${{ matrix.sa_version }}-win-x64
