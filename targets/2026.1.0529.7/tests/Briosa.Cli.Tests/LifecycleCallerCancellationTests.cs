@@ -254,6 +254,90 @@ public sealed class LifecycleCallerCancellationTests
         Assert.Equal(read == App, run.Data["sdk_state"] is not null);
     }
 
+    /// <summary>Every state read before a change, and a status other than CANCELLED for it.</summary>
+    public static TheoryData<string, string, StatusCode> PrerequisiteReadStatuses()
+    {
+        var data = new TheoryData<string, string, StatusCode>();
+        foreach (var (command, read) in new[]
+        {
+            ("start-spatial-analyzer-sdk", Read), ("connect-to-spatial-analyzer", App), ("connect-to-spatial-analyzer", Read),
+            ("reconnect-to-spatial-analyzer", App), ("reconnect-to-spatial-analyzer", Read),
+            ("recover-spatial-analyzer-sdk", Read), ("stop-spatial-analyzer-sdk", Read)
+        })
+        {
+            data.Add(command, read, StatusCode.Internal);
+            data.Add(command, read, StatusCode.Unavailable);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(PrerequisiteReadStatuses))]
+    public async Task AStateReadBeforeAChangeIsACancellationWhateverStatusTheClientRecorded(string command, string read,
+        StatusCode status)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var (method, arguments) = Changes[command];
+        using var caller = new CancellationTokenSource();
+        var clock = new CancelOnCompletionClock();
+        ArmAtRead(server, clock, caller, read, status, call => PrerequisiteRead(call, command));
+
+        var run = await CliRun.RunAsync(arguments(server), TestEnvironment.Shared.Environment with { Time = clock },
+            caller.Token);
+
+        AssertCancelledRead(run, read, ProtocolJson.StatusName(status));
+        Assert.Equal([CancelledBeforeSendGuidance], Guidance(run));
+        Assert.False(RequestSent(run));
+        Assert.DoesNotContain(server.Calls, call => call.Path == method);
+    }
+
+    [Theory]
+    [InlineData(Read, StatusCode.Internal)]
+    [InlineData(Read, StatusCode.Unavailable)]
+    [InlineData(App, StatusCode.Internal)]
+    [InlineData(App, StatusCode.Unavailable)]
+    public async Task ALifecycleStatusReadIsACancellationWhateverStatusTheClientRecorded(string read, StatusCode status)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        using var caller = new CancellationTokenSource();
+        var clock = new CancelOnCompletionClock();
+        ArmAtRead(server, clock, caller, read, status, call => call.Path == App ? ApplicationRead() : SdkRead(State()));
+
+        var run = await CliRun.RunAsync(["lifecycle", "status", "--endpoint", server.Endpoint],
+            TestEnvironment.Shared.Environment with { Time = clock }, caller.Token);
+
+        AssertCancelledRead(run, read, ProtocolJson.StatusName(status));
+        Assert.Empty(Guidance(run));
+        Assert.Null(run.Data["request"]);
+    }
+
+    [Theory]
+    [InlineData("start-spatial-analyzer-sdk")]
+    [InlineData(Application.LaunchCommand)]
+    public async Task ABlockedResendKeepsItsCodeWhenTheCallerAlsoCancelled(string command)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var (method, arguments) = Changes[command];
+        var attempts = 0;
+        // The first stream is refused before the server reads it; the HTTP stack's second
+        // submission on the same connection is blocked by the CLI and never arrives.
+        server.Reply = call => call.Path == method
+            ? Interlocked.Increment(ref attempts) == 1 ? FakeReply.RefuseStream() : FakeReply.Status(StatusCode.Internal)
+            : PrerequisiteRead(call, command);
+
+        var run = await RunCancelledAfterSendAsync(arguments(server));
+
+        Assert.Equal(1, Volatile.Read(ref attempts));
+        Assert.Single(server.Calls, call => call.Path == method);
+        Assert.Equal(16, run.ExitCode);
+        Assert.Equal("lifecycle_outcome_unknown", run.Outcome);
+        Assert.Equal("transport", run.Envelope["failure"]!["source"]!.GetValue<string>());
+        Assert.Equal("request-resend-blocked", run.DiagnosticCode);
+        Assert.Equal(method, run.Envelope["transport"]!["method"]!.GetValue<string>());
+        AssertUnknownFacts(run);
+    }
+
     private static FakeReply PrerequisiteRead(ReceivedCall call, string command) => call.Path switch
     {
         App => ApplicationRead(),
@@ -284,6 +368,40 @@ public sealed class LifecycleCallerCancellationTests
         return held.Task;
     }
 
+    // The read ends with the given status, and the caller cancels once the client has
+    // recorded it: when the connection's call observer takes the call's end time, after
+    // the status is fixed and before the failure reaches the command.
+    private static void ArmAtRead(FakeBriosaServer server, CancelOnCompletionClock clock, CancellationTokenSource caller,
+        string read, StatusCode status, Func<ReceivedCall, FakeReply> otherwise) =>
+        server.Reply = call =>
+        {
+            if (call.Path != read)
+            {
+                return otherwise(call);
+            }
+
+            clock.CancelAtNextReading(caller);
+            return FakeReply.Status(status);
+        };
+
+    /// <summary>
+    /// The system clock, except that the first reading after it is armed cancels a caller.
+    /// A lifecycle command reads it only to time its calls, one at a time, so once the
+    /// server has armed it while answering a call, its next reading is that call's end.
+    /// </summary>
+    private sealed class CancelOnCompletionClock : TimeProvider
+    {
+        private CancellationTokenSource? _caller;
+
+        public void CancelAtNextReading(CancellationTokenSource caller) => Volatile.Write(ref _caller, caller);
+
+        public override long GetTimestamp()
+        {
+            Interlocked.Exchange(ref _caller, null)?.Cancel();
+            return base.GetTimestamp();
+        }
+    }
+
     private static async Task<CliRun> RunCancelledAfterSendAsync(string[] arguments)
     {
         using var caller = new CancellationTokenSource();
@@ -294,13 +412,13 @@ public sealed class LifecycleCallerCancellationTests
     private static FakeReply SdkError(StatusCode status, SpatialAnalyzerSdkLifecycleError error) =>
         FakeReply.WithTrailers(status, (SdkLifecycleResult.ErrorTrailer, Convert.ToBase64String(error.ToByteArray())));
 
-    private static void AssertCancelledRead(CliRun run, string read)
+    private static void AssertCancelledRead(CliRun run, string read, string status = "CANCELLED")
     {
         Assert.Equal(3, run.ExitCode);
         Assert.Equal("rejected_locally", run.Outcome);
         Assert.Equal("cli", run.Envelope["failure"]!["source"]!.GetValue<string>());
         Assert.Equal("client-cancelled-before-send", run.DiagnosticCode);
-        AssertReadTransport(run, read, "CANCELLED");
+        AssertReadTransport(run, read, status);
     }
 
     private static void AssertFailedRead(CliRun run, string read)

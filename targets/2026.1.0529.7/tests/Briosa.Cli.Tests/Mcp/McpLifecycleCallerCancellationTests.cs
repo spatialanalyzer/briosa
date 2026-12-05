@@ -86,6 +86,9 @@ public sealed class McpLifecycleCallerCancellationTests
             // The changing response was read in full before the cancellation, so nothing
             // was abandoned and the session stays attached.
             Assert.Equal("attached", (await run.ToolAsync(4, StatusTool, "{}")).SessionState);
+            // Standard input is closed and standard output read to its end before looking for a
+            // response to the cancelled call, so a late one could not be missed.
+            Assert.Equal(0, await run.CloseAsync());
             Assert.DoesNotContain(run.Messages, message => message["id"]?.ToJsonString() == "3");
             Assert.DoesNotContain("session invalid", run.StandardError, StringComparison.Ordinal);
         }
