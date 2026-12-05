@@ -1529,24 +1529,72 @@ $docPins = [ordered]@{
         'Both licensed runs await separate authorization and have not been run.'
     )
 }
-foreach ($document in $docPins.Keys) {
-    $guide = (Get-Content -Raw -LiteralPath (Join-Path $targetRoot "docs/$document")) -replace '\s+', ' '
-    if ($guide.Contains('Both authorized', [StringComparison]::Ordinal) -or
-        $guide.Contains('evidence/cli-lifecycle-licensed-', [StringComparison]::Ordinal) -or
-        (Test-CliSmokeText $guide '(?:\bRun [AB] (?:and Run [AB] )?passed\b|both runs of the \[licensed check\]\([^)]*\) passed)')) {
-        throw "Lifecycle documentation '$document' reports a licensed run that has not been made on this target."
-    }
-    foreach ($sentence in $docPins[$document]) {
-        if (-not $guide.Contains($sentence, [StringComparison]::Ordinal)) {
-            throw "Lifecycle documentation '$document' must state that both licensed runs await separate authorization."
+# The runner writes briosa-cli-lifecycle-licensed-<id>.json and .progress.jsonl, and a
+# published summary is named cli-lifecycle-licensed-<date>.md. A file or link whose name
+# contains cli-lifecycle-licensed, in any case, is a licensed record. The result wording
+# is best effort: the linked sentence, run A or run B passed, and both runs passed.
+$assertNoLicensedRun = {
+    param([string]$Docs)
+    foreach ($document in $docPins.Keys) {
+        $guide = (Get-Content -Raw -LiteralPath (Join-Path $Docs $document)) -replace '\s+', ' '
+        if ($guide.Contains('Both authorized', [StringComparison]::Ordinal) -or
+            (Test-CliSmokeText $guide '(?i)(?:\]\([^)]*|evidence/[^\s)]*)cli-lifecycle-licensed') -or
+            (Test-CliSmokeText $guide '(?i)(?:\brun [ab] (?:and run [ab] )?passed\b|\bboth runs passed\b|both runs of the \[licensed check\]\([^)]*\) passed)')) {
+            throw "Lifecycle documentation '$document' reports a licensed run that has not been made on this target."
+        }
+        foreach ($sentence in $docPins[$document]) {
+            if (-not $guide.Contains($sentence, [StringComparison]::Ordinal)) {
+                throw "Lifecycle documentation '$document' must state that both licensed runs await separate authorization."
+            }
         }
     }
+    if (@(Get-ChildItem -LiteralPath (Join-Path $Docs 'testing') -Recurse -File |
+            Where-Object { $_.Name.IndexOf('cli-lifecycle-licensed', [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -ne 0) {
+        throw 'No licensed CLI lifecycle record exists for this target, so none may be committed before a run.'
+    }
+    $docPins.Count + 1
+}
+$count += & $assertNoLicensedRun (Join-Path $targetRoot 'docs')
+
+# The same guard on a copy of the three documents: it must refuse a runner-named record
+# file, a link to one, and each result wording while the pending sentence stays.
+$docsFixture = Join-Path $scratch 'docs'
+$resetDocsFixture = {
+    if ([IO.Directory]::Exists($docsFixture)) { [IO.Directory]::Delete($docsFixture, $true) }
+    foreach ($document in $docPins.Keys) {
+        $copy = Join-Path $docsFixture $document
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $copy))
+        [IO.File]::Copy((Join-Path $targetRoot "docs/$document"), $copy)
+    }
+}
+& $resetDocsFixture
+$null = & $assertNoLicensedRun $docsFixture
+$count++
+foreach ($name in @('briosa-cli-lifecycle-licensed-0123abcd.json', 'briosa-cli-lifecycle-licensed-0123abcd.progress.jsonl',
+        'CLI-Lifecycle-Licensed-2026-12-04.md')) {
+    & $resetDocsFixture
+    $null = [IO.Directory]::CreateDirectory((Join-Path $docsFixture 'testing/evidence'))
+    [IO.File]::WriteAllText((Join-Path $docsFixture "testing/evidence/$name"), '{}')
+    Assert-Rejected { & $assertNoLicensedRun $docsFixture } 'No licensed CLI lifecycle record exists for this target'
     $count++
 }
-if (@(Get-ChildItem -LiteralPath (Join-Path $targetRoot 'docs/testing') -Recurse -File -Filter 'cli-lifecycle-licensed-*').Count -ne 0) {
-    throw 'No licensed CLI lifecycle record exists for this target, so none may be committed before a run.'
+foreach ($record in @($false, $true)) {
+    & $resetDocsFixture
+    $link = '[record](../testing/evidence/briosa-cli-lifecycle-licensed-0123abcd.json)'
+    [IO.File]::AppendAllText((Join-Path $docsFixture 'operations/briosa-cli.md'), "`nThe $link is committed.`n")
+    if ($record) {
+        $null = [IO.Directory]::CreateDirectory((Join-Path $docsFixture 'testing/evidence'))
+        [IO.File]::WriteAllText((Join-Path $docsFixture 'testing/evidence/briosa-cli-lifecycle-licensed-0123abcd.json'), '{}')
+    }
+    Assert-Rejected { & $assertNoLicensedRun $docsFixture } "Lifecycle documentation 'operations/briosa-cli.md' reports a licensed run"
+    $count++
 }
-$count++
+foreach ($wording in @('CLI lifecycle run A passed, 20 steps.', 'CLI lifecycle run B passed, 8 steps.', 'Both runs passed.')) {
+    & $resetDocsFixture
+    [IO.File]::AppendAllText((Join-Path $docsFixture 'operations/briosa-mcp.md'), "`n$wording`n")
+    Assert-Rejected { & $assertNoLicensedRun $docsFixture } "Lifecycle documentation 'operations/briosa-mcp.md' reports a licensed run"
+    $count++
+}
 $procedure = Get-Content -Raw -LiteralPath (Join-Path $targetRoot 'docs/testing/licensed-cli-lifecycle.md')
 if (-not (Test-CliSmokeText $procedure '(?m)^.*New-WindowsPackage\.ps1 -Version 0\.13\.0.*\(\.\./\.\./\.\./\.\./README\.md#build-a-target\)') -or
     -not (Test-CliSmokeText (Get-Content -Raw -LiteralPath (Join-Path $targetRoot '../../README.md')) '(?m)^## Build a target\r?$')) {
