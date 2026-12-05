@@ -84,8 +84,8 @@ try {
     & "$PSScriptRoot/Prepare-SignedPackage.ps1" -PackagePath $zip -OutputDirectory $staging
     $selected = @(Get-Content (Join-Path $staging 'authenticode-files.txt'))
     if ($selected.Count -ne 2 -or ($selected -match 'ThirdParty|protoset')) { throw 'Signing included third-party content or data, or omitted entry points.' }
-    # A package with the Briosa CLI at its root (SA 2026.1.0529.7, #445): its two first-party
-    # files are signed, its two third-party assemblies keep their own publishers' state.
+    # A package with the Briosa CLI at its root (SA 2026.1.0529.7, #445; SA 2024.1.0508.5, #447):
+    # its two first-party files are signed, its two third-party assemblies keep their own publishers' state.
     $cliTree = Join-Path $root "cli/$name"
     $null = [IO.Directory]::CreateDirectory($cliTree)
     foreach ($leaf in 'manifest.json', 'Briosa.Server.exe', 'Briosa.Worker.exe') {
@@ -98,9 +98,9 @@ try {
     if (($cliSelection -join ',') -cne 'Briosa.Cli.dll,Briosa.Cli.exe,Briosa.Server.exe,Briosa.Worker.exe') {
         throw "Signing selection for the CLI package differs: $($cliSelection -join ',')."
     }
-    # The release workflow requires the CLI's two files signed in the 2026 archive only.
+    # The release workflow requires the CLI's two files signed in the archive of both targets.
     # Unsigned, missing, or third-party, each is refused; a package without the CLI, such
-    # as every 2024.1.0508.5 and earlier server package, still passes the common selection.
+    # as an earlier server package, still passes the common selection.
     $cliFiles = @('Briosa.Cli.exe', 'Briosa.Cli.dll')
     Assert-FailsWith { Assert-ReleaseFileSignatures $cliTree 'Fixture' $cliFiles } 'Missing, invalid, untimestamped, or unexpected-publisher signature: Briosa.Cli.exe' 'An unsigned CLI was accepted.'
     Assert-FailsWith { Assert-ReleaseFileSignatures $tree 'Fixture' $cliFiles } 'Missing first-party release file: Briosa.Cli.exe' 'A package without the CLI satisfied the CLI signature requirement.'

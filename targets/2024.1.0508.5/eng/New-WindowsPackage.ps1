@@ -33,9 +33,9 @@ $workerProject = Join-Path $repositoryRoot "src\Briosa.Worker\Briosa.Worker.cspr
 $desktopProject = Join-Path $repositoryRoot "src\Briosa.ControlCenter\Briosa.ControlCenter.csproj"
 $desktopLauncherProject = Join-Path $repositoryRoot "src\Briosa.ControlCenter.Launcher\Briosa.ControlCenter.Launcher.csproj"
 $cliProject = Join-Path $repositoryRoot "src\Briosa.Cli\Briosa.Cli.csproj"
-# This target's package does not ship the Briosa CLI yet (#447).
-# Test-WindowsPackage.ps1 holds the same choice and checks it.
-$includeCli = $false
+# This target's package ships the Briosa CLI and MCP server, Briosa.Cli.exe, at its
+# root (#447). Test-WindowsPackage.ps1 holds the same choice and checks it.
+$includeCli = $true
 $targetVersion = "2024.1.0508.5"
 $interopRoot = Join-Path $repositoryRoot "interop\SpatialAnalyzer\2024.1.0508.5"
 $interopProvenancePath = Join-Path $interopRoot "Briosa.SpatialAnalyzer.Interop.provenance.json"

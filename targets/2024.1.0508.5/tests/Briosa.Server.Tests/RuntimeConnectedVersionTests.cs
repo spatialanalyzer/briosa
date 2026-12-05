@@ -521,6 +521,11 @@ public sealed class RuntimeConnectedVersionTests
         Assert.Equal(WorkerConnectionFailure.ProcessExited, supervisor.Current.Connection!.Failure);
         Assert.DoesNotContain(supervisor.History, snapshot => snapshot.ReadyForExecution);
         Assert.Equal("utility_operations.set_interaction_mode", Assert.Single(process.Commands).OperationId);
+        var lifecycle = SpatialAnalyzerSdkLifecycleStateProjection.ToPublicState(supervisor.Current);
+        Assert.Equal(SpatialAnalyzerSdkState.Faulted, lifecycle.SdkState);
+        Assert.Equal(SpatialAnalyzerSdkRecoveryState.OperatorActionRequired, lifecycle.RecoveryState);
+        Assert.Equal(lifecycle.SdkGeneration, lifecycle.LastIncident.SdkGeneration);
+        Assert.True(Cli.Engine.BridgeEngine.NeedsOperator(lifecycle, lifecycle.LastIncident));
     }
 
     // P2 (#492 review): only the readiness probe reads the connected SA version. A claim

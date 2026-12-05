@@ -5,6 +5,8 @@
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <Prefer32Bit>false</Prefer32Bit>
     <Description>Public gRPC host for Briosa.</Description>
+    <!-- The SDK's default declarations plus long-path awareness (#519). -->
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <DefineConstants>$(DefineConstants);BRIOSA_DEVELOPMENT_REFLECTION</DefineConstants>

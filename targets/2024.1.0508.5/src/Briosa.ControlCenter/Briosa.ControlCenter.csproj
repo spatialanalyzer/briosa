@@ -9,6 +9,8 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <ApplicationIcon>Assets/AppIcon/briosa.ico</ApplicationIcon>
+    <!-- The SDK's default declarations plus long-path awareness (#519). -->
+    <ApplicationManifest>../app.manifest</ApplicationManifest>
     <Description>Windows tray and status controller for one exact-target Briosa server.</Description>
     <!-- WPF continuations retain the dispatcher; XAML-generated types are public.
          The initial desktop product has an explicitly English UI. -->

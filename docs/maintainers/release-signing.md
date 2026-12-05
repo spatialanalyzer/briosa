@@ -437,8 +437,9 @@ checks are not a global revocation service for already installed software.
 
 Each target's Windows Server ZIP has a recipient-facing `licenses/index.json`.
 The publisher uses MSBuild publish records for the server, worker, Control
-Center launcher and WPF desktop app, and, in the SA 2026.1.0529.7 package, the
-Briosa CLI. Restore-only, build-tool and test
+Center launcher and WPF desktop app, and the Briosa CLI. The SA 2026.1.0529.7
+package ships the CLI from Server 0.11.0, the SA 2024.1.0508.5 package from
+0.13.0. Restore-only, build-tool and test
 dependencies do not count. Each published file must resolve to a package or a
 recognized product output or generated file. Files do not become first-party
 just by living under a target directory. A new vendored asset or other bundle
@@ -491,11 +492,10 @@ third-party notices and the dotnet/runtime sources its assembly compiles in
 attribution of both, with each text's SHA-256, separately from the evidence, so a later version, another
 commit, or evidence naming another valid text fails the gate. Briosa signs
 `Briosa.Cli.exe` and `Briosa.Cli.dll` with the rest of its first-party files and
-neither third-party assembly. The release workflow's signing job also refuses an
-SA 2026.1.0529.7 final archive in which those two files are missing or not
+neither third-party assembly. The release workflow's signing job also refuses a
+final archive of either target in which those two files are missing or not
 validly signed (`Assert-ReleaseFileSignatures`); the common selection requires
-only the files every server package has, so earlier and 2024.1.0508.5 packages
-stay valid.
+only the files every server package has, so earlier packages stay valid.
 
 The package includes the pinned Control Center art and font notices and a
 separate entry for the older icon revision. The publisher checks the brand

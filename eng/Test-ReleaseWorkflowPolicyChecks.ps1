@@ -102,33 +102,53 @@ try {
     Assert-Rejected 'draft refusal without a recovery' {
         param($d) Set-WorkflowText $d 'release.yml' 'Re-run failed jobs' 'Retry'
     } 'must write the maintainer''s recovery'
-    # The SA 2026.1.0529.7 release leg runs the packaged CLI scenarios and requires the signed
-    # CLI in its final archive (#445).
+    # Every release leg, SA 2026.1.0529.7 and 2024.1.0508.5, runs the packaged CLI scenarios
+    # and requires the signed CLI in its final archive (#445, #447).
     $cliRule = 'release\.yml must run the packaged CLI and MCP scenarios and require the signed CLI'
-    $cliScenarioStep = "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '2026.1.0529.7'`n" +
+    $cliScenarioStep = "      - name: Run packaged CLI and MCP scenarios`n" +
         "        shell: pwsh`n        run: >`n          ./eng/Test-CliScenarios.ps1`n" +
         "          -PackagePath `"artifacts/release/briosa-`${{ needs.version.outputs.value }}-sa-`${{ matrix.target.sa_version }}-win-x64.zip`"`n`n"
-    $cliSignatureStep = "      - name: Verify the signed CLI in the final archive`n        if: matrix.sa_version == '2026.1.0529.7'`n"
+    $cliSignatureStep = "      - name: Verify the signed CLI in the final archive`n"
     $cliSignatureCall = "Assert-ReleaseFileSignatures `"artifacts/final-verification/`$env:PRODUCT`" 'David Lucas' @('Briosa.Cli.exe', 'Briosa.Cli.dll')"
+    $suppressed = 'so its failure could be suppressed'
+    $packageLegs = "      sha256_sa_2024_1_0508_5: `${{ steps.digest.outputs.sha256_sa_2024_1_0508_5 }}`n    strategy:`n" +
+        "      fail-fast: false`n      matrix:`n        target:`n" +
+        "          - sa_version: 2026.1.0529.7`n            path: targets/2026.1.0529.7`n" +
+        "          - sa_version: 2024.1.0508.5`n            path: targets/2024.1.0508.5`n"
+    $signLegs = "        include:`n          - sa_version: 2026.1.0529.7`n            digest_output: sha256_sa_2026_1_0529_7`n" +
+        "          - sa_version: 2024.1.0508.5`n            digest_output: sha256_sa_2024_1_0508_5`n"
     Assert-Rejected 'release without the CLI scenarios' {
         param($d) Set-WorkflowText $d 'release.yml' $cliScenarioStep ''
     } "$cliRule.*the package job runs the CLI scenarios 0 times"
-    Assert-Rejected 'CLI scenarios on both release targets' {
-        param($d) Set-WorkflowText $d 'release.yml' "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '2026.1.0529.7'`n" "      - name: Run packaged CLI and MCP scenarios`n"
-    } "$cliRule.*does not limit the CLI scenarios"
+    foreach ($leg in @('2026.1.0529.7', '2024.1.0508.5')) {
+        Assert-Rejected "CLI scenarios on the $leg release leg only" {
+            param($d) Set-WorkflowText $d 'release.yml' "      - name: Run packaged CLI and MCP scenarios`n" `
+                "      - name: Run packaged CLI and MCP scenarios`n        if: matrix.target.sa_version == '$leg'`n"
+        } "$cliRule.*CLI scenario step .*$suppressed"
+        Assert-Rejected "CLI signature check on the $leg leg only" {
+            param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep "$cliSignatureStep        if: matrix.sa_version == '$leg'`n"
+        } "$cliRule.*CLI signature step .*$suppressed"
+        Assert-Rejected "a release package job without the $leg leg" {
+            param($d) Set-WorkflowText $d 'release.yml' $packageLegs `
+                $packageLegs.Replace("          - sa_version: $leg`n            path: targets/$leg`n", '')
+        } "$cliRule.*the package job has no $([regex]::Escape($leg)) leg"
+        Assert-Rejected "a signing job without the $leg leg" {
+            param($d) Set-WorkflowText $d 'release.yml' $signLegs `
+                ($signLegs -replace "          - sa_version: $([regex]::Escape($leg))`n            digest_output: \w+`n", '')
+        } "$cliRule.*the sign job has no $([regex]::Escape($leg)) leg"
+    }
     Assert-Rejected 'CLI scenarios after the release asset upload' {
         param($d) Set-WorkflowText $d 'release.yml' $cliScenarioStep ''
         Set-WorkflowText $d 'release.yml' "      - name: Retain packaged server for published-client gate`n" ($cliScenarioStep + "      - name: Retain packaged server for published-client gate`n")
     } "$cliRule.*before the diagnostics and release asset uploads"
     Assert-Rejected 'signed archive without the CLI signature check' {
-        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep "      - name: Inspect the final archive`n        if: matrix.sa_version == '2026.1.0529.7'`n"
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep "      - name: Inspect the final archive`n"
         Set-WorkflowText $d 'release.yml' $cliSignatureCall "Write-Host 'Final archive verified.'"
     } "$cliRule.*checks the CLI's signatures 0 times"
     Assert-Rejected 'CLI signature check without Briosa.Cli.dll' {
         param($d) Set-WorkflowText $d 'release.yml' $cliSignatureCall "Assert-ReleaseFileSignatures `"artifacts/final-verification/`$env:PRODUCT`" 'David Lucas' @('Briosa.Cli.exe')"
     } "$cliRule.*does not require Briosa\.Cli\.exe and Briosa\.Cli\.dll"
     # A failure of either step must fail its job (#473 review).
-    $suppressed = 'so its failure could be suppressed'
     Assert-Rejected 'a CLI signature check that continues on error' {
         param($d) Set-WorkflowText $d 'release.yml' "      - name: Verify the signed CLI in the final archive`n" "      - name: Verify the signed CLI in the final archive`n        continue-on-error: true`n"
     } "$cliRule.*CLI signature step .*$suppressed"
@@ -152,11 +172,8 @@ try {
             "-win-x64.zip`"`n`n      - name: Upload client scenario diagnostics" "-win-x64.zip`"`n          || exit 0`n`n      - name: Upload client scenario diagnostics"
     } "$cliRule.*CLI scenario step .*$suppressed"
     Assert-Rejected 'a CLI signature check that always runs' {
-        param($d) Set-WorkflowText $d 'release.yml' "        if: matrix.sa_version == '2026.1.0529.7'`n" "        if: matrix.sa_version == '2026.1.0529.7' || always()`n"
-    } "$cliRule.*(on the SA 2026\.1\.0529\.7 leg alone|$suppressed)"
-    Assert-Rejected 'CLI signature check on the other target' {
-        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep $cliSignatureStep.Replace('2026.1.0529.7', '2024.1.0508.5')
-    } "$cliRule.*on the SA 2026\.1\.0529\.7 leg alone"
+        param($d) Set-WorkflowText $d 'release.yml' $cliSignatureStep "$cliSignatureStep        if: always()`n"
+    } "$cliRule.*CLI signature step .*$suppressed"
     # The conformance soak (#450) never reaches a release, signing or registry job.
     $soakRule = 'conformance-soak\.yml must run only from workflow_dispatch'
     Assert-Rejected 'soak calling the release workflow' {
@@ -264,7 +281,7 @@ try {
         Set-WorkflowText $directory $soakFile $mutation.Old $mutation.New
         & $checker -WorkflowDirectory $directory 6>$null | Out-Null
     }
-    Write-Host 'Release workflow policy rejects tag triggers, unreviewed environments, wider signing refs, OIDC without an environment, misplaced R2 credentials, executable signing in the R2 environment, non-draft releases, an SA 2026.1.0529.7 release without its packaged CLI scenarios or signed-CLI check, or with either on the other target, a soak or retained-client gate that could reach credentials or release jobs, a soak that passes the gate an input of another type than the gate declares, and either written in YAML outside the plain block subset, by file and line.'
+    Write-Host 'Release workflow policy rejects tag triggers, unreviewed environments, wider signing refs, OIDC without an environment, misplaced R2 credentials, executable signing in the R2 environment, non-draft releases, a release leg (SA 2026.1.0529.7 or 2024.1.0508.5) without its packaged CLI scenarios or signed-CLI check, either limited to one leg, or a package or signing job missing either leg, a soak or retained-client gate that could reach credentials or release jobs, a soak that passes the gate an input of another type than the gate declares, and either written in YAML outside the plain block subset, by file and line.'
 }
 finally {
     $resolvedRoot = [IO.Path]::GetFullPath($root)

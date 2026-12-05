@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Briosa.Server\Briosa.Server.csproj" />
+    <ProjectReference Include="..\..\src\Briosa.Cli\Briosa.Cli.csproj" />
     <ProjectReference Include="..\..\src\Briosa.Worker\Briosa.Worker.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Briosa.SmokeWorker\Briosa.SmokeWorker.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Briosa.Worker.TestHost\Briosa.Worker.TestHost.csproj" ReferenceOutputAssembly="false" />

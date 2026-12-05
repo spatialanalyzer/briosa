@@ -362,10 +362,9 @@ jobs:
           ./eng/Test-ClientScenarios.ps1
           -PackagePath artifacts/package-smoke/briosa-0.1.0-ci-sa-${{ matrix.target.sa_version }}-win-x64.zip
 
-      # Only this target's package ships Briosa.Cli.exe (#445; #447 for the other).
+      # Both targets' packages ship Briosa.Cli.exe (#445, #447).
       # A failure's diagnostics go under client-scenarios-diagnostics/cli, uploaded below.
       - name: Run packaged CLI and MCP scenarios
-        if: matrix.target.sa_version == '2026.1.0529.7'
         shell: pwsh
         run: >
           ./eng/Test-CliScenarios.ps1

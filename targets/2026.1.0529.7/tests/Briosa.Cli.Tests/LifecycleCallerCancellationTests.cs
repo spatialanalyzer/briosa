@@ -320,8 +320,8 @@ public sealed class LifecycleCallerCancellationTests
         await using var server = await FakeBriosaServer.StartAsync();
         var (method, arguments) = Changes[command];
         var attempts = 0;
-        // The first stream is refused before the server reads it; the HTTP stack's second
-        // submission on the same connection is blocked by the CLI and never arrives.
+        // The fake reads and records the first request, then refuses its stream; the HTTP
+        // stack's second submission on the same connection is blocked by the CLI and never arrives.
         server.Reply = call => call.Path == method
             ? Interlocked.Increment(ref attempts) == 1 ? FakeReply.RefuseStream() : FakeReply.Status(StatusCode.Internal)
             : PrerequisiteRead(call, command);

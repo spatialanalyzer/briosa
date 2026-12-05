@@ -93,8 +93,8 @@ function Assert-ReleaseSignatures {
 }
 
 # Files a particular package must ship signed, at these exact relative paths, such as the
-# SA 2026.1.0529.7 package's Briosa.Cli.exe. Get-ReleaseSigningFiles signs whatever
-# first-party files are present and requires only those every server package has, so
+# Briosa.Cli.exe of the SA 2026.1.0529.7 and 2024.1.0508.5 packages. Get-ReleaseSigningFiles
+# signs whatever first-party files are present and requires only those every server package has, so
 # packages without them (earlier releases, other targets) stay valid; a caller that
 # knows a package must contain more names them here.
 function Assert-ReleaseFileSignatures {
