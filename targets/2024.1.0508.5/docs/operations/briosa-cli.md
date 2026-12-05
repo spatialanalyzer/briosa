@@ -31,7 +31,7 @@ require separate grants. What works depends on what is running:
   to and ready for. Until it is, the server does not start the operation and says why.
 
 `Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
-2024.1.0508.5, beside `Briosa.Server.exe`, starting with Server 0.11.0; see [Windows x64 package](windows-package.md#briosa-cli-and-mcp-server).
+2024.1.0508.5, beside `Briosa.Server.exe`, starting with Server 0.13.0; see [Windows x64 package](windows-package.md#briosa-cli-and-mcp-server).
 It uses the package's own .NET runtime, so nothing else needs installing. From the
 package directory:
 
@@ -75,6 +75,9 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 ## Server versions
 
 The table covers server-facing commands for SpatialAnalyzer `2024.1.0508.5`.
+The rows follow the releases of this target's own server. The CLI first ships
+in the Server 0.13.0 package for this target, and it also works with an earlier
+server for this target as the table shows.
 The 0.10.2 and later row applies to releases that still pass this CLI's version
 and target checks. The CLI checks the server with `GetServerInfo` first. If the
 server version or target is unsupported by this CLI, it exits with code 5 after
@@ -157,8 +160,9 @@ option that turns on its effect when the field is omitted has
 
 `lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
 `2024.1.0508.5`. The changing commands require Server 0.10.2 or later for the
-same target. The SDK and application lifecycle commands first ship in the
-Briosa 0.12.0 Windows package for SpatialAnalyzer 2024.1.0508.5. Each of the
+same target. The SDK and application lifecycle commands first ship, with the
+rest of the CLI, in the Briosa 0.13.0 Windows package for SpatialAnalyzer
+2024.1.0508.5. Each of the
 five SDK changes below requires `--allow sdk-lifecycle`. Available
 grant values are fixed. An unknown or repeated value is a usage error. A
 missing grant rejects the command with `lifecycle-not-allowed` before it
@@ -178,6 +182,33 @@ inspect the working frame, active collection, and units again before using
 measured results. The grant gives control of a shared station. It gates
 `Briosa.Cli.exe` only, and an agent with shell access can use another client.
 The server's lifecycle RPCs are available to other local clients.
+
+### Connected SpatialAnalyzer version
+
+From Server 0.12.0, the server for this target reads the connected
+SpatialAnalyzer version itself. Its readiness probe runs once per attachment,
+after the activated SDK version matches, by its process version or by evidence
+the operator saved. On Connect:
+
+- Before the probe, `server_info.connected_spatial_analyzer_identity.source` is
+  `RUNTIME_IDENTITY_EVIDENCE_SOURCE_UNAVAILABLE`.
+- When the probe reads `2024.1.0508.5`, Connect reaches readiness for MP work
+  with no connected-SpatialAnalyzer version saved by the operator. `status` and
+  `lifecycle status` report the version as runtime-verified
+  (`RUNTIME_IDENTITY_EVIDENCE_SOURCE_RUNTIME_VERIFICATION`), in canonical
+  four-part form.
+- When the probe reads another release, the change is accepted but fails:
+  `lifecycle_failed`, exit 14, `runtime-identity-not-ready`. The identity's
+  `match_state` is `RUNTIME_IDENTITY_MATCH_STATE_MISMATCH`, and
+  `ready_for_mp` is false.
+- A connected-SpatialAnalyzer version the operator saved is used only when the
+  probe succeeds but returns text the server does not recognize. Runtime
+  evidence otherwise takes precedence over it.
+
+With Server 0.10.0 to 0.11.0 for this target, Connect reaches readiness only
+where the operator saved connected-SpatialAnalyzer version evidence. The probe
+format on this target is still provisional; see the
+[SA 2024 validation record](../development/sa2024-compatibility.md).
 
 ### Checks and timing
 
@@ -283,8 +314,8 @@ lifecycle read or the changing RPC. `server_info_read` is
 `data.grpc_requests` lists the gRPC calls the command starts, including discovery,
 the changing request, and any subsequent reads. In the timing data, order is
 significant only for the entries in the array, which follow dispatch order.
-The CLI shipped with Server 0.11.0 has no lifecycle results.
-`grpc_requests` is part of lifecycle version 1 from its first release. Each entry
+`grpc_requests` is part of lifecycle version 1 from the first CLI for this
+target, in the Server 0.13.0 package. Each entry
 gives the full `method` path, the client-observed gRPC `status` (including
 `CANCELLED` or `DEADLINE_EXCEEDED`), and `elapsed_milliseconds` from starting
 the call to receiving its response or error, measured by the CLI on a monotonic
@@ -482,7 +513,7 @@ names that method. On this target an operation ID is its service and RPC names i
 snake case: with the underscores removed, `category.operation` equals
 `Service.Rpc`, ignoring ASCII case, where the service is named without the
 `briosa.` package. For example, `file_operations.get_working_directory` names
-`/briosa.FileOperations/GetWorkingDirectory`. This holds for all 1,018 operations
+`/briosa.FileOperations/GetWorkingDirectory`. This holds for all 987 operations
 this target registers, with no exception, and no operation ID names another
 registered method; a test pins both over the whole registry. A listing that breaks
 any of this is refused whole (`capabilities-inconsistent`, exit code 5) before
@@ -585,7 +616,7 @@ holds for every operation:
   `result-output-missing` on an OK result, `operation-error-inconsistent` on an
   error. Every result field of every operation on this target is written from its
   own outputs, so genuine replies always pass; a test checks the genuine replies of
-  all 1,018 operations, and the 26 whose results nest one field name under several
+  all 987 operations, and the 26 whose results nest one field name under several
   top-level fields each get a single-row case that must fail.
 
 These rules cannot detect:
@@ -618,9 +649,12 @@ Otherwise: `ok-with-operation-error`, `result-execution-missing`,
 
 ### What the CLI cannot tell apart
 
-The server reports MP code 4 as an MP failure for four reviewed operations whose
-target documentation says code 4 leaves the work undone, and as partial success
-for every other operation. None of the four is in the read-only tier, so for an
+The server reports MP code 4 as an MP failure for four reviewed operations, and
+as partial success for every other operation. For two of the four, this target's
+documentation says code 4 leaves the work undone. The other two, the commands
+that open a job or template file, are listed by maintainer decision: a code 4
+that reported a discarded open job as a success would be worse than a false
+failure. None of the four is in the read-only tier, so for an
 operation `call` serves, an MP failure with code 4 is something the server never
 sends, and the CLI treats it as conflicting evidence. A test pins that none of the
 four is in the read-only tier, so this rule fails loudly if that ever changes.
@@ -922,10 +956,10 @@ reviewed. The first matching rule decides:
 
 | Tier | Rule | `call` | Operations of this target |
 | --- | --- | --- | ---: |
-| `excluded` | A risk flag `physical_motion`, `device_session`, `device_config`, `code_execution`, or `external_io`; an exclusive-workflow, unknown, or unrecognized execution scope; an unknown or unrecognized effect or risk flag; or an unreviewed row | Never executed by the agent bridge | 172 |
-| `read_only` | Effect read-only, scope self-contained or global-state read, and no risk flag other than `filesystem_metadata` | Executed | 184 |
+| `excluded` | A risk flag `physical_motion`, `device_session`, `device_config`, `code_execution`, or `external_io`; an exclusive-workflow, unknown, or unrecognized execution scope; an unknown or unrecognized effect or risk flag; or an unreviewed row | Never executed by the agent bridge | 160 |
+| `read_only` | Effect read-only, scope self-contained or global-state read, and no risk flag other than `filesystem_metadata` | Executed | 180 |
 | `read_only_restricted` | Effect read-only, the same scopes, and risk flags among `filesystem_metadata`, `filesystem_read`, and `interactive_ui`: the six data-share getters that read caller-named file content and the eleven runtime-select operations that open operator UI | Not executed; the read-only restriction denies them on the server | 17 |
-| `mutating` | Everything else | Reserved for a later controlled-mutation release | 645 |
+| `mutating` | Everything else | Reserved for a later controlled-mutation release | 630 |
 
 A tier is a description and a local pre-check. The server's policy, narrowed by
 the caller restriction, decides every call. `ops categories`, `ops search`, and
@@ -973,50 +1007,31 @@ invalid input, and a server it could not verify or that is too old.
   never contain request or result values; `failure` holds codes, field names, and
   positions only.
 
-## Lifecycle validation
+## Validation on this target
 
-The SDK and application lifecycle commands have been exercised against fakes
-in process and through the packaged server, including the scripted readiness
-and teardown sequences with per-request gRPC and whole-command timings. On
-2026-12-04, both runs of the
-[licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed
-Server 0.12.0 Windows package for SpatialAnalyzer 2024.1.0508.5
-([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle
-status`, Start, Connect, Stop, and one read-only query
-(`analysis_operations.get_number_of_collections`) through the CLI and through
-MCP, and Launch and Close through the CLI, with runtime verification of both
-the activated SDK and the connected SpatialAnalyzer.
+The CLI and MCP server for SpatialAnalyzer `2024.1.0508.5` are validated
+against fakes only:
 
-The recorded at-risk gaps remain tested against fakes only: Recover after an
-induced worker fault, Reconnect after a failed Connect, Close at a
-SpatialAnalyzer save prompt, Stop while another client's call is in flight,
-recovery after a dialog held a call, loss of the SDK process, SpatialAnalyzer
-closed while connected, a competing SDK client, a second SpatialAnalyzer beside
-one the server launched, Launch and Close over MCP, a server restart between a
-state read and change,
-and servers older than the one selected for the licensed check.
+- The portable tests run the CLI and MCP server against an in-process fake
+  server, and run the lifecycle commands against this target's own SDK and
+  application coordinators with a fake worker and a fake SpatialAnalyzer
+  process.
+- `eng/Test-CliScenarios.ps1` runs the packaged CLI and MCP server against this
+  target's packaged server with a fake worker and a fake SpatialAnalyzer
+  application: status and discovery, read-only calls, spill files, the SDK and
+  application lifecycle changes with per-request gRPC timings, and the
+  connected-version check.
+
+No licensed run of the CLI or MCP server on SpatialAnalyzer `2024.1.0508.5`
+has been made. Licensed checks of the CLI on another SpatialAnalyzer release
+are not evidence for this target. The licensed checks of this target's server,
+listed in the [SA 2024 validation record](../development/sa2024-compatibility.md),
+did not use the CLI.
 
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- Licensed validation of the remaining lifecycle gaps listed under
-  [lifecycle validation](#lifecycle-validation) (including Reconnect, Recover,
-  Launch and Close over MCP, and failure, dialog, contention, restart, and
-  older-server cases). These scenarios still lack licensed validation; portable
-  coverage uses an in-process fake server and, for selected scenarios, the
-  packaged Briosa server with a fake worker and a fake SpatialAnalyzer
-  application (`eng/Test-CliScenarios.ps1`). On the signed Server 0.12.0 build
-  for SpatialAnalyzer 2024.1.0508.5, `lifecycle status`, Start, Connect, Stop,
-  and one read-only query passed through the CLI and through MCP, and Launch and
-  Close passed through the CLI
-  ([licensed lifecycle record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)).
-  For the read-only commands and read-only MCP tools, a separate signed Server
-  0.12.0 smoke check exercised ordinary status, discovery, and six read-only MP
-  calls (three through the CLI and three through MCP, each completing with MP
-  code 2, without running `lifecycle status`;
-  [signed 0.12.0 run](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7416841321)),
-  in addition to the earlier signed Server 0.11.0 smoke check where three
-  read-only MP calls through the CLI and three through MCP completed with MP
-  code 2
-  ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
+- A licensed run of the CLI and MCP server on SpatialAnalyzer `2024.1.0508.5`,
+  for read-only calls and lifecycle changes alike. It is a separate, separately
+  authorized step.
 - The `2026.1.0529.7` target.

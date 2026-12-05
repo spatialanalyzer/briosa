@@ -119,6 +119,14 @@ covers exact SDK identity, mismatch rejection, six read-only commands, clean
 restart, and shutdown against licensed SA 2024. It does not establish coverage
 for other operations, instruments, or failure recovery under load.
 
+From Server 0.13.0 the package also ships `Briosa.Cli.exe`, the JSON command
+line and local stdio MCP server; see the [CLI guide](../operations/briosa-cli.md).
+On this target it is validated against fakes only: portable tests, lifecycle
+contract tests against this target's own coordinators, and packaged scenarios
+against this target's server with a fake worker and application. No licensed
+run of the CLI on SA 2024.1.0508.5 has been made, and no CLI result from another
+release is recorded for this target.
+
 A single licensed call on 2026-11-29 recorded what this release returns for
 `Make a System String` with `String Content` = `SA Version` and the format
 string omitted: `SA 2024.1.0508.5 ( x64 )` (24 characters, MP code `2`, output

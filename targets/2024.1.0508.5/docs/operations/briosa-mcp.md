@@ -36,7 +36,7 @@ application grant adds two. What works depends on what is running:
   says why.
 
 `Briosa.Cli.exe` is at the root of the Windows server package for SpatialAnalyzer
-2024.1.0508.5 starting with Server 0.11.0. See
+2024.1.0508.5 starting with Server 0.13.0. See
 [what is not here yet](#what-is-not-here-yet).
 
 ## Starting it
@@ -177,7 +177,7 @@ string.
 2. `briosa_status` with `{}`: `outcome` `succeeded`, `mcp.session.state` `attached`, and
    `server.verified` true.
 3. `briosa_list_categories` with `{}`: the categories and how many operations each has,
-   1,018 in all, `utility_operations` among them.
+   987 in all, `utility_operations` among them.
 4. `briosa_search_operations` with `{"query":"working_frame"}`: the page lists
    `utility_operations.get_working_frame_properties` in the `read_only` tier.
 5. `briosa_describe_operation` with
@@ -208,8 +208,8 @@ host uses a cloud-hosted model.
 `briosa_lifecycle_status` is available by default and works with Server 0.10.0
 or later for SpatialAnalyzer `2024.1.0508.5`. The five changing tools require
 Server 0.10.2 or later for that target. The SDK and application lifecycle tools
-first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer
-2024.1.0508.5. Start the MCP process with explicit permission to control the
+first ship, with the rest of the MCP server, in the Briosa 0.13.0 Windows
+package for SpatialAnalyzer 2024.1.0508.5. Start the MCP process with explicit permission to control the
 shared station.
 
 ```powershell
@@ -251,9 +251,9 @@ MCP uses the published-bound deadlines and offers no per-tool deadline override.
 Lifecycle results carry `data.request` instead of MP `execution` evidence.
 In `structuredContent.data.grpc_requests` and its text copy, they also carry
 the [CLI's per-request timings](briosa-cli.md#lifecycle-results). Array position
-gives dispatch order for that tool call. The CLI shipped with Server 0.11.0 has
-no lifecycle results. The array is part of lifecycle version 1 from its first
-release. For example, the beginning of the list can be
+gives dispatch order for that tool call. The array is part of lifecycle
+version 1 from the first MCP server for this target, in the Server 0.13.0
+package. For example, the beginning of the list can be
 
 ```json
 {"grpc_requests":[{"method":"/briosa.DiscoveryService/GetServerInfo","status":"OK","elapsed_milliseconds":3.5}]}
@@ -316,20 +316,12 @@ describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 
 ## Lifecycle validation
 
-The SDK and application lifecycle tools have been exercised against fakes in
-process and through the packaged server. The scripted SDK check records
-per-request gRPC timings from the tool result and measures the whole tool
-call. On 2026-12-04, both runs of the
-[licensed check](../testing/licensed-cli-lifecycle.md) passed on the signed
-Server 0.12.0 Windows package for SpatialAnalyzer 2024.1.0508.5
-([record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)): `lifecycle
-status`, Start, Connect, Stop, and one read-only query
-(`analysis_operations.get_number_of_collections`) through the CLI and through
-MCP (Run A), and Launch and Close through the CLI (Run B), with runtime
-verification of both the activated SDK and the connected SpatialAnalyzer. The
-[recorded at-risk gaps](briosa-cli.md#lifecycle-validation) remain tested against
-fakes only and include Launch and Close over MCP, Reconnect, Recover, and the
-failure, dialog, contention, restart, and older-server cases.
+The SDK and application lifecycle tools for SpatialAnalyzer `2024.1.0508.5`
+are validated against fakes only: in process, and through this target's
+packaged server with a fake worker and a fake SpatialAnalyzer application. The
+packaged check records per-request gRPC timings from the tool result. No
+licensed run of the MCP server on this target has been made; see
+[validation on this target](briosa-cli.md#validation-on-this-target).
 
 ## Results
 
@@ -905,26 +897,10 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- Licensed validation of the remaining lifecycle gaps listed under
-  [lifecycle validation](briosa-cli.md#lifecycle-validation) (including Launch
-  and Close over MCP, Reconnect, Recover, and failure, dialog, contention,
-  restart, and older-server cases). These scenarios still lack licensed
-  validation; portable coverage uses an in-process fake server and, for selected
-  scenarios, the packaged Briosa server with a fake worker and a fake
-  SpatialAnalyzer application (`eng/Test-CliScenarios.ps1`). On the signed Server
-  0.12.0 build for SpatialAnalyzer 2024.1.0508.5, `lifecycle status`, Start,
-  Connect, Stop, and one read-only query passed through the CLI and through MCP,
-  and Launch and Close passed through the CLI
-  ([licensed lifecycle record](../testing/evidence/cli-lifecycle-licensed-2026-12-04.md)).
-  For the read-only commands and read-only MCP tools, a separate signed Server
-  0.12.0 smoke check exercised ordinary status, discovery, and six read-only MP
-  calls (three through the CLI and three through MCP, each completing with MP
-  code 2, without running `lifecycle status`;
-  [signed 0.12.0 run](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7416841321)),
-  in addition to the earlier signed Server 0.11.0 smoke check where three
-  read-only MP calls through the CLI and three through MCP completed with MP
-  code 2
-  ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
+- A licensed run of the MCP server on SpatialAnalyzer `2024.1.0508.5`, for
+  read-only queries and lifecycle changes alike. It is a separate, separately
+  authorized step. Until then, the tools are validated against fakes only; see
+  [validation on this target](briosa-cli.md#validation-on-this-target).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
 - The `2026.1.0529.7` target.

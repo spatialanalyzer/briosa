@@ -1,6 +1,6 @@
 # Windows x64 package
 
-Briosa release archives contain a self-contained .NET 10 Windows x64 server, worker, and Control Center (with its launcher) for one exact SpatialAnalyzer target. The initial artifact name is:
+Briosa release archives contain a self-contained .NET 10 Windows x64 server, worker, and Control Center (with its launcher), and, from Server 0.13.0, the [Briosa CLI and MCP server](#briosa-cli-and-mcp-server), for one exact SpatialAnalyzer target. The initial artifact name is:
 
 ```text
 briosa-<briosa-version>-sa-2024.1.0508.5-win-x64.zip
@@ -20,7 +20,9 @@ SpatialAnalyzer, its installer, SDK executable, original type library, license m
 
 Verify the downloaded ZIP against its adjacent `.sha256` file before extraction. The archive also includes `files.sha256`, which covers every packaged file except that checksum list itself.
 
-The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another.
+The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
+
+Keep the full path of the extracted directory, the one that holds `Briosa.Server.exe`, at 175 characters or fewer; `C:\Briosa\briosa-<briosa-version>-sa-2024.1.0508.5-win-x64` is well within it. Every packaged file then stays within the 260-character Windows path limit. Deeper directories are not supported: Windows, and the .NET process start that Briosa uses for its worker and the Control Center app, can fail there. Where Windows long paths are enabled (`LongPathsEnabled` set to 1), the executables of releases after Server 0.12.0 declare long-path awareness, which keeps the .NET host from writing lines of its own to standard error when its paths reach that limit.
 
 See `licenses/README.md` and `licenses/index.json` for the included third-party
 components, versions, copyright attributions, licenses and notices.
@@ -185,6 +187,53 @@ grpcurl -plaintext -protoset descriptor/briosa.protoset -d '{}' 127.0.0.1:50051 
 
 The descriptor describes the schema, which does not depend on configuration. `ListCapabilities` says which operations the running server admits; each entry's `mp_step` gives the exact MP command name that the operation executes (see `HEALTH-AND-DISCOVERY.md`). The descriptor carries few comments, so it is not a source of operation descriptions. To generate a client, use the protocol artifact.
 
+## Briosa CLI and MCP server
+
+`Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer session
+through this package's running server: as a command line that writes one JSON document
+per command, and, as `Briosa.Cli.exe mcp`, as a local stdio MCP server for AI hosts. It
+runs read-only MP operations. Without a grant it only attaches and reads. With
+`--allow sdk-lifecycle`, it can ask the running server to start, connect, reconnect,
+recover or stop the SDK. With `--allow application-lifecycle`, it can ask the server to
+launch SpatialAnalyzer or close the instance that server launched. It never starts a
+Briosa server. It first ships in the Server 0.13.0 package for this target. On
+SpatialAnalyzer 2024.1.0508.5 the CLI and MCP server are validated against fakes only:
+an in-process fake server, and the packaged Briosa server with a fake worker and
+application. No licensed run on this target has been made. Its `version` and
+`help` work offline, and the MCP server starts and lists its tools without a Briosa
+server. Status, lifecycle status and discovery need a running Briosa server, not
+SpatialAnalyzer. Running an MP operation needs a separately installed and licensed
+SpatialAnalyzer 2024.1.0508.5 that the server is connected to and ready for. The
+[CLI guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/briosa-cli.md)
+describes the commands. The
+[MCP guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/briosa-mcp.md#starting-it)
+includes a host configuration for the installed package.
+
+It sits at the package root and runs on the same bundled runtime as the server. It adds
+six files to the server's own:
+
+| File | What it is |
+| --- | --- |
+| `Briosa.Cli.exe`, `Briosa.Cli.dll` | The CLI. Briosa signs both, as it signs the server. |
+| `Briosa.Cli.deps.json`, `Briosa.Cli.runtimeconfig.json` | Its dependency and runtime records. |
+| `ModelContextProtocol.Core.dll` | The official MCP C# SDK, `ModelContextProtocol.Core` 2.4.0 (Apache-2.0). |
+| `Microsoft.Extensions.AI.Abstractions.dll` | `Microsoft.Extensions.AI.Abstractions` 10.11.0 (MIT), which the SDK uses. |
+
+The two third-party assemblies keep their publishers' state: Microsoft signs
+`Microsoft.Extensions.AI.Abstractions.dll`, and `ModelContextProtocol.Core.dll` carries
+no Authenticode signature. Briosa signs neither. Their licenses and notices are in
+`licenses/index.json`: their NuGet packages carry no license or notice text, so the
+package ships the reviewed texts from each package's recorded source commit, including
+the MCP SDK's third-party notices. `includedSources` on the SDK's row names the
+`System.Net.ServerSentEvents` code from dotnet/runtime that its assembly compiles in, and
+the notice that credits it.
+
+Every other file the CLI's publish produces is one the server already ships, byte for
+byte: the package build stops, naming the file, if any file that both publish differs,
+and the package test checks that every assembly the CLI loads, other than its own three,
+is one the server lists at the same versions. A .NET servicing update, or a dependency
+update for either, that breaks that alignment therefore fails CI instead of shipping.
+
 ## Provenance
 
 `manifest.json` records:
@@ -213,9 +262,11 @@ The script uses locked `win-x64` restores, clean self-contained publishes, deter
 
 `Test-WindowsPackage.ps1` builds the archive twice and requires identical ZIP hashes. It also requires the same `descriptor/briosa.protoset` bytes in both builds and in a protocol artifact built from the same source revision. Its startup check explicitly selects the vendor-independent worker test host, so it never activates or connects to SpatialAnalyzer.
 
-The Debug source-host composition is not a packaging input. The Release package script continues to publish server, worker, Control Center, and its launcher independently, then merges their reviewed runtime cohorts. Package verification requires the production worker and approved interop assembly while rejecting `launchSettings.json`, `appsettings.Development.json`, and the Debug user-secrets project identity.
+The Debug source-host composition is not a packaging input. The Release package script continues to publish server, worker, Control Center, its launcher and the CLI independently, then merges their reviewed runtime cohorts; a shared file whose bytes differ between two of them stops the build and is named. Package verification requires the production worker and approved interop assembly while rejecting `launchSettings.json`, `appsettings.Development.json`, and the Debug user-secrets project identity.
 
-Run `./eng/Test-WindowsPackage.ps1 -Version 0.1.0-test` to build twice and verify identical archive hashes, the protocol descriptor, all checksums, manifest/default configuration, offline diagnostics, and host launch without SpatialAnalyzer.
+Run `./eng/Test-WindowsPackage.ps1 -Version 0.1.0-test` to build twice and verify identical archive hashes, the protocol descriptor, all checksums, the license notices, the exact set of files Briosa signs, the CLI's files and its shared runtime, manifest/default configuration, offline diagnostics, `Briosa.Cli.exe version` and `help` from the extracted package, and host launch without SpatialAnalyzer.
+
+Run `./eng/Test-CliScenarios.ps1 -PackagePath artifacts/package-smoke/briosa-0.1.0-test-sa-2024.1.0508.5-win-x64.zip` to run the packaged CLI and MCP server against the packaged server with a fake application and worker, and, through the `PackagedCliTests` class, against a test server for what only it can produce: broken or missing error trailers, older servers, hostile text, the working frame through both transports, and a cancelled MCP call. The script creates its temporary directory new and holds it open while the scenarios run, so nothing else can take its place during the run; it releases it only to delete it, and a directory it cannot vouch for is left in place and named in the output. Every CLI and MCP process it starts, those of `PackagedCliTests` included, gets a profile the script created below that directory (`USERPROFILE` set for that process), so the files the CLI writes below `%LOCALAPPDATA%` go there; the script checks each profile before any call that can write a result file, refuses to continue without it, and checks at the end that the real per-user results directory is unchanged. Because none of its own processes write there, a change means another process changed that directory during the run, for example another Briosa CLI or MCP server under the same account, and the run fails saying so.
 
 ## Release production
 
