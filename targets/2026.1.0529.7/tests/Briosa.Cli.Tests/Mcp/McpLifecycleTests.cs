@@ -168,7 +168,7 @@ public sealed class McpLifecycleTests
         var armed = false;
         var environment = BridgeEnvironment.Default with
         {
-            AfterSend = () =>
+            AfterSend = _ =>
             {
                 if (fault == "after-send")
                 {

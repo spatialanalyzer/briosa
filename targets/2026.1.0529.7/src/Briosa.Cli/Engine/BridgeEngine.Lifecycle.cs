@@ -22,7 +22,8 @@ internal sealed partial class BridgeEngine
 
         var lifecycle = new LifecycleTransport(connection);
         var sdk = await ReadLifecycleStateAsync(envelope, LifecycleTransport.SdkStateMethod,
-            () => lifecycle.ReadSdkAsync(cancellationToken), LifecycleStates.Understood).ConfigureAwait(false);
+            () => lifecycle.ReadSdkAsync(cancellationToken), LifecycleStates.Understood, beforeChange: false,
+            cancellationToken).ConfigureAwait(false);
         if (sdk is null)
         {
             return envelope;
@@ -32,8 +33,8 @@ internal sealed partial class BridgeEngine
         data["state_source"] = "read";
 
         var application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
-            () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.ApplicationEvidenceUnderstood)
-            .ConfigureAwait(false);
+            () => lifecycle.ReadApplicationAsync(info, cancellationToken), LifecycleStates.ApplicationEvidenceUnderstood,
+            beforeChange: false, cancellationToken).ConfigureAwait(false);
         if (application is not null)
         {
             data["spatial_analyzer_state"] = ProtocolJson.ToNode(application);
@@ -79,8 +80,13 @@ internal sealed partial class BridgeEngine
             : assessment.Info;
     }
 
+    // A read that fails after the caller cancelled is a cancellation before any change was
+    // sent, whatever status the client reported for it. Before a change it is reported as
+    // the command's other pre-send cancellations are; for lifecycle status, as a cancelled
+    // discovery read is. transport keeps the status the client observed.
     private static async Task<T?> ReadLifecycleStateAsync<T>(BridgeEnvelope envelope, string method,
-        Func<Task<LifecycleResponse<T>>> read, Func<T, bool> understood) where T : class, IMessage
+        Func<Task<LifecycleResponse<T>>> read, Func<T, bool> understood, bool beforeChange,
+        CancellationToken cancellationToken) where T : class, IMessage
     {
         T? state;
         try
@@ -90,6 +96,20 @@ internal sealed partial class BridgeEngine
         catch (RpcException exception)
         {
             envelope.Transport = LifecycleTransport.Describe(method, exception.StatusCode);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                if (beforeChange)
+                {
+                    CancelLifecycleBeforeSend(envelope);
+                }
+                else
+                {
+                    RejectLocally(envelope, "client-cancelled-before-send");
+                }
+
+                return null;
+            }
+
             envelope.Outcome = BridgeOutcome.ServerUnreachable;
             envelope.Failure = Failure("transport", "lifecycle-read-failed");
             envelope.Guidance.Add("Read the lifecycle state again when the Briosa server is reachable.");

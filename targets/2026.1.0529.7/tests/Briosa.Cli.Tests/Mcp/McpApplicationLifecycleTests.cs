@@ -427,7 +427,7 @@ public sealed class McpApplicationLifecycleTests
             : SdkRead(State(SpatialAnalyzerSdkState.Stopped));
         var environment = BridgeEnvironment.Default with
         {
-            AfterSend = fault == "after-send" ? () => throw new InvalidOperationException("private-value") : null
+            AfterSend = fault == "after-send" ? _ => throw new InvalidOperationException("private-value") : null
         };
         var hooks = new McpTestHooks(Fault: point =>
         {

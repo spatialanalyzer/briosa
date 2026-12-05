@@ -56,8 +56,8 @@ internal sealed partial class BridgeEngine
             if (SdkLifecycleActions.IsAttach(request.Action))
             {
                 application = await ReadLifecycleStateAsync(envelope, LifecycleTransport.ApplicationStateMethod,
-                    () => lifecycle.ReadApplicationAsync(info, cancellationToken), AttachmentTargetUnderstood)
-                    .ConfigureAwait(false);
+                    () => lifecycle.ReadApplicationAsync(info, cancellationToken), AttachmentTargetUnderstood,
+                    beforeChange: true, cancellationToken).ConfigureAwait(false);
                 if (application is null)
                 {
                     return envelope;
@@ -73,8 +73,8 @@ internal sealed partial class BridgeEngine
             var canClearFault = SdkLifecycleActions.CanClearFault(request.Action);
             var before = await ReadLifecycleStateAsync(envelope, LifecycleTransport.SdkStateMethod,
                 () => lifecycle.ReadSdkAsync(cancellationToken),
-                state => LifecycleStates.Understood(state) && (!canClearFault || FaultEvidenceUnderstood(state)))
-                .ConfigureAwait(false);
+                state => LifecycleStates.Understood(state) && (!canClearFault || FaultEvidenceUnderstood(state)),
+                beforeChange: true, cancellationToken).ConfigureAwait(false);
             if (before is null)
             {
                 return envelope;
@@ -189,6 +189,17 @@ internal sealed partial class BridgeEngine
     private static BridgeEnvelope CancelLifecycleBeforeSend(BridgeEnvelope envelope) =>
         RejectLifecycle(envelope, "client-cancelled-before-send", "The lifecycle request was cancelled before transport hand-off.");
 
+    // The code of a changing request that ended with a bare status: no typed lifecycle error
+    // and no malformed one. A blocked resend comes first, as on the MP path. Then the caller's
+    // own cancellation decides, whatever status the client reported: Grpc.Net.Client can
+    // report INTERNAL or UNAVAILABLE when the cancellation lands as the response begins to
+    // arrive. transport and grpc_requests keep the status the client observed.
+    private static string ChangeTransportCode(BriosaConnection connection, StatusCode status,
+        CancellationToken cancellationToken) =>
+        connection.ResendBlocked
+            ? "request-resend-blocked"
+            : ProtocolJson.TransportCode(cancellationToken.IsCancellationRequested ? StatusCode.Cancelled : status);
+
     private async Task SendLifecycleAsync(BridgeEnvelope envelope, JsonObject data, JsonObject facts,
         LifecycleTransport lifecycle, BriosaConnection connection, LifecycleRequest request,
         SpatialAnalyzerSdkLifecycleState before, string method, DateTime deadline, CancellationToken cancellationToken)
@@ -204,7 +215,7 @@ internal sealed partial class BridgeEngine
             failure = exception;
         }
 
-        _afterSend?.Invoke();
+        _afterSend?.Invoke(cancellationToken);
         envelope.Transport = LifecycleTransport.Describe(method, failure?.StatusCode ?? StatusCode.OK);
         if (failure is null)
         {
@@ -248,9 +259,8 @@ internal sealed partial class BridgeEngine
         var (error, malformed) = SdkLifecycleResult.ReadError(failure.Trailers, request.Action);
         if (error is null)
         {
-            var code = connection.ResendBlocked ? "request-resend-blocked" : ProtocolJson.TransportCode(failure.StatusCode);
             LifecycleResult.Unknown(envelope, facts, malformed ? "cli" : "transport",
-                malformed ? "lifecycle-evidence-conflict" : code);
+                malformed ? "lifecycle-evidence-conflict" : ChangeTransportCode(connection, failure.StatusCode, cancellationToken));
             return;
         }
 

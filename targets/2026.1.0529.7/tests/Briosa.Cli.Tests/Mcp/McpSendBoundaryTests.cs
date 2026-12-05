@@ -36,7 +36,7 @@ public sealed class McpSendBoundaryTests
             }
         }
 
-        var environment = TestEnvironment.Shared.Environment with { AfterSend = () => Fault("engine-after-send") };
+        var environment = TestEnvironment.Shared.Environment with { AfterSend = _ => Fault("engine-after-send") };
         await using var run = McpRun.Start(server.Endpoint, environment, hooks: new McpTestHooks(Fault: Fault));
         await run.InitializeAsync();
         var attached = await run.ToolAsync(110, "briosa_status", "{}");
