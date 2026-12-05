@@ -7,6 +7,8 @@
     <Prefer32Bit>false</Prefer32Bit>
     <!-- The source-generated Win32 calls for handle-bound result files (Engine/NativeMethods.cs). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The SDK's default declarations plus long-path awareness (#519). -->
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
     <Description>JSON command line and MCP server for inspecting SpatialAnalyzer and managing the SDK through a local Briosa server.</Description>
   </PropertyGroup>
 

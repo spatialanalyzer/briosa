@@ -61,6 +61,8 @@ $mcpRequestTimeoutSeconds = 60
 $mcpShutdownTimeoutSeconds = 30
 $drainTimeoutSeconds = 10
 $lifecycleTimeoutSeconds = "30"
+# Scenarios this machine cannot run, each named in the final summary.
+$skippedScenarios = [Collections.Generic.List[string]]::new()
 $callerRestriction = "profile=read-only; deny=interactive_ui"
 # A value sent only inside request bodies. No envelope member, standard error line, or
 # MCP message may repeat it.
@@ -166,6 +168,9 @@ public static class BriosaRunDirectory
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, [Out] char[] path, uint length, uint flags);
+
     public static SafeFileHandle Create(string path)
     {
         if (!CreateDirectoryW(path, IntPtr.Zero))
@@ -205,6 +210,23 @@ public static class BriosaRunDirectory
 
         return held.VolumeSerial == named.VolumeSerial && held.IndexHigh == named.IndexHigh &&
             held.IndexLow == named.IndexLow && (named.Attributes & ReparsePointAttribute) == 0;
+    }
+
+    // The held directory's path as Windows reports it in final form (long names for short
+    // ones, links followed), without the \\?\ prefix: the form in which the .NET host
+    // measures its own executable's path.
+    public static string FinalPath(SafeFileHandle handle)
+    {
+        var buffer = new char[32768];
+        var length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+        if (length == 0 || length >= buffer.Length)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The directory's final path could not be read.");
+        }
+
+        var path = new string(buffer, 0, (int)length);
+        return path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path.Substring(8)
+            : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4) : path;
     }
 }
 '@
@@ -588,10 +610,11 @@ function Invoke-Cli {
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string[]]$Arguments,
-        [string]$CliProfile = $defaultProfile
+        [string]$CliProfile = $defaultProfile,
+        [string]$Executable = $cliExecutable
     )
 
-    $process = [Diagnostics.Process]::Start((New-CliProcessStartInfo -Arguments $Arguments -CliProfile $CliProfile))
+    $process = [Diagnostics.Process]::Start((New-CliProcessStartInfo -Arguments $Arguments -CliProfile $CliProfile -Executable $Executable))
     try {
         $process.StandardInput.Close()
         $output = $process.StandardOutput.ReadToEndAsync()
@@ -1394,6 +1417,60 @@ function Invoke-UnreachableScenarios {
     }
     Assert-McpSession $mcp @("briosa-cli mcp: briosa_status: server_unreachable (transport-unavailable)")
     Write-Host "Passed CLI and MCP scenarios without a Briosa server: status unreachable; MCP initialize, tools/list"
+}
+
+function Invoke-LongPathScenario {
+    # The packaged CLI from a folder that puts Briosa.Cli.deps.json at 260 characters. From
+    # 260 to 265, the .NET host of an executable without long-path awareness writes two
+    # lines of its own to standard error, naming the folder, before the CLI runs (#519).
+    # Windows honours that awareness only where long paths are enabled.
+    $fileSystem = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -ErrorAction SilentlyContinue
+    if ($null -eq $fileSystem -or $fileSystem.PSObject.Properties.Name -cnotcontains "LongPathsEnabled" -or
+        $fileSystem.LongPathsEnabled -ne 1) {
+        Write-Host ("Skipped the CLI check from a 260-character package path: Windows long paths are not enabled " +
+            "on this machine (LongPathsEnabled is not 1), so Windows ignores the executables' long-path awareness.")
+        $skippedScenarios.Add("the CLI check from a 260-character package path, because Windows long paths are not enabled")
+        return
+    }
+    # The host measures its path in the final form Windows reports, so the folder is sized
+    # from the run directory's final path.
+    $depsName = "Briosa.Cli.deps.json"
+    $deepRoot = Join-Path ([BriosaRunDirectory]::FinalPath($temporaryRootHandle)) "long-path"
+    $folderLength = 260 - $depsName.Length - 1
+    if ($folderLength - $deepRoot.Length -lt 2) {
+        throw "The run directory's path is too long to hold a folder that puts $depsName at 260 characters."
+    }
+    $folder = $deepRoot
+    while ($folderLength - $folder.Length -gt 101) {
+        $folder = Join-Path $folder ("p" * 50)
+    }
+    $folder = Join-Path $folder ("p" * ($folderLength - $folder.Length - 1))
+    Assert-Condition -Condition ((Join-Path $folder $depsName).Length -eq 260) `
+        -Message "The long-path package folder does not put $depsName at 260 characters."
+    try {
+        # The package root's files: the CLI and everything its deps.json names.
+        [IO.Directory]::CreateDirectory($folder) | Out-Null
+        foreach ($file in @(Get-ChildItem -LiteralPath $packageRoot -File)) {
+            [IO.File]::Copy($file.FullName, (Join-Path $folder $file.Name))
+        }
+        $executable = Join-Path $folder "Briosa.Cli.exe"
+        $run = Invoke-Cli "status-long-path" @("status", "--endpoint", $endpoint) -Executable $executable
+        $status = Read-Envelope $run "status" "server_unreachable" 4 "/briosa.DiscoveryService/GetServerInfo" "UNAVAILABLE" -Unreachable
+        Assert-Condition -Condition ($null -ne $status.failure -and
+            (Test-HarnessReportText $status.failure.diagnostic_code "transport-unavailable") -and $null -eq $status.data) `
+            -Message "CLI scenario 'status-long-path' did not report the server unreachable with transport-unavailable."
+        $run = Invoke-Cli "version-long-path" @("version") -Executable $executable
+        $version = $run.Output | ConvertFrom-Json
+        Assert-Condition -Condition ($run.ExitCode -eq 0 -and $run.Error.Length -eq 0 -and $version.command -ceq "version" -and
+            $version.outcome -ceq "succeeded") `
+            -Message "CLI scenario 'version-long-path' did not succeed with empty standard error."
+    }
+    finally {
+        if (Test-Path -LiteralPath $deepRoot) {
+            [IO.Directory]::Delete($deepRoot, $true)
+        }
+    }
+    Write-Host "Passed the packaged CLI from a folder that puts $depsName at 260 characters: status wrote only its own standard error line, version none"
 }
 
 $sdkLifecycleService = "/briosa.SpatialAnalyzerSdkLifecycle"
@@ -2461,6 +2538,7 @@ try {
         $unreachableSocket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
         $endpoint = "http://127.0.0.1:$($unreachableSocket.LocalEndPoint.Port)"
         Invoke-UnreachableScenarios
+        Invoke-LongPathScenario
     }
     finally {
         $unreachableSocket.Dispose()
@@ -2675,7 +2753,13 @@ try {
     Invoke-PackagedCliTests
 
     Assert-RealResultsUnchanged -Before $realResultsBefore -After (Get-RealResultsState)
-    Write-Host "All packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results directory is unchanged."
+    if ($skippedScenarios.Count -eq 0) {
+        Write-Host "All packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results directory is unchanged."
+    }
+    else {
+        Write-Host ("All executed packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results " +
+            "directory is unchanged. Skipped: $($skippedScenarios -join '; ').")
+    }
 }
 catch {
     $failure = $_
