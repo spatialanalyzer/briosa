@@ -1456,8 +1456,8 @@ function Invoke-LongPathScenario {
         $executable = Join-Path $folder "Briosa.Cli.exe"
         $run = Invoke-Cli "status-long-path" @("status", "--endpoint", $endpoint) -Executable $executable
         $status = Read-Envelope $run "status" "server_unreachable" 4 "/briosa.DiscoveryService/GetServerInfo" "UNAVAILABLE" -Unreachable
-        Assert-Condition -Condition ($null -ne $status.failure -and $status.failure.diagnostic_code -ceq "transport-unavailable" -and
-            $null -eq $status.data) `
+        Assert-Condition -Condition ($null -ne $status.failure -and
+            (Test-HarnessReportText $status.failure.diagnostic_code "transport-unavailable") -and $null -eq $status.data) `
             -Message "CLI scenario 'status-long-path' did not report the server unreachable with transport-unavailable."
         $run = Invoke-Cli "version-long-path" @("version") -Executable $executable
         $version = $run.Output | ConvertFrom-Json
