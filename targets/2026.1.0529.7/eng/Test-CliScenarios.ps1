@@ -61,6 +61,8 @@ $mcpRequestTimeoutSeconds = 60
 $mcpShutdownTimeoutSeconds = 30
 $drainTimeoutSeconds = 10
 $lifecycleTimeoutSeconds = "30"
+# Scenarios this machine cannot run, each named in the final summary.
+$skippedScenarios = [Collections.Generic.List[string]]::new()
 $callerRestriction = "profile=read-only; deny=interactive_ui"
 # A value sent only inside request bodies. No envelope member, standard error line, or
 # MCP message may repeat it.
@@ -1427,6 +1429,7 @@ function Invoke-LongPathScenario {
         $fileSystem.LongPathsEnabled -ne 1) {
         Write-Host ("Skipped the CLI check from a 260-character package path: Windows long paths are not enabled " +
             "on this machine (LongPathsEnabled is not 1), so Windows ignores the executables' long-path awareness.")
+        $skippedScenarios.Add("the CLI check from a 260-character package path, because Windows long paths are not enabled")
         return
     }
     # The host measures its path in the final form Windows reports, so the folder is sized
@@ -1452,7 +1455,10 @@ function Invoke-LongPathScenario {
         }
         $executable = Join-Path $folder "Briosa.Cli.exe"
         $run = Invoke-Cli "status-long-path" @("status", "--endpoint", $endpoint) -Executable $executable
-        $null = Read-Envelope $run "status" "server_unreachable" 4 "/briosa.DiscoveryService/GetServerInfo" "UNAVAILABLE" -Unreachable
+        $status = Read-Envelope $run "status" "server_unreachable" 4 "/briosa.DiscoveryService/GetServerInfo" "UNAVAILABLE" -Unreachable
+        Assert-Condition -Condition ($null -ne $status.failure -and $status.failure.diagnostic_code -ceq "transport-unavailable" -and
+            $null -eq $status.data) `
+            -Message "CLI scenario 'status-long-path' did not report the server unreachable with transport-unavailable."
         $run = Invoke-Cli "version-long-path" @("version") -Executable $executable
         $version = $run.Output | ConvertFrom-Json
         Assert-Condition -Condition ($run.ExitCode -eq 0 -and $run.Error.Length -eq 0 -and $version.command -ceq "version" -and
@@ -2747,7 +2753,13 @@ try {
     Invoke-PackagedCliTests
 
     Assert-RealResultsUnchanged -Before $realResultsBefore -After (Get-RealResultsState)
-    Write-Host "All packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results directory is unchanged."
+    if ($skippedScenarios.Count -eq 0) {
+        Write-Host "All packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results directory is unchanged."
+    }
+    else {
+        Write-Host ("All executed packaged CLI and MCP scenarios passed without SpatialAnalyzer; the real per-user results " +
+            "directory is unchanged. Skipped: $($skippedScenarios -join '; ').")
+    }
 }
 catch {
     $failure = $_
