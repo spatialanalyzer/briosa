@@ -927,4 +927,3 @@ SDK advertises a `logging` capability; this server sends no log messages through
   ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.
-- The `2024.1.0508.5` target.
