@@ -1019,4 +1019,3 @@ and servers older than the one selected for the licensed check.
   read-only MP calls through the CLI and three through MCP completed with MP
   code 2
   ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
-- The `2024.1.0508.5` target.
