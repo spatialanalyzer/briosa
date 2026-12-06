@@ -9,6 +9,9 @@ if (args is ["diagnostics"] or ["--diagnostics"])
     Environment.ExitCode = ServerDiagnosticsCommand.Run(Console.Out, AppContext.BaseDirectory);
     return;
 }
+// Every protocol descriptor is built here, on this thread, before anything can serve a
+// request; built on demand, two first requests could break one (#537).
+_ = ProtocolDescriptors.BuildAll();
 // Package configuration, including the operation allowlist, belongs to the
 // installation rather than the caller's working directory. An explicit
 // --contentRoot, ASPNETCORE_CONTENTROOT, or DOTNET_CONTENTROOT still wins.

@@ -62,6 +62,9 @@ internal static class CliApplication
             return await Mcp.McpCommand.RunAsync(arguments, host, cancellationToken).ConfigureAwait(false);
         }
 
+        // A one-shot command runs as one sequential flow, so it builds protocol descriptors
+        // on demand, one at a time. mcp builds them all first because it can work on
+        // several tool calls at once; work on two threads here would need the same (#537).
         using var timings = arguments is ["lifecycle", ..] ? new LifecycleRequestTimings(host.Environment.Time) : null;
         BridgeEnvelope envelope;
         try

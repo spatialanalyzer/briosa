@@ -39,6 +39,9 @@ internal static class McpCommand
 
         try
         {
+            // Every protocol descriptor is built here, on this thread, before the server reads
+            // a message: it can work on several tool calls at once (#537).
+            _ = ProtocolCatalog.Instance;
             var input = host.OpenStandardInput?.Invoke() ?? Stream.Null;
             await using (input.ConfigureAwait(false))
             {
