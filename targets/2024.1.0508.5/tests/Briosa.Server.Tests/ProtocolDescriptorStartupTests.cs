@@ -168,7 +168,9 @@ public sealed class ProtocolDescriptorStartupTests
 
         public void OnNext(DiagnosticListener value)
         {
-            if (value.Name == "Microsoft.Extensions.Hosting")
+            // Only this thread's host matters, and only this thread may touch the list:
+            // another test building a host calls this while .NET holds its listener lock.
+            if (value.Name == "Microsoft.Extensions.Hosting" && Environment.CurrentManagedThreadId == _thread)
             {
                 lock (_subscriptions)
                 {
