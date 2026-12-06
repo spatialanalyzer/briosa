@@ -1,6 +1,5 @@
-using System.Reflection;
-using Briosa.Protocol;
 using Google.Protobuf.Reflection;
+using Api = global::Briosa;
 
 namespace Briosa.Server.Services;
 
@@ -12,8 +11,11 @@ namespace Briosa.Server.Services;
 /// Google.Protobuf 3.36 writes a static cache without a lock the first time it builds a
 /// generated file's descriptor (protocolbuffers/protobuf#29696). Built on demand, two
 /// first requests could build two files at once, corrupt that cache, and leave a
-/// descriptor broken until the server restarts. The other generated files the server
-/// uses, such as the gRPC health service's, import nothing and never write the cache.
+/// descriptor broken until the server restarts. The list names each file, one per
+/// <c>.proto</c> file of the protocol, because the server runtime does not use
+/// reflection; a test fails when a file is missing. The other generated files the
+/// server uses, such as the gRPC health service's, import nothing and never write the
+/// cache.
 /// </remarks>
 internal static class ProtocolDescriptors
 {
@@ -23,23 +25,42 @@ internal static class ProtocolDescriptors
     /// </summary>
     public static IReadOnlyList<FileDescriptor> BuildAll()
     {
-        var files = new List<FileDescriptor>();
-        foreach (var property in ProtocolAssembly.MarkerType.Assembly.GetTypes()
-            .Select(type => type.GetProperty("Descriptor", BindingFlags.Public | BindingFlags.Static))
-            .Where(property => property?.PropertyType == typeof(FileDescriptor)))
+        try
         {
-            try
-            {
-                files.Add((FileDescriptor)property!.GetValue(null)!);
-            }
-            catch (TargetInvocationException exception)
-            {
-                throw new InvalidOperationException(
-                    $"Briosa cannot start: the protocol descriptor in '{property!.DeclaringType!.FullName}' could not be built.",
-                    exception.InnerException);
-            }
+            return
+            [
+                Api.AnalysisOperationsReflection.Descriptor,
+                Api.CloudAndMeshOperationsReflection.Descriptor,
+                Api.ConstructionOperationsReflection.Descriptor,
+                Api.DimensionOperationsReflection.Descriptor,
+                Api.DiscoveryReflection.Descriptor,
+                Api.EventOperationsReflection.Descriptor,
+                Api.FileOperationsReflection.Descriptor,
+                Api.GdtOperationsReflection.Descriptor,
+                Api.InstrumentOperationsReflection.Descriptor,
+                Api.LifecycleReflection.Descriptor,
+                Api.MpSubroutinesReflection.Descriptor,
+                Api.MpTaskOverviewReflection.Descriptor,
+                Api.OperationOutcomesReflection.Descriptor,
+                Api.ProcessFlowOperationsReflection.Descriptor,
+                Api.RelationshipOperationsReflection.Descriptor,
+                Api.ReportingOperationsReflection.Descriptor,
+                Api.RobotCalibrationApplianceNodeOperationsReflection.Descriptor,
+                Api.RobotOperationsReflection.Descriptor,
+                Api.ScaleBarOperationsReflection.Descriptor,
+                Api.SpatialAnalyzerValuesReflection.Descriptor,
+                Api.UtilityOperationsReflection.Descriptor,
+                Api.VariablesReflection.Descriptor,
+                Api.VectorOperationsReflection.Descriptor,
+                Api.VersionCoordinatesReflection.Descriptor,
+                Api.ViewControlReflection.Descriptor
+            ];
         }
-
-        return files;
+        catch (TypeInitializationException exception)
+        {
+            throw new InvalidOperationException(
+                $"Briosa cannot start: the protocol descriptor in '{exception.TypeName}' could not be built.",
+                exception);
+        }
     }
 }
