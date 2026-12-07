@@ -304,7 +304,7 @@ does not authorize sending Close again.
 | The shutdown bound expired with any other state. | Exit 15 with `server_stopped_waiting` and `unknown` effect. The server's close request returned true and it did not observe exit of the named generation. |
 | A typed `application-lifecycle-request-withdrawn` arrives for Launch. | Exit 16. A fault while the caller cancels can produce this diagnostic after start. |
 | A typed `application-lifecycle-caller-stopped-waiting` arrives for Launch. | Exit 15 with `continuing`. The server finishes the accepted launch under its startup bound. |
-| The caller's own cancellation or deadline gives a bare status after hand-off. | Exit 16. Close has no separate acceptance point at the server. A cancellation reports `transport-cancelled`, whatever status the client observed. |
+| The caller's own cancellation or deadline gives a bare status after hand-off. | Exit 16. Close has no separate acceptance point at the server. A caller cancellation reports `transport-cancelled` unless the CLI blocked a resend, in which case it reports `request-resend-blocked`. |
 
 ## Lifecycle results
 
@@ -353,8 +353,9 @@ After a terminal typed reply the CLI refreshes `GetServerInfo` and then SDK
 state. A failed refresh adds `lifecycle-refresh-failed` and preserves the
 request's outcome. Interrupting the refresh preserves the outcome established by
 the terminal reply. If `Ctrl+C` interrupts the changing request after hand-off
-and the request ends with a bare gRPC status, the result is exit 16 with
-`transport-cancelled`. `transport.status` and `grpc_requests` keep the status
+and the request ends with a bare gRPC status, the CLI exits with code 16. It
+reports `transport-cancelled` unless it blocked a resend, in which case it
+reports `request-resend-blocked`. `transport.status` and `grpc_requests` keep the status
 the gRPC client observed. It can be `INTERNAL` or `UNAVAILABLE` when the
 cancellation lands as the response begins to arrive. A typed reply or an OK
 response that arrived first keeps its outcome. Either way, read lifecycle state
