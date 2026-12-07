@@ -2,7 +2,10 @@
 
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2026.1.0529.7.
-Briosa Server 0.12.0 works with the existing first-party 0.5.x clients.
+Briosa Servers 0.12.0 and 0.13.0 work with .NET, JavaScript/TypeScript, and
+Python clients 0.5.0 and 0.5.1 for this SpatialAnalyzer release.
+JavaScript/TypeScript client 0.5.2 also works with both server versions and is
+the recommended JavaScript/TypeScript version.
 
 ## Open or start
 
