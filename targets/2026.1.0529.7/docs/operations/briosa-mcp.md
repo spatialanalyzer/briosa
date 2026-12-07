@@ -691,10 +691,11 @@ it, the same as the CLI's first `Ctrl+C`:
   host cancels during a lifecycle state read before the changing request; this
   includes `briosa_lifecycle_status`.
 - If the host cancels the changing RPC after hand-off, the SDK or application
-  change may still take effect for every client. Starting with the MCP server
-  shipped in Briosa Server 0.13.0, if the request ends with a bare gRPC status,
-  the outcome is `lifecycle_outcome_unknown` with `transport-cancelled`,
-  whatever status the gRPC client observed. Standard error shows it, for example
+  change may still take effect for every client. If the cancelled request ends
+  with a bare gRPC status, the outcome is `lifecycle_outcome_unknown`. Starting
+  with the MCP server shipped in Briosa Server 0.13.0, the diagnostic is
+  `transport-cancelled` unless the MCP server blocked a resend, in which case it
+  is `request-resend-blocked`. Standard error shows it, for example
   `briosa_start_spatial_analyzer_sdk: lifecycle_outcome_unknown (transport-cancelled)`.
   A typed reply or an OK response that arrived first keeps its outcome.
   Cancelling the refresh after a terminal
