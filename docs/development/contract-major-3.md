@@ -347,7 +347,8 @@ start-up times were 2,046 ms and 1,138 ms for `2026.1.0529.7`, and 2,047 ms and
 The release gate and the signed-draft acceptance used a fake SDK. No licensed
 SpatialAnalyzer check has been run against the signed Server 0.13.0 packages.
 On SpatialAnalyzer `2024.1.0508.5`, `Briosa.Cli.exe` and its MCP server have
-been tested against fake servers only
+been tested only with fake servers, fake workers and a simulated
+SpatialAnalyzer application
 ([#534](https://github.com/spatialanalyzer/briosa/issues/534)). On
 SpatialAnalyzer `2026.1.0529.7`, the 2026-12-04 licensed CLI lifecycle runs
 belong to signed Server 0.12.0 (recorded above). Reading the connected
