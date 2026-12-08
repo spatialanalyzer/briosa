@@ -172,6 +172,40 @@
       "spatialAnalyzerTarget": "2026.1.0529.7"
     },
     {
+      "id": "briosa-0.13.0-sa-2024.1.0508.5-win-x64",
+      "component": "server",
+      "version": "0.13.0",
+      "runtimeIdentifier": "win-x64",
+      "artifact": {
+        "path": "packages/server/2024.1.0508.5/0.13.0/briosa-0.13.0-sa-2024.1.0508.5-win-x64.zip",
+        "size": 135272873,
+        "sha256": "9e925575f85394bc890f762c1bc2caa339e1e81bb8314e0e0e5ac2698f62cfdf"
+      },
+      "provenance": {
+        "path": "packages/server/2024.1.0508.5/0.13.0/briosa-0.13.0-sa-2024.1.0508.5-win-x64.provenance.json",
+        "size": 585,
+        "sha256": "bba0f2f1e80c590902f7502c249879bb686e5acb9d9d4c9be0bb4b5a8103490c"
+      },
+      "spatialAnalyzerTarget": "2024.1.0508.5"
+    },
+    {
+      "id": "briosa-0.13.0-sa-2026.1.0529.7-win-x64",
+      "component": "server",
+      "version": "0.13.0",
+      "runtimeIdentifier": "win-x64",
+      "artifact": {
+        "path": "packages/server/2026.1.0529.7/0.13.0/briosa-0.13.0-sa-2026.1.0529.7-win-x64.zip",
+        "size": 135438566,
+        "sha256": "dd5127583648179d3145afa065894601fa59540f6edc4b9f8cf7a6a1c0790b9a"
+      },
+      "provenance": {
+        "path": "packages/server/2026.1.0529.7/0.13.0/briosa-0.13.0-sa-2026.1.0529.7-win-x64.provenance.json",
+        "size": 585,
+        "sha256": "324ec72255fb262308a8ce3655e649abeda8f32442f2fce5de43b8bd15a726e7"
+      },
+      "spatialAnalyzerTarget": "2026.1.0529.7"
+    },
+    {
       "id": "briosa-0.4.0-sa-2026.1.0529.7-win-x64",
       "component": "server",
       "version": "0.4.0",
