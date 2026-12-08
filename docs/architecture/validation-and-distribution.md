@@ -1,7 +1,12 @@
 # Validation and distribution
 
 - Status: Current; protected infrastructure remains provisional
-- Last reviewed: 2026-11-30
+- Last reviewed: 2026-12-08
+
+[Software verification strategy](verification-strategy.md) defines the canonical
+cross-repository four-layer change-verification model, cadence, codec-first
+sweep policy, post-test verification audit, live-observation ledger policy, and
+`v0.x` non-goals.
 
 ## Validation levels
 
