@@ -259,17 +259,54 @@ explicit pins (`e6df2cab`, `d67ba80f`, and `6ee825e4`).
 The [2026-12-04 reports](evidence/2026-12-04/) match the CI artifacts after
 conversion to LF line endings. Their server hashes match the published
 conformance ZIPs. The provenance files published with both Windows server
-ZIPs, which copy each package's server manifest, record compatibility 3.3. The
-matrix now records 3.3 in `contract` and 222 evidence-backed pairs, including
-180 released-package pairs with 1,602 accepted scenario runs and 42
-development-candidate pairs. The twenty new reports cover fake-SDK conformance
-and pre-launch rejection. No licensed-SA coverage is implied.
+ZIPs, which copy each package's server manifest, record compatibility 3.3. After
+Server 0.12.0, the matrix recorded 3.3 in `contract` and contained 222
+evidence-backed pairs, including 180 released-package pairs with 1,602 accepted
+scenario runs and 42 development-candidate pairs. The twenty new reports cover
+fake-SDK conformance and pre-launch rejection. No licensed-SA coverage is
+implied.
 
 The signed-draft installer acceptance also checked side-by-side selection on
 both targets, with Server 0.9.2, 0.11.0, and 0.12.0 installed. All 20 probes
 passed with all three installed, and all 20 passed after removing 0.12.0. The
 compatible 0.5.x clients selected 0.12.0, then fell back to 0.11.0 after
 removal. The 0.4.0 clients selected 0.9.2 at both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/513#issuecomment-7410868779)
+
+Server `0.13.0` was published on 2026-12-08 from
+`68c989637d67d1380ccfd9dfb9f2f20db96216d6`. Both exact targets keep `major` 3
+and `revision` 3 in `compatibility.json`, with the public protocol and each
+target's `descriptor/briosa.protoset` unchanged from Server 0.12.0. Server
+0.13.0 works with the published 0.5.0 and 0.5.1 clients for .NET,
+JavaScript/TypeScript and Python, and with JavaScript/TypeScript 0.5.2, for the
+same SpatialAnalyzer target. Published 0.4.0 clients still use Server 0.9.x.
+[Server 0.13.0 record](../docs/development/contract-major-3.md#server-0130)
+
+The retained-client gate in
+[release run 47940315253](https://github.com/spatialanalyzer/briosa/actions/runs/47940315253)
+passed all twenty jobs on the first attempt, and no job was rerun. On each
+target, the published `0.5.0` and `0.5.1` packages for .NET,
+JavaScript/TypeScript, and Python and the JavaScript/TypeScript `0.5.2` package
+passed all 15 required fake-SDK scenarios and `large-result`, for 224 scenario
+runs across both targets. The six published `0.4.0` packages rejected Server
+0.13.0 before launch. The accepted jobs used the same fixtures as Server 0.12.0
+(`f03d2c8c`, `a4c3af89`, and `f101fcdf`), and the `0.4.0` jobs kept their
+explicit pins (`e6df2cab`, `d67ba80f`, and `6ee825e4`).
+
+The [2026-12-08 reports](evidence/2026-12-08/) match the CI artifacts after
+conversion to LF line endings. Their server hashes match the published
+conformance ZIPs. The provenance files published with both Windows server
+ZIPs, which copy each package's server manifest, record compatibility 3.3. The
+matrix continues to record 3.3 in `contract` and now contains 242
+evidence-backed pairs, including 200 released-package pairs with 1,826 accepted
+scenario runs and 42 development-candidate pairs. The twenty new reports cover
+fake-SDK conformance and pre-launch rejection. No licensed-SA coverage is
+implied.
+
+The signed-draft installer acceptance also checked side-by-side selection on
+both targets, with Server 0.9.2, 0.12.0, and 0.13.0 installed. All 20 probes
+passed with all three installed, and all 20 passed after removing 0.13.0. The
+compatible 0.5.x clients selected 0.13.0, then fell back to 0.12.0 after
+removal. The 0.4.0 clients selected 0.9.2 at both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/539#issuecomment-7501123484)
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
