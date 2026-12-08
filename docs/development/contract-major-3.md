@@ -12,7 +12,10 @@ published on 2026-11-30, they declare major 3, revision 2. See
 [revision 2](#revision-2) and the [Server 0.11.0 record](#server-0110).
 Both targets declare [revision 3](#revision-3) starting with
 [Server 0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0),
-published on 2026-12-04. See the [Server 0.12.0 record](#server-0120).
+published on 2026-12-04, and continuing in
+[Server 0.13.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.0),
+published on 2026-12-08. See the [Server 0.12.0 record](#server-0120) and the
+[Server 0.13.0 record](#server-0130).
 [Server 0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0)
 was published on 2026-11-21 at 03:03 UTC (tag `v0.10.0` at
 `ee16784d9fdaf67ce7d7bb0b68609a98fe403e1c`), with the first-party clients at
@@ -223,8 +226,8 @@ published 0.4.0 clients require major 2 and remain incompatible.
 
 The [compatibility matrix](../../compatibility/matrix.json) kept recording 3.2
 until the Server 0.12.0 release evidence was recorded; it now records 3.3. See
-the Server 0.12.0 release record below for the published packages and
-retained-client results.
+the Server 0.12.0 and Server 0.13.0 release records below for the published
+packages and retained-client results.
 
 ### Server 0.12.0
 
@@ -279,6 +282,83 @@ stays **Provisional** until the vendor confirms the format and meaning of the
 | --- | --- | --- | --- | --- |
 | 2026.1.0529.7 | `5e08223575fe80a882708a8ad3e9c5c1a3ac54c3e67d8f1cd7b2ebdb9f420914` | `856644a56c573f8f37a12600cbd18d7faa58ed420a0683f279202eefbed94452` | `1e08aa6371d02ff87d8c955e4a43961184ab35f77eff7d51dcd96e4c1bd25314` | `087741893e8b309d28f48f54d84d800edc77ae1b02c9a9cdaee7cd7649a0ea6e` |
 | 2024.1.0508.5 | `265ce93c4f9f07b446bf209714b8a3b20471ac9f9f38809e241ad21f1cd363ac` | `f30e8894d3f8b192ad9ed05b6884b97b79b4962b772a18d6b4d8a11e6b42e1bb` | `19ab3cb4e72f87218fa79cafde0cc68dcb2e7de1cd78026ab543c04643e72d5b` | `954e17bf5d9f608b8d9ec70c11c4af73cecb615becbae923ed88838a8f0512a5` |
+
+### Server 0.13.0
+
+[Server 0.13.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.0)
+was published on 2026-12-08 at 01:20:31 UTC (tag `v0.13.0` at
+`68c989637d67d1380ccfd9dfb9f2f20db96216d6`). Both exact targets retain contract
+major 3, revision 3. The SpatialAnalyzer 2024.1.0508.5 Windows package ships
+`Briosa.Cli.exe` (JSON CLI, local stdio MCP server, read-only lifecycle status,
+and opt-in SDK and application lifecycle commands) for the first time
+([#498](https://github.com/spatialanalyzer/briosa/issues/498),
+[#531](https://github.com/spatialanalyzer/briosa/pull/531),
+[#532](https://github.com/spatialanalyzer/briosa/pull/532)). On both targets,
+the release adds consistent caller-cancellation reporting on CLI and MCP
+lifecycle commands ([#523](https://github.com/spatialanalyzer/briosa/issues/523),
+[#530](https://github.com/spatialanalyzer/briosa/pull/530),
+[#531](https://github.com/spatialanalyzer/briosa/pull/531)), declares
+`longPathAware` in the application manifest of the five Briosa executables per
+package (`Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`,
+`Briosa.ControlCenter.exe`, and `desktop/Briosa.ControlCenter.App.exe`;
+Microsoft's bundled `createdump.exe` does not)
+([#519](https://github.com/spatialanalyzer/briosa/issues/519),
+[#527](https://github.com/spatialanalyzer/briosa/pull/527),
+[#531](https://github.com/spatialanalyzer/briosa/pull/531)), and builds all 25
+generated protocol descriptors on one thread at start-up in `Briosa.Server.exe`
+and `Briosa.Cli.exe mcp`
+([#537](https://github.com/spatialanalyzer/briosa/issues/537),
+[#538](https://github.com/spatialanalyzer/briosa/pull/538)). On both targets,
+the `.proto` files and `conformance/client/v1/` are byte-identical to Server
+0.12.0, and each target's `descriptor/briosa.protoset` has the same SHA-256 as
+in Server 0.12.0.
+
+The [release run](https://github.com/spatialanalyzer/briosa/actions/runs/47940315253)
+passed all 30 jobs on its first attempt, and no job was rerun. Its
+retained-client gate produced
+[20 reports](../../compatibility/evidence/2026-12-08/) for the
+[compatibility matrix](../../compatibility/matrix.json). The 14 accepted
+client packages passed 224 fake-SDK scenario runs, and six published 0.4.0
+client packages rejected Server 0.13.0 before launch. Before publication, the
+signed-draft acceptance verified all 18 draft assets, all 16 timestamped
+first-party signatures per target (including `Briosa.Cli.exe` and
+`Briosa.Cli.dll` in both packages), 875 `files.sha256` entries (876 files
+total), and 26 notice components per target. It installed Server 0.13.0 beside
+0.12.0 and 0.9.2 with
+[Installer 0.4.1](https://github.com/spatialanalyzer/briosa-installer/releases/tag/v0.4.1),
+verified repair after tampering (`Briosa.Cli.dll` on `2024.1.0508.5`,
+`LICENSE.txt` on `2026.1.0529.7`) and removal, and recorded 20 of 20 successful
+client-selection probes with 0.13.0 installed and 20 of 20 after removing it.
+With a fake worker and no saved connected-SA version, each signed server
+reported a runtime-verified match and became ready for MP work; with a fake
+worker returning the other target's release, Connect was refused with
+`runtime-identity-not-ready`. On both targets, `eng/Test-CliScenarios.ps1`
+passed against the signed ZIP with a fake worker and fake application (36
+passed scenario checks, 0 skips, and 10 of 10 packaged tests per target),
+including the 260-character CLI `.deps.json` check (`LongPathsEnabled` = `1`),
+and three mixed-version CLI/server spot checks passed (SA 2024 CLI 0.13.0 with
+Server 0.12.0; SA 2026 CLI 0.13.0 with Server 0.12.0; SA 2026 CLI 0.12.0 with
+Server 0.13.0). Across five alternating fresh-process samples per target on one
+Windows machine, signed `Briosa.Server.exe` and `Briosa.Cli.exe mcp` median
+start-up times were 2,046 ms and 1,138 ms for `2026.1.0529.7`, and 2,047 ms and
+1,106 ms for `2024.1.0508.5`.
+[Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/539#issuecomment-7501123484)
+
+The release gate and the signed-draft acceptance used a fake SDK. No licensed
+SpatialAnalyzer check has been run against the signed Server 0.13.0 packages.
+On SpatialAnalyzer `2024.1.0508.5`, `Briosa.Cli.exe` and its MCP server have
+been tested only with fake servers, fake workers and a simulated
+SpatialAnalyzer application
+([#534](https://github.com/spatialanalyzer/briosa/issues/534)). On
+SpatialAnalyzer `2026.1.0529.7`, the 2026-12-04 licensed CLI lifecycle runs
+belong to signed Server 0.12.0 (recorded above). Reading the connected
+SpatialAnalyzer version stays **Provisional** on both targets until the vendor
+confirms the format and meaning of the `SA Version` text.
+
+| SpatialAnalyzer target | Windows server ZIP SHA-256 | Protocol ZIP SHA-256 | Client conformance ZIP SHA-256 | `descriptor/briosa.protoset` SHA-256 |
+| --- | --- | --- | --- | --- |
+| 2026.1.0529.7 | `dd5127583648179d3145afa065894601fa59540f6edc4b9f8cf7a6a1c0790b9a` | `8c4e05d586b1f9a62f2746e7f29da1d0dd8f278cbcaf8898fff6b9c54be4a359` | `42af65f3ed5a5b21bb82a4d66ac7ff6b160c8e39990e4d8d8a367ecf4e596902` | `087741893e8b309d28f48f54d84d800edc77ae1b02c9a9cdaee7cd7649a0ea6e` |
+| 2024.1.0508.5 | `9e925575f85394bc890f762c1bc2caa339e1e81bb8314e0e0e5ac2698f62cfdf` | `058929acfddedd7a2453d583b237b32ca62d65a79f5ebcc0c108fa9e223cb0de` | `b516530f1bd4d46d3a21f3e5cea250027e8b5810b357f6e262e9e8491a4965c4` | `954e17bf5d9f608b8d9ec70c11c4af73cecb615becbae923ed88838a8f0512a5` |
 
 ## Protocol checkpoint
 

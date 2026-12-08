@@ -538,8 +538,8 @@ Only the documented exact 0.6.1 legacy entry permits absent contract metadata.
 Published exact-pinned clients retain their original checks. Published 0.5.x
 clients use minimum revision 0 for both installation selection and live
 discovery. Server 0.10.0 declares revision 0, Server 0.10.1 declares revision 1,
-and Servers 0.10.2 and 0.11.0 declare revision 2. Server 0.12.0
-declares [revision 3](../development/contract-major-3.md#revision-3).
+and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0 and 0.13.0
+declare [revision 3](../development/contract-major-3.md#revision-3).
 
 The client captures the admitted capability set for each generation. Runtime
 policy may expose a supported subset, so startup does not infer that every RPC
