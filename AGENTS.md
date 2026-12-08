@@ -106,6 +106,8 @@ observed SDK behavior rather than presenting observations as vendor guarantees.
 
 ## Validation levels
 
+See [`docs/architecture/verification-strategy.md`](docs/architecture/verification-strategy.md) for the canonical cross-repository software verification strategy (four verification layers, cadence, pre-implementation acceptance habit, codec-first live coverage, fresh-context post-test verification audit, and `v0.x` non-goals).
+
 Use the least privileged environment that proves the change:
 
 1. Formatting, static analysis, and protobuf validation.
@@ -114,7 +116,7 @@ Use the least privileged environment that proves the change:
 4. Standard generated-client/server smoke tests that do not require SA where possible.
 5. Explicitly authorized tests against a licensed SpatialAnalyzer installation.
 
-Before controlling a desktop SpatialAnalyzer process, connecting to another host, changing firewall settings, or running a licensed integration environment, obtain explicit permission for the current task. Avoid attaching multiple experimental SDK clients to the same SA instance. A blocked client can leave connections behind and may require a clean SA restart.
+Before controlling a desktop SpatialAnalyzer process, connecting to another host, changing firewall settings, or running a licensed integration environment, obtain explicit permission for the current task. Once a maintainer explicitly triggers or authorizes a licensed validation session, the fixed, reviewed, non-interactive `Silent` regression sweep runs end-to-end under that single approval with strict preflight and postflight state checks, whereas exploratory or interactive probes keep the step-by-step runbook. Avoid attaching multiple experimental SDK clients to the same SA instance. A blocked client can leave connections behind and may require a clean SA restart.
 
 ## Important unresolved decisions
 

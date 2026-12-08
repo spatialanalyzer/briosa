@@ -44,6 +44,9 @@ reintroduced merely because an old commit describes them.
   and protected licensed-runner trust model.
 - [Validation and distribution](validation-and-distribution.md) explains portable,
   packaged, licensed, protocol, and release validation.
+- [Software verification strategy](verification-strategy.md) explains the
+  canonical cross-repository verification layers, cadence, codec-first live
+  coverage, post-test verification audits, and `v0.x` non-goals.
 
 ## Scope boundary
 
