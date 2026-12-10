@@ -1528,16 +1528,16 @@ or count. It never records a value, a name from the job, or a path.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
-| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point` | `projection_surface` (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none` or `other`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
+| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point` | `projection_surface` (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
 | 39 | Does Generate General Mesh work with both sizes absent (the server then sends 0), and with 0.05 and 0.25? | public | `p39-grid`, `p39-cloud`, `c39-cloud`, `p39-sizes-absent`, `c39-sizes-absent`, `p39-sizes-given`, `c39-sizes-given` | none | MP code per step; the mesh count (`match_count`) |
 | 40 | Does Generate General Mesh read or write the JSON file it names? | public | `p40-grid`, `p40-cloud`, `c40-cloud`, `p40-file-absent`, `p40-file-existing` | none | MP code; `json_file_exists_after` and `json_file_created_or_changed` |
 | 41 | The ZXZ and ZYZ decompositions read both Rz angles through one getter label. Do the two outputs differ? | public | `p41-zxz`, `p41-zyz` | none | per decomposition: `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
 | 42 | Does the link parameters getter accept the letter case SA returns for `Active Joint Component`? | public; its own run | `p42-link-get` | `robot_link` | MP code and output retrieval, or `result-mapping-failed` |
-| 43 | Get Last Instrument Index reads two outputs labelled `Instrument ID`. Which one holds what? | public | `p43-last-index` | `usmn_instruments` (existing) | `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal` |
-| 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; `highlight-shown` or `highlight-not-shown` |
+| 43 | Get Last Instrument Index reads two outputs labelled `Instrument ID`. Which one holds what? | public | `c43-active-collection`, `p43-last-index` | `usmn_instruments` (existing) | `active_collection_matches_fixture`; `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal` |
+| 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; exactly one of `highlight-shown` and `highlight-not-shown` |
 | 45 | Is SA's own auto-vectors group prefix followed by a space? | public | `p45-relationship`, `c45-auto-vectors` | none | `match_count`, `prefix_then_space`, `prefix_then_name` |
 | 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface: `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
-| 47 | Set Relationship Associated Data with one list setter skipped, with the ignore-empty flag true and false; and one list sent with no items | worker | `p47-cloud`, `p47-relationship`; for each case: `p47-control-<case>`, `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control` |
+| 47 | Set Relationship Associated Data with one list setter skipped, with the ignore-empty flag true and false; and one list sent with no items | worker | `p47-cloud`, `p47-relationship`; for each case: `p47-control-<case>`, `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
 | 48 | Extract Geometry from Point Clouds with the bounding points, the seed points or the geometry type skipped | worker | `p48-grid`, `p48-cloud`, `p48-seed`, `p48-shipped`, `c48-shipped`, `p48-omit-bounding`, `c48-omit-bounding`, `p48-omit-seed`, `c48-omit-seed`, `p48-omit-type`, `c48-omit-type` | none | outcome kind; the relationship count (`match_count`) |
 | 49 | Does Generate Geometry Relationship Summary work when the list entry carries its item type instead of `Any`? | worker | `p49-shipped`, `p49-relationship`; with the feature check: `p49-feature-shipped`, `p49-feature-typed` | `feature_check` (feature check steps only) | outcome kind, MP code and output retrieval |
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared | none | none | none |
@@ -1545,10 +1545,13 @@ or count. It never records a value, a name from the job, or a path.
 - **Probe 38.** The harness frame `F38` has the identity transform. `p38-copy-y`
   sends the Y choice, which the shipped mapping sends as `+Y Axis`. `c38-frame` and
   `c38-copy` read both working transforms, and the harness names the axis the copy
-  reverses; either layout of the 16 values is accepted. The projection request
+  reverses. It tries both layouts of the 16 values; if the two readings name
+  different axes, it records `ambiguous` and does not choose. The projection request
   names no collection for its new group, so `p38-active-collection` first makes
-  `B277` the active collection. It stays active for the rest of the run, and every
-  later step names `B277` explicitly. `p38-project-y` projects `G1::P5` (50, 50, 20)
+  `B277` the active collection. That step must succeed with MP code 2; anything else
+  stops the run, and the projection is never sent. `B277` stays active for the rest
+  of the run, and every later step names `B277` explicitly. Probe 43 reads the
+  active collection, so it runs before this step. `p38-project-y` projects `G1::P5` (50, 50, 20)
   along Y onto the manual surface into group `P38PROJ`. `c38-project-point` reads
   `P38PROJ::P5`, which assumes that SA keeps the source point's name;
   `c38-project-names` records whether it did. Only the parallel projection is sent;
@@ -1577,21 +1580,31 @@ or count. It never records a value, a name from the job, or a path.
   only. If SA returns another case, the server reports `result-mapping-failed` with
   a completed disposition. The harness records that as an unknown outcome, and the
   run stops. That is an answer, and `p42-link-get` is its run's only probe step, so
-  nothing else is lost.
+  nothing else is lost. The harness refuses a selection that names probe 42 with any
+  other probe, before anything starts, with exit code 2.
 - **Probe 43.** The harness expects the manifest instrument with the higher
   `instrument_id` to be the job's last added instrument (**Proposed**, E6). If it is
   not, `index_is_last` and `index_is_other` can both be false, and the record shows
-  that.
+  that. Get Last Instrument Index reads the active collection, so
+  `c43-active-collection` first compares the active collection's name in memory
+  with the manifest instruments' collection and records
+  `active_collection_matches_fixture`. Probe 43 runs first in P1, before probe 38
+  changes the active collection, and the plan refuses it after any step that does.
 - **Probe 44.** No shipped getter reads highlight state. Every probe 44 step is a
   checkpoint. The operator answers `none`, `dialog-seen` or `dialog-dismissed` as at
-  any checkpoint, followed by `highlight-shown` or `highlight-not-shown` for the
-  harness object: plane `PA` for Highlight Objects, relationship `R1` for Highlight
-  Relationships. For example: `none highlight-shown`. Highlight Point takes no list
-  and is not part of the probe.
+  any checkpoint, followed by exactly one of `highlight-shown` and
+  `highlight-not-shown` for the harness object: plane `PA` for Highlight Objects, relationship `R1` for Highlight
+  Relationships. For example: `none highlight-shown`. An answer with neither word or
+  both is refused like any other refused answer, and the harness keeps waiting;
+  `license-prompt-abort` alone stays valid. Highlight Point takes no list and is not
+  part of the probe.
 - **Probe 45.** `p45-relationship` relates `G1` to `G3` in `R45` with its
-  auto-vectors group updated, so SA creates the group and names it.
-  `c45-auto-vectors` selects the vector groups, in any collection, whose name
-  contains `R45`, and compares each name with `Auto Vectors:` in memory. The shipped
+  auto-vectors group updated, so SA creates the group and names it. It must succeed
+  with MP code 2; anything else stops the run, so the prefix is classified only
+  after the group was made. `c45-auto-vectors` selects the vector groups in `B277`,
+  which the session proved new, whose name contains `R45`, and compares each name
+  with `Auto Vectors:` in memory. If SA puts the group in another collection, the
+  count is 0, and the record shows that. The shipped
   Set operation's default for this prefix is `Auto Vectors:` with no trailing space.
   The plan refuses any step that sets the prefix before probe 45, and no session 5
   step sets it. An earlier change in the same SA instance would change the answer,
@@ -1605,7 +1618,9 @@ or count. It never records a value, a name from the job, or a path.
   steps and the two callout counts are checkpoints, answered as any other.
 - **Probe 47.** Before each case, a control step sets all four lists on `R47` with
   the shipped sequence, so each read-back compares with the control's lists. Each
-  case skips one list setter, with the ignore-empty flag true and then false; the
+  control must succeed with MP code 2; anything else stops the run. Each read-back
+  also records `variation_succeeded`: false means the case's step did not succeed,
+  so the lists show the control's state, not the case's effect. Each case skips one list setter, with the ignore-empty flag true and then false; the
   last case sends `Point Groups` with no items and the flag true. A case with several
   setters skipped in one step is not covered, because a step varies one setter only.
 - **Probe 48.** A 51 by 51 grid on z = 0 over 100 by 100 (`G48`), its cloud `C48`,
@@ -1648,7 +1663,8 @@ of `L46` meets it at (0, 200, 0).
 
 **Probe 43's fixture rule (Proposed, E6).** The USMN instrument with the higher
 `instrument_id` is the last instrument added to the fixture job. A robot is an
-instrument too, so add any robot before the two USMN instruments.
+instrument too, so add any robot before the two USMN instruments. Save the job with
+the instruments' collection active: probe 43's getter reads the active collection.
 
 The values never appear in any output. The dry run with `--fixtures` lists each
 missing key as `FIXTURE MISSING`. The session 5 part of a manifest:
@@ -1696,7 +1712,7 @@ unknown outcome, which stops its run.
 
 | Run | What | Server started with | Steps | Expected | Abandon after |
 | --- | --- | --- | --- | --- | --- |
-| P1 | `--phase public-api --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 45 --probe 46` | the standard arguments, `--Briosa:Security:Operations:Profile=device`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged` and `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00`; harness `--step-timeout-seconds 150` | 79 | 20 to 35 min | 60 min |
+| P1 | `--phase public-api --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 45 --probe 46` | the standard arguments, `--Briosa:Security:Operations:Profile=device`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged` and `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00`; harness `--step-timeout-seconds 150` | 80 | 20 to 35 min | 60 min |
 | W1 | `--phase worker --probe 47 --probe 48 --probe 49` | no server | 70 | 5 to 15 min | 30 min |
 | P2 | `--phase public-api --probe 42` | as P1 | 38 | 5 to 10 min | 20 min |
 
@@ -1755,13 +1771,21 @@ place of R1, W1 in place of R2, and #546 in place of #402:
 - the [state check wrapper](#running-the-state-check) and the
   [read-only process observation](#read-only-process-observation);
 - [License prompt first](#license-prompt-first): P1 and P2 take R1's branch during
-  Phase 1's step 4, and the setup risk of D12 applies to them as it does to R1;
+  Phase 1's step 4, and the setup risk of D12 applies to them as it does to R1. In
+  the build session 5 uses, the readiness read that can follow a successful
+  `ConnectEx` is one `Make a System String` with `String Content` = `SA Version`,
+  not session 4's `Get Working Directory`; the rest of what may still run is as
+  that rule says;
 - [Operator answers](#operator-answers-in-session-4), with probe 44's two words
-  added: `highlight-shown` and `highlight-not-shown`;
+  added: `highlight-shown` and `highlight-not-shown`. After a probe 44 step, the
+  answer names exactly one of them, unless it is `license-prompt-abort`;
 - the [abandon rule](#abandon-rule-proposed);
 - the [fallback rules](#fallback-rules-proposed) F1 to F7. In F2, read "a probe 38 to
-  49 probe step", and count checks `c38-*` to `c49-*`. In F3, the checkpoints are
-  those of probes 42, 44 and 46;
+  49 probe step", and count checks `c38-*` to `c49-*`. F2 has exceptions in session
+  5, the steps later steps rely on: `p38-active-collection`, `p45-relationship` and
+  every `p47-control-*` must succeed with MP code 2, and `p48-shipped` must
+  succeed. Their failure is not an answer: it stops the run, which is recorded, and
+  F1 applies. In F3, the checkpoints are those of probes 42, 44 and 46;
 - [postflight](#session-4-postflight): after P1 and P2, stop the server that run
   started, as after R1; after W1 there is no server to stop, as after R2.
 
@@ -1785,7 +1809,7 @@ the file before the step). The rules of session 4's
 | E3 | Run order on each target | P1, W1, P2. |
 | E4 | Time boxes and timeouts | As in the run table. The server watchdog of 2 minutes and the harness step timeout of 150 s are session 4's. |
 | E5 | Which optional fixtures to prepare | `projection_surface` and `picture_callout` on both targets: they complete probes 38 and 46. `robot_link` if a robot model can be added. `feature_check` only if a feature check can be prepared. Steps without their fixture are recorded as not run. |
-| E6 | Probe 43's fixture rule | The USMN instrument with the higher `instrument_id` is the last instrument added to the fixture job. |
+| E6 | Probe 43's fixture rule | The USMN instrument with the higher `instrument_id` is the last instrument added to the fixture job, and the job is saved with the instruments' collection active. |
 | E7 | Probe 40's folder | Created by the harness under the operator's temporary folder; deleted by the operator after P1, without opening its files. |
 | E8 | Mesh settings | `Use Scan Direction For Point Normal` false on every mesh step, and a grid spacing of 0.02. |
 | E9 | Probe 50 | Not prepared. A later session needs a shipped way to create an event with a name the harness chooses, or an agreed different containment proof. |

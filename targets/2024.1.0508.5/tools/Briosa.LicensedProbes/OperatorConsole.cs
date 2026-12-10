@@ -115,7 +115,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 
             if (TryRead(response, out var text))
             {
-                if (OperatorObservationText.TryNormalize(text, out var observation))
+                if (OperatorObservationText.TryNormalize(text, step, timing, out var observation))
                 {
                     Write($"OPERATOR CHECKPOINT {name}: recorded.");
                     return observation;
@@ -338,6 +338,35 @@ internal static class OperatorObservationText
 
         observation = string.Join(' ', words);
         return true;
+    }
+
+    /// <summary>
+    /// <see cref="TryNormalize(string, out string)"/> for one checkpoint. A probe 44 after-checkpoint
+    /// is the only measurement of highlight state, so unless it is license-prompt-abort the answer
+    /// names exactly one of highlight-shown and highlight-not-shown.
+    /// </summary>
+    public static bool TryNormalize(string raw, ProbeStep step, OperatorCheckpoint timing, out string observation)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        if (!TryNormalize(raw, out observation))
+        {
+            return false;
+        }
+
+        if (timing != OperatorCheckpoint.After || !string.Equals(step.Probe, ProbeCatalog.HighlightProbe, StringComparison.Ordinal) ||
+            IsLicensePromptAbort(observation))
+        {
+            return true;
+        }
+
+        var words = observation.Split(' ');
+        if (words.Count(static word => word is HighlightShown or HighlightNotShown) == 1)
+        {
+            return true;
+        }
+
+        observation = string.Empty;
+        return false;
     }
 
     /// <summary>The operator reported a license prompt: nothing more may be sent.</summary>

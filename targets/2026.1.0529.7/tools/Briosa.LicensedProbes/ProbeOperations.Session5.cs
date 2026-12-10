@@ -139,6 +139,21 @@ internal static partial class ProbeOperations
             });
     }
 
+    // Probe 43: the getter reads the active collection, so whether that collection is the fixture
+    // instruments' collection is recorded as a flag. The names stay in memory.
+    public static ProbeOperation ActiveCollectionIs(IReadOnlyCollection<string> fixtureCollections)
+    {
+        ArgumentNullException.ThrowIfNull(fixtureCollections);
+        return Op<Api.GetActiveCollectionNameRequest, Api.GetActiveCollectionNameResult>(
+            Ops.ConstructionOperations.GetActiveCollectionNameOperation.Descriptor,
+            Ops.ConstructionOperations.GetActiveCollectionNameOperation.CreateCommand,
+            static (invoker, request, options) => Construction(invoker).GetActiveCollectionNameAsync(request, options),
+            static result => result.Execution,
+            (_, result) => Observations.Of(("active_collection_matches_fixture", Observations.Flag(
+                result.HasCurrentlyActiveCollectionName && fixtureCollections.Count > 0 &&
+                fixtureCollections.All(name => string.Equals(name, result.CurrentlyActiveCollectionName, StringComparison.Ordinal))))));
+    }
+
     // Probe 44: the two list highlight operations whose empty list means "clear all".
     public static ProbeOperation HighlightObjects { get; } = Op<Api.HighlightObjectsRequest, Api.HighlightObjectsResult>(
         Ops.ViewControl.HighlightObjectsOperation.Descriptor,
@@ -203,15 +218,28 @@ internal static partial class ProbeOperations
         static (invoker, request, options) => Relationship(invoker).SetRelationshipAssociatedDataAsync(request, options),
         static result => result.Execution);
 
-    public static ProbeOperation RelationshipAssociatedDataComparedWith(Api.SetRelationshipAssociatedDataRequest control)
+    // A round's variation step: its observer runs only when the step succeeded, and marks that.
+    public static ProbeOperation SetRelationshipAssociatedDataMarking(VariationApplied applied)
+    {
+        ArgumentNullException.ThrowIfNull(applied);
+        return Op<Api.SetRelationshipAssociatedDataRequest, Api.SetRelationshipAssociatedDataResult>(
+            Ops.RelationshipOperations.SetRelationshipAssociatedDataOperation.Descriptor,
+            Ops.RelationshipOperations.SetRelationshipAssociatedDataOperation.CreateCommand,
+            static (invoker, request, options) => Relationship(invoker).SetRelationshipAssociatedDataAsync(request, options),
+            static result => result.Execution,
+            observeWorker: (_, _) => applied.Mark());
+    }
+
+    public static ProbeOperation RelationshipAssociatedDataComparedWith(Api.SetRelationshipAssociatedDataRequest control, VariationApplied applied)
     {
         ArgumentNullException.ThrowIfNull(control);
+        ArgumentNullException.ThrowIfNull(applied);
         return Op<Api.GetRelationshipAssociatedDataRequest, Api.GetRelationshipAssociatedDataResult>(
             Ops.RelationshipOperations.GetRelationshipAssociatedDataOperation.Descriptor,
             Ops.RelationshipOperations.GetRelationshipAssociatedDataOperation.CreateCommand,
             static (invoker, request, options) => Relationship(invoker).GetRelationshipAssociatedDataAsync(request, options),
             static result => result.Execution,
-            observeWorker: (_, outputs) => AssociatedDataComparison.Observe(control, outputs));
+            observeWorker: (_, outputs) => AssociatedDataComparison.Observe(control, outputs, applied.Succeeded));
     }
 
     // Probe 49 (worker): a non-destructive item-list operation whose shipped mapping sends Any.
@@ -344,12 +372,29 @@ internal sealed class SkippedSetterComparison
 }
 
 /// <summary>
+/// Probe 47: whether one round's variation step succeeded. The step's observer runs only on
+/// success, so a read-back after a variation that did not succeed records that it did not.
+/// </summary>
+internal sealed class VariationApplied
+{
+    public bool Succeeded { get; private set; }
+
+    public IReadOnlyDictionary<string, string> Mark()
+    {
+        Succeeded = true;
+        return ProbeOutcome.EmptyObservations;
+    }
+}
+
+/// <summary>
 /// Probe 47: the four association lists read back, each compared in memory with the list the
-/// control step sent. Only counts and flags are recorded.
+/// control step sent, and whether the round's variation succeeded. Only counts and flags are
+/// recorded.
 /// </summary>
 internal static class AssociatedDataComparison
 {
-    public static IReadOnlyDictionary<string, string> Observe(Api.SetRelationshipAssociatedDataRequest control, IReadOnlyList<WorkerMpOutputValue> outputs)
+    public static IReadOnlyDictionary<string, string> Observe(
+        Api.SetRelationshipAssociatedDataRequest control, IReadOnlyList<WorkerMpOutputValue> outputs, bool variationSucceeded)
     {
         ArgumentNullException.ThrowIfNull(control);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -369,7 +414,8 @@ internal static class AssociatedDataComparison
             ("point_clouds_count", Observations.Count(clouds.Count)),
             ("point_clouds_match_control", Observations.Flag(Same(clouds, Expected(control.PointClouds)))),
             ("objects_count", Observations.Count(objects.Count)),
-            ("objects_match_control", Observations.Flag(Same(objects, Expected(control.Objects)))));
+            ("objects_match_control", Observations.Flag(Same(objects, Expected(control.Objects)))),
+            ("variation_succeeded", Observations.Flag(variationSucceeded)));
     }
 
     // Compared by collection and name; the returned object type is not compared.
@@ -420,25 +466,36 @@ internal static class SessionFiveGeometry
     }
 
     /// <summary>
-    /// Which axis the copy reverses relative to the reference: x, y, z, none, or other. Both
-    /// readings of the 16 values (rows or columns) are accepted, so the layout does not matter.
+    /// Which axis the copy reverses relative to the reference: x, y, z, none, other, or
+    /// ambiguous. Both readings of the 16 values (rows or columns) are tried; when both name
+    /// a reversed axis and the axes differ, the answer is ambiguous.
     /// </summary>
     public static string ReversedAxis(IReadOnlyList<double> reference, IReadOnlyList<double> copy)
     {
         var r = Rotation(reference);
         var c = Rotation(copy);
         var local = Multiply(Transpose(r), c);
-        var other = Multiply(c, Transpose(r));
+        var localAxis = ReversalAxis(local);
+        var otherAxis = ReversalAxis(Multiply(c, Transpose(r)));
+        if (localAxis is not null && otherAxis is not null && localAxis != otherAxis)
+        {
+            return "ambiguous";
+        }
+
+        return localAxis ?? otherAxis ?? (Near(local, Diagonal(-1)) ? "none" : "other");
+    }
+
+    private static string? ReversalAxis(double[][] matrix)
+    {
         for (var axis = 0; axis < 3; axis++)
         {
-            var reversal = Diagonal(axis);
-            if (Near(local, reversal) || Near(other, reversal))
+            if (Near(matrix, Diagonal(axis)))
             {
                 return AxisNames[axis];
             }
         }
 
-        return Near(local, Diagonal(-1)) ? "none" : "other";
+        return null;
     }
 
     public static bool SameOrigin(IReadOnlyList<double> reference, IReadOnlyList<double> copy) =>

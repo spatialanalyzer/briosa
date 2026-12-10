@@ -315,6 +315,14 @@ internal sealed class ProbePlan
                 $"run it alone (--probe {setting.Probe}).");
         }
 
+        var probes = kept.Where(IsProbeOrCheck).SelectMany(static step => ExpandProbe(step.Probe)).Distinct(StringComparer.Ordinal).ToList();
+        if (probes.Contains(ProbeCatalog.RunsAloneProbe, StringComparer.Ordinal) && probes.Count > 1)
+        {
+            throw new ProbeUsageException(
+                $"Probe #{ProbeCatalog.RunsAloneProbe} can end its run in a result-mapping failure, which stops the run; " +
+                $"run it alone (--probe {ProbeCatalog.RunsAloneProbe}).");
+        }
+
         return kept;
     }
 
@@ -482,6 +490,7 @@ internal sealed class ProbePlan
         var silent = setting == Api.SaInteractionMode.Silent;
         var jsonFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefixSet = false;
+        var activeCollectionChanged = false;
         foreach (var step in steps)
         {
             Require(step.Phase == phase, $"Step '{step.Id}' belongs to another phase.");
@@ -586,6 +595,16 @@ internal sealed class ProbePlan
             Require(!prefixSet || !ExpandProbe(step.Probe).Contains("45", StringComparer.Ordinal),
                 $"Step '{step.Id}' reads the default auto-vectors prefix after a step that sets it.");
 
+            // Probe 43 reads the last instrument of the active collection: nothing before it may
+            // change the active collection (probe 38 makes the harness collection active).
+            if (string.Equals(command.OperationId, ActiveCollectionOperation, StringComparison.Ordinal))
+            {
+                activeCollectionChanged = true;
+            }
+
+            Require(!activeCollectionChanged || !ExpandProbe(step.Probe).Contains("43", StringComparer.Ordinal),
+                $"Step '{step.Id}' reads the active collection after a step that changes it.");
+
             if (step.Operation.IsDestructive || step.DestructiveTarget is not null)
             {
                 Require(step.Operation.IsDestructive && step.DestructiveTarget is not null && step.Kind == ProbeStepKind.Probe,
@@ -630,6 +649,9 @@ internal sealed class ProbePlan
 
     // The 2026 operation that sets the auto-vectors prefix; probe 45 must run before any step sends it.
     internal const string AutoVectorsPrefixOperation = "relationship_operations.set_relationship_auto_vectors_group_default_prefix";
+
+    // The operation that changes the active collection; probe 43 must run before any step sends it.
+    internal const string ActiveCollectionOperation = "construction_operations.set_or_construct_default_collection";
 
     // Probe 49: the only list whose entry type a step may replace, and the two types it may use.
     internal const string RetypeOperation = "relationship_operations.generate_geometry_relationship_summary";

@@ -49,7 +49,7 @@ manifest.
 | Probe | Step | Outcome and MP code | Observations |
 | --- | --- | --- | --- |
 | 38 | `p38-copy-y` | |  |
-| 38 | `c38-copy` | | `reversed_axis`, `origin_unchanged` |
+| 38 | `c38-copy` | | `reversed_axis` (`ambiguous` when the two readings disagree), `origin_unchanged` |
 | 38 | `p38-project-y` | |  |
 | 38 | `c38-project-names` | | `match_count`, `source_name_kept` |
 | 38 | `c38-project-point` | | `moved_along` |
@@ -61,11 +61,12 @@ manifest.
 | 41 | `p41-zxz` | | `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
 | 41 | `p41-zyz` | | as for `p41-zxz` |
 | 42 | `p42-link-get` | | outputs retrieved, or `result-mapping-failed` (an unknown outcome that stopped P2) |
+| 43 | `c43-active-collection` | | `active_collection_matches_fixture` |
 | 43 | `p43-last-index` | | `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal` |
-| 44 | `p44-objects-highlight` | | checkpoint answer |
-| 44 | `p44-objects-clear` | | checkpoint answer |
-| 44 | `p44-relationships-highlight` | | checkpoint answer |
-| 44 | `p44-relationships-clear` | | checkpoint answer |
+| 44 | `p44-objects-highlight` | | checkpoint answer, with exactly one highlight word |
+| 44 | `p44-objects-clear` | | checkpoint answer, with exactly one highlight word |
+| 44 | `p44-relationships-highlight` | | checkpoint answer, with exactly one highlight word |
+| 44 | `p44-relationships-clear` | | checkpoint answer, with exactly one highlight word |
 | 45 | `p45-relationship` | |  |
 | 45 | `c45-auto-vectors` | | `match_count`, `prefix_then_space`, `prefix_then_name` |
 | 46 | `p46-suffix-absent` | | `group_count`, `names_start_with_source` |
@@ -73,7 +74,7 @@ manifest.
 | 46 | `c46-point-suffix-absent` | | `element_count` |
 | 46 | `c46-point-suffix-default` | | `element_count`, `equals_skipped_setter_result` |
 | 46 | `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | | callout counts and checkpoint answers; the scale itself is not read |
-| 47 | each `p47-<case>` and `c47-<case>` | | per list `<list>_count` and `<list>_match_control` |
+| 47 | each `p47-<case>` and `c47-<case>` | | per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
 | 48 | `p48-shipped`, `c48-shipped` | | `match_count` |
 | 48 | `p48-omit-bounding`, `c48-omit-bounding` | | `match_count` |
 | 48 | `p48-omit-seed`, `c48-omit-seed` | | `match_count` |

@@ -232,4 +232,20 @@ public sealed class ProbeCatalogTests
         var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [.. steps[..first], prefix, .. steps[first..]]));
         Assert.Contains("auto-vectors prefix", exception.Message, StringComparison.Ordinal);
     }
+
+    // Probe 45 classifies the prefix only after its relationship was created with MP code 2, and
+    // reads only vector groups in the harness collection, which the session proved new.
+    [Fact]
+    public void TheAutoVectorsGroupIsReadOnlyInTheHarnessCollectionAfterItsCreationSucceeded()
+    {
+        var plan = ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [45]);
+        var creation = plan.Steps.Single(static step => step.Id == "p45-relationship");
+        var read = plan.Steps.Single(static step => step.Id == "c45-auto-vectors");
+        var request = (global::Briosa.MakeCollectionObjectNameRefListWildcardSelectionRequest)read.Request;
+
+        Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (creation.Acceptable, creation.Requirement?.Description));
+        Assert.Equal(["p45-relationship"], read.Prerequisites);
+        Assert.Equal(FixtureNames.Collection, request.CollectionWildcardCriteria);
+        Assert.DoesNotContain("*", request.CollectionWildcardCriteria, StringComparison.Ordinal);
+    }
 }

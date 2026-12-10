@@ -191,7 +191,7 @@ public sealed class OperatorCheckpointTests : IDisposable
         }
     }
 
-    private static bool AnswerAfterRefusal(string path, string setAside, string refused)
+    private static bool AnswerAfterRefusal(string path, string setAside, string refused, string replacement = ReplacementAnswer)
     {
         string text;
         try
@@ -206,7 +206,7 @@ public sealed class OperatorCheckpointTests : IDisposable
 
         Assert.Equal(refused, text);
         Assert.False(File.Exists(path));
-        File.WriteAllText(path, ReplacementAnswer);
+        File.WriteAllText(path, replacement);
         return true;
     }
 
@@ -364,6 +364,34 @@ public sealed class OperatorCheckpointTests : IDisposable
 
         clock.AssertAllActionsCompleted();
         Assert.Equal(ReplacementAnswer, answer);
+        Assert.Contains("response refused", output.ToString(), StringComparison.Ordinal);
+    }
+
+    // A probe 44 after-checkpoint answer must name exactly one highlight word; one that does not
+    // is refused and set aside like any other refused answer.
+    [Fact]
+    public async Task AHighlightAnswerWithoutAHighlightWordIsSetAsideAndTheConsoleKeepsWaiting()
+    {
+        using var output = new StringWriter();
+        var step = ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [44]).Steps
+            .Single(static step => step.Id == "p44-objects-clear");
+        var path = Path.Combine(_root, "001-p44-objects-clear-after.response.txt");
+        var setAside = Path.Combine(_root, "001-p44-objects-clear-after.refused-1.txt");
+        const string refused = "none";
+        const string answer = "none highlight-not-shown";
+        var clock = new BetweenPolls(
+            () =>
+            {
+                File.WriteAllText(path, refused);
+                return true;
+            },
+            () => AnswerAfterRefusal(path, setAside, refused, answer));
+        var console = NewConsole(output, TimeSpan.FromSeconds(60), clock);
+
+        var recorded = await console.CheckpointAsync(step, OperatorCheckpoint.After, CancellationToken.None);
+
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(answer, recorded);
         Assert.Contains("response refused", output.ToString(), StringComparison.Ordinal);
     }
 

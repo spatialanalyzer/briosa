@@ -20,9 +20,11 @@ internal static partial class ProbeCatalog
     static partial void AddTargetSessionFiveWorkerProbes(StepList steps, FixtureManifest manifest) => AddExtractGeometryProbe(steps);
 
     // Probe 45: SpatialAnalyzer's own auto-vectors group prefix. A points-to-points relationship
-    // that updates its auto-vectors group creates one with SA's default name; the vector group
-    // names that contain the relationship's name are read and compared with the prefix in memory.
-    // No step sets the prefix (the plan refuses one before this probe).
+    // that updates its auto-vectors group creates one with SA's default name. The creation must
+    // succeed with MP code 2 or the run stops, so the prefix is classified only after it. Only
+    // vector groups in the harness collection, which the session proved new, whose names contain
+    // the relationship's name are read and compared with the prefix in memory. No step sets the
+    // prefix (the plan refuses one before this probe).
     private static void AddAutoVectorsPrefixProbe(StepList steps)
     {
         var relationship = new Api.MakePointsToPointsRelationshipRequest
@@ -39,14 +41,12 @@ internal static partial class ProbeCatalog
         };
         relationship.NominalPoints.AddRange(MeasuredPoints.Select(static point => Point(FixtureNames.GroupOne, point.Name)));
         relationship.MeasuredPoints.AddRange(MeasuredPoints.Select(static point => Point(FixtureNames.GroupMeasured, point.Name)));
-        steps.Add(steps.NewProbe("p45-relationship", "45", "Relate G1 to G3 in R45 with its auto-vectors group updated (SA names the group)",
-            ProbeOperations.MakePointsToPointsRelationship, relationship) with
-        {
-            Hypotheses = [new ProbeHypothesis("MP code 2", ProbeOutcome.FactPrefix + "mp_result_code", "2")]
-        });
-        steps.Add(CountCheck(steps, "c45-auto-vectors", "Vector groups in any collection whose name contains R45: prefix followed by a space, or directly by the name",
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p45-relationship", "45",
+            "Relate two harness point groups with the auto-vectors group updated (SA names the group)",
+            ProbeOperations.MakePointsToPointsRelationship, relationship)));
+        steps.Add(CountCheck(steps, "c45-auto-vectors", "Vector groups in the harness collection named after the relationship: prefix followed by a space, or directly by the name",
             ProbeOperations.ObjectNamesWithPrefixObserved(AutoVectorsPrefix),
-            ObjectsNamed("*", "*" + SessionFiveNames.AutoVectorsRelationship + "*", Api.ObjectType.VectorGroup)) with
+            ObjectsNamed(FixtureNames.Collection, "*" + SessionFiveNames.AutoVectorsRelationship + "*", Api.ObjectType.VectorGroup)) with
         {
             Hypotheses = [new ProbeHypothesis("one auto-vectors group was created", "match_count", "1")],
             Prerequisites = ["p45-relationship"]
@@ -59,9 +59,9 @@ internal static partial class ProbeCatalog
     // step names its own relationship, and a check counts it.
     private static void AddExtractGeometryProbe(StepList steps)
     {
-        steps.Add(steps.NewProbe("p48-grid", "48", "Lay out a 51 by 51 point grid on z = 0 from (0, 0) to (100, 100) in group G48",
+        steps.Add(steps.NewProbe("p48-grid", "48", "Lay out the harness point grid for the extraction",
             ProbeOperations.ConstructPointsLayoutOnGrid, Grid(SessionFiveNames.ExtractGroup, "E", 100)));
-        steps.Add(steps.NewProbe("p48-cloud", "48", "Construct cloud C48 from G48",
+        steps.Add(steps.NewProbe("p48-cloud", "48", "Construct the harness cloud from the grid",
             ProbeOperations.ConstructCloudFromGroup, new Api.ConstructPointCloudsFromExistingPointGroupRequest
             {
                 PointGroupName = Object(SessionFiveNames.ExtractGroup, Api.ObjectType.PointGroup),
@@ -70,14 +70,14 @@ internal static partial class ProbeCatalog
         {
             Prerequisites = ["p48-grid"]
         });
-        steps.Add(steps.NewProbe("p48-seed", "48", "Construct seed point G48S::S1 at the plane's centre (50, 50, 0)",
+        steps.Add(steps.NewProbe("p48-seed", "48", "Construct the harness seed point",
             ProbeOperations.ConstructPoint, new Api.ConstructPointInWorkingCoordinatesRequest
             {
                 PointName = Point(SessionFiveNames.ExtractSeedGroup, "S1"),
                 WorkingCoordinates = Vector(50, 50, 0)
             }));
 
-        steps.Add(steps.NewControl("p48-shipped", "48", "Extract a plane from C48 into R48C (shipped sequence, the control)",
+        steps.Add(steps.NewControl("p48-shipped", "48", "Extract geometry from the harness cloud (shipped sequence, the control)",
             ProbeOperations.ExtractGeometryFromPointClouds, Extract("R48C")) with
         {
             Prerequisites = ["p48-cloud", "p48-seed"]
@@ -88,7 +88,7 @@ internal static partial class ProbeCatalog
             ("Bounding Points", "bounding", "R48B"), ("Seed Points", "seed", "R48S"), ("Geometry Type", "type", "R48G")
         })
         {
-            steps.Add(steps.NewVariant($"p48-omit-{suffix}", "48", $"Extract a plane from C48 into {name} with the {label} setter skipped",
+            steps.Add(steps.NewVariant($"p48-omit-{suffix}", "48", $"Extract geometry from the harness cloud with the {label} setter skipped",
                 ProbeOperations.ExtractGeometryFromPointClouds, Extract(name), CommandVariant.Omit(label)) with
             {
                 Prerequisites = ["p48-shipped"]
@@ -98,7 +98,7 @@ internal static partial class ProbeCatalog
     }
 
     private static ProbeStep ExtractedCount(StepList steps, string id, string relationship, string prerequisite) =>
-        CountCheck(steps, id, $"Count relationships named {relationship} in B277",
+        CountCheck(steps, id, "Count the extracted relationship by its name in the harness collection",
             ProbeOperations.RelationshipWildcardSelection, new Api.MakeRelationshipRefListWildcardSelectionRequest
             {
                 CollectionWildcardCriteria = FixtureNames.Collection,

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using Briosa.Worker.Control;
 using Api = global::Briosa;
@@ -22,6 +23,9 @@ public sealed class SessionFiveProbeTests
     private static readonly int[] PublicProbes = [38, 39, 40, 41, 43, 44, 45, 46];
 
     private static readonly int[] WorkerProbes = [47, 48, 49];
+
+    // The public run's order: probe 43 reads the active collection before probe 38 changes it.
+    private static readonly int[] PublicOrder = [43, 38, 39, 40, 41, 44, 45, 46];
 
     // Probes only the 2026 target ships the operations for.
     private static readonly string[] TargetOnlyProbes = ["45", "48"];
@@ -124,14 +128,13 @@ public sealed class SessionFiveProbeTests
     }
 
     [Fact]
-    public void ThePublicProbesRunInTheirOrderWithProbeFortyTwoLast()
+    public void ThePublicProbesRunInTheirOrderAndProbeFortyTwoRunsAlone()
     {
-        var plan = Select(ProbePhase.PublicApi, FullManifest(), [.. PublicRun, 42]);
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), PublicRun);
         var order = plan.Steps.Where(static step => step.Kind is ProbeStepKind.Probe or ProbeStepKind.Check)
             .Select(static step => step.Probe).Distinct().ToList();
 
-        Assert.Equal([.. PublicRun.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)), "42"], order);
-        Assert.Equal("p42-link-get", plan.Steps[^1].Id);
+        Assert.Equal(PublicOrder.Where(OnThisTarget).Select(static probe => probe.ToString(CultureInfo.InvariantCulture)), order);
         Assert.Empty(plan.MissingFixtures);
         Assert.Contains("--Briosa:Security:Operations:Profile=device", plan.ServerAdmissionArguments);
 
@@ -141,6 +144,118 @@ public sealed class SessionFiveProbeTests
         Assert.True(link.Checkpoints.HasFlag(OperatorCheckpoint.After));
         Assert.Equal(["42"], alone.ProbesCovered());
         Assert.DoesNotContain(alone.Steps, static step => step.Probe == "42" && step.Id != "p42-link-get");
+    }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(41)]
+    [InlineData(46)]
+    public async Task ProbeFortyTwoWithAnyOtherProbeIsRefusedBeforeAnyTransport(int other)
+    {
+        var exception = Assert.Throws<ProbeUsageException>(() => Select(ProbePhase.PublicApi, FullManifest(), other, 42));
+        Assert.Contains("run it alone (--probe 42)", exception.Message, StringComparison.Ordinal);
+
+        var root = Directory.CreateTempSubdirectory("briosa-probe-42-");
+        try
+        {
+            var profile = Path.Combine(root.FullName, "profile.xml");
+            await File.WriteAllTextAsync(profile, "<profile />");
+            var manifest = Path.Combine(root.FullName, "manifest.json");
+            await File.WriteAllTextAsync(manifest, JsonSerializer.Serialize(new
+            {
+                schema_version = 1,
+                spatial_analyzer_target = ProbeTarget.SpatialAnalyzerTarget,
+                usmn_instruments = new[] { new { collection = "SENTINEL-M", instrument_id = 0 }, new { collection = "SENTINEL-M", instrument_id = 1 } },
+                usmn_nominals_group = new { collection = "SENTINEL-M", name = "SENTINEL-NOMINALS" },
+                template_chart_name = "SENTINEL-CHART",
+                ui_profile_file = profile
+            }));
+            var selection = new[] { "--probe", other.ToString(CultureInfo.InvariantCulture), "--probe", "42" };
+            foreach (var arguments in new[]
+            {
+                new[] { "--phase", "public-api", "--dry-run" },
+                ["--phase", "public-api", ProbeTarget.ConfirmFlag, "--fixtures", manifest, "--output-directory", Path.Combine(root.FullName, "run")]
+            })
+            {
+                using var output = new StringWriter();
+                using var error = new StringWriter();
+                var exit = await LicensedProbeProgram.RunAsync([.. arguments, .. selection], output, error,
+                    static _ => throw new InvalidOperationException("No transport may be created."), FakeOperator.Factory, Clock, CancellationToken.None);
+
+                Assert.Equal(2, exit);
+                Assert.Contains("run it alone (--probe 42)", error.ToString(), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    // A step later steps rely on: anything but success with MP code 2 stops the run before the
+    // step that relies on it is sent.
+    [Theory]
+    [InlineData(38, "p38-active-collection", "p38-project-y")]
+    [InlineData(45, "p45-relationship", "c45-auto-vectors")]
+    [InlineData(47, "p47-control-omit-objects-ignore", "p47-omit-objects-ignore")]
+    public async Task AStepLaterStepsRelyOnStopsTheRunUnlessItReturnsMpCodeTwo(int probe, string id, string next)
+    {
+        if (!OnThisTarget(probe))
+        {
+            return;
+        }
+
+        var phase = probe == 47 ? ProbePhase.Worker : ProbePhase.PublicApi;
+        var plan = Select(phase, FullManifest(), probe);
+        var step = Step(plan, id);
+        Assert.Equal(ProbeOutcomes.Succeeded, step.Acceptable);
+        Assert.Equal("MP code 2", step.Requirement?.Description);
+        Assert.Contains(id, Step(plan, next).Prerequisites);
+        try
+        {
+            foreach (var (reply, reason) in new[]
+            {
+                (TestSupport.Outcome(ProbeOutcomeKind.Succeeded) with { MpResultCode = 4 }, ProbeSession.RequirementStop),
+                (TestSupport.Outcome(ProbeOutcomeKind.MpFailed), ProbeSession.UnexpectedDispositionStop)
+            })
+            {
+                var transport = new FakeTransport(phase, current => current.Id == id ? reply : TestSupport.Succeeding(current));
+                var record = await Run(plan, TestSupport.Succeeding, transport);
+
+                Assert.Equal((reason, id), (record.StopReason, record.StoppedAt));
+                Assert.DoesNotContain(next, transport.Executed);
+            }
+        }
+        finally
+        {
+            RemoveFileAreas(plan);
+        }
+    }
+
+    [Fact]
+    public void ProbeFortyThreeReadsTheActiveCollectionBeforeProbeThirtyEightChangesIt()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 38, 43);
+        var ids = plan.Steps.Select(static step => step.Id).ToList();
+        Assert.True(ids.IndexOf("c43-active-collection") < ids.IndexOf("p43-last-index"));
+        Assert.True(ids.IndexOf("p43-last-index") < ids.IndexOf("p38-active-collection"));
+
+        // The plan refuses probe 43 after a step that changes the active collection.
+        var change = Step(plan, "p38-active-collection") with { Prerequisites = [] };
+        var read = Step(plan, "p43-last-index");
+        ProbePlan.Validate(ProbePhase.PublicApi, [read, change]);
+        var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [change, read]));
+        Assert.Contains("reads the active collection after a step that changes it", exception.Message, StringComparison.Ordinal);
+
+        // The active collection's name is compared in memory with the fixture instruments' collection.
+        var check = Step(plan, "c43-active-collection");
+        var operation = (ProbeOperation<Api.GetActiveCollectionNameRequest, Api.GetActiveCollectionNameResult>)check.Operation;
+        KeyValuePair<string, string> Matches(Api.GetActiveCollectionNameResult result) =>
+            Assert.Single(operation.ObservePublic((Api.GetActiveCollectionNameRequest)check.Request, result));
+        Assert.Equal(new("active_collection_matches_fixture", "true"),
+            Matches(new Api.GetActiveCollectionNameResult { CurrentlyActiveCollectionName = FullManifest().UsmnInstruments[0].Collection }));
+        Assert.Equal("false", Matches(new Api.GetActiveCollectionNameResult { CurrentlyActiveCollectionName = FixtureNames.Collection }).Value);
+        Assert.Equal("false", Matches(new Api.GetActiveCollectionNameResult()).Value);
     }
 
     [Theory]
@@ -233,6 +348,7 @@ public sealed class SessionFiveProbeTests
             var sent = step.Command.InputArguments.Select(static argument => argument.Name).ToList();
             var control = Step(plan, step.Id.Replace("p47-", "p47-control-", StringComparison.Ordinal));
             Assert.Equal(VariantKind.Shipped, control.Variant.Kind);
+            Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (control.Acceptable, control.Requirement?.Description));
             Assert.Equal(control.Id, Assert.Single(step.Prerequisites));
             if (step.Variant.Kind == VariantKind.OmitArgument)
             {
@@ -575,6 +691,33 @@ public sealed class SessionFiveProbeTests
         }
     }
 
+    // What the dry run, the console and the record print for probes 38 to 49 names no harness
+    // object and no request value; the runbook holds those.
+    [Fact]
+    public void NoSessionFiveTextNamesAHarnessObjectOrARequestValue()
+    {
+        var names = typeof(FixtureNames).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Concat(typeof(SessionFiveNames).GetFields(BindingFlags.Public | BindingFlags.Static))
+            .Where(static field => field.IsLiteral).Select(static field => (string)field.GetRawConstantValue()!).ToList();
+        var steps = new[] { ProbePhase.PublicApi, ProbePhase.Worker }
+            .SelectMany(static phase => ProbeCatalog.Create(phase, FullManifest(), InteractionModeSettings.Placeholder))
+            .Where(static step => int.TryParse(step.Probe, CultureInfo.InvariantCulture, out var probe) && probe is >= 38 and <= 49).ToList();
+
+        Assert.Contains("B277", names);
+        Assert.Contains("F38", names);
+        Assert.NotEmpty(steps);
+        foreach (var step in steps)
+        {
+            Assert.DoesNotMatch("[0-9]", step.Purpose);
+            foreach (var text in step.Hypotheses.Select(static hypothesis => hypothesis.Label).Append(step.Purpose))
+            {
+                Assert.DoesNotContain("+Y", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Y Axis", text, StringComparison.Ordinal);
+                Assert.All(names, name => Assert.DoesNotContain(name, text, StringComparison.Ordinal));
+            }
+        }
+    }
+
     [Fact]
     public void TheManifestAcceptsTheSessionFiveKeysAndRefusesInvalidOnes()
     {
@@ -630,6 +773,29 @@ public sealed class SessionFiveProbeTests
         Assert.Contains("highlight-shown, highlight-not-shown", OperatorObservationText.Rule, StringComparison.Ordinal);
     }
 
+    // A probe 44 after-checkpoint is the only measurement of highlight state: the answer names
+    // exactly one highlight word, unless it is license-prompt-abort.
+    [Theory]
+    [InlineData("none highlight-shown", true)]
+    [InlineData("dialog-seen highlight-not-shown", true)]
+    [InlineData("license-prompt-abort", true)]
+    [InlineData("none", false)]
+    [InlineData("none lines-shown", false)]
+    [InlineData("none highlight-shown highlight-not-shown", false)]
+    public void AHighlightCheckpointAnswerNamesExactlyOneHighlightWord(string raw, bool accepted)
+    {
+        var step = Step(Select(ProbePhase.PublicApi, FullManifest(), 44), "p44-objects-clear");
+
+        Assert.Equal(accepted, OperatorObservationText.TryNormalize(raw, step, OperatorCheckpoint.After, out var observation));
+        Assert.Equal(accepted ? raw : string.Empty, observation);
+
+        // Before the step, and at any other probe's checkpoint, the general rule alone applies.
+        var general = OperatorObservationText.TryNormalize(raw, out _);
+        Assert.Equal(general, OperatorObservationText.TryNormalize(raw, step, OperatorCheckpoint.Before, out _));
+        Assert.Equal(general, OperatorObservationText.TryNormalize(raw, Step(Select(ProbePhase.PublicApi, FullManifest(), 42), "p42-link-get"),
+            OperatorCheckpoint.After, out _));
+    }
+
     // The in-memory comparisons
 
     private static readonly double[][] Identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -669,6 +835,12 @@ public sealed class SessionFiveProbeTests
         Assert.Equal("y", SessionFiveGeometry.ReversedAxis(ColumnMajor(turned, 5, 6, 7), ColumnMajor(Reverse(turned, 1), 5, 6, 7)));
         Assert.Equal("none", SessionFiveGeometry.ReversedAxis(RowMajor(turned), RowMajor(turned)));
         Assert.Equal("other", SessionFiveGeometry.ReversedAxis(RowMajor(Identity), RowMajor(AboutZ(90))));
+
+        // A quarter turn about Z: the copy's own Y reversed is world X reversed, so the two
+        // readings name different axes and the answer is ambiguous, in either layout.
+        var quarter = AboutZ(90);
+        Assert.Equal("ambiguous", SessionFiveGeometry.ReversedAxis(RowMajor(quarter), RowMajor(Reverse(quarter, 1))));
+        Assert.Equal("ambiguous", SessionFiveGeometry.ReversedAxis(ColumnMajor(quarter), ColumnMajor(Reverse(quarter, 1))));
         Assert.True(SessionFiveGeometry.SameOrigin(ColumnMajor(turned, 5, 6, 7), ColumnMajor(Reverse(turned, 1), 5, 6, 7)));
         Assert.False(SessionFiveGeometry.SameOrigin(RowMajor(Identity, 5), RowMajor(Identity, 5.1)));
 
@@ -772,7 +944,30 @@ public sealed class SessionFiveProbeTests
         Assert.All(ProbeCatalog.AssociatedDataLists, list => Assert.Equal("true", same[list.Key + "_match_control"]));
         Assert.Equal(("0", "false", "true"), (cleared["objects_count"], cleared["objects_match_control"], cleared["point_groups_match_control"]));
         Assert.Equal("1", same["individual_points_count"]);
+
+        // The variation's observer runs only when the worker reports success, which marks its
+        // round: a read-back after a variation that did not succeed records that it did not.
+        void Vary(string id, WorkerMpExecutionResult execution)
+        {
+            var variation = Step(plan, id);
+            _ = WorkerOutcomes.FromResponse(Completed(execution), outputs => variation.Operation.ObserveWorker(variation.Request, outputs),
+                variation.Command.OperationId);
+        }
+
+        string ReadBack(string id) => Step(plan, id).Operation.ObserveWorker(check.Request, Outputs())["variation_succeeded"];
+        Assert.Equal("false", same["variation_succeeded"]);
+        Vary("p47-omit-objects-ignore", new WorkerMpResultAvailable(0, 1, [], "mp-command-failed"));
+        Assert.Equal("false", ReadBack("c47-omit-objects-ignore"));
+        Vary("p47-omit-objects-ignore", new WorkerMpResultAvailable(2, 1, [], null));
+        Assert.Equal("true", ReadBack("c47-omit-objects-ignore"));
+        Assert.Equal("false", ReadBack("c47-omit-objects-keep"));
     }
+
+    private static WorkerExecutionResponse Completed(WorkerMpExecutionResult execution) => new(
+        WorkerExecutionResponseStatus.Completed, execution,
+        new WorkerConnectionSnapshot(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady, 0, 1, 1,
+            "connect-ex-connected", DateTimeOffset.UnixEpoch),
+        null);
 
     [Fact]
     public void TheLastInstrumentOutputsAreComparedWithTheFixturesTwoInstruments()
