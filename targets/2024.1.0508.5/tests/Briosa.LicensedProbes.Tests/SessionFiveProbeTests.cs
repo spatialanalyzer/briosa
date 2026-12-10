@@ -1,0 +1,798 @@
+using System.Globalization;
+using System.Text.Json;
+using Briosa.Worker.Control;
+using Api = global::Briosa;
+
+namespace Briosa.LicensedProbes.Tests;
+
+// Licensed session 5 (#546): probes 38 to 49 are opt-in, probe 50 is not prepared, and a target
+// without an operation refuses the probe that needs it (45 and 48 on 2024). The records carry
+// flags and counts only. This file is identical on both targets: what differs comes from
+// ProbeTarget.UnavailableProbes.
+public sealed class SessionFiveProbeTests
+{
+    private static readonly FixedClock Clock = new();
+
+    private static readonly int[] SessionFiveProbes = [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50];
+
+    private static bool OnThisTarget(int probe) =>
+        !ProbeTarget.UnavailableProbes.ContainsKey(probe.ToString(CultureInfo.InvariantCulture));
+
+    // The proposed runs: one public run, probe 42 on its own, and one worker run.
+    private static readonly int[] PublicProbes = [38, 39, 40, 41, 43, 44, 45, 46];
+
+    private static readonly int[] WorkerProbes = [47, 48, 49];
+
+    // Probes only the 2026 target ships the operations for.
+    private static readonly string[] TargetOnlyProbes = ["45", "48"];
+
+    private static int[] PublicRun => [.. PublicProbes.Where(OnThisTarget)];
+
+    private static int[] WorkerRun => [.. WorkerProbes.Where(OnThisTarget)];
+
+    private static FixtureManifest FullManifest() => TestSupport.SentinelManifest() with
+    {
+        ProjectionSurface = new ManifestObject { Collection = "SENTINEL-JOB", Name = "SENTINEL-SURFACE" },
+        RobotLink = new ManifestRobotLink { Collection = "SENTINEL-JOB", MachineId = 2, LinkName = "SENTINEL-LINK" },
+        PictureCallout = new ManifestPictureCallout
+        {
+            View = new ManifestObject { Collection = "SENTINEL-JOB", Name = "SENTINEL-VIEW" },
+            Picture = new ManifestObject { Collection = "SENTINEL-JOB", Name = "SENTINEL-PICTURE" }
+        },
+        FeatureCheck = new ManifestObject { Collection = "SENTINEL-JOB", Name = "SENTINEL-CHECK" }
+    };
+
+    private static ProbePlan Select(ProbePhase phase, FixtureManifest manifest, params int[] probes) =>
+        ProbePlan.Create(phase, manifest, [], InteractionModeSettings.Placeholder, probes);
+
+    private static ProbeStep Step(ProbePlan plan, string id) => plan.CatalogSteps.Single(step => step.Id == id);
+
+    private static WorkerMpInputArgument Input(ProbeStep step, string label) =>
+        step.Command.InputArguments.Single(argument => argument.Name == label);
+
+    private static Task<ProbeSessionRecord> Run(ProbePlan plan, Func<ProbeStep, ProbeOutcome> respond, FakeTransport? transport = null) =>
+        ProbeSession.RunAsync(plan, transport ?? new FakeTransport(plan.Phase, respond), Clock, new SessionIdentity(), new FakeOperator(),
+            CancellationToken.None);
+
+    // Probe 40's directories are created only when a step is about to be sent; remove any a test made.
+    private static void RemoveFileAreas(ProbePlan plan)
+    {
+        foreach (var directory in plan.CatalogSteps.Select(static step => step.JsonFile?.Area.DirectoryPath).OfType<string>().Distinct())
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    // Catalog and selection
+
+    [Fact]
+    public void SessionFiveProbesAreOptInAndOutsideEveryDefaultPlan()
+    {
+        var numbers = SessionFiveProbes.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(numbers, ProbeCatalog.OptInProbeNumbers.Intersect(numbers));
+        Assert.Equal(numbers, ProbeCatalog.ProbeNumbers.Intersect(numbers));
+        foreach (var phase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
+        {
+            var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest());
+            Assert.Empty(plan.ProbesCovered().Intersect(numbers));
+            Assert.DoesNotContain(plan.Steps, static step => step.JsonFile is not null);
+        }
+
+        var exception = Assert.Throws<ProbeUsageException>(() =>
+            ProbeOptions.Parse(["--phase", "public-api", "--dry-run", "--exclude-probe", "38"]));
+        Assert.Contains("names an opt-in probe", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public-api")]
+    [InlineData("worker")]
+    public void ProbeFiftyIsRefusedWithItsReasonOnEveryTarget(string phase)
+    {
+        var exception = Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(["--phase", phase, "--dry-run", "--probe", "50"]));
+
+        Assert.Contains("named probe 50, which is not prepared", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("Delete Event", exception.Message, StringComparison.Ordinal);
+        Assert.False(ProbeTarget.UnavailableProbes.ContainsKey("50"));
+        foreach (var probePhase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
+        {
+            Assert.DoesNotContain(ProbeCatalog.Create(probePhase, FullManifest(), InteractionModeSettings.Placeholder), static step => step.Probe == "50");
+        }
+    }
+
+    [Theory]
+    [InlineData(45, "public-api")]
+    [InlineData(48, "worker")]
+    public void ATargetOnlyProbeIsPlannedWhereItsOperationShipsAndRefusedElsewhere(int probe, string phase)
+    {
+        var number = probe.ToString(CultureInfo.InvariantCulture);
+        var probePhase = phase == "worker" ? ProbePhase.Worker : ProbePhase.PublicApi;
+        Assert.All(ProbeTarget.UnavailableProbes.Keys, static key => Assert.Contains(key, TargetOnlyProbes));
+        if (OnThisTarget(probe))
+        {
+            Assert.Equal(probePhase, ProbeOptions.Parse(["--phase", phase, "--dry-run", "--probe", number]).Phase);
+            Assert.Equal([number], Select(probePhase, FullManifest(), probe).ProbesCovered());
+            return;
+        }
+
+        var exception = Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse(["--phase", phase, "--dry-run", "--probe", number]));
+        Assert.Contains($"named probe {number}, which this target refuses", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("2026 target only", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(ProbeCatalog.Create(probePhase, FullManifest(), InteractionModeSettings.Placeholder), step => step.Probe == number);
+    }
+
+    [Fact]
+    public void ThePublicProbesRunInTheirOrderWithProbeFortyTwoLast()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), [.. PublicRun, 42]);
+        var order = plan.Steps.Where(static step => step.Kind is ProbeStepKind.Probe or ProbeStepKind.Check)
+            .Select(static step => step.Probe).Distinct().ToList();
+
+        Assert.Equal([.. PublicRun.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)), "42"], order);
+        Assert.Equal("p42-link-get", plan.Steps[^1].Id);
+        Assert.Empty(plan.MissingFixtures);
+        Assert.Contains("--Briosa:Security:Operations:Profile=device", plan.ServerAdmissionArguments);
+
+        var alone = Select(ProbePhase.PublicApi, FullManifest(), 42);
+        var link = alone.Steps[^1];
+        Assert.Equal(("p42-link-get", FixtureKeys.RobotLink), (link.Id, link.RequiredFixture));
+        Assert.True(link.Checkpoints.HasFlag(OperatorCheckpoint.After));
+        Assert.Equal(["42"], alone.ProbesCovered());
+        Assert.DoesNotContain(alone.Steps, static step => step.Probe == "42" && step.Id != "p42-link-get");
+    }
+
+    [Theory]
+    [InlineData(38)]
+    [InlineData(39)]
+    [InlineData(40)]
+    [InlineData(41)]
+    [InlineData(42)]
+    [InlineData(43)]
+    [InlineData(44)]
+    [InlineData(46)]
+    public void APublicProbeHasNoWorkerSteps(int probe)
+    {
+        Assert.Contains(Select(ProbePhase.PublicApi, FullManifest(), probe).Steps, step => step.Probe == $"{probe}");
+        var exception = Assert.Throws<ProbeUsageException>(() => Select(ProbePhase.Worker, FullManifest(), probe));
+        Assert.Contains("no steps in the worker phase", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(47)]
+    [InlineData(49)]
+    public void AWorkerProbeHasNoPublicSteps(int probe)
+    {
+        var exception = Assert.Throws<ProbeUsageException>(() => Select(ProbePhase.PublicApi, FullManifest(), probe));
+        Assert.Contains("no steps in the public-api phase", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePublicProbesSendWhatTheShippedMappingsBuild()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), PublicRun);
+
+        // Every public step is the shipped sequence.
+        Assert.All(plan.Steps, static step => Assert.Equal(VariantKind.Shipped, step.Variant.Kind));
+        Assert.All(plan.Steps, static step => Assert.Equal(step.ShippedCommand.StepName, step.Command.StepName));
+
+        // Probe 38: the Y choice of each operation.
+        Assert.Equal(Api.FrameAxis.Y, ((Api.ConstructFrameCopyAndMakeLeftHandedRequest)Step(plan, "p38-copy-y").Request).AxisToReverse);
+        Assert.Equal(Api.WcfAxis.Y, ((Api.ConstructPointsAtProjectionOnSurfacesParallelToWcfAxisRequest)Step(plan, "p38-project-y").Request).Axis);
+
+        // Probe 39: the absent sizes are not set on the request; the given ones are.
+        var absent = (Api.GenerateGeneralMeshRequest)Step(plan, "p39-sizes-absent").Request;
+        var given = (Api.GenerateGeneralMeshRequest)Step(plan, "p39-sizes-given").Request;
+        Assert.False(absent.HasMaximumTriangleSize || absent.HasSmallestHoleDiameter);
+        Assert.Equal((0.05, 0.25), (given.MaximumTriangleSize, given.SmallestHoleDiameter));
+
+        // Probe 46: each skipped setter is absent in one step and the documented default in the other.
+        Assert.False(((Api.ConstructPointGroupsFromVectorGroupsRequest)Step(plan, "p46-suffix-absent").Request).HasOptionalGroupNameSuffix);
+        Assert.Equal(string.Empty, ((Api.ConstructPointGroupsFromVectorGroupsRequest)Step(plan, "p46-suffix-default").Request).OptionalGroupNameSuffix);
+        Assert.False(((Api.ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfacesRequest)Step(plan, "p46-point-suffix-absent").Request).HasPointSuffix);
+        Assert.False(((Api.CreatePictureCalloutRequest)Step(plan, "p46-scale-absent").Request).HasScaleImagePercent);
+        Assert.Equal(100, ((Api.CreatePictureCalloutRequest)Step(plan, "p46-scale-default").Request).ScaleImagePercent);
+
+        // Probe 44: an empty list with the flag false, after one highlighted harness object.
+        Assert.Empty(((Api.HighlightObjectsRequest)Step(plan, "p44-objects-clear").Request).ObjectNames);
+        Assert.Empty(((Api.HighlightRelationshipsRequest)Step(plan, "p44-relationships-clear").Request).Relationships);
+        Assert.All(plan.Steps.Where(static step => step.Probe == "44"), static step =>
+        {
+            Assert.True(step.Checkpoints.HasFlag(OperatorCheckpoint.After));
+            Assert.Contains(OperatorObservationText.HighlightShown, step.Purpose, StringComparison.Ordinal);
+        });
+
+        // Probes 41 and 43 read only.
+        Assert.Equal(16, ((Api.DecomposeTransformIntoDoublesEulerZxzRequest)Step(plan, "p41-zxz").Request).InputTransform.Values.Count);
+        Assert.Contains("Instrument ID", Step(plan, "p43-last-index").Command.OutputArguments.Select(static output => output.Name));
+    }
+
+    [Fact]
+    public void NoStepAnywhereSetsTheAutoVectorsPrefix()
+    {
+        foreach (var phase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
+        {
+            Assert.DoesNotContain(ProbeCatalog.Create(phase, FullManifest(), InteractionModeSettings.Placeholder),
+                static step => step.Command.OperationId == ProbePlan.AutoVectorsPrefixOperation);
+        }
+    }
+
+    // Probe 47 and 48: one skipped setter per step
+
+    [Fact]
+    public void EachAssociatedDataStepSkipsOrEmptiesOneSetterAndIsReadBack()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), WorkerRun);
+        var labels = ProbeCatalog.AssociatedDataLists.Select(static list => list.Label).ToList();
+        var varied = plan.Steps.Where(static step => step.Probe == "47" && step.Variant.Kind != VariantKind.Shipped).ToList();
+
+        Assert.Equal(9, varied.Count);
+        foreach (var step in varied)
+        {
+            var sent = step.Command.InputArguments.Select(static argument => argument.Name).ToList();
+            var control = Step(plan, step.Id.Replace("p47-", "p47-control-", StringComparison.Ordinal));
+            Assert.Equal(VariantKind.Shipped, control.Variant.Kind);
+            Assert.Equal(control.Id, Assert.Single(step.Prerequisites));
+            if (step.Variant.Kind == VariantKind.OmitArgument)
+            {
+                Assert.Equal(labels.Count - 1, sent.Count(labels.Contains));
+                Assert.DoesNotContain(step.Variant.ArgumentLabel, sent);
+                var ignore = step.Id.EndsWith("-ignore", StringComparison.Ordinal);
+                Assert.Equal(new WorkerBooleanValue(ignore), Input(step, "Ignore Empty Arguments?").Value);
+            }
+            else
+            {
+                Assert.Equal((VariantKind.EmptyListArgument, "Point Groups"), (step.Variant.Kind, step.Variant.ArgumentLabel));
+                Assert.Empty(Assert.IsType<WorkerCollectionObjectNameListValue>(Input(step, "Point Groups").Value).Values);
+            }
+
+            var check = Step(plan, "c" + step.Id[1..]);
+            Assert.Equal(step.Id, Assert.Single(check.Prerequisites));
+            Assert.EndsWith("_match_control", Assert.Single(check.Hypotheses).ObservationKey, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(labels, varied.Where(static step => step.Variant.Kind == VariantKind.OmitArgument)
+            .Select(static step => step.Variant.ArgumentLabel!).Distinct());
+    }
+
+    [Fact]
+    public void TheExtractGeometryStepsEachSkipOneSetterAfterAShippedControl()
+    {
+        if (!OnThisTarget(48))
+        {
+            Assert.Throws<ProbeUsageException>(() => Select(ProbePhase.Worker, FullManifest(), 48));
+            return;
+        }
+
+        var plan = Select(ProbePhase.Worker, FullManifest(), 48);
+        var ids = plan.Steps.Where(static step => step.Probe == "48").Select(static step => step.Id).ToList();
+        Assert.True(ids.IndexOf("p48-shipped") < ids.IndexOf("p48-omit-bounding"));
+        Assert.Equal(VariantKind.Shipped, Step(plan, "p48-shipped").Variant.Kind);
+        foreach (var (id, label) in new[] { ("p48-omit-bounding", "Bounding Points"), ("p48-omit-seed", "Seed Points"), ("p48-omit-type", "Geometry Type") })
+        {
+            var step = Step(plan, id);
+            Assert.Equal((VariantKind.OmitArgument, label), (step.Variant.Kind, step.Variant.ArgumentLabel));
+            Assert.Equal(step.ShippedCommand.InputArguments.Count - 1, step.Command.InputArguments.Count);
+            Assert.Equal(["p48-shipped"], step.Prerequisites);
+        }
+    }
+
+    // Probe 49: the one new variation
+
+    [Fact]
+    public void TheRetypedEntryIsTheStepsOneVariation()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 49);
+        var shipped = Input(Step(plan, "p49-shipped"), ProbeCatalog.SummaryListLabel);
+        var relationship = Input(Step(plan, "p49-relationship"), ProbeCatalog.SummaryListLabel);
+        var feature = Input(Step(plan, "p49-feature-typed"), ProbeCatalog.SummaryListLabel);
+
+        Assert.Equal(WorkerMpValueKind.CollectionObjectNameList, shipped.Kind);
+        Assert.Equal(WorkerObjectTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionObjectNameListValue>(shipped.Value).Values).ObjectType);
+        Assert.Equal((WorkerMpValueKind.CollectionItemNameList, shipped.SdkBinding), (relationship.Kind, relationship.SdkBinding));
+        var entry = Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(relationship.Value).Values);
+        Assert.Equal((FixtureNames.Collection, FixtureNames.Relationship, WorkerItemTypeValue.Relationship), (entry.CollectionName, entry.ItemName, entry.ItemType));
+        Assert.Equal(WorkerItemTypeValue.FeatureCheck, Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(feature.Value).Values).ItemType);
+        Assert.Equal(FixtureKeys.FeatureCheck, Step(plan, "p49-feature-typed").RequiredFixture);
+
+        // Everything else in the step is the shipped sequence.
+        var step = Step(plan, "p49-relationship");
+        Assert.Equal(step.ShippedCommand.StepName, step.Command.StepName);
+        Assert.Equal(step.ShippedCommand.InputArguments.Where(static argument => argument.Name != ProbeCatalog.SummaryListLabel),
+            step.Command.InputArguments.Where(static argument => argument.Name != ProbeCatalog.SummaryListLabel));
+        Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, step.Acceptable);
+
+        var dryRun = plan.RenderDryRun();
+        Assert.Contains("\"Relationship Ref List\" = value, entry 1 typed Relationship (shipped: Any)", dryRun, StringComparison.Ordinal);
+        Assert.Contains("\"Relationship Ref List\" = value, entry 1 typed FeatureCheck (shipped: Any)", dryRun, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSupport.Sentinel, dryRun, StringComparison.Ordinal);
+    }
+
+    private static WorkerMpCommand SummaryCommand(params WorkerObjectTypeValue[] types) => new(
+        ProbePlan.RetypeOperation,
+        "Shipped Step",
+        [
+            new WorkerMpInputArgument(ProbeCatalog.SummaryListLabel, WorkerMpValueKind.CollectionObjectNameList,
+                new WorkerCollectionObjectNameListValue([.. types.Select(static (type, index) =>
+                    new WorkerCollectionObjectNameValue("B277", $"R{index + 1}", type))]),
+                "SetCollectionObjectNameRefListArg"),
+            new WorkerMpInputArgument("Summary Table Name", WorkerMpValueKind.Text, new WorkerTextValue("T"), "SetStringArg")
+        ],
+        []);
+
+    [Fact]
+    public void ARetypeChangesOneEntryAndRefusesASecondVariation()
+    {
+        var retype = CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 1, WorkerItemTypeValue.Relationship);
+        var once = retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.Any));
+        var entries = Assert.IsType<WorkerCollectionItemNameListValue>(once.InputArguments[0].Value).Values;
+
+        Assert.Equal([WorkerItemTypeValue.Any, WorkerItemTypeValue.Relationship], entries.Select(static entry => entry.ItemType));
+        Assert.Equal(["R1", "R2"], entries.Select(static entry => entry.ItemName));
+        Assert.Equal("SetCollectionObjectNameRefListArg", once.InputArguments[0].SdkBinding);
+        Assert.Equal(SummaryCommand().InputArguments[1], once.InputArguments[1]);
+
+        // A list that a variation already changed, or that is not all Any, or too short: refused.
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(once));
+        Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.FeatureCheck).Apply(once));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.PointGroup)));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+        Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry("Summary Table Name", 0, WorkerItemTypeValue.Relationship)
+            .Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+        Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Any));
+        Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Unspecified));
+        Assert.Throws<ArgumentOutOfRangeException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, -1, WorkerItemTypeValue.Relationship));
+        Assert.Equal("retyped", retype.TreatmentOf(ProbeCatalog.SummaryListLabel));
+    }
+
+    [Fact]
+    public void ThePlanAcceptsARetypeOnlyOnTheReviewedListAndTypes()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), WorkerRun);
+        var approved = Step(plan, "p49-relationship") with { Prerequisites = [] };
+        var points = Step(plan, "p47-omit-point-groups-ignore") with { Prerequisites = [] };
+
+        ProbePlan.Validate(ProbePhase.Worker, [approved]);
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [approved with { Variant = CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Alignment) }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [points with { Variant = CommandVariant.RetypeListEntry("Point Groups", 0, WorkerItemTypeValue.Relationship) }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [approved with { Acceptable = ProbeOutcomes.Succeeded }]));
+    }
+
+    [Fact]
+    public async Task TheRecordNamesTheRetypedEntryAndItsType()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 49);
+        var record = await Run(plan, TestSupport.Succeeding);
+        using var document = JsonDocument.Parse(ProbeRecorder.ToJson(record));
+        var steps = document.RootElement.GetProperty("steps").EnumerateArray().ToDictionary(static step => step.GetProperty("id").GetString()!);
+        var variant = steps["p49-relationship"].GetProperty("variant");
+
+        Assert.True(record.Completed);
+        Assert.Equal(7, ProbeRecorder.SchemaVersion);
+        Assert.Equal(("replace-list-entry-item-type", ProbeCatalog.SummaryListLabel, 0, "Relationship"),
+            (variant.GetProperty("kind").GetString(), variant.GetProperty("argument").GetString(),
+                variant.GetProperty("entry_index").GetInt32(), variant.GetProperty("item_type").GetString()));
+        Assert.Equal(JsonValueKind.Null, steps["p49-shipped"].GetProperty("variant").GetProperty("entry_index").ValueKind);
+        Assert.Equal(JsonValueKind.Null, steps["p49-shipped"].GetProperty("json_file").ValueKind);
+        Assert.Contains("entry 1 typed Relationship", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToJson(record) + ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+    }
+
+    // Probe 40: the JSON files
+
+    [Fact]
+    public void AJsonFileIsPreparedInTheHarnessDirectoryAndObservedByFlagsOnly()
+    {
+        var root = Directory.CreateTempSubdirectory("briosa-json-");
+        try
+        {
+            var area = ProbeFileArea.At(Path.Combine(root.FullName, "area"));
+            var absent = new ProbeJsonFile(area, "absent.json", harnessWritesBefore: false);
+            var existing = new ProbeJsonFile(area, "existing.json", harnessWritesBefore: true);
+            (string, string) Flags(ProbeJsonFile file)
+            {
+                var observed = file.Observe();
+                return (observed["json_file_exists_after"], observed["json_file_created_or_changed"]);
+            }
+
+            Assert.False(Directory.Exists(area.DirectoryPath));
+            Assert.True(absent.TryPrepare());
+            Assert.True(Directory.Exists(area.DirectoryPath));
+            Assert.Equal(("false", "false"), Flags(absent));
+            File.WriteAllText(absent.Path, "{\"written\":true}");
+            Assert.Equal(("true", "true"), Flags(absent));
+
+            Assert.True(existing.TryPrepare());
+            Assert.Equal(ProbeJsonFile.HarnessContent, File.ReadAllText(existing.Path));
+            Assert.Equal(("true", "false"), Flags(existing));
+            File.WriteAllText(existing.Path, "{\"changed\":true}");
+            Assert.Equal(("true", "true"), Flags(existing));
+            File.Delete(existing.Path);
+            Assert.Equal(("false", "true"), Flags(existing));
+
+            // A file that should be absent but exists is never overwritten, and the step is not sent.
+            Assert.False(absent.TryPrepare());
+
+            // A directory the harness did not create is not its own.
+            Assert.False(new ProbeJsonFile(ProbeFileArea.At(root.FullName), "other.json", harnessWritesBefore: true).TryPrepare());
+            Assert.False(File.Exists(Path.Combine(root.FullName, "other.json")));
+
+            Assert.Throws<ArgumentException>(() => area.FilePath(Path.Combine("sub", "file.json")));
+            Assert.Throws<ArgumentException>(() => area.FilePath(".." + Path.DirectorySeparatorChar + "file.json"));
+            Assert.StartsWith(Path.Combine(Path.GetTempPath(), ProbeFileArea.DirectoryPrefix), ProbeFileArea.Create().DirectoryPath, StringComparison.Ordinal);
+            Assert.NotEqual(ProbeFileArea.Create().DirectoryPath, ProbeFileArea.Create().DirectoryPath);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TheSessionRecordsTheFileFlagsButNeverThePath()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 40);
+        var area = Step(plan, "p40-file-absent").JsonFile!.Area;
+        try
+        {
+            Assert.Same(area, Step(plan, "p40-file-existing").JsonFile!.Area);
+            _ = plan.RenderDryRun();
+            Assert.False(Directory.Exists(area.DirectoryPath));
+
+            // The fake writes the absent file, as SpatialAnalyzer would if it writes, and leaves the other.
+            var record = await Run(plan, step =>
+            {
+                if (step.Id == "p40-file-absent")
+                {
+                    File.WriteAllText(step.JsonFile!.Path, "{}");
+                }
+
+                return TestSupport.Succeeding(step);
+            });
+            ProbeStepRecord Of(string id) => record.Steps.Single(step => step.Step.Id == id);
+            var json = ProbeRecorder.ToJson(record);
+            var markdown = ProbeRecorder.ToMarkdown(record);
+
+            Assert.True(record.Completed);
+            Assert.Equal(("true", "true"), (Of("p40-file-absent").Outcome!.Observations["json_file_exists_after"],
+                Of("p40-file-absent").Outcome!.Observations["json_file_created_or_changed"]));
+            Assert.True(Assert.Single(Of("p40-file-absent").Hypotheses).Matched);
+            Assert.Equal(("true", "false"), (Of("p40-file-existing").Outcome!.Observations["json_file_exists_after"],
+                Of("p40-file-existing").Outcome!.Observations["json_file_created_or_changed"]));
+            Assert.False(Assert.Single(Of("p40-file-existing").Hypotheses).Matched);
+            using var document = JsonDocument.Parse(json);
+            var steps = document.RootElement.GetProperty("steps").EnumerateArray().ToDictionary(static step => step.GetProperty("id").GetString()!);
+            Assert.False(steps["p40-file-absent"].GetProperty("json_file").GetProperty("harness_writes_before").GetBoolean());
+            Assert.True(steps["p40-file-existing"].GetProperty("json_file").GetProperty("harness_writes_before").GetBoolean());
+            foreach (var text in new[] { json, markdown, plan.RenderDryRun() })
+            {
+                Assert.DoesNotContain(ProbeFileArea.DirectoryPrefix, text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(Path.GetFileName(area.DirectoryPath), text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("p40-absent.json", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("p40-existing.json", text, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            RemoveFileAreas(plan);
+        }
+    }
+
+    [Fact]
+    public async Task AJsonFileTheHarnessCannotPrepareStopsTheRunBeforeTheStepIsSent()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 40);
+        var area = Step(plan, "p40-file-absent").JsonFile!.Area;
+        try
+        {
+            // The directory exists before the run, so it is not the harness's own.
+            Directory.CreateDirectory(area.DirectoryPath);
+            var transport = new FakeTransport(plan.Phase, TestSupport.Succeeding);
+            var record = await Run(plan, TestSupport.Succeeding, transport);
+
+            Assert.Equal((ProbeSession.JsonFileStop, "p40-file-absent"), (record.StopReason, record.StoppedAt));
+            Assert.DoesNotContain("p40-file-absent", transport.Executed);
+            Assert.DoesNotContain("p40-file-existing", transport.Executed);
+            Assert.Equal(StepClassification.Refused, record.Steps.Single(static step => step.Step.Id == "p40-file-absent").Classification);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(area.DirectoryPath));
+        }
+        finally
+        {
+            RemoveFileAreas(plan);
+        }
+    }
+
+    [Fact]
+    public void ThePlanRefusesAJsonFileItsRequestDoesNotNameOrThatTwoStepsShare()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 40);
+        var step = Step(plan, "p40-file-absent") with { Prerequisites = [] };
+        var elsewhere = new ProbeJsonFile(ProbeFileArea.Create(), "p40-absent.json", harnessWritesBefore: false);
+
+        ProbePlan.Validate(ProbePhase.PublicApi, [step]);
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [step with { JsonFile = elsewhere }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [step, step with { Id = "p40-file-again" }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi,
+            [Step(plan, "p40-grid") with { JsonFile = step.JsonFile }]));
+    }
+
+    // Fixtures and records
+
+    [Fact]
+    public async Task MissingSessionFiveFixturesAreNotRunAndNeverSent()
+    {
+        var plan = Select(ProbePhase.PublicApi, TestSupport.SentinelManifest(), PublicRun);
+        try
+        {
+            var transport = new FakeTransport(plan.Phase, TestSupport.Succeeding);
+            var record = await Run(plan, TestSupport.Succeeding, transport);
+            var unsent = record.Steps.Where(static step => step.Classification == StepClassification.FixtureMissing).Select(static step => step.Step.Id).ToList();
+
+            Assert.Equal([FixtureKeys.PictureCallout, FixtureKeys.ProjectionSurface], plan.MissingFixtures.Order(StringComparer.Ordinal));
+            Assert.Equal(["p38-active-collection", "p38-project-y", "c38-project-names", "c38-project-point", "p46-point-suffix-absent",
+                "c46-point-suffix-absent", "p46-point-suffix-default", "c46-point-suffix-default", "c46-callouts-before", "p46-scale-absent",
+                "p46-scale-default", "c46-callouts-after"], unsent);
+            Assert.Empty(transport.Executed.Intersect(unsent));
+            Assert.Contains("p38-copy-y", transport.Executed);
+            Assert.True(record.Completed);
+
+            Assert.Equal([FixtureKeys.RobotLink], Select(ProbePhase.PublicApi, TestSupport.SentinelManifest(), 42).MissingFixtures);
+            Assert.Equal([FixtureKeys.FeatureCheck], Select(ProbePhase.Worker, TestSupport.SentinelManifest(), WorkerRun).MissingFixtures);
+        }
+        finally
+        {
+            RemoveFileAreas(plan);
+        }
+    }
+
+    [Fact]
+    public async Task NoManifestValueReachesADryRunOrARecord()
+    {
+        foreach (var plan in new[]
+        {
+            Select(ProbePhase.PublicApi, FullManifest(), PublicRun), Select(ProbePhase.PublicApi, FullManifest(), 42),
+            Select(ProbePhase.Worker, FullManifest(), WorkerRun)
+        })
+        {
+            try
+            {
+                var record = await Run(plan, TestSupport.Succeeding);
+
+                Assert.Empty(plan.MissingFixtures);
+                Assert.True(record.Completed);
+                Assert.DoesNotContain(TestSupport.Sentinel, plan.RenderDryRun(), StringComparison.Ordinal);
+                Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToJson(record), StringComparison.Ordinal);
+                Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+            }
+            finally
+            {
+                RemoveFileAreas(plan);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheManifestAcceptsTheSessionFiveKeysAndRefusesInvalidOnes()
+    {
+        const string valid = """
+            {
+              "schema_version": 1,
+              "spatial_analyzer_target": "TARGET",
+              "usmn_instruments": [ { "collection": "M", "instrument_id": 0 }, { "collection": "M", "instrument_id": 1 } ],
+              "usmn_nominals_group": { "collection": "M", "name": "Nominals" },
+              "template_chart_name": "T",
+              "ui_profile_file": "C:\\p\\profile.xml",
+              "projection_surface": { "collection": "M", "name": "Surface" },
+              "robot_link": { "collection": "M", "machine_id": 2, "link_name": "Link" },
+              "picture_callout": { "view": { "collection": "M", "name": "View" }, "picture": { "collection": "M", "name": "Picture" } },
+              "feature_check": { "collection": "M", "name": "Check" }
+            }
+            """;
+        var json = valid.Replace("TARGET", ProbeTarget.SpatialAnalyzerTarget, StringComparison.Ordinal);
+        var manifest = FixtureManifest.Parse(json);
+
+        Assert.All(new[] { FixtureKeys.ProjectionSurface, FixtureKeys.RobotLink, FixtureKeys.PictureCallout, FixtureKeys.FeatureCheck },
+            key => Assert.True(manifest.Supplies(key)));
+        Assert.Equal((2, "Link"), (manifest.RobotLink!.MachineId, manifest.RobotLink.LinkName));
+        Assert.False(TestSupport.SentinelManifest().Supplies(FixtureKeys.ProjectionSurface));
+        Assert.All(new[] { FixtureKeys.ProjectionSurface, FixtureKeys.RobotLink, FixtureKeys.PictureCallout, FixtureKeys.FeatureCheck },
+            key => Assert.True(FixtureManifest.Placeholder.Supplies(key)));
+
+        Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(json.Replace("\"machine_id\": 2", "\"machine_id\": -1", StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(json.Replace("\"link_name\": \"Link\"", "\"link_name\": \" \"", StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(json.Replace(
+            ", \"picture\": { \"collection\": \"M\", \"name\": \"Picture\" }", string.Empty, StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(json.Replace("\"name\": \"Surface\"", "\"name\": \"\"", StringComparison.Ordinal)));
+        foreach (var key in new[] { "\"feature_check\": { \"collection\": \"M\"", "\"projection_surface\": { \"collection\": \"M\"",
+            "\"robot_link\": { \"collection\": \"M\"", "\"view\": { \"collection\": \"M\"" })
+        {
+            var harnessOwned = key.Replace("\"M\"", $"\"{FixtureNames.Collection}\"", StringComparison.Ordinal);
+            Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(json.Replace(key, harnessOwned, StringComparison.Ordinal)));
+        }
+    }
+
+    [Theory]
+    [InlineData("none highlight-shown", "none highlight-shown")]
+    [InlineData("dialog-seen HIGHLIGHT-NOT-SHOWN", "dialog-seen highlight-not-shown")]
+    [InlineData("none highlight-shown lines-shown", "none highlight-shown lines-shown")]
+    [InlineData("none highlight-shown highlight-shown", null)]
+    [InlineData("highlight-shown", null)]
+    [InlineData("none highlight-maybe", null)]
+    [InlineData("license-prompt-abort highlight-shown", null)]
+    public void TheHighlightAnswersAreClosedDetailWords(string raw, string? expected)
+    {
+        Assert.Equal(expected is not null, OperatorObservationText.TryNormalize(raw, out var observation));
+        Assert.Equal(expected ?? string.Empty, observation);
+        Assert.Contains("highlight-shown, highlight-not-shown", OperatorObservationText.Rule, StringComparison.Ordinal);
+    }
+
+    // The in-memory comparisons
+
+    private static readonly double[][] Identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+    private static double[] RowMajor(double[][] rotation, double x = 0, double y = 0, double z = 0) =>
+    [
+        rotation[0][0], rotation[0][1], rotation[0][2], x,
+        rotation[1][0], rotation[1][1], rotation[1][2], y,
+        rotation[2][0], rotation[2][1], rotation[2][2], z,
+        0, 0, 0, 1
+    ];
+
+    private static double[] ColumnMajor(double[][] rotation, double x = 0, double y = 0, double z = 0)
+    {
+        var rows = RowMajor(rotation, x, y, z);
+        return [.. Enumerable.Range(0, 16).Select(index => rows[(index % 4 * 4) + (index / 4)])];
+    }
+
+    private static double[][] Reverse(double[][] rotation, int axis) =>
+        [.. rotation.Select(row => row.Select((value, column) => column == axis ? -value : value).ToArray())];
+
+    private static double[][] AboutZ(double degrees)
+    {
+        var (s, c) = Math.SinCos(degrees * Math.PI / 180);
+        return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
+    }
+
+    [Fact]
+    public void TheReversedAxisIsFoundInEitherLayout()
+    {
+        var turned = AboutZ(30);
+
+        Assert.Equal("y", SessionFiveGeometry.ReversedAxis(RowMajor(Identity), RowMajor(Reverse(Identity, 1))));
+        Assert.Equal("x", SessionFiveGeometry.ReversedAxis(RowMajor(Identity), RowMajor(Reverse(Identity, 0))));
+        Assert.Equal("z", SessionFiveGeometry.ReversedAxis(RowMajor(turned), RowMajor(Reverse(turned, 2))));
+        Assert.Equal("y", SessionFiveGeometry.ReversedAxis(RowMajor(turned, 5, 6, 7), RowMajor(Reverse(turned, 1), 5, 6, 7)));
+        Assert.Equal("y", SessionFiveGeometry.ReversedAxis(ColumnMajor(turned, 5, 6, 7), ColumnMajor(Reverse(turned, 1), 5, 6, 7)));
+        Assert.Equal("none", SessionFiveGeometry.ReversedAxis(RowMajor(turned), RowMajor(turned)));
+        Assert.Equal("other", SessionFiveGeometry.ReversedAxis(RowMajor(Identity), RowMajor(AboutZ(90))));
+        Assert.True(SessionFiveGeometry.SameOrigin(ColumnMajor(turned, 5, 6, 7), ColumnMajor(Reverse(turned, 1), 5, 6, 7)));
+        Assert.False(SessionFiveGeometry.SameOrigin(RowMajor(Identity, 5), RowMajor(Identity, 5.1)));
+
+        var frames = new FrameAxisComparison();
+        Assert.Equal("no-control", frames.Classify(RowMajor(Identity))["reversed_axis"]);
+        Assert.Equal("true", frames.Capture(RowMajor(Identity))["transform_captured"]);
+        Assert.Equal(("y", "true"), (frames.Classify(RowMajor(Reverse(Identity, 1)))["reversed_axis"], frames.Classify(RowMajor(Reverse(Identity, 1)))["origin_unchanged"]));
+        Assert.Equal("unreadable", frames.Classify([1, 0, 0])["reversed_axis"]);
+        Assert.Equal("false", frames.Capture([double.NaN, .. RowMajor(Identity)[1..]])["transform_captured"]);
+    }
+
+    [Theory]
+    [InlineData('X')]
+    [InlineData('Y')]
+    public void TheEulerFlagsSeparateTheTwoRzOutputs(char middle)
+    {
+        double[] expected = [20, 50, 75];
+        var input = SessionFiveGeometry.EulerTransform(middle, expected);
+        IReadOnlyDictionary<string, string> Observe(double[] angles, double[]? translation = null) =>
+            SessionFiveGeometry.EulerObservations(middle, expected, input, translation ?? [0, 0, 0], angles);
+
+        Assert.Equal(16, input.Count);
+        Assert.Equal([0.0, 0, 0, 1], input.Skip(12));
+        var exact = Observe([20, 50, 75]);
+        Assert.Equal(("true", "true", "true", "false", "as-sent", "true"),
+            (exact["first_rz_matches"], exact["middle_matches"], exact["second_rz_matches"], exact["rz_outputs_equal"], exact["reconstructs_input"], exact["translation_zero"]));
+
+        // The second Rz read through the first's getter label: both outputs carry the same angle.
+        var repeated = Observe([20, 50, 20]);
+        Assert.Equal(("true", "false", "no"), (repeated["rz_outputs_equal"], repeated["second_rz_matches"], repeated["reconstructs_input"]));
+
+        Assert.Equal("as-sent-radians", Observe([.. expected.Select(static degrees => degrees * Math.PI / 180)])["reconstructs_input"]);
+        Assert.Equal("transposed", Observe([-75, -50, -20])["reconstructs_input"]);
+        Assert.Equal("true", Observe([380, 50, -285])["first_rz_matches"]);
+        Assert.Equal("false", Observe([20, 50, 75], [0, 0, 1])["translation_zero"]);
+        Assert.Equal("false", Assert.Single(Observe([20, double.NaN, 75])).Value);
+    }
+
+    [Fact]
+    public void TheMovedAxisAndThePrefixFlagsAreComputedInMemory()
+    {
+        Assert.Equal("y", SessionFiveGeometry.MovedAlong([0, 150, 0]));
+        Assert.Equal("none", SessionFiveGeometry.MovedAlong([0, 1e-9, 0]));
+        Assert.Equal("several", SessionFiveGeometry.MovedAlong([1, 1, 0]));
+        Assert.Equal("unreadable", SessionFiveGeometry.MovedAlong([double.NaN, 0, 0]));
+        Assert.Equal("unreadable", SessionFiveGeometry.MovedAlong([0, 1]));
+
+        const string Prefix = "Auto Vectors:";
+        IReadOnlyDictionary<string, string> Prefixed(params string[] names) => SessionFiveGeometry.PrefixObservations(Prefix, names);
+        Assert.Equal(("1", "true", "false"), (Prefixed("Auto Vectors: R45")["match_count"], Prefixed("Auto Vectors: R45")["prefix_then_space"],
+            Prefixed("Auto Vectors: R45")["prefix_then_name"]));
+        Assert.Equal(("false", "true"), (Prefixed("Auto Vectors:R45")["prefix_then_space"], Prefixed("Auto Vectors:R45")["prefix_then_name"]));
+        Assert.Equal(("false", "false"), (Prefixed("Auto Vectors:  R45")["prefix_then_space"], Prefixed("Auto Vectors:  R45")["prefix_then_name"]));
+        Assert.Equal(("0", "false", "false"), (Prefixed()["match_count"], Prefixed()["prefix_then_space"], Prefixed()["prefix_then_name"]));
+        Assert.Equal(("false", "false"), (Prefixed("R45 vectors")["prefix_then_space"], Prefixed("R45 vectors")["prefix_then_name"]));
+    }
+
+    private static Api.CollectionObjectName Named(string name) => new() { CollectionName = "B277", ObjectName = name, ObjectType = Api.ObjectType.PointGroup };
+
+    private static Api.PointName PointNamed(string name) => new() { CollectionName = "B277", GroupName = "G46A", TargetName = name };
+
+    [Fact]
+    public void ASkippedSetterResultIsComparedWithTheExplicitDefaultInMemory()
+    {
+        var groups = new SkippedSetterComparison();
+        Assert.Equal("no-control", groups.CompareGroups("VG46B", [Named("VG46B Begin")])["equals_skipped_setter_result"]);
+        var captured = groups.CaptureGroups("VG46A", [Named("VG46A Begin")]);
+        Assert.Equal(("1", "true"), (captured["group_count"], captured["names_start_with_source"]));
+        Assert.Equal("true", groups.CompareGroups("VG46B", [Named("VG46B Begin")])["equals_skipped_setter_result"]);
+        Assert.Equal("false", groups.CompareGroups("VG46B", [Named("VG46B Begin-suffix")])["equals_skipped_setter_result"]);
+        Assert.Equal("false", groups.CompareGroups("VG46B", [Named("Other Begin")])["names_start_with_source"]);
+
+        var points = new SkippedSetterComparison();
+        Assert.Equal("2", points.CapturePoints([PointNamed("P1"), PointNamed("P2")])["element_count"]);
+        Assert.Equal("true", points.ComparePoints([PointNamed("P2"), PointNamed("P1")])["equals_skipped_setter_result"]);
+        Assert.Equal("false", points.ComparePoints([PointNamed("P1x"), PointNamed("P2x")])["equals_skipped_setter_result"]);
+    }
+
+    [Fact]
+    public void TheAssociationsReadBackAreComparedWithTheControlPerList()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-control-omit-objects-ignore").Request;
+        var check = Step(plan, "c47-omit-objects-ignore");
+        WorkerRetrievedOutput Objects(string name, params WorkerCollectionObjectNameValue[] values) =>
+            new(name, WorkerMpValueKind.CollectionObjectNameList, new WorkerCollectionObjectNameListValue(values));
+        IReadOnlyList<WorkerMpOutputValue> Outputs(params WorkerCollectionObjectNameValue[] objects) =>
+        [
+            new WorkerRetrievedOutput("Relationship Type", WorkerMpValueKind.Text, new WorkerTextValue("Points to Points")),
+            new WorkerRetrievedOutput("Individual Points", WorkerMpValueKind.PointNameList, new WorkerPointNameListValue(
+                [.. control.IndividualPoints.Values.Select(static point => new WorkerPointNameValue(point.CollectionName, point.GroupName, point.TargetName))])),
+            Objects("Point Groups", [.. control.PointGroups.Values.Select(static item => new WorkerCollectionObjectNameValue(item.CollectionName, item.ObjectName, WorkerObjectTypeValue.PointGroup))]),
+            Objects("Point Clouds", [.. control.PointClouds.Values.Select(static item => new WorkerCollectionObjectNameValue(item.CollectionName, item.ObjectName, WorkerObjectTypeValue.Cloud))]),
+            Objects("Objects", objects)
+        ];
+
+        var same = check.Operation.ObserveWorker(check.Request, Outputs([.. control.Objects.Values.Select(static item =>
+            new WorkerCollectionObjectNameValue(item.CollectionName, item.ObjectName, WorkerObjectTypeValue.Plane))]));
+        var cleared = check.Operation.ObserveWorker(check.Request, Outputs());
+
+        Assert.All(ProbeCatalog.AssociatedDataLists, list => Assert.Equal("true", same[list.Key + "_match_control"]));
+        Assert.Equal(("0", "false", "true"), (cleared["objects_count"], cleared["objects_match_control"], cleared["point_groups_match_control"]));
+        Assert.Equal("1", same["individual_points_count"]);
+    }
+
+    [Fact]
+    public void TheLastInstrumentOutputsAreComparedWithTheFixturesTwoInstruments()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 43);
+        var step = Step(plan, "p43-last-index");
+        var operation = (ProbeOperation<Api.GetLastInstrumentIndexRequest, Api.GetLastInstrumentIndexResult>)step.Operation;
+        var instruments = TestSupport.SentinelManifest().UsmnInstruments;
+        var result = new Api.GetLastInstrumentIndexResult
+        {
+            InstrumentIndex = instruments[1].InstrumentId,
+            Instrument = new Api.CollectionInstrumentId { CollectionName = instruments[0].Collection, InstrumentId = instruments[0].InstrumentId }
+        };
+
+        var observed = operation.ObservePublic((Api.GetLastInstrumentIndexRequest)step.Request, result);
+
+        // The higher id is the instrument added last.
+        Assert.True(instruments[1].InstrumentId > instruments[0].InstrumentId);
+        Assert.Equal(("true", "false", "false", "true", "false"),
+            (observed["index_is_last"], observed["index_is_other"], observed["instrument_is_last"], observed["instrument_is_other"], observed["outputs_equal"]));
+        Assert.DoesNotContain(observed.Values, static value => value.Contains(TestSupport.Sentinel, StringComparison.Ordinal));
+    }
+}

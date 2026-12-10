@@ -206,4 +206,30 @@ public sealed class ProbeCatalogTests
         Assert.ThrowsAny<System.Text.Json.JsonException>(() => FixtureManifest.Parse(valid.Replace("\"template_chart_name\"", "\"unknown\": 1, \"template_chart_name\"", StringComparison.Ordinal)));
         Assert.Throws<InvalidDataException>(() => FixtureManifest.Parse(valid.Replace("C:\\\\fixtures\\\\profile.xml", "profile.xml", StringComparison.Ordinal)));
     }
+
+    // Probe 45 (2026 only) reads SpatialAnalyzer's own auto-vectors prefix, so the plan refuses any
+    // step that sets the prefix before it; after it, the rule does not apply.
+    [Fact]
+    public void NoStepMaySetTheAutoVectorsPrefixBeforeProbeFortyFive()
+    {
+        var plan = ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [45]);
+        // A stand-in with the operation's id; the server's own builder is internal to the server.
+        var setter = new ProbeOperation<global::Briosa.SetRelationshipAutoVectorsGroupDefaultPrefixRequest, global::Briosa.SetRelationshipAutoVectorsGroupDefaultPrefixResult>(
+            "/briosa.RelationshipOperations/SetRelationshipAutoVectorsGroupDefaultPrefix",
+            isDestructive: false,
+            static _ => new Briosa.Worker.Control.WorkerMpCommand(ProbePlan.AutoVectorsPrefixOperation, "Set Relationship Auto Vectors Group Default Prefix", [], []),
+            static (invoker, request, options) => new global::Briosa.RelationshipOperations.RelationshipOperationsClient(invoker)
+                .SetRelationshipAutoVectorsGroupDefaultPrefixAsync(request, options),
+            static result => result.Execution);
+        var prefix = new ProbeStep("p46-set-prefix", "46", ProbeStepKind.Probe, ProbePhase.PublicApi, "Set the prefix", setter,
+            new global::Briosa.SetRelationshipAutoVectorsGroupDefaultPrefixRequest(), CommandVariant.Shipped, ProbeOutcomes.AnyDeterminateSdkOutcome);
+        var steps = plan.Steps.ToList();
+        var first = steps.FindIndex(static step => step.Probe == "45");
+
+        Assert.Equal(ProbePlan.AutoVectorsPrefixOperation, prefix.Command.OperationId);
+        Assert.Equal("Auto Vectors:", ProbeCatalog.AutoVectorsPrefix);
+        ProbePlan.Validate(ProbePhase.PublicApi, [.. steps, prefix]);
+        var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [.. steps[..first], prefix, .. steps[first..]]));
+        Assert.Contains("auto-vectors prefix", exception.Message, StringComparison.Ordinal);
+    }
 }

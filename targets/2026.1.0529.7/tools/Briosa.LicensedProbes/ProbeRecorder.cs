@@ -200,9 +200,14 @@ internal static class ProbeRecorder
         WriteNullable(json, "argument", step.Variant.ArgumentLabel);
         WriteNullable(json, "replacement", step.Variant.Replacement);
         if (step.Variant.EntryIndex is { } entry)
+        {
             json.WriteNumber("entry_index", entry);
+        }
         else
+        {
             json.WriteNull("entry_index");
+        }
+
         WriteNullable(json, "item_type", step.Variant.ItemType?.ToString());
         json.WriteEndObject();
         json.WriteStartArray("sequence");
