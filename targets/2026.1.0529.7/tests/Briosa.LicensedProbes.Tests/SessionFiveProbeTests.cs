@@ -795,4 +795,82 @@ public sealed class SessionFiveProbeTests
             (observed["index_is_last"], observed["index_is_other"], observed["instrument_is_last"], observed["instrument_is_other"], observed["outputs_equal"]));
         Assert.DoesNotContain(observed.Values, static value => value.Contains(TestSupport.Sentinel, StringComparison.Ordinal));
     }
+
+    // Runbook
+
+    [Fact]
+    public void TheRunbooksSessionFiveCommandsAreAcceptedWithExactlyTheirProbes()
+    {
+        var runbook = File.ReadAllText(Path.Combine(TestSupport.TargetRoot(), "docs", "testing", "licensed-probe-session.md"));
+        var section = runbook[runbook.IndexOf("## Licensed session 5 (#546)", StringComparison.Ordinal)..runbook.IndexOf("## Recording\n", StringComparison.Ordinal)];
+        ProbeOptions Command(string after)
+        {
+            var start = section.IndexOf("```powershell\n", section.IndexOf(after, StringComparison.Ordinal), StringComparison.Ordinal) + "```powershell\n".Length;
+            var text = section[start..section.IndexOf("```", start, StringComparison.Ordinal)].Replace(" `\n", " ", StringComparison.Ordinal);
+            return ParseRunbookCommand(text);
+        }
+
+        string Selection(int[] probes) => string.Join(' ', probes);
+        string Row(string run) => section.Split('\n').Single(line => line.StartsWith("| " + run + " |", StringComparison.Ordinal));
+        var dryRuns = section.Split('\n').Where(static line => line.TrimStart().StartsWith("& $probe", StringComparison.Ordinal) && line.Contains("--dry-run", StringComparison.Ordinal))
+            .Select(ParseRunbookCommand).ToList();
+        var runs = new (string Name, ProbeOptions Options, ProbePhase Phase, int[] Probes)[]
+        {
+            ("P1", Command("P1's harness command"), ProbePhase.PublicApi, PublicRun),
+            ("W1", Command("W1's harness command"), ProbePhase.Worker, WorkerRun),
+            ("P2", Command("P2's harness command"), ProbePhase.PublicApi, [42])
+        };
+
+        (ProbePhase, bool, string)[] expectedDryRuns =
+            [(ProbePhase.PublicApi, true, Selection(PublicRun)), (ProbePhase.Worker, true, Selection(WorkerRun)), (ProbePhase.PublicApi, true, "42")];
+        Assert.Equal(expectedDryRuns, dryRuns.Select(static options => (options.Phase, options.DryRun, string.Join(' ', options.SelectedProbes))));
+        foreach (var (name, options, phase, probes) in runs)
+        {
+            Assert.Equal((phase, false, Selection(probes)), (options.Phase, options.DryRun, string.Join(' ', options.SelectedProbes)));
+            var plan = ProbePlan.Create(options.Phase, FullManifest(), [], options.InteractionMode, options.SelectedProbes);
+            var row = Row(name);
+            Assert.Contains(" | " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture) + " | ", row, StringComparison.Ordinal);
+            Assert.Contains("`--phase " + (phase == ProbePhase.PublicApi ? "public-api" : "worker") + " --probe " + string.Join(" --probe ", probes) + "`", row, StringComparison.Ordinal);
+            if (phase == ProbePhase.PublicApi)
+            {
+                Assert.Equal(TimeSpan.FromSeconds(150), options.StepTimeout);
+                Assert.Null(options.RestoreSaInteractionMode);
+            }
+        }
+
+        // The server arguments in the table are the ones the public dry runs print.
+        var publicPlan = ProbePlan.Create(ProbePhase.PublicApi, FullManifest(), [], InteractionModeSettings.Placeholder, PublicRun);
+        var probeFortyTwo = ProbePlan.Create(ProbePhase.PublicApi, FullManifest(), [], InteractionModeSettings.Placeholder, [42]);
+        Assert.Equal(publicPlan.ServerAdmissionArguments.Concat(publicPlan.ServerSettingArguments),
+            probeFortyTwo.ServerAdmissionArguments.Concat(probeFortyTwo.ServerSettingArguments));
+        Assert.All(publicPlan.ServerAdmissionArguments.Concat(publicPlan.ServerSettingArguments),
+            argument => Assert.Contains("`" + argument + "`", Row("P1"), StringComparison.Ordinal));
+        Assert.Contains("| as P1 |", Row("P2"), StringComparison.Ordinal);
+        Assert.Contains("**Status: prepared, not run.**", section, StringComparison.Ordinal);
+    }
+
+    private static ProbeOptions ParseRunbookCommand(string text)
+    {
+        foreach (var (placeholder, value) in RunbookPlaceholders)
+        {
+            text = text.Replace(placeholder, value, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("<", text, StringComparison.Ordinal);
+        var arguments = text.Split(CommandSeparators, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(("&", "$probe"), (arguments[0], arguments[1]));
+        return ProbeOptions.Parse(arguments[2..]);
+    }
+
+    private static readonly char[] CommandSeparators = [' ', '\n'];
+
+    private static readonly (string Placeholder, string Value)[] RunbookPlaceholders =
+    [
+        ("<manifest>", @"C:\briosa-546\fixtures.json"),
+        ("<new folder for P1>", @"C:\briosa-546\p1"),
+        ("<new folder for W1>", @"C:\briosa-546\w1"),
+        ("<new folder for P2>", @"C:\briosa-546\p2"),
+        (@"<extracted package>\Briosa.Worker.exe", @"C:\briosa-546\package\Briosa.Worker.exe"),
+        ("<sha>", new string('a', 40))
+    ];
 }
