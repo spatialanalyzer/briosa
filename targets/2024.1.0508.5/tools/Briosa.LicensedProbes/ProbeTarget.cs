@@ -15,4 +15,16 @@ internal static class ProbeTarget
 
     // Licensed session 4: result sizes and the corrected bindings.
     public const string Session4Issue = "spatialanalyzer/briosa#402";
+
+    // Licensed session 5: probes 38 to 50.
+    public const string Session5Issue = "spatialanalyzer/briosa#546";
+
+    // Session 5 (#546) probe numbers this target refuses, with the reason --probe prints.
+    // Probes 45 and 48 ask about operations only the 2026 target ships.
+    public static IReadOnlyDictionary<string, string> UnavailableProbes { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["45"] = "probe 45 exists on the 2026 target only: this target has no auto-vectors group prefix operation",
+            ["48"] = "probe 48 exists on the 2026 target only: this target does not ship Extract Geometry from Point Clouds"
+        };
 }

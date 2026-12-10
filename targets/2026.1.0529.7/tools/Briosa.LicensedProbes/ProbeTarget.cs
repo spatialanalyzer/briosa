@@ -15,4 +15,12 @@ internal static class ProbeTarget
 
     // Licensed session 4: result sizes and the corrected bindings.
     public const string Session4Issue = "spatialanalyzer/briosa#402";
+
+    // Licensed session 5: probes 38 to 50.
+    public const string Session5Issue = "spatialanalyzer/briosa#546";
+
+    // Session 5 (#546) probe numbers this target refuses, with the reason --probe prints. The
+    // 2026 target has every prepared session 5 probe.
+    public static IReadOnlyDictionary<string, string> UnavailableProbes { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal);
 }

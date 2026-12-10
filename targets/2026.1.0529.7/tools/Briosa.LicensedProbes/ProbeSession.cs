@@ -196,6 +196,9 @@ internal static class ProbeSession
     // is sent (#402). The prompt is never copied or dismissed by the run.
     public const string LicensePromptStop = "license-prompt-operator-abort";
 
+    // Probe 40: the harness could not prepare the JSON file a step names, so the step was not sent.
+    public const string JsonFileStop = "json-file-not-prepared";
+
     /// <summary>Records the plan without starting any transport.</summary>
     public static ProbeSessionRecord DryRun(ProbePlan plan, TimeProvider clock)
     {
@@ -335,10 +338,26 @@ internal static class ProbeSession
                 continue;
             }
 
+            // Probe 40: the JSON file is prepared right before the step; if it cannot be, the
+            // step is never sent.
+            if (step.JsonFile is { } jsonFile && !jsonFile.TryPrepare())
+            {
+                records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(JsonFileStop), StepClassification.Refused, [], null)
+                {
+                    OperatorObservations = operatorObservations
+                });
+                (stoppedAt, stopReason) = (step.Id, JsonFileStop);
+                continue;
+            }
+
             console.Dispatching(step, ordinal, plan.Steps.Count);
             var dispatched = clock.GetUtcNow();
             var outcome = await transport.ExecuteAsync(step, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
+            if (step.JsonFile is { } observedFile)
+            {
+                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
+            }
             console.Completed(step, ordinal, plan.Steps.Count, outcome, elapsed);
             history[step.Id] = outcome;
 
@@ -457,6 +476,18 @@ internal static class ProbeSession
         InteractionMode = plan.SetsInteractionMode ? plan.InteractionMode : null,
         ServerInteractionModeSetting = plan.Phase == ProbePhase.PublicApi ? plan.ServerInteractionModeSetting : null
     };
+
+    private static SortedDictionary<string, string> WithFileFlags(
+        IReadOnlyDictionary<string, string> observations, IReadOnlyDictionary<string, string> flags)
+    {
+        var merged = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in observations.Concat(flags))
+        {
+            merged[key] = value;
+        }
+
+        return merged;
+    }
 
     private static ProbeStepRecord NotRun(ProbeStep step) => new(step, null, StepClassification.NotRun, [], null);
 

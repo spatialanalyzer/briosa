@@ -11,7 +11,7 @@ namespace Briosa.LicensedProbes;
 /// skipped setter, a blank required value, an empty list, a recased label,
 /// alternate step text).
 /// </summary>
-internal static class ProbeCatalog
+internal static partial class ProbeCatalog
 {
     // Step text pairs for #19-21: the SDK View Code text (authoritative per #246)
     // and the SA 2026 installed-documentation text. Both are sent on both targets.
@@ -52,13 +52,18 @@ internal static class ProbeCatalog
     public static TimeSpan WorkerStallClientTimeout { get; } = TimeSpan.FromSeconds(60);
 
     public static IReadOnlyList<string> ProbeNumbers { get; } =
-        [.. Enumerable.Range(1, 37).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
+        [.. Enumerable.Range(1, 50).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
 
     // Run only when --probe names them. Probes 26 to 28 each end their run with a planned
     // stall, and probe 29 needs another server setting, so none can join the default plan.
     // Probes 34 to 37 prepare licensed session 4 (#402); they need optional manual fixtures
-    // and create thousands of points, so they run only when selected too.
-    public static IReadOnlyList<string> OptInProbeNumbers { get; } = ["26", "27", "28", "29", "34", "35", "36", "37"];
+    // and create thousands of points, so they run only when selected too. Probes 38 to 50
+    // prepare licensed session 5 (#546) and are opt-in for the same reasons.
+    public static IReadOnlyList<string> OptInProbeNumbers { get; } =
+    [
+        "26", "27", "28", "29", "34", "35", "36", "37",
+        .. Enumerable.Range(38, 13).Select(static number => number.ToString(CultureInfo.InvariantCulture))
+    ];
 
     // Probe 34: the point counts of the harness's result-size ladder, ascending, so that a
     // stop loses only the larger rungs. At about 70 bytes of private frame per point name,
@@ -324,6 +329,9 @@ internal static class ProbeCatalog
         AddCalloutTextProbe(steps, manifest);
         AddTcpNotesProbe(steps, manifest);
         AddRobotMachineIdProbe(steps, manifest);
+
+        // Licensed session 5 (#546).
+        AddSessionFivePublicProbes(steps, manifest);
     }
 
     // Probe 34 (#402, #399, #245): the size of representative list results, as the response
@@ -925,6 +933,9 @@ internal static class ProbeCatalog
 
         // Licensed session 4 (#402): the same result sizes, measured as private frames.
         AddResultSizeProbe(steps, manifest);
+
+        // Licensed session 5 (#546): the variations the public API cannot express.
+        AddSessionFiveWorkerProbes(steps, manifest);
     }
 
     // Probe 33 (briosa-dotnet#39): every client offers USMN's Groups to be Excluded as

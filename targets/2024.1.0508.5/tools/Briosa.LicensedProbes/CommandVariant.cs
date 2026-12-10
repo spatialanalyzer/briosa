@@ -20,12 +20,19 @@ internal enum VariantKind
     ReplaceStepText,
 
     // The named list setter is called with a list of no items and the same SDK binding.
-    EmptyListArgument
+    EmptyListArgument,
+
+    // One entry of the named list keeps its collection and name and is sent with one named
+    // item type; every other entry keeps its type. The list goes in the item-type domain with
+    // the same SDK binding (probe 49). Only a shipped object name list whose entries are all
+    // Any can be retyped, so this never combines with another variation.
+    ReplaceListEntryItemType
 }
 
 /// <summary>
 /// One explicit, reviewable difference from a shipped command. A variant never
 /// changes more than one setter or the step text, and never changes a binding.
+/// A retyped list entry changes one entry of one setter, and nothing else.
 /// </summary>
 internal sealed record CommandVariant
 {
@@ -41,6 +48,11 @@ internal sealed record CommandVariant
     public string? ArgumentLabel { get; }
 
     public string? Replacement { get; }
+
+    // The retyped entry's zero-based position and its item type (probe 49); null for other kinds.
+    public int? EntryIndex { get; private init; }
+
+    public WorkerItemTypeValue? ItemType { get; private init; }
 
     public static CommandVariant Shipped { get; } = new(VariantKind.Shipped, null, null);
 
@@ -65,6 +77,22 @@ internal sealed record CommandVariant
 
     public static CommandVariant StepText(string stepText) => new(VariantKind.ReplaceStepText, null, Require(stepText));
 
+    /// <summary>
+    /// Sends entry <paramref name="entryIndex"/> of the named list with <paramref name="itemType"/>
+    /// in place of the shipped Any (probe 49). One entry, one specific type.
+    /// </summary>
+    public static CommandVariant RetypeListEntry(string label, int entryIndex, WorkerItemTypeValue itemType)
+    {
+        Require(label);
+        ArgumentOutOfRangeException.ThrowIfNegative(entryIndex);
+        if (!Enum.IsDefined(itemType) || itemType is WorkerItemTypeValue.Unspecified or WorkerItemTypeValue.Any)
+        {
+            throw new ArgumentException("A retyped list entry needs one specific item type.", nameof(itemType));
+        }
+
+        return new(VariantKind.ReplaceListEntryItemType, label, itemType.ToString()) { EntryIndex = entryIndex, ItemType = itemType };
+    }
+
     public WorkerMpCommand Apply(WorkerMpCommand shipped)
     {
         ArgumentNullException.ThrowIfNull(shipped);
@@ -88,6 +116,7 @@ internal sealed record CommandVariant
                 VariantKind.BlankArgument => "blank",
                 VariantKind.RecaseArgumentLabel => "recased",
                 VariantKind.EmptyListArgument => "empty",
+                VariantKind.ReplaceListEntryItemType => "retyped",
                 _ => "value"
             };
 
@@ -125,6 +154,10 @@ internal sealed record CommandVariant
                     arguments.Add(new WorkerMpInputArgument(
                         argument.Name, argument.Kind, EmptyValue(argument), argument.SdkBinding));
                     break;
+                case VariantKind.ReplaceListEntryItemType:
+                    arguments.Add(new WorkerMpInputArgument(
+                        argument.Name, WorkerMpValueKind.CollectionItemNameList, RetypedValue(argument), argument.SdkBinding));
+                    break;
                 default:
                     throw new InvalidOperationException("The variant does not replace an argument.");
             }
@@ -149,6 +182,26 @@ internal sealed record CommandVariant
         WorkerCollectionObjectNameListValue => new WorkerCollectionObjectNameListValue([]),
         _ => throw new InvalidOperationException("No reviewed empty value exists for this argument kind.")
     };
+
+    // The shipped form of the item-list operations: an object name list whose entries are all
+    // Any. Anything else, including a list another variation already changed, is refused.
+    private WorkerCollectionItemNameListValue RetypedValue(WorkerMpInputArgument argument)
+    {
+        if (argument.Kind != WorkerMpValueKind.CollectionObjectNameList ||
+            argument.Value is not WorkerCollectionObjectNameListValue list ||
+            list.Values.Any(static entry => entry.ObjectType != WorkerObjectTypeValue.Any))
+        {
+            throw new InvalidOperationException("Only a shipped object name list whose entries are all Any can have one entry retyped.");
+        }
+
+        if (EntryIndex is not { } index || index >= list.Values.Count || ItemType is not { } type)
+        {
+            throw new InvalidOperationException("The retyped entry is not in the shipped list.");
+        }
+
+        return new WorkerCollectionItemNameListValue([.. list.Values.Select((entry, position) =>
+            new WorkerCollectionItemNameValue(entry.CollectionName, entry.ObjectName, position == index ? type : WorkerItemTypeValue.Any))]);
+    }
 
     private static string Require(string value)
     {

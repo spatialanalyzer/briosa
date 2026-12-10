@@ -295,15 +295,24 @@ internal static class OperatorObservationText
     public const string LinesShown = "lines-shown";
     public const string LinesNotShown = "lines-not-shown";
 
+    // Probe 44: whether the harness object is highlighted in SpatialAnalyzer after the step.
+    public const string HighlightShown = "highlight-shown";
+    public const string HighlightNotShown = "highlight-not-shown";
+
     public static IReadOnlyList<string> Answers { get; } = [None, DialogSeen, DialogDismissed, LicensePromptAbort];
 
-    // The callout lines of probe 35, and the InteractionMode registry digit of probe 25.
+    // The callout lines of probe 35, the InteractionMode registry digit of probe 25, and the
+    // highlight state of probe 44.
     public static IReadOnlyList<string> Details { get; } =
-        [LinesShown, LinesNotShown, .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture))];
+    [
+        LinesShown, LinesNotShown, HighlightShown, HighlightNotShown,
+        .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture))
+    ];
 
     public const string Rule =
         "Write one of none, dialog-seen, dialog-dismissed or license-prompt-abort, optionally followed by one or two of " +
-        "lines-shown, lines-not-shown or registry-<digit>, separated by single spaces. Nothing else is accepted.";
+        "lines-shown, lines-not-shown, highlight-shown, highlight-not-shown or registry-<digit>, separated by single spaces. " +
+        "Nothing else is accepted.";
 
     public static bool TryNormalize(string raw, out string observation)
     {

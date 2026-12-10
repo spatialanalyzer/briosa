@@ -24,7 +24,9 @@ internal static class ProbeRecorder
     // "response_size"; a size step also has "list_result" (whether a list came back, and where
     // its element count comes from, if anywhere).
     // 6 adds the connected SpatialAnalyzer runtime version and identity evidence source.
-    public const int SchemaVersion = 6;
+    // 7 (#546) adds the "replace-list-entry-item-type" variant with its "entry_index" and
+    // "item_type", and per step "json_file" (whether the harness wrote the file before the step).
+    public const int SchemaVersion = 7;
 
     public static string FileStem(ProbeSessionRecord record)
     {
@@ -197,6 +199,11 @@ internal static class ProbeRecorder
         json.WriteString("kind", VariantName(step.Variant.Kind));
         WriteNullable(json, "argument", step.Variant.ArgumentLabel);
         WriteNullable(json, "replacement", step.Variant.Replacement);
+        if (step.Variant.EntryIndex is { } entry)
+            json.WriteNumber("entry_index", entry);
+        else
+            json.WriteNull("entry_index");
+        WriteNullable(json, "item_type", step.Variant.ItemType?.ToString());
         json.WriteEndObject();
         json.WriteStartArray("sequence");
         foreach (var line in ProbePlan.DescribeSequence(step))
@@ -225,6 +232,17 @@ internal static class ProbeRecorder
         WriteNullable(json, "destructive_target", step.DestructiveTarget);
         WriteNullable(json, "required_fixture", step.RequiredFixture);
         json.WriteBoolean("measures_response_size", step.MeasuresResponseSize);
+        if (step.JsonFile is { } jsonFile)
+        {
+            json.WriteStartObject("json_file");
+            json.WriteBoolean("harness_writes_before", jsonFile.HarnessWritesBefore);
+            json.WriteEndObject();
+        }
+        else
+        {
+            json.WriteNull("json_file");
+        }
+
         if (step.MeasuresResponseSize && record.Outcome is not null)
         {
             var list = ListResultOf(session, record);
@@ -610,6 +628,8 @@ internal static class ProbeRecorder
             VariantKind.BlankArgument => $"`{step.Variant.ArgumentLabel}` blank",
             VariantKind.EmptyListArgument => $"`{step.Variant.ArgumentLabel}` empty list",
             VariantKind.RecaseArgumentLabel => $"label `{step.Variant.Replacement}` (exact `{step.Variant.ArgumentLabel}`)",
+            VariantKind.ReplaceListEntryItemType => string.Create(CultureInfo.InvariantCulture,
+                $"`{step.Variant.ArgumentLabel}` entry {step.Variant.EntryIndex + 1} typed {step.Variant.Replacement}"),
             VariantKind.ReplaceStepText => string.Equals(step.Command.StepName, step.ShippedCommand.StepName, StringComparison.Ordinal)
                 ? "step text (shipped by this target)"
                 : "step text (not shipped by this target)",
@@ -732,6 +752,7 @@ internal static class ProbeRecorder
         VariantKind.EmptyListArgument => "empty-list-argument",
         VariantKind.RecaseArgumentLabel => "recase-argument-label",
         VariantKind.ReplaceStepText => "replace-step-text",
+        VariantKind.ReplaceListEntryItemType => "replace-list-entry-item-type",
         _ => "shipped"
     };
 
