@@ -175,7 +175,9 @@ internal static partial class ProbeCatalog
     }
 
     // Probe 39: Generate General Mesh with both sizes absent (the shipped server then sends 0)
-    // and with 0.05 and 0.25, each on the same harness cloud; whether each made its mesh.
+    // and with 0.05 and 0.25, each on the same harness cloud; whether each made its mesh. The
+    // count matches the mesh's name with any object type, so it does not depend on the type SA
+    // gives a general mesh.
     private static void AddMeshSizeProbe(StepList steps)
     {
         AddMeshCloud(steps, "39", SessionFiveNames.MeshSizeGroup, SessionFiveNames.MeshSizeCloud);
@@ -185,7 +187,7 @@ internal static partial class ProbeCatalog
             Prerequisites = ["c39-cloud"]
         });
         steps.Add(steps.NewCheck("c39-sizes-absent", "39", "Count meshes named M39A in B277",
-            ObjectsNamed(FixtureNames.Collection, "M39A", Api.ObjectType.ScanStripeMesh)) with
+            ObjectsNamed(FixtureNames.Collection, "M39A", Api.ObjectType.Any)) with
         {
             Hypotheses = [new ProbeHypothesis("the mesh was created", "match_count", "1")],
             Prerequisites = ["p39-sizes-absent"]
@@ -196,7 +198,7 @@ internal static partial class ProbeCatalog
             Prerequisites = ["c39-cloud"]
         });
         steps.Add(steps.NewCheck("c39-sizes-given", "39", "Count meshes named M39S in B277",
-            ObjectsNamed(FixtureNames.Collection, "M39S", Api.ObjectType.ScanStripeMesh)) with
+            ObjectsNamed(FixtureNames.Collection, "M39S", Api.ObjectType.Any)) with
         {
             Hypotheses = [new ProbeHypothesis("the mesh was created", "match_count", "1")],
             Prerequisites = ["p39-sizes-given"]
