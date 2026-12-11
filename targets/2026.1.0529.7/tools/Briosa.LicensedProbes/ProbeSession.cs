@@ -366,7 +366,8 @@ internal static class ProbeSession
             var stalled = step.ExpectedStall?.Matches(outcome) == true;
             var accepted = stalled || step.Acceptable.Accepts(outcome);
             bool? requirement = step.Requirement is null || !accepted ? null : step.Requirement.IsSatisfied(history, outcome);
-            var hypotheses = step.Hypotheses
+            // An inconclusive comparison with the fixture evaluates none of the step's hypotheses.
+            List<HypothesisResult> hypotheses = Observations.IsInconclusive(outcome.Observations) ? [] : step.Hypotheses
                 .Select(hypothesis => new HypothesisResult(hypothesis.Label, hypothesis.ObservationKey, hypothesis.ExpectedValue,
                     string.Equals(outcome.Fact(hypothesis.ObservationKey), hypothesis.ExpectedValue, StringComparison.Ordinal)))
                 .ToList();

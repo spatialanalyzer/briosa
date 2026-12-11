@@ -1596,7 +1596,10 @@ or count. It never records a value, a name from the job, or a path.
   that. Get Last Instrument Index reads the active collection, so
   `c43-active-collection` first compares the active collection's name in memory
   with the manifest instruments' collection and records
-  `active_collection_matches_fixture`. Probe 43 runs first in P1, before probe 38
+  `active_collection_matches_fixture`. Unless that check succeeds with `true`, the
+  instrument comparison is inconclusive: `p43-last-index` records
+  `fixture_comparison` = `inconclusive` and `outputs_equal` only, and none of its
+  hypotheses is evaluated. Probe 43 runs first in P1, before probe 38
   changes the active collection, and the plan refuses it after any step that does.
 - **Probe 44.** No shipped getter reads highlight state. Every probe 44 step is a
   checkpoint. The operator answers `none`, `dialog-seen` or `dialog-dismissed` as at
@@ -1615,9 +1618,12 @@ or count. It never records a value, a name from the job, or a path.
   steps and the two callout counts are checkpoints, answered as any other.
 - **Probe 47.** Before each case, a control step sets all four lists on `R47` with
   the shipped sequence, so each read-back compares with the control's lists. Each
-  control must succeed with MP code 2; anything else stops the run. Each read-back
-  also records `variation_succeeded`: false means the case's step did not succeed,
-  so the lists show the control's state, not the case's effect. Each case skips one list setter, with the ignore-empty flag true and then false; the
+  control must succeed with MP code 2; anything else stops the run. A read-back that
+  succeeds also records `variation_succeeded`: false means the case's step did not
+  succeed. Its lists are the state observed after the attempt; the case's outcome
+  alone does not show whether anything was rolled back. A read-back that fails
+  records neither lists nor flag: read the preceding `p47-<case>` step's outcome.
+  Each case skips one list setter, with the ignore-empty flag true and then false; the
   last case sends `Point Groups` with no items and the flag true. A case with several
   setters skipped in one step is not covered, because a step varies one setter only.
 - **Probe 49.** This probe uses the one new variation kind: one list entry gets an

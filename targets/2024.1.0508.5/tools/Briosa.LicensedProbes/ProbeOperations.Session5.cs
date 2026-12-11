@@ -115,11 +115,14 @@ internal static partial class ProbeOperations
         static result => result.Execution);
 
     // Probe 43: which of the two outputs labelled Instrument ID names the fixture's last
-    // instrument, and which names the other one. The ids stay in memory.
-    public static ProbeOperation LastInstrumentIndexObserved(Api.CollectionInstrumentId last, Api.CollectionInstrumentId other)
+    // instrument, and which names the other one. The ids stay in memory. Each collection numbers
+    // its own instruments, so unless the run's check confirmed that the active collection is the
+    // fixture instruments' collection, the comparison is inconclusive.
+    public static ProbeOperation LastInstrumentIndexObserved(Api.CollectionInstrumentId last, Api.CollectionInstrumentId other, ActiveCollectionCheck check)
     {
         ArgumentNullException.ThrowIfNull(last);
         ArgumentNullException.ThrowIfNull(other);
+        ArgumentNullException.ThrowIfNull(check);
         return Op<Api.GetLastInstrumentIndexRequest, Api.GetLastInstrumentIndexResult>(
             Ops.InstrumentOperations.GetLastInstrumentIndexOperation.Descriptor,
             Ops.InstrumentOperations.GetLastInstrumentIndexOperation.CreateCommand,
@@ -130,6 +133,13 @@ internal static partial class ProbeOperations
                 static bool Same(Api.CollectionInstrumentId? value, Api.CollectionInstrumentId expected) =>
                     value is not null && value.InstrumentId == expected.InstrumentId &&
                     string.Equals(value.CollectionName, expected.CollectionName, StringComparison.Ordinal);
+                if (!check.Confirmed)
+                {
+                    return Observations.Of(
+                        (Observations.FixtureComparison, Observations.Inconclusive),
+                        ("outputs_equal", Observations.Flag(result.Instrument is { } returned && returned.InstrumentId == result.InstrumentIndex)));
+                }
+
                 return Observations.Of(
                     ("index_is_last", Observations.Flag(result.InstrumentIndex == last.InstrumentId)),
                     ("index_is_other", Observations.Flag(result.InstrumentIndex == other.InstrumentId)),
@@ -140,16 +150,18 @@ internal static partial class ProbeOperations
     }
 
     // Probe 43: the getter reads the active collection, so whether that collection is the fixture
-    // instruments' collection is recorded as a flag. The names stay in memory.
-    public static ProbeOperation ActiveCollectionIs(IReadOnlyCollection<string> fixtureCollections)
+    // instruments' collection is recorded as a flag and kept for the instrument comparison. The
+    // names stay in memory.
+    public static ProbeOperation ActiveCollectionIs(IReadOnlyCollection<string> fixtureCollections, ActiveCollectionCheck check)
     {
         ArgumentNullException.ThrowIfNull(fixtureCollections);
+        ArgumentNullException.ThrowIfNull(check);
         return Op<Api.GetActiveCollectionNameRequest, Api.GetActiveCollectionNameResult>(
             Ops.ConstructionOperations.GetActiveCollectionNameOperation.Descriptor,
             Ops.ConstructionOperations.GetActiveCollectionNameOperation.CreateCommand,
             static (invoker, request, options) => Construction(invoker).GetActiveCollectionNameAsync(request, options),
             static result => result.Execution,
-            (_, result) => Observations.Of(("active_collection_matches_fixture", Observations.Flag(
+            (_, result) => Observations.Of(("active_collection_matches_fixture", check.Record(
                 result.HasCurrentlyActiveCollectionName && fixtureCollections.Count > 0 &&
                 fixtureCollections.All(name => string.Equals(name, result.CurrentlyActiveCollectionName, StringComparison.Ordinal))))));
     }
@@ -369,6 +381,22 @@ internal sealed class SkippedSetterComparison
 
     private static bool Same(List<string> left, List<string> right) =>
         left.Count == right.Count && left.SequenceEqual(right, StringComparer.Ordinal);
+}
+
+/// <summary>
+/// Probe 43: whether the run's check confirmed that the active collection is the fixture
+/// instruments' collection. The check's observer runs only on a successful reply, so a check
+/// that failed or did not run leaves it unconfirmed.
+/// </summary>
+internal sealed class ActiveCollectionCheck
+{
+    public bool Confirmed { get; private set; }
+
+    public string Record(bool matches)
+    {
+        Confirmed = matches;
+        return Observations.Flag(matches);
+    }
 }
 
 /// <summary>

@@ -359,17 +359,20 @@ internal static partial class ProbeCatalog
     // fixture job, the instrument with the higher id is the one added last. The getter reads the
     // active collection, so a check first records whether that is the fixture instruments'
     // collection, and the plan refuses any step before probe 43 that changes the active collection.
+    // Unless the check confirmed it, the instrument comparison is inconclusive and its hypotheses
+    // are not evaluated.
     private static void AddLastInstrumentProbe(StepList steps, FixtureManifest manifest)
     {
         var ordered = manifest.UsmnInstruments.OrderByDescending(static instrument => instrument.InstrumentId).ToList();
+        var check = new ActiveCollectionCheck();
         steps.Add(CountCheck(steps, "c43-active-collection", "Whether the active collection is the fixture instruments' collection (compared in memory)",
-            ProbeOperations.ActiveCollectionIs([.. manifest.UsmnInstruments.Select(static instrument => instrument.Collection).Distinct(StringComparer.Ordinal)]),
+            ProbeOperations.ActiveCollectionIs([.. manifest.UsmnInstruments.Select(static instrument => instrument.Collection).Distinct(StringComparer.Ordinal)], check),
             new Api.GetActiveCollectionNameRequest()) with
         {
             Hypotheses = [new ProbeHypothesis("the active collection holds the fixture instruments", "active_collection_matches_fixture", "true")]
         });
         steps.Add(steps.NewProbe("p43-last-index", "43", "Last instrument index: both Instrument ID outputs against the fixture's two instruments",
-            ProbeOperations.LastInstrumentIndexObserved(Instrument(ordered[0]), Instrument(ordered[1])), new Api.GetLastInstrumentIndexRequest()) with
+            ProbeOperations.LastInstrumentIndexObserved(Instrument(ordered[0]), Instrument(ordered[1]), check), new Api.GetLastInstrumentIndexRequest()) with
         {
             Hypotheses =
             [

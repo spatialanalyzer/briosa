@@ -982,13 +982,94 @@ public sealed class SessionFiveProbeTests
             Instrument = new Api.CollectionInstrumentId { CollectionName = instruments[0].Collection, InstrumentId = instruments[0].InstrumentId }
         };
 
-        var observed = operation.ObservePublic((Api.GetLastInstrumentIndexRequest)step.Request, result);
+        var request = (Api.GetLastInstrumentIndexRequest)step.Request;
+
+        // Until the run's check confirms the active collection, the comparison is inconclusive.
+        var unconfirmed = operation.ObservePublic(request, result);
+        Assert.Equal([Observations.FixtureComparison, "outputs_equal"], unconfirmed.Keys);
+        Assert.Equal(Observations.Inconclusive, unconfirmed[Observations.FixtureComparison]);
+        var check = Step(plan, "c43-active-collection");
+        _ = ((ProbeOperation<Api.GetActiveCollectionNameRequest, Api.GetActiveCollectionNameResult>)check.Operation).ObservePublic(
+            (Api.GetActiveCollectionNameRequest)check.Request, new Api.GetActiveCollectionNameResult { CurrentlyActiveCollectionName = instruments[0].Collection });
+        var observed = operation.ObservePublic(request, result);
 
         // The higher id is the instrument added last.
         Assert.True(instruments[1].InstrumentId > instruments[0].InstrumentId);
         Assert.Equal(("true", "false", "false", "true", "false"),
             (observed["index_is_last"], observed["index_is_other"], observed["instrument_is_last"], observed["instrument_is_other"], observed["outputs_equal"]));
+        Assert.False(observed.ContainsKey(Observations.FixtureComparison));
         Assert.DoesNotContain(observed.Values, static value => value.Contains(TestSupport.Sentinel, StringComparison.Ordinal));
+    }
+
+    // Probe 43's instrument comparison counts only after the run's check confirmed the active
+    // collection. Otherwise it is inconclusive, none of its hypotheses is evaluated, and the run
+    // goes on to probe 38.
+    [Theory]
+    [InlineData("other-collection", false)]
+    [InlineData("mp-failed", false)]
+    [InlineData("fixture-collection", true)]
+    public async Task ProbeFortyThreeComparesTheInstrumentsOnlyInAConfirmedActiveCollection(string check, bool conclusive)
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 43, 38);
+        var collection = Step(plan, "c43-active-collection");
+        var last = Step(plan, "p43-last-index");
+        var instruments = FullManifest().UsmnInstruments;
+
+        // Outputs that name the fixture's last instrument, as they would in the fixture collection.
+        var outputs = new Api.GetLastInstrumentIndexResult
+        {
+            InstrumentIndex = instruments[1].InstrumentId,
+            Instrument = new Api.CollectionInstrumentId { CollectionName = instruments[1].Collection, InstrumentId = instruments[1].InstrumentId }
+        };
+        ProbeOutcome Respond(ProbeStep step)
+        {
+            if (step.Id == collection.Id)
+            {
+                if (check == "mp-failed")
+                {
+                    return TestSupport.Outcome(ProbeOutcomeKind.MpFailed);
+                }
+
+                var active = new Api.GetActiveCollectionNameResult
+                {
+                    CurrentlyActiveCollectionName = check == "fixture-collection" ? instruments[0].Collection : "SENTINEL-OTHER"
+                };
+                return TestSupport.Outcome(ProbeOutcomeKind.Succeeded) with
+                {
+                    Observations = ((ProbeOperation<Api.GetActiveCollectionNameRequest, Api.GetActiveCollectionNameResult>)collection.Operation)
+                        .ObservePublic((Api.GetActiveCollectionNameRequest)collection.Request, active)
+                };
+            }
+
+            return step.Id == last.Id
+                ? TestSupport.Outcome(ProbeOutcomeKind.Succeeded) with
+                {
+                    Observations = ((ProbeOperation<Api.GetLastInstrumentIndexRequest, Api.GetLastInstrumentIndexResult>)last.Operation)
+                        .ObservePublic((Api.GetLastInstrumentIndexRequest)last.Request, outputs)
+                }
+                : TestSupport.Succeeding(step);
+        }
+
+        var transport = new FakeTransport(plan.Phase, Respond);
+        var record = await Run(plan, Respond, transport);
+        var recorded = record.Steps.Single(static step => step.Step.Id == "p43-last-index");
+
+        Assert.True(record.Completed);
+        Assert.Contains("p38-frame", transport.Executed);
+        if (conclusive)
+        {
+            Assert.Equal([true, true], recorded.Hypotheses.Select(static hypothesis => hypothesis.Matched));
+            Assert.False(recorded.Outcome!.Observations.ContainsKey(Observations.FixtureComparison));
+        }
+        else
+        {
+            Assert.Empty(recorded.Hypotheses);
+            Assert.Equal(Observations.Inconclusive, recorded.Outcome!.Observations[Observations.FixtureComparison]);
+            Assert.DoesNotContain("index_is_last", recorded.Outcome.Observations.Keys);
+            Assert.DoesNotContain("instrument_is_last", recorded.Outcome.Observations.Keys);
+        }
+
+        Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToJson(record) + ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
     }
 
     // Runbook
