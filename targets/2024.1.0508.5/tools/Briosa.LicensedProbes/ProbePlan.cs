@@ -315,6 +315,14 @@ internal sealed class ProbePlan
                 $"run it alone (--probe {setting.Probe}).");
         }
 
+        var probes = kept.Where(IsProbeOrCheck).SelectMany(static step => ExpandProbe(step.Probe)).Distinct(StringComparer.Ordinal).ToList();
+        if (probes.Contains(ProbeCatalog.RunsAloneProbe, StringComparer.Ordinal) && probes.Count > 1)
+        {
+            throw new ProbeUsageException(
+                $"Probe #{ProbeCatalog.RunsAloneProbe} can end its run in a result-mapping failure, which stops the run; " +
+                $"run it alone (--probe {ProbeCatalog.RunsAloneProbe}).");
+        }
+
         return kept;
     }
 
@@ -480,6 +488,9 @@ internal sealed class ProbePlan
         var earlier = new HashSet<string>(StringComparer.Ordinal);
         var byId = steps.ToDictionary(static step => step.Id, StringComparer.Ordinal);
         var silent = setting == Api.SaInteractionMode.Silent;
+        var jsonFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var prefixSet = false;
+        var activeCollectionChanged = false;
         foreach (var step in steps)
         {
             Require(step.Phase == phase, $"Step '{step.Id}' belongs to another phase.");
@@ -557,6 +568,43 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' must record every determinate outcome of its variant.");
             }
 
+            // Probe 49: one entry of the one reviewed list, typed Relationship or Feature Check.
+            if (step.Variant.Kind == VariantKind.ReplaceListEntryItemType)
+            {
+                Require(RetypeApproved(command.OperationId, step.Variant),
+                    $"Step '{step.Id}' retypes a list entry outside the reviewed operation, label, or item types.");
+            }
+
+            // Probe 40: a JSON file in the harness's own directory, named by the step's mesh request.
+            if (step.JsonFile is { } jsonFile)
+            {
+                Require(phase == ProbePhase.PublicApi && step.Kind == ProbeStepKind.Probe &&
+                    step.Request is Api.GenerateGeneralMeshRequest { JsonFile: { EmbeddedFile: false } named } &&
+                    string.Equals(named.Path, jsonFile.Path, StringComparison.Ordinal) &&
+                    string.Equals(Path.GetDirectoryName(jsonFile.Path), jsonFile.Area.DirectoryPath, StringComparison.Ordinal),
+                    $"Step '{step.Id}' has a JSON file its public mesh request does not name, or one outside the harness's directory.");
+                Require(jsonFiles.Add(jsonFile.Path), $"Step '{step.Id}' names a JSON file another step names.");
+            }
+
+            // Probe 45 reads SpatialAnalyzer's own auto-vectors prefix: nothing before it may set one.
+            if (string.Equals(command.OperationId, AutoVectorsPrefixOperation, StringComparison.Ordinal))
+            {
+                prefixSet = true;
+            }
+
+            Require(!prefixSet || !ExpandProbe(step.Probe).Contains("45", StringComparer.Ordinal),
+                $"Step '{step.Id}' reads the default auto-vectors prefix after a step that sets it.");
+
+            // Probe 43 reads the last instrument of the active collection: nothing before it may
+            // change the active collection (probe 38 makes the harness collection active).
+            if (string.Equals(command.OperationId, ActiveCollectionOperation, StringComparison.Ordinal))
+            {
+                activeCollectionChanged = true;
+            }
+
+            Require(!activeCollectionChanged || !ExpandProbe(step.Probe).Contains("43", StringComparer.Ordinal),
+                $"Step '{step.Id}' reads the active collection after a step that changes it.");
+
             if (step.Operation.IsDestructive || step.DestructiveTarget is not null)
             {
                 Require(step.Operation.IsDestructive && step.DestructiveTarget is not null && step.Kind == ProbeStepKind.Probe,
@@ -595,8 +643,23 @@ internal sealed class ProbePlan
     private static readonly HashSet<string> FixtureKeysKnown = new(StringComparer.Ordinal)
     {
         FixtureKeys.ResultSizePointGroup, FixtureKeys.ResultSizeCloud, FixtureKeys.CalloutView,
-        FixtureKeys.TcpFixture, FixtureKeys.RobotMachine
+        FixtureKeys.TcpFixture, FixtureKeys.RobotMachine, FixtureKeys.ProjectionSurface, FixtureKeys.RobotLink,
+        FixtureKeys.PictureCallout, FixtureKeys.FeatureCheck
     };
+
+    // The 2026 operation that sets the auto-vectors prefix; probe 45 must run before any step sends it.
+    internal const string AutoVectorsPrefixOperation = "relationship_operations.set_relationship_auto_vectors_group_default_prefix";
+
+    // The operation that changes the active collection; probe 43 must run before any step sends it.
+    internal const string ActiveCollectionOperation = "construction_operations.set_or_construct_default_collection";
+
+    // Probe 49: the only list whose entry type a step may replace, and the two types it may use.
+    internal const string RetypeOperation = "relationship_operations.generate_geometry_relationship_summary";
+
+    private static bool RetypeApproved(string operationId, CommandVariant variant) =>
+        string.Equals(operationId, RetypeOperation, StringComparison.Ordinal) &&
+        string.Equals(variant.ArgumentLabel, ProbeCatalog.SummaryListLabel, StringComparison.Ordinal) &&
+        variant.ItemType is WorkerItemTypeValue.Relationship or WorkerItemTypeValue.FeatureCheck;
 
     /// <summary>The statement every output carries when manual fixtures are missing (#402).</summary>
     public static string FixtureMissingStatement(IReadOnlyList<string> missingFixtures)
@@ -781,6 +844,14 @@ internal sealed class ProbePlan
                 text.Append("      RESULT SIZE: records the element count and the received response size, never a value\n");
             }
 
+            if (step.JsonFile is { } jsonFile)
+            {
+                text.Append(jsonFile.HarnessWritesBefore
+                        ? "      JSON FILE: the harness writes the file, right before the step, in a directory it creates for this run; "
+                        : "      JSON FILE: the file does not exist; its directory is one the harness creates for this run; ")
+                    .Append("records whether it exists afterwards and whether it was created or changed, never the path or content\n");
+            }
+
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
                 text.Append("      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
@@ -835,6 +906,8 @@ internal sealed class ProbePlan
                 "blank" => $"{Binding(argument)} \"{argument.Name}\" = BLANK",
                 "empty" => $"{Binding(argument)} \"{argument.Name}\" = EMPTY LIST",
                 "recased" => $"{Binding(argument)} \"{step.Variant.Replacement}\" = value (recased from \"{argument.Name}\")",
+                "retyped" => string.Create(CultureInfo.InvariantCulture,
+                    $"{Binding(argument)} \"{argument.Name}\" = value, entry {step.Variant.EntryIndex + 1} typed {step.Variant.Replacement} (shipped: Any)"),
                 _ => $"{Binding(argument)} \"{argument.Name}\" = value"
             });
         }

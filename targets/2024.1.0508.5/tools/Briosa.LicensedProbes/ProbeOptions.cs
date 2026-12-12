@@ -235,6 +235,10 @@ internal sealed record ProbeOptions
             throw new ProbeUsageException($"{option} named a probe that is not in the approved list (1 to {ProbeCatalog.ProbeNumbers.Count}).");
         if (ProbeCatalog.RetiredProbeNumbers.Contains(text, StringComparer.Ordinal))
             throw new ProbeUsageException($"{option} named a retired probe; its operation was removed and the plan no longer sends it.");
+        if (ProbeCatalog.NotPreparedProbes.TryGetValue(text, out var notPrepared))
+            throw new ProbeUsageException($"{option} named probe {text}, which is not prepared: {notPrepared}.");
+        if (ProbeTarget.UnavailableProbes.TryGetValue(text, out var unavailable))
+            throw new ProbeUsageException($"{option} named probe {text}, which this target refuses: {unavailable}.");
         return number;
     }
 

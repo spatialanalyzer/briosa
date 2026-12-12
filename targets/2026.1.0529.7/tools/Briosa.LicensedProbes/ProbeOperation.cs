@@ -158,6 +158,15 @@ internal static class Observations
     public static string Count(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     public static string Flag(bool value) => value ? "true" : "false";
+
+    // A comparison with the fixture that an observer could not make: the step's hypotheses are
+    // then not evaluated.
+    public const string FixtureComparison = "fixture_comparison";
+
+    public const string Inconclusive = "inconclusive";
+
+    public static bool IsInconclusive(IReadOnlyDictionary<string, string> observations) =>
+        observations.TryGetValue(FixtureComparison, out var value) && string.Equals(value, Inconclusive, StringComparison.Ordinal);
 }
 
 /// <summary>Classifies public RPC results without retaining values or raw exception text.</summary>

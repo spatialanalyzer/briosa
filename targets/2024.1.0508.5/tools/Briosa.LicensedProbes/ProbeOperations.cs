@@ -10,7 +10,7 @@ namespace Briosa.LicensedProbes;
 /// The reviewed public RPCs used by the probe session. Each binds the generated
 /// client call to the target's own shipped command builder.
 /// </summary>
-internal static class ProbeOperations
+internal static partial class ProbeOperations
 {
     // Fixture and guard operations.
     public static ProbeOperation GetNumberOfCollections { get; } = Op<Api.GetNumberOfCollectionsRequest, Api.GetNumberOfCollectionsResult>(

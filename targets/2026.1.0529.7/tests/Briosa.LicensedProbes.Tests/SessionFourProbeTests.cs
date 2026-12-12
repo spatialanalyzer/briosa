@@ -809,7 +809,7 @@ public sealed class SessionFourProbeTests
     public void TheRunbooksCommandsForEachRunAreAcceptedWithExactlyTheirProbes()
     {
         var runbook = File.ReadAllText(Path.Combine(TestSupport.TargetRoot(), "docs", "testing", "licensed-probe-session.md"));
-        var section = runbook[runbook.IndexOf("## Licensed session 4 (#402)", StringComparison.Ordinal)..runbook.IndexOf("## Recording\n", StringComparison.Ordinal)];
+        var section = runbook[runbook.IndexOf("## Licensed session 4 (#402)", StringComparison.Ordinal)..runbook.IndexOf("## Licensed session 5 (#546)", StringComparison.Ordinal)];
         ProbeOptions Command(string after)
         {
             var start = section.IndexOf("```powershell\n", section.IndexOf(after, StringComparison.Ordinal), StringComparison.Ordinal) + "```powershell\n".Length;

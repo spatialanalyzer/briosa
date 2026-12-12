@@ -21,7 +21,7 @@ internal static class LicensedProbeProgram
           Optional: --activated-sdk-attestation-reference <id> --harness-revision <sha>
               --step-timeout-seconds <5-600> --operator-timeout-seconds <30-1800>
               --exclude-probe <n> (repeatable; a probe number of the selected phase, e.g. 12)
-              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 need it)
+              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 49 need it; 45 and 48 are 2026 only; 50 is not prepared)
           A licensed run pauses at operator checkpoints; answer each by writing its response file
           in the checkpoints folder of the output directory.
           Licensed session 4 (#402) also has --observe-processes, a read-only process observation; run it with

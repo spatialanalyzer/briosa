@@ -52,6 +52,21 @@ internal sealed record FixtureManifest
     // Probe 37: a robot machine and one of its parameter names, for the Machine ID getter.
     public ManifestRobotMachine? RobotMachine { get; init; }
 
+    // Licensed session 5 (#546). Each is optional, as in session 4.
+
+    // Probes 38 and 46: a surface that a line from B277::G1::P5 along +Y meets, and that the
+    // lines from P5 along X and Z, and the line through P1 and P3, are placed as the runbook says.
+    public ManifestObject? ProjectionSurface { get; init; }
+
+    // Probe 42: a robot machine and one of its link names, for Get Robot/Machine Model Link Parameters.
+    public ManifestRobotLink? RobotLink { get; init; }
+
+    // Probe 46: a callout view and a picture already in the job, for Create Picture Callout.
+    public ManifestPictureCallout? PictureCallout { get; init; }
+
+    // Probe 49: a feature check already in the job, for a list entry typed Feature Check.
+    public ManifestObject? FeatureCheck { get; init; }
+
     [JsonIgnore]
     public bool IsPlaceholder { get; init; }
 
@@ -81,12 +96,20 @@ internal sealed record FixtureManifest
             ]
         },
         RobotMachine = new ManifestRobotMachine { Collection = "MANUAL", InstrumentId = 0, ParameterName = "MANUAL-PARAMETER" },
+        ProjectionSurface = new ManifestObject { Collection = "MANUAL", Name = "MANUAL-SURFACE" },
+        RobotLink = new ManifestRobotLink { Collection = "MANUAL", MachineId = 0, LinkName = "MANUAL-LINK" },
+        PictureCallout = new ManifestPictureCallout
+        {
+            View = new ManifestObject { Collection = "MANUAL", Name = "MANUAL-CALLOUT-VIEW" },
+            Picture = new ManifestObject { Collection = "MANUAL", Name = "MANUAL-PICTURE" }
+        },
+        FeatureCheck = new ManifestObject { Collection = "MANUAL", Name = "MANUAL-FEATURE-CHECK" },
         IsPlaceholder = true
     };
 
     /// <summary>
-    /// The session-4 manifest keys this manifest supplies. The placeholder supplies all of
-    /// them, so a dry run without a manifest shows every planned step.
+    /// The optional manifest keys (sessions 4 and 5) this manifest supplies. The placeholder
+    /// supplies all of them, so a dry run without a manifest shows every planned step.
     /// </summary>
     public bool Supplies(string fixtureKey) => fixtureKey switch
     {
@@ -95,6 +118,10 @@ internal sealed record FixtureManifest
         FixtureKeys.CalloutView => CalloutView is not null,
         FixtureKeys.TcpFixture => TcpFixture is not null,
         FixtureKeys.RobotMachine => RobotMachine is not null,
+        FixtureKeys.ProjectionSurface => ProjectionSurface is not null,
+        FixtureKeys.RobotLink => RobotLink is not null,
+        FixtureKeys.PictureCallout => PictureCallout is not null,
+        FixtureKeys.FeatureCheck => FeatureCheck is not null,
         _ => throw new ArgumentOutOfRangeException(nameof(fixtureKey), "Unknown fixture key.")
     };
 
@@ -134,15 +161,24 @@ internal sealed record FixtureManifest
             "tcp_fixture needs a fixture, at least one measurement, and tcp_in_working of 16 finite numbers when given.");
         Require(RobotMachine is null || RobotMachine.IsValid,
             "robot_machine needs a collection, a non-negative instrument_id, and a parameter_name.");
+        Require(ProjectionSurface is null || ProjectionSurface.IsValid, "projection_surface needs a collection and a name.");
+        Require(RobotLink is null || RobotLink.IsValid, "robot_link needs a collection, a non-negative machine_id, and a link_name.");
+        Require(PictureCallout is null || PictureCallout.IsValid, "picture_callout needs a view and a picture, each with a collection and a name.");
+        Require(FeatureCheck is null || FeatureCheck.IsValid, "feature_check needs a collection and a name.");
 
         // Manual fixtures never live in the harness-owned collection, so the
         // harness can prove it created everything it may destroy.
         var collections = UsmnInstruments.Select(static instrument => instrument.Collection)
             .Append(UsmnNominalsGroup!.Collection)
-            .Concat(new[] { ResultSizePointGroup, ResultSizeCloud, CalloutView, TcpFixture?.Fixture }
+            .Concat(new[]
+                {
+                    ResultSizePointGroup, ResultSizeCloud, CalloutView, TcpFixture?.Fixture, ProjectionSurface,
+                    PictureCallout?.View, PictureCallout?.Picture, FeatureCheck
+                }
                 .OfType<ManifestObject>().Select(static item => item.Collection))
             .Concat(TcpFixture?.Measurements.Select(static point => point.Collection) ?? [])
-            .Concat(RobotMachine is null ? [] : [RobotMachine.Collection]);
+            .Concat(RobotMachine is null ? [] : [RobotMachine.Collection])
+            .Concat(RobotLink is null ? [] : [RobotLink.Collection]);
         Require(collections.All(static name => !string.Equals(name, FixtureNames.Collection, StringComparison.OrdinalIgnoreCase)),
             "Manual fixtures must not use the harness-owned collection.");
     }
@@ -158,7 +194,7 @@ internal sealed record ManifestInstrument
     public bool IsValid => !string.IsNullOrWhiteSpace(Collection) && InstrumentId >= 0;
 }
 
-/// <summary>The session-4 fixture-manifest keys (#402), as they appear in the manifest.</summary>
+/// <summary>The optional fixture-manifest keys of sessions 4 (#402) and 5 (#546), as they appear in the manifest.</summary>
 internal static class FixtureKeys
 {
     public const string ResultSizePointGroup = "result_size_point_group";
@@ -166,6 +202,10 @@ internal static class FixtureKeys
     public const string CalloutView = "callout_view";
     public const string TcpFixture = "tcp_fixture";
     public const string RobotMachine = "robot_machine";
+    public const string ProjectionSurface = "projection_surface";
+    public const string RobotLink = "robot_link";
+    public const string PictureCallout = "picture_callout";
+    public const string FeatureCheck = "feature_check";
 }
 
 internal sealed record ManifestPoint
@@ -206,6 +246,28 @@ internal sealed record ManifestRobotMachine
 
     [JsonIgnore]
     public bool IsValid => !string.IsNullOrWhiteSpace(Collection) && InstrumentId >= 0 && !string.IsNullOrWhiteSpace(ParameterName);
+}
+
+internal sealed record ManifestRobotLink
+{
+    public string Collection { get; init; } = string.Empty;
+
+    public int MachineId { get; init; } = -1;
+
+    public string LinkName { get; init; } = string.Empty;
+
+    [JsonIgnore]
+    public bool IsValid => !string.IsNullOrWhiteSpace(Collection) && MachineId >= 0 && !string.IsNullOrWhiteSpace(LinkName);
+}
+
+internal sealed record ManifestPictureCallout
+{
+    public ManifestObject? View { get; init; }
+
+    public ManifestObject? Picture { get; init; }
+
+    [JsonIgnore]
+    public bool IsValid => View is { IsValid: true } && Picture is { IsValid: true };
 }
 
 internal sealed record ManifestObject

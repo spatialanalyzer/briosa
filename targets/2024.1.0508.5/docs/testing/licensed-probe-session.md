@@ -19,7 +19,10 @@ groups omitted or empty
 ([briosa-dotnet#39](https://github.com/spatialanalyzer/briosa-dotnet/issues/39)). Probes 34 to 37 and the
 `--observe-processes` command prepare the fourth session
 ([#402](https://github.com/spatialanalyzer/briosa/issues/402)); see
-[Licensed session 4](#licensed-session-4-402). **Attaching to a running
+[Licensed session 4](#licensed-session-4-402). Probes 38 to 49 prepare the fifth
+session ([#546](https://github.com/spatialanalyzer/briosa/issues/546)), except 45 and
+48, which exist on the 2026 target only; probe 50 is not prepared. See
+[Licensed session 5](#licensed-session-5-546). **Attaching to a running
 SpatialAnalyzer still needs a separate maintainer go-ahead at session time**
 (AGENTS.md validation level 5). Until then, use the dry run only. The harness is
 never packaged, never part of a licensed-runner payload, and never run by
@@ -33,7 +36,7 @@ from a clean SA instance. The phases never overlap.
 | Phase | Client | Runs |
 | --- | --- | --- |
 | `public-api` | The generated gRPC client against one packaged Briosa server. The server's single worker is the only SDK client. | Every probe the public API can express. The harness sends only shipped sequences. |
-| `worker` | The harness hosts one unchanged `Briosa.Worker.exe` from the same package over the existing private control protocol. No Briosa server runs. | Only what the public API intentionally cannot express: a skipped setter, a blank value or empty list the API rejects, a recased label, alternate step text. |
+| `worker` | The harness hosts one unchanged `Briosa.Worker.exe` from the same package over the existing private control protocol. No Briosa server runs. | Only what the public API intentionally cannot express: a skipped setter, a blank value or empty list the API rejects, a recased label, alternate step text, or one list entry's item type (probe 49). |
 
 The public path follows the existing SmokeClient licensed-scenario pattern: the
 target-specific confirmation flag, a loopback-only address, an exact target
@@ -59,7 +62,8 @@ the version format and its meaning. The worker reports diagnostic codes only, ne
 Every worker command starts from the target's own shipped command builder for
 the same request that the public phase uses. At most one explicit variation is
 then applied: omit one setter, blank one value with the same SDK binding, send
-one list with no items, recase one label, or replace the step text. The dry run
+one list with no items, recase one label, replace the step text, or (probe 49 only)
+give one list entry an item type in place of the shipped `Any`. The dry run
 prints each sequence exactly as it will be sent, using labels only and never
 values.
 
@@ -92,6 +96,19 @@ values.
 | 35 | Do the five corrected callout text setters work ([#220](https://github.com/spatialanalyzer/briosa/issues/220))? | public; opt-in; needs `callout_view` | `p35-*`, `c35-*` |
 | 36 | Does the corrected TCP uncertainty notes getter work (#220)? | public; opt-in; needs `tcp_fixture` | `p36-notes` |
 | 37 | Does the corrected robot `Machine ID` reach Get Robot/Machine Parameter (#220)? | public; opt-in; needs `robot_machine` | `p37-parameter` |
+| 38 | Do the signed axis choices (`+Y Axis`) work on Construct Frame - Copy And Make Left Handed and on a projection parallel to a WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`; see [Licensed session 5](#licensed-session-5-546) |
+| 39 | Does Generate General Mesh work with both sizes absent, and with 0.05 and 0.25? | public; opt-in | `p39-*`, `c39-*` |
+| 40 | Does Generate General Mesh read or write its JSON file? | public; opt-in | `p40-*`, `c40-*` |
+| 41 | Do the ZXZ and ZYZ decompositions return two different Rz angles? | public; opt-in | `p41-zxz`, `p41-zyz` |
+| 42 | Does the link parameters getter accept the letter case SA returns? | public; opt-in; needs `robot_link`; getter only | `p42-link-get` |
+| 43 | Which of Get Last Instrument Index's two `Instrument ID` outputs holds what? | public; opt-in | `p43-last-index` |
+| 44 | Does an empty highlight list with the flag false clear the highlights? | public; opt-in; the operator answers | `p44-*` |
+| 45 | Is SA's own auto-vectors group prefix followed by a space? | 2026 target only; refused here | none |
+| 46 | Does a skipped setter equal its documented default (two suffixes and the picture scale)? | public; opt-in; parts need `projection_surface` and `picture_callout` | `p46-*`, `c46-*` |
+| 47 | Does Set Relationship Associated Data accept one skipped list setter? | worker; opt-in | `p47-*`, `c47-*` |
+| 48 | Does Extract Geometry from Point Clouds accept one skipped setter? | 2026 target only; refused here | none |
+| 49 | Does Generate Geometry Relationship Summary accept a list entry typed Relationship or Feature Check instead of `Any`? | worker; opt-in; the feature check part needs `feature_check` | `p49-*` |
+| 50 | Does Delete Event work when the event is named with type `Any`? | not prepared; refused | none |
 
 **Probe 2 fixture ([#311](https://github.com/spatialanalyzer/briosa/issues/311)).** The fits
 in probes 2 and 17 fit the coplanar group `GFIT` (the four corners of `G1`). The
@@ -302,7 +319,8 @@ probe. Remove it from a manifest written for the 2026-10-07 session, or the harn
 refuses it as an unknown property. `callout_view` served the retired probes 7 to 10
 and now serves probe 35, with the same shape; see
 [Session 4 fixtures](#session-4-fixtures). The other session 4 keys are optional
-too, so a manifest without them stays valid.
+too, so a manifest without them stays valid. Session 5 adds four more optional
+keys; see [Session 5 fixtures](#session-5-fixtures).
 
 ## Probe 25: interaction mode
 
@@ -525,8 +543,9 @@ line to it:
   dismiss it and do not copy anything from it. The run then sends nothing more.
 
 You may add up to two detail words after the first: `lines-shown` or
-`lines-not-shown` (probe 35's callout lines) and `registry-<digit>` (probe 25's
-`InteractionMode` registry value). Nothing else is accepted, so no dialog text,
+`lines-not-shown` (probe 35's callout lines), `highlight-shown` or
+`highlight-not-shown` (probe 44's highlight state) and `registry-<digit>` (probe
+25's `InteractionMode` registry value). Nothing else is accepted, so no dialog text,
 machine or account name, process id, license text or path can reach a record, and
 none may be written anywhere else in the evidence either. A refused answer is set
 aside as `.refused-<n>.txt` and the harness keeps waiting. Checkpoints:
@@ -537,6 +556,7 @@ aside as `.refused-<n>.txt` and the harness keeps waiting. Checkpoints:
 | every probe 25 step | after | #313: record whether each trigger opened a dialog |
 | the stall steps of probes 26 to 28 | before and after | #313: no dialog before the step; after it, the dialog that stalled it, still open |
 | every other step of probes 26 to 33 | after | record any dialog, including the selection prompt of probe 30 and a zero-match dialog from a count |
+| `p42-link-get`, every probe 44 step, and probe 46's `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default` and `c46-callouts-after` | after | #546: record any dialog; at probe 44, also whether the harness object is highlighted |
 
 ## Dry run
 
@@ -1481,9 +1501,328 @@ Post afterwards, per target, each observation stated as this target's own:
 | D11 | Who operates | As in session 3: Claude through computer use while the maintainer watches, never asking a question or making a judgement while a step's clock runs; every timed action is one of the agreed rules. This is not itself permission to operate a desktop: each run still needs its own go-ahead, as AGENTS.md requires. |
 | D12 | A license prompt during R1's setup | Accepted by authorizing R1. If a license prompt appears during Phase 1's step 4, the lifecycle client is left to end at its own bound. Start or Connect may still run, and in the session 4 build a successful `ConnectEx` can be followed by one `Get Working Directory` readiness read. A fault or a stage timeout can make the server terminate its worker and that worker's process tree immediately, not only after 60 s: 60 s is the default total allowance from Connect to its outcome, not a grace period. The server, left running, keeps supervising its worker and may retire it later (see [License prompt first](#license-prompt-first)). If the maintainer does not accept this, R1 is not run and only R2 is: that leaves probe 34's worker phase (element counts and private frame bytes), and records probe 34's public phase (protobuf message bytes) and probes 35 to 37 as not run. |
 
+## Licensed session 5 (#546)
+
+[#546](https://github.com/spatialanalyzer/briosa/issues/546) prepares probes 38 to
+50. Each asks how SpatialAnalyzer reacts to what a shipped mapping sends. The
+question is SpatialAnalyzer's reaction, not whether the mapping is as described:
+every public step is the shipped sequence for its request, and every worker step
+starts from that sequence.
+
+**Status: prepared, not run.** Nothing in this section may run against a licensed
+SpatialAnalyzer until the maintainer authorizes the session, and again at each
+authorization point below (AGENTS.md validation level 5). Every rule marked
+**Proposed** is a recommendation until the maintainer agrees to it on #546; change
+it to **Agreed** with the date before the session starts.
+
+Probes 45 and 48 exist on the 2026 target only. This target ships no operation
+that sets the auto-vectors group prefix, and no Extract Geometry from Point
+Clouds. The harness refuses `--probe 45` and `--probe 48` and names the reason.
+
+Probe 50 is not prepared on either target; see
+[Not prepared in session 5](#not-prepared-in-session-5).
+
+This target is observed on its own. Nothing recorded on SA `2026.1.0529.7` applies here,
+and nothing recorded here applies there.
+
+### Session 5 probes
+
+All are opt-in: they run only when `--probe` names them, and the default plan never
+contains them. A probe's new objects are created in `B277` by its own probe steps,
+so the default plan's setup is unchanged. A step whose manual fixture the manifest
+omits is recorded as `fixture-missing`: it is never sent, and it is never a pass.
+The harness compares returned values in memory and records only the resulting flag
+or count. It never records a value, a name from the job, or a path.
+
+| # | Question | Phase | Steps | Manual fixture | Records |
+| --- | --- | --- | --- | --- | --- |
+| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point` | `projection_surface` (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
+| 39 | Does Generate General Mesh work with both sizes absent (the server then sends 0), and with 0.05 and 0.25? | public | `p39-grid`, `p39-cloud`, `c39-cloud`, `p39-sizes-absent`, `c39-sizes-absent`, `p39-sizes-given`, `c39-sizes-given` | none | MP code per step; the mesh count (`match_count`) |
+| 40 | Does Generate General Mesh read or write the JSON file it names? | public | `p40-grid`, `p40-cloud`, `c40-cloud`, `p40-file-absent`, `p40-file-existing` | none | MP code; `json_file_exists_after` and `json_file_created_or_changed` |
+| 41 | The ZXZ and ZYZ decompositions read both Rz angles through one getter label. Do the two outputs differ? | public | `p41-zxz`, `p41-zyz` | none | per decomposition: `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
+| 42 | Does the link parameters getter accept the letter case SA returns for `Active Joint Component`? | public; its own run | `p42-link-get` | `robot_link` | MP code and output retrieval, or `result-mapping-failed` |
+| 43 | Get Last Instrument Index reads two outputs labelled `Instrument ID`. Which one holds what? | public | `c43-active-collection`, `p43-last-index` | `usmn_instruments` (existing) | `active_collection_matches_fixture`; `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal` |
+| 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; exactly one of `highlight-shown` and `highlight-not-shown` |
+| 45 | SA's own auto-vectors group prefix | 2026 target only | none | none | none |
+| 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface: `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
+| 47 | Set Relationship Associated Data with one list setter skipped, with the ignore-empty flag true and false; and one list sent with no items | worker | `p47-cloud`, `p47-relationship`; for each case: `p47-control-<case>`, `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
+| 48 | Extract Geometry from Point Clouds with one setter skipped | 2026 target only | none | none | none |
+| 49 | Does Generate Geometry Relationship Summary work when the list entry carries its item type instead of `Any`? | worker | `p49-shipped`, `p49-relationship`; with the feature check: `p49-feature-shipped`, `p49-feature-typed` | `feature_check` (feature check steps only) | outcome kind, MP code and output retrieval |
+| 50 | Does Delete Event work when the event is named with type `Any`? | not prepared | none | none | none |
+
+- **Probe 38.** The harness frame `F38` has the identity transform. `p38-copy-y`
+  sends the Y choice, which the shipped mapping sends as `+Y Axis`. `c38-frame` and
+  `c38-copy` read both working transforms, and the harness names the axis the copy
+  reverses. It tries both layouts of the 16 values; if the two readings name
+  different axes, it records `ambiguous` and does not choose. The projection request
+  names no collection for its new group, so `p38-active-collection` first makes
+  `B277` the active collection. That step must succeed with MP code 2; anything else
+  stops the run, and the projection is never sent. `B277` stays active for the rest
+  of the run, and every later step names `B277` explicitly. Probe 43 reads the
+  active collection, so it runs before this step. `p38-project-y` projects `G1::P5` (50, 50, 20)
+  along Y onto the manual surface into group `P38PROJ`. `c38-project-point` reads
+  `P38PROJ::P5`, which assumes that SA keeps the source point's name;
+  `c38-project-names` records whether it did. Only the parallel projection is sent;
+  the radial one asks the same question.
+- **Probes 39 and 40.** Each builds a 51 by 51 point grid over 1 by 1 on z = 0,
+  0.02 apart (2,601 points, `G39` and `G40`), and its cloud. Both explicit sizes are
+  larger than the spacing. Every mesh step sends `Use Scan Direction For Point Normal`
+  false, because the harness cloud has no scan direction (**Proposed**, E8). The mesh
+  count matches the mesh's name with any object type.
+- **Probe 40's files.** Right before the first JSON step, the harness creates a new
+  folder under the operator's temporary folder, named `briosa-probe-40-` followed by
+  a random part. It refuses a folder that already exists. `p40-file-absent` names a
+  file that does not exist. `p40-file-existing` names a file that the harness writes
+  (`{}`) just before the step. The harness compares hashes in memory. If it cannot
+  prepare a file, the step is not sent and the run stops with
+  `json-file-not-prepared`. The folder's path is never printed or recorded.
+- **Probe 41.** The decompositions take a transform, not a frame. The harness sends
+  a transform with zero translation and the rotation Rz(20°) R(50°) Rz(75°), where R
+  turns about X for ZXZ and about Y for ZYZ. The first and last angles differ, so
+  equal Rz outputs mean that one value was read twice. `reconstructs_input` says
+  whether the returned angles rebuild the rotation as sent, transposed, or in radians.
+- **Probe 42.** Only the getter is prepared; see
+  [Not prepared in session 5](#not-prepared-in-session-5). The shipped getter takes a
+  machine id and a link name, so it uses the new key `robot_link`, not
+  `robot_machine`. The shipped parser of `Active Joint Component` accepts upper case
+  only. If SA returns another case, the server reports `result-mapping-failed` with
+  a completed disposition. The harness records that as an unknown outcome, and the
+  run stops. That is an answer, and `p42-link-get` is its run's only probe step, so
+  nothing else is lost. The harness refuses a selection that names probe 42 with any
+  other probe, before anything starts, with exit code 2.
+- **Probe 43.** The harness expects the manifest instrument with the higher
+  `instrument_id` to be the job's last added instrument (**Proposed**, E6). If it is
+  not, `index_is_last` and `index_is_other` can both be false, and the record shows
+  that. Get Last Instrument Index reads the active collection, so
+  `c43-active-collection` first compares the active collection's name in memory
+  with the manifest instruments' collection and records
+  `active_collection_matches_fixture`. Unless that check succeeds with `true`, the
+  instrument comparison is inconclusive. When `p43-last-index` then returns both
+  outputs, it records `fixture_comparison` = `inconclusive` and `outputs_equal`
+  only, and none of its hypotheses is evaluated. When `p43-last-index` itself
+  fails, it records no observations and no such marker, and the record lists both
+  hypotheses as not matched, as it does for any failed step. That is not an answer.
+  Read a probe 43 hypothesis as an answer only when the check recorded `true` and
+  `p43-last-index` succeeded with both outputs. Probe 43 runs first in P1, before
+  probe 38 changes the active collection, and the plan refuses it after any step
+  that does.
+- **Probe 44.** No shipped getter reads highlight state. Every probe 44 step is a
+  checkpoint. The operator answers `none`, `dialog-seen` or `dialog-dismissed` as at
+  any checkpoint, followed by exactly one of `highlight-shown` and
+  `highlight-not-shown` for the harness object: plane `PA` for Highlight Objects, relationship `R1` for Highlight
+  Relationships. For example: `none highlight-shown`. An answer with neither word or
+  both is refused like any other refused answer, and the harness keeps waiting;
+  `license-prompt-abort` alone stays valid. Highlight Point takes no list and is not
+  part of the probe.
+- **Probe 46.** `VG46A` and `VG46B` are built from `R1`. The suffix comparison
+  removes each source vector group's name from the start of the new group names. The
+  intersection steps use line `L46` through `G1::P1` and `G1::P3`; its axis meets the
+  manual surface. The documented defaults are an empty suffix for both suffix inputs
+  and 100 percent for the picture scale. No shipped getter reads a callout's scale,
+  so the picture steps record MP codes and callout counts only. The two picture
+  steps and the two callout counts are checkpoints, answered as any other.
+- **Probe 47.** Before each case, a control step sets all four lists on `R47` with
+  the shipped sequence, so each read-back compares with the control's lists. Each
+  control must succeed with MP code 2; anything else stops the run. A read-back that
+  succeeds also records `variation_succeeded`: false means the case's step did not
+  succeed. Its lists are the state observed after the attempt; the case's outcome
+  alone does not show whether anything was rolled back. A read-back that fails
+  records neither lists nor flag: read the preceding `p47-<case>` step's outcome.
+  Each case skips one list setter, with the ignore-empty flag true and then false; the
+  last case sends `Point Groups` with no items and the flag true. A case with several
+  setters skipped in one step is not covered, because a step varies one setter only.
+- **Probe 49.** This probe uses the one new variation kind: one list entry gets an
+  item type in place of the shipped `Any`. The plan accepts it only on Generate
+  Geometry Relationship Summary's `Relationship Ref List`, for one entry, with the
+  type Relationship or Feature Check. It is the step's one variation, and the dry run
+  prints it as `entry 1 typed Relationship (shipped: Any)`. Each step writes its own
+  summary table, named `B277 P49 ...`.
+
+### Not prepared in session 5
+
+| Item | Reason |
+| --- | --- |
+| Probe 50: Delete Event with the event named with type `Any` | No shipped operation creates an event with a name the harness chooses; SA names the events it creates. So no setup step can create the one event the destructive step may delete, and the proof the radial delete has (one disposable target created earlier in the same session, and an untouched sentinel) cannot be made. The harness refuses `--probe 50`. |
+| Probe 42: set back the values just read, then read again | The request would have to be built from a result read during the run. The harness builds every request before the run starts. |
+| Probe 46: whether the picture scale skipped equals 100 percent | No shipped getter reads a callout's scale. The steps still run and record MP codes and callout counts. |
+| Probe 47: several list setters skipped in one step | A step applies one variation only. |
+| Probes 45 and 48 | This target does not ship their operations. |
+
+### Session 5 fixtures
+
+The fixtures of probes 1 to 4 and of session 4 are unchanged. Probe 43 uses the
+existing `usmn_instruments`. Session 5 adds four optional manifest keys. Leave out
+any fixture that does not exist, and its steps are recorded as not run. Prepare
+them in the same disposable fixture job, never in `B277`.
+
+| Key | Fixture | Used by |
+| --- | --- | --- |
+| `projection_surface` | `{ "collection", "name" }` of an SA surface object (the harness names it with object type Surface) that lies in the plane y = 200 and covers at least x from -50 to 150 and z from -50 to 50, in the job's working coordinates | probe 38's projection steps and probe 46's intersection steps |
+| `robot_link` | `{ "collection", "machine_id", "link_name" }` of a robot or machine model in the job and one of its links | probe 42 |
+| `picture_callout` | `{ "view": { "collection", "name" }, "picture": { "collection", "name" } }` of an existing callout view and a picture in the job; the view may be the one `callout_view` names | probe 46's picture steps |
+| `feature_check` | `{ "collection", "name" }` of a feature check in the job | probe 49's feature check steps |
+
+With that surface, the +Y line from `G1::P5` meets it at (50, 200, 20), and the axis
+of `L46` meets it at (0, 200, 0).
+
+**Probe 43's fixture rule (Proposed, E6).** The USMN instrument with the higher
+`instrument_id` is the last instrument added to the fixture job. A robot is an
+instrument too, so add any robot before the two USMN instruments. Save the job with
+the instruments' collection active: probe 43's getter reads the active collection.
+
+The values never appear in any output. The dry run with `--fixtures` lists each
+missing key as `FIXTURE MISSING`. The session 5 part of a manifest:
+
+```json
+{
+  "projection_surface": { "collection": "B277M", "name": "Surface Y200" },
+  "robot_link": { "collection": "B277M", "machine_id": 2, "link_name": "Link 1" },
+  "picture_callout": {
+    "view": { "collection": "B277M", "name": "Callouts" },
+    "picture": { "collection": "B277M", "name": "Picture 1" }
+  },
+  "feature_check": { "collection": "B277M", "name": "Check 1" }
+}
+```
+
+### Before session 5 (once per target)
+
+1. Build the package and the harness from the reviewed merge commit, as for session
+   4, with the label in E2. Record the merge SHA and the package's SHA-256 in the
+   evidence. Pass `--harness-revision <sha>` to every harness command.
+2. Write the fixture manifest, then check it with the dry runs of exactly the three
+   selections the runs use. Each must exit `0` and print no `FIXTURE MISSING` line
+   that you did not expect:
+
+   ```powershell
+   & $probe --phase public-api --dry-run --fixtures <manifest> --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 46
+   & $probe --phase worker --dry-run --fixtures <manifest> --probe 47 --probe 49
+   & $probe --phase public-api --dry-run --fixtures <manifest> --probe 42
+   ```
+
+3. Confirm on #546 that every **Proposed** rule and decision in this section is
+   agreed. Agree the go-ahead for each run separately.
+
+Every run starts from session 4's [clean state](#before-the-session-once-per-target),
+which the operator checks and never produces by closing or terminating a process.
+
+### Session 5 runs and authorization points
+
+**Proposed:** SA 2026.1.0529.7 first, then SA 2024.1.0508.5 (E1). On each target the
+runs go P1, W1, P2 (E3). Each row is one authorization point: the maintainer's
+go-ahead for that run, given between runs. Probe 50 is not prepared, so no run
+depends on a destructive step. P2 runs last because its one probe step can end in an
+unknown outcome, which stops its run.
+
+| Run | What | Server started with | Steps | Expected | Abandon after |
+| --- | --- | --- | --- | --- | --- |
+| P1 | `--phase public-api --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 46` | the standard arguments, `--Briosa:Security:Operations:Profile=device`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged` and `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00`; harness `--step-timeout-seconds 150` | 78 | 20 to 35 min | 60 min |
+| W1 | `--phase worker --probe 47 --probe 49` | no server | 59 | 5 to 15 min | 30 min |
+| P2 | `--phase public-api --probe 42` | as P1 | 38 | 5 to 10 min | 20 min |
+
+The two admission arguments are the ones the public dry runs print. "Standard
+arguments" are those of [Phase 1](#phase-1-public-api), step 3, as in session 4.
+P1 and P2 follow Phase 1, and W1 follows Phase 2, with the same two differences as
+session 4's R1 and R2: each starts from the clean state instead of Phase 1's step 1,
+and each ends with session 4's [postflight](#session-4-postflight) instead of Phase
+1's step 6.
+
+P1's harness command (Phase 1's step 5):
+
+```powershell
+& $probe --phase public-api --confirm-licensed-sa2024 `
+  --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 46 `
+  --fixtures <manifest> `
+  --output-directory <new folder for P1> `
+  --address http://127.0.0.1:50051 --harness-revision <sha> `
+  --step-timeout-seconds 150
+```
+
+W1's harness command (Phase 2's step 3):
+
+```powershell
+& $probe --phase worker --confirm-licensed-sa2024 `
+  --probe 47 --probe 49 `
+  --fixtures <manifest> `
+  --output-directory <new folder for W1> `
+  --worker-path <extracted package>\Briosa.Worker.exe `
+  --harness-revision <sha>
+```
+
+P2's harness command (Phase 1's step 5):
+
+```powershell
+& $probe --phase public-api --confirm-licensed-sa2024 `
+  --probe 42 `
+  --fixtures <manifest> `
+  --output-directory <new folder for P2> `
+  --address http://127.0.0.1:50051 --harness-revision <sha> `
+  --step-timeout-seconds 150
+```
+
+No plan changes SA Interaction Mode, so no command takes
+`--restore-sa-interaction-mode`. After every run, follow session 4's
+[postflight](#session-4-postflight) before the next run's preflight. After P1,
+delete the folders named `briosa-probe-40-*` in the operator's temporary folder
+without opening their files (**Proposed**, E7).
+
+### Session 5 rules reused from session 4
+
+**Proposed:** session 5 uses these session 4 rules as written, with P1 and P2 in
+place of R1, W1 in place of R2, and #546 in place of #402:
+
+- the exclusive-use reservation (D2) and the [clean state](#before-the-session-once-per-target);
+- the [state check wrapper](#running-the-state-check) and the
+  [read-only process observation](#read-only-process-observation);
+- [License prompt first](#license-prompt-first): P1 and P2 take R1's branch during
+  Phase 1's step 4, and the setup risk of D12 applies to them as it does to R1. In
+  the build session 5 uses, the readiness read that can follow a successful
+  `ConnectEx` is one `Make a System String` with `String Content` = `SA Version`,
+  not session 4's `Get Working Directory`; the rest of what may still run is as
+  that rule says;
+- [Operator answers](#operator-answers-in-session-4), with probe 44's two words
+  added: `highlight-shown` and `highlight-not-shown`. After a probe 44 step, the
+  answer names exactly one of them, unless it is `license-prompt-abort`;
+- the [abandon rule](#abandon-rule-proposed);
+- the [fallback rules](#fallback-rules-proposed) F1 to F7. In F2, read "a probe 38 to
+  49 probe step", and count checks `c38-*` to `c49-*`. F2 has exceptions in session
+  5, the steps later steps rely on: `p38-active-collection` and every
+  `p47-control-*` must succeed with MP code 2. Their failure is not an answer: it
+  stops the run, which is recorded, and F1 applies. In F3, the checkpoints are
+  those of probes 42, 44 and 46;
+- [postflight](#session-4-postflight): after P1 and P2, stop the server that run
+  started, as after R1; after W1 there is no server to stop, as after R2.
+
+### Session 5 recording and posting
+
+Each run writes `probe-277-<phase>-2024.1.0508.5.*` into its own output folder. The JSON
+record is schema 7: it adds the `replace-list-entry-item-type` variant kind with its
+`entry_index` and `item_type`, and per step `json_file` (whether the harness wrote
+the file before the step). The rules of session 4's
+[recording](#recording-and-posting) apply. Commit one reviewed summary, filled in from
+[the session 5 evidence template](evidence/probe-session-5-template.md), as
+`evidence/probe-session-5-2024.1.0508.5-<date>.md`, and post the per-probe results on
+#546, each as this target's own observation.
+
+### Session 5 decisions for the maintainer (proposed until agreed)
+
+| # | Decision | Recommendation |
+| --- | --- | --- |
+| E1 | Order of targets | SA 2026 first, then SA 2024, as in session 4. Each target's session is complete before the other starts. |
+| E2 | The probe build label | `0.13.0-probe-s5`, or the current release line with `-probe-s5`, from this pull request's merge commit. The records keep only a release version or a `-probe-s<n>` build. |
+| E3 | Run order on each target | P1, W1, P2. |
+| E4 | Time boxes and timeouts | As in the run table. The server watchdog of 2 minutes and the harness step timeout of 150 s are session 4's. |
+| E5 | Which optional fixtures to prepare | `projection_surface` and `picture_callout` on both targets: they complete probes 38 and 46. `robot_link` if a robot model can be added. `feature_check` only if a feature check can be prepared. Steps without their fixture are recorded as not run. |
+| E6 | Probe 43's fixture rule | The USMN instrument with the higher `instrument_id` is the last instrument added to the fixture job, and the job is saved with the instruments' collection active. |
+| E7 | Probe 40's folder | Created by the harness under the operator's temporary folder; deleted by the operator after P1, without opening its files. |
+| E8 | Mesh settings | `Use Scan Direction For Point Normal` false on every mesh step, and a grid spacing of 0.02. |
+| E9 | Probe 50 | Not prepared. A later session needs a shipped way to create an event with a name the harness chooses, or an agreed different containment proof. |
+| E10 | Probe 42's set-back step | Not prepared. Decide whether a later harness may build one request from a result it read in the same run. |
+| E11 | Who operates | As in session 4 (D11). Each run still needs its own go-ahead. |
+
 ## Recording
 
-Each phase writes `probe-277-<phase>-2024.1.0508.5.json` (structured, schema 6;
+Each phase writes `probe-277-<phase>-2024.1.0508.5.json` (structured, schema 7;
 schema 2 added the `exclusions` object and the `excluded` step classification;
 schema 3 added `interaction_mode` and, per step, the planned checkpoints, the
 operator's checkpoint answers, the client deadline, and the elapsed time;
@@ -1494,7 +1833,9 @@ the `empty-list-argument` variant kind, and per outcome `recovery_guidance` and
 `required_fixture`, `measures_response_size` and the `fixture-missing`
 classification, and per outcome `response_size`. Schema 6 adds
 `identity.connected_sa_evidence` for the evidence source and
-`identity.connected_sa_runtime_version` for the recognized four-part release)
+`identity.connected_sa_runtime_version` for the recognized four-part release.
+Schema 7 adds the `replace-list-entry-item-type` variant kind with `entry_index`
+and `item_type`, and per step `json_file`)
 and a markdown draft in the style of
 [`string-setters-2026-09-28.md`](evidence/string-setters-2026-09-28.md). Review
 the draft, add follow-up tasks, and commit it under `docs/testing/evidence/`

@@ -208,6 +208,10 @@ internal sealed record ProbeStep(
     // The step is one of probe 34's result-size measurements: its record states the response size.
     public bool MeasuresResponseSize { get; init; }
 
+    // Probe 40: the JSON file this step's request names. The session prepares it right before
+    // the step and adds two flags about it to the step's observations; never its path.
+    public ProbeJsonFile? JsonFile { get; init; }
+
     // Steps that must run earlier in the same session for this step's result to
     // mean what the plan says (for example a control or a before-count). An
     // operator exclusion that would remove one of them is refused.
