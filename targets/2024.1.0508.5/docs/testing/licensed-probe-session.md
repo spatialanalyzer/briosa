@@ -1597,10 +1597,15 @@ or count. It never records a value, a name from the job, or a path.
   `c43-active-collection` first compares the active collection's name in memory
   with the manifest instruments' collection and records
   `active_collection_matches_fixture`. Unless that check succeeds with `true`, the
-  instrument comparison is inconclusive: `p43-last-index` records
-  `fixture_comparison` = `inconclusive` and `outputs_equal` only, and none of its
-  hypotheses is evaluated. Probe 43 runs first in P1, before probe 38
-  changes the active collection, and the plan refuses it after any step that does.
+  instrument comparison is inconclusive. When `p43-last-index` then returns both
+  outputs, it records `fixture_comparison` = `inconclusive` and `outputs_equal`
+  only, and none of its hypotheses is evaluated. When `p43-last-index` itself
+  fails, it records no observations and no such marker, and the record lists both
+  hypotheses as not matched, as it does for any failed step. That is not an answer.
+  Read a probe 43 hypothesis as an answer only when the check recorded `true` and
+  `p43-last-index` succeeded with both outputs. Probe 43 runs first in P1, before
+  probe 38 changes the active collection, and the plan refuses it after any step
+  that does.
 - **Probe 44.** No shipped getter reads highlight state. Every probe 44 step is a
   checkpoint. The operator answers `none`, `dialog-seen` or `dialog-dismissed` as at
   any checkpoint, followed by exactly one of `highlight-shown` and

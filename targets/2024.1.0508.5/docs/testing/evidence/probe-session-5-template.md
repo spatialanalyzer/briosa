@@ -62,7 +62,7 @@ manifest.
 | 41 | `p41-zyz` | | as for `p41-zxz` |
 | 42 | `p42-link-get` | | outputs retrieved, or `result-mapping-failed` (an unknown outcome that stopped P2) |
 | 43 | `c43-active-collection` | | `active_collection_matches_fixture` |
-| 43 | `p43-last-index` | | `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal`; or, when the active collection was not confirmed, `fixture_comparison` = `inconclusive` and `outputs_equal` |
+| 43 | `p43-last-index` | | `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal`; or, when the active collection was not confirmed, `fixture_comparison` = `inconclusive` and `outputs_equal`. A failed step has none of these, and its hypotheses are then not an answer |
 | 44 | `p44-objects-highlight` | | checkpoint answer, as recorded |
 | 44 | `p44-objects-clear` | | checkpoint answer, as recorded |
 | 44 | `p44-relationships-highlight` | | checkpoint answer, as recorded |
