@@ -7,11 +7,13 @@ namespace Briosa.LicensedProbes;
 /// <summary>
 /// Licensed session 5 (#546): probes 38 to 50. All are opt-in. Each probe creates its harness
 /// objects in its own probe steps and records only flags and counts. The one exception is the
-/// projection surface of probes 38 and 46: when the manifest gives <c>projection_surface</c>,
-/// two setup steps make it in the disposable fixture job, and a plan keeps them only when it
-/// holds probe 38 or 46, so the default plan is unchanged. Probes 45 and 48 use operations only
-/// the 2026 target ships; a target that has them adds them through the two partial methods
-/// below. Probe 50 is not prepared (see <see cref="NotPreparedProbes"/>).
+/// projection surface of probes 38 and 46: when the manifest's <c>projection_surface</c> has
+/// <c>construct</c> true, two setup steps make it in the disposable fixture job, and a plan keeps
+/// them only when it holds probe 38 or 46, so the default plan is unchanged. Without
+/// <c>construct</c>, or with it false, the entry names an existing surface and no step makes it.
+/// Probes 45 and 48 use operations only the 2026 target ships; a target that has them adds them
+/// through the two partial methods below. Probe 50 is not prepared (see
+/// <see cref="NotPreparedProbes"/>).
 /// </summary>
 internal static partial class ProbeCatalog
 {
@@ -25,7 +27,8 @@ internal static partial class ProbeCatalog
     // Probe 38: the axis choice sent, and the source point projected along it.
     public static Api.FrameAxis LeftHandedAxis => Api.FrameAxis.Y;
 
-    // Probes 38 and 46: the probes that use the projection surface the harness makes.
+    // Probes 38 and 46: the probes that use the projection surface, and so the probes the two
+    // setup steps that make it prepare.
     public static IReadOnlyList<string> SurfaceProbes { get; } = ["38", "46"];
 
     public static (string Name, double X, double Y, double Z) ProjectionSource { get; } = GroupOnePoints[4];
@@ -150,14 +153,16 @@ internal static partial class ProbeCatalog
             Prerequisites = ["p38-copy-y", "c38-frame"]
         });
 
-        // The projection surface is made by the harness, so no operator has to build a surface
-        // of the right size and place by hand: a plane in y = 200 with normal +Y and 400 on a
-        // side, converted to a surface. Both objects go in the collection the manifest gives,
-        // under the name it gives (the plane's name adds " plane"), in the disposable fixture
-        // job, which is never saved; neither may already exist there. A setup step that does not
-        // succeed stops the run, so no projection or intersection step names a surface that was
-        // not made. The steps are kept only in plans that hold probe 38 or 46, which use the surface.
-        if (manifest.ProjectionSurface is { } made)
+        // With "construct": true, the harness makes the projection surface, so no operator has to
+        // build a surface of the right size and place by hand: a plane in y = 200 with normal +Y
+        // and 400 on a side, converted to a surface. Both objects go in the collection the
+        // manifest gives, under the name it gives (the plane's name adds " plane"), in the
+        // disposable fixture job, which is never saved; neither may already exist there. A setup
+        // step that does not succeed stops the run, so no projection or intersection step names a
+        // surface that was not made. The steps are kept only in plans that hold probe 38 or 46,
+        // which use the surface. Without "construct", or with it false, the manifest names a
+        // surface that already exists, and no step makes one.
+        if (manifest.ProjectionSurface is { Construct: true } made)
         {
             Api.CollectionObjectName InFixtureCollection(string name, Api.ObjectType type) =>
                 new() { CollectionName = made.Collection, ObjectName = name, ObjectType = type };
@@ -592,17 +597,19 @@ internal static partial class ProbeCatalog
     // case sends one Set step and reads the associations back: the shipped sequence with all
     // four lists; Individual Points, then Point Groups, each skipped and each sent with no
     // items, with the ignore-empty flag true and then false; and steps that send only one list,
-    // or two, with the other setters skipped in the same step. No step is a control that must
-    // succeed: whether SpatialAnalyzer accepts the shipped sequence on a geometry relationship
-    // is itself one of the cases, so every case runs whatever the one before it did.
+    // or two, with the other setters skipped in the same step. The cloud and the relationship
+    // the cases name must each succeed with MP code 2, or the run stops before any case names a
+    // missing object. No case is a control that must succeed: whether SpatialAnalyzer accepts
+    // the shipped sequence on a geometry relationship is itself one of the cases, so every case
+    // runs whatever the one before it did.
     private static void AddAssociatedDataProbe(StepList steps)
     {
-        steps.Add(steps.NewProbe("p47-cloud", "47", "Construct the harness cloud for the associations",
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p47-cloud", "47", "Construct the harness cloud for the associations",
             ProbeOperations.ConstructCloudFromGroup, new Api.ConstructPointCloudsFromExistingPointGroupRequest
             {
                 PointGroupName = Object(FixtureNames.GroupRotated, Api.ObjectType.PointGroup),
                 CloudName = Object(SessionFiveNames.AssociatedCloud, Api.ObjectType.Cloud)
-            }));
+            })));
 
         // Set Relationship Associated Data acts on geometry relationships, not on the
         // points-to-points kind of R1, so the harness relationship is a plane fit of G1.
@@ -612,15 +619,17 @@ internal static partial class ProbeCatalog
             GeometryType = Api.GeometryType.Plane
         };
         relationship.PointGroupsToFit.Add(Object(FixtureNames.GroupOne, Api.ObjectType.PointGroup));
-        steps.Add(steps.NewProbe("p47-relationship", "47", "Construct the harness geometry relationship whose associations are set",
-            ProbeOperations.MakeGeometryFitOnlyRelationship, relationship));
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p47-relationship", "47", "Construct the harness geometry relationship whose associations are set",
+            ProbeOperations.MakeGeometryFitOnlyRelationship, relationship)));
 
         // The shipped request, with the ignore-empty flag true: every read-back compares the lists
         // it reads with the lists this request names.
         var control = AssociatedData(ignoreEmpty: true);
         var read = new Api.GetRelationshipAssociatedDataRequest { RelationshipName = Relationship(SessionFiveNames.AssociatedRelationship) };
 
-        // A failed read-back is recorded and the run goes on, so every case is observed.
+        // A read-back that ends in MpFailed or OutputRetrievalFailed is recorded and the run goes
+        // on, so every case is observed. Any other outcome, such as a rejected Relationship Name
+        // setter or an unknown completion, stops the run.
         const ProbeOutcomes readBack = ProbeOutcomes.Succeeded | ProbeOutcomes.MpFailed | ProbeOutcomes.OutputRetrievalFailed;
 
         // One case: its Set step (any determinate outcome is an answer), then the read-back,

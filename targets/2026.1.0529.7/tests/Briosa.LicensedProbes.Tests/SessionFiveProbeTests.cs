@@ -34,9 +34,11 @@ public sealed class SessionFiveProbeTests
 
     private static int[] WorkerRun => [.. WorkerProbes.Where(OnThisTarget)];
 
+    // Every session 5 key, with the projection surface in the form the session 5 runs use: the
+    // harness makes it (construct true).
     private static FixtureManifest FullManifest() => TestSupport.SentinelManifest() with
     {
-        ProjectionSurface = new ManifestObject { Collection = "SENTINEL-JOB", Name = "SENTINEL-SURFACE" },
+        ProjectionSurface = new ManifestProjectionSurface { Collection = "SENTINEL-JOB", Name = "SENTINEL-SURFACE", Construct = true },
         RobotLink = new ManifestRobotLink { Collection = "SENTINEL-JOB", MachineId = 2, LinkName = "SENTINEL-LINK" },
         PictureCallout = new ManifestPictureCallout
         {
@@ -197,6 +199,8 @@ public sealed class SessionFiveProbeTests
     [Theory]
     [InlineData(38, "p38-active-collection", "p38-project-y")]
     [InlineData(45, "p45-relationship", "c45-auto-vectors")]
+    [InlineData(47, "p47-cloud", "p47-shipped")]
+    [InlineData(47, "p47-relationship", "c47-initial")]
     [InlineData(49, "p49-geometry", "p49-shipped")]
     public async Task AStepLaterStepsRelyOnStopsTheRunUnlessItReturnsMpCodeTwo(int probe, string id, string next)
     {
@@ -205,7 +209,7 @@ public sealed class SessionFiveProbeTests
             return;
         }
 
-        var phase = probe == 49 ? ProbePhase.Worker : ProbePhase.PublicApi;
+        var phase = probe is 47 or 49 ? ProbePhase.Worker : ProbePhase.PublicApi;
         var plan = Select(phase, FullManifest(), probe);
         var step = Step(plan, id);
         Assert.Equal(ProbeOutcomes.Succeeded, step.Acceptable);
@@ -366,7 +370,10 @@ public sealed class SessionFiveProbeTests
         Assert.Equal((FixtureNames.Collection, FixtureNames.GroupOne, Api.ObjectType.PointGroup), (fitted.CollectionName, fitted.ObjectName, fitted.ObjectType));
         Assert.Equal("Make Geometry Fit Only Relationship", relationship.Command.StepName);
         Assert.Equal(VariantKind.Shipped, relationship.Variant.Kind);
-        Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, relationship.Acceptable);
+
+        // The cases name the cloud and the relationship, so both must succeed with MP code 2.
+        Assert.All(new[] { Step(plan, "p47-cloud"), relationship }, static step =>
+            Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (step.Acceptable, step.Requirement?.Description)));
 
         // The cloud and the relationship come first, then the read-back before anything is set.
         var ids = plan.Steps.Where(static step => step.Probe == "47").Select(static step => step.Id).ToList();
@@ -393,8 +400,9 @@ public sealed class SessionFiveProbeTests
         Assert.Equal(expected, ids);
         Assert.Equal(33, ids.Count);
 
-        // No step of probe 47 must succeed for the next to run: no case is a control.
-        Assert.All(plan.Steps.Where(static step => step.Probe == "47"), static step => Assert.Null(step.Requirement));
+        // Only the cloud and the relationship must succeed; no case is a control.
+        Assert.Equal(["p47-cloud", "p47-relationship"],
+            plan.Steps.Where(static step => step.Probe == "47" && step.Requirement is not null).Select(static step => step.Id));
         const ProbeOutcomes readBack = ProbeOutcomes.Succeeded | ProbeOutcomes.MpFailed | ProbeOutcomes.OutputRetrievalFailed;
         foreach (var name in AssociatedDataCases)
         {
@@ -590,6 +598,24 @@ public sealed class SessionFiveProbeTests
         Assert.Equal("setter `Point Groups` skipped", ProbeRecorder.VariantText(Step(plan, "p47-omit-point-groups-keep")));
         Assert.Equal("`Individual Points` empty list", ProbeRecorder.VariantText(Step(plan, "p47-empty-individual-points-ignore")));
         Assert.Contains("SetPointNameRefListArg \"Individual Points\" = EMPTY LIST", dryRun, StringComparison.Ordinal);
+
+        // The records as written: the step's Markdown row names all three skipped setters, its
+        // JSON sequence skips all three, and its JSON variant keeps the first as its argument.
+        string[] skipped = ["Individual Points", "Point Clouds", "Objects"];
+        var record = ProbeSession.DryRun(plan, Clock);
+        var row = Assert.Single(ProbeRecorder.ToMarkdown(record).Split('\n'),
+            static line => line.StartsWith("| `p47-only-point-groups` |", StringComparison.Ordinal));
+        Assert.All(skipped, label => Assert.Contains($"`{label}`", row, StringComparison.Ordinal));
+        Assert.DoesNotContain("`Point Groups`", row, StringComparison.Ordinal);
+
+        using var document = JsonDocument.Parse(ProbeRecorder.ToJson(record));
+        var json = Assert.Single(document.RootElement.GetProperty("steps").EnumerateArray(),
+            static entry => entry.GetProperty("id").GetString() == "p47-only-point-groups");
+        var sequence = json.GetProperty("sequence").EnumerateArray().Select(static line => line.GetString()!).ToList();
+        Assert.Equal(lines, sequence);
+        Assert.All(skipped, label => Assert.Single(sequence, line => line.Contains($"\"{label}\" OMITTED (setter not called)", StringComparison.Ordinal)));
+        var variant = json.GetProperty("variant");
+        Assert.Equal(("omit-argument", skipped[0]), (variant.GetProperty("kind").GetString(), variant.GetProperty("argument").GetString()));
     }
 
     // The empty point name list (probe 47 only)
@@ -989,6 +1015,90 @@ public sealed class SessionFiveProbeTests
         Assert.True(HasNone(Select(ProbePhase.Worker, FullManifest(), WorkerRun)));
     }
 
+    // A manifest with every session 5 key, its projection_surface entry given as JSON.
+    private static FixtureManifest ManifestWithSurface(string projectionSurface) => FixtureManifest.Parse($$"""
+        {
+          "schema_version": 1,
+          "spatial_analyzer_target": "{{ProbeTarget.SpatialAnalyzerTarget}}",
+          "usmn_instruments": [ { "collection": "M", "instrument_id": 0 }, { "collection": "M", "instrument_id": 1 } ],
+          "usmn_nominals_group": { "collection": "M", "name": "Nominals" },
+          "template_chart_name": "T",
+          "ui_profile_file": "C:\\p\\profile.xml",
+          "projection_surface": {{projectionSurface}},
+          "robot_link": { "collection": "M", "machine_id": 2, "link_name": "Link" },
+          "picture_callout": { "view": { "collection": "M", "name": "View" }, "picture": { "collection": "M", "name": "Picture" } },
+          "feature_check": { "collection": "M", "name": "Check" }
+        }
+        """);
+
+    private static IEnumerable<(string Id, string Sequence)> Sequences(ProbePlan plan, Func<ProbeStep, bool> include) =>
+        plan.Steps.Where(include).Select(static step => (step.Id, string.Join('\n', ProbePlan.DescribeSequence(step))));
+
+    // Without construct, or with it false, projection_surface names an existing surface, as before
+    // the harness could make it: no setup step makes it, and probes 38 and 46 name it. With
+    // construct true, the two setup steps make it. The dry run shows which: the two steps are
+    // printed, or not. No other step changes.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(", \"construct\": false", false)]
+    [InlineData(", \"construct\": true", true)]
+    public void TheHarnessMakesTheSurfaceOnlyWhenTheManifestAsksForIt(string construct, bool made)
+    {
+        var manifest = ManifestWithSurface($$"""{ "collection": "M", "name": "Surface"{{construct}} }""");
+        var constructing = Select(ProbePhase.PublicApi, ManifestWithSurface("""{ "collection": "M", "name": "Surface", "construct": true }"""), PublicRun);
+        var plan = Select(ProbePhase.PublicApi, manifest, PublicRun);
+        var dryRun = plan.RenderDryRun();
+
+        Assert.Equal(made, manifest.ProjectionSurface!.Construct);
+        Assert.Empty(plan.MissingFixtures);
+        Assert.All(SurfaceSetupSteps, id =>
+        {
+            Assert.Equal(made, plan.Steps.Any(step => step.Id == id));
+            Assert.Equal(made, dryRun.Contains(id, StringComparison.Ordinal));
+        });
+        Assert.Equal(constructing.Steps.Count - (made ? 0 : SurfaceSetupSteps.Length), plan.Steps.Count);
+
+        // Either way every projection and intersection step is planned and names the manifest's surface.
+        foreach (var id in new[] { "p38-project-y", "p46-point-suffix-absent", "p46-point-suffix-default" })
+        {
+            var surfaces = Step(plan, id).Request switch
+            {
+                Api.ConstructPointsAtProjectionOnSurfacesParallelToWcfAxisRequest projection => projection.SurfaceList,
+                Api.ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfacesRequest intersection => intersection.SurfaceList,
+                _ => throw new InvalidOperationException(id)
+            };
+            Assert.Contains(plan.Steps, step => step.Id == id);
+            Assert.Equal(("M", "Surface", Api.ObjectType.Surface), (surfaces.Single().CollectionName, surfaces.Single().ObjectName, surfaces.Single().ObjectType));
+        }
+
+        // Every other step sends the same sequence in the same order as in the constructing form.
+        Assert.Equal(Sequences(constructing, static step => !SurfaceSetupSteps.Contains(step.Id)), Sequences(plan, static _ => true)
+            .Where(static step => !SurfaceSetupSteps.Contains(step.Id)));
+
+        // A plan without probe 38 or 46 never makes it, whatever the form.
+        Assert.DoesNotContain(Select(ProbePhase.PublicApi, manifest, 42).Steps, static step => SurfaceSetupSteps.Contains(step.Id));
+        Assert.Equal(made, Select(ProbePhase.PublicApi, manifest, 46).Steps.Any(static step => SurfaceSetupSteps.Contains(step.Id)));
+    }
+
+    // construct is read as true or false only; anything else is refused when the manifest is
+    // read, with the harness's own message. No other key takes construct.
+    [Theory]
+    [InlineData("\"yes\"")]
+    [InlineData("\"true\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public void TheManifestRefusesAConstructValueThatIsNotTrueOrFalse(string value)
+    {
+        var exception = Assert.Throws<InvalidDataException>(() =>
+            ManifestWithSurface($$"""{ "collection": "M", "name": "Surface", "construct": {{value}} }"""));
+
+        Assert.Equal("projection_surface construct must be true or false when given.", exception.Message);
+        Assert.ThrowsAny<JsonException>(() => FixtureManifest.Parse(
+            """{ "feature_check": { "collection": "M", "name": "Check", "construct": true } }"""));
+    }
+
     [Fact]
     public void OnlyASetupStepMayNameTheProbesItPrepares()
     {
@@ -1113,6 +1223,8 @@ public sealed class SessionFiveProbeTests
         Assert.All(new[] { FixtureKeys.ProjectionSurface, FixtureKeys.RobotLink, FixtureKeys.PictureCallout, FixtureKeys.FeatureCheck },
             key => Assert.True(manifest.Supplies(key)));
         Assert.Equal((2, "Link"), (manifest.RobotLink!.MachineId, manifest.RobotLink.LinkName));
+        Assert.False(manifest.ProjectionSurface!.Construct);
+        Assert.True(FixtureManifest.Placeholder.ProjectionSurface!.Construct);
         Assert.False(TestSupport.SentinelManifest().Supplies(FixtureKeys.ProjectionSurface));
         Assert.All(new[] { FixtureKeys.ProjectionSurface, FixtureKeys.RobotLink, FixtureKeys.PictureCallout, FixtureKeys.FeatureCheck },
             key => Assert.True(FixtureManifest.Placeholder.Supplies(key)));

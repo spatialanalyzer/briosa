@@ -223,7 +223,7 @@ internal static partial class ProbeOperations
         static result => result.Execution);
 
     // Probes 38 and 46: the harness makes their projection surface from a plane, when the
-    // manifest gives projection_surface.
+    // manifest's projection_surface has construct true.
     public static ProbeOperation ConstructSurfaceFromPlane { get; } = Op<Api.ConstructSurfaceFromPlaneRequest, Api.ConstructSurfaceFromPlaneResult>(
         Ops.ConstructionOperations.ConstructSurfaceFromPlaneOperation.Descriptor,
         Ops.ConstructionOperations.ConstructSurfaceFromPlaneOperation.CreateCommand,

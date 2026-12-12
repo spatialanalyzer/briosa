@@ -54,10 +54,12 @@ internal sealed record FixtureManifest
 
     // Licensed session 5 (#546). Each is optional, as in session 4.
 
-    // Probes 38 and 46: the collection and name under which the harness makes the projection
-    // surface (and its plane, named with " plane" added) in the disposable fixture job. Neither
-    // object may already exist there. The runbook gives the plane's place and size.
-    public ManifestObject? ProjectionSurface { get; init; }
+    // Probes 38 and 46: the projection surface. Without "construct", or with it false, it names a
+    // surface that already exists in the fixture job. With "construct": true, it is the collection
+    // and name under which the harness makes the surface (and its plane, named with " plane"
+    // added) in the disposable fixture job; neither object may already exist there. The runbook
+    // gives the surface's place and size.
+    public ManifestProjectionSurface? ProjectionSurface { get; init; }
 
     // Probe 42: a robot machine and one of its link names, for Get Robot/Machine Model Link Parameters.
     public ManifestRobotLink? RobotLink { get; init; }
@@ -97,7 +99,7 @@ internal sealed record FixtureManifest
             ]
         },
         RobotMachine = new ManifestRobotMachine { Collection = "MANUAL", InstrumentId = 0, ParameterName = "MANUAL-PARAMETER" },
-        ProjectionSurface = new ManifestObject { Collection = "MANUAL", Name = "MANUAL-SURFACE" },
+        ProjectionSurface = new ManifestProjectionSurface { Collection = "MANUAL", Name = "MANUAL-SURFACE", Construct = true },
         RobotLink = new ManifestRobotLink { Collection = "MANUAL", MachineId = 0, LinkName = "MANUAL-LINK" },
         PictureCallout = new ManifestPictureCallout
         {
@@ -163,6 +165,7 @@ internal sealed record FixtureManifest
         Require(RobotMachine is null || RobotMachine.IsValid,
             "robot_machine needs a collection, a non-negative instrument_id, and a parameter_name.");
         Require(ProjectionSurface is null || ProjectionSurface.IsValid, "projection_surface needs a collection and a name.");
+        Require(ProjectionSurface is null || ProjectionSurface.ConstructIsBoolean, "projection_surface construct must be true or false when given.");
         Require(RobotLink is null || RobotLink.IsValid, "robot_link needs a collection, a non-negative machine_id, and a link_name.");
         Require(PictureCallout is null || PictureCallout.IsValid, "picture_callout needs a view and a picture, each with a collection and a name.");
         Require(FeatureCheck is null || FeatureCheck.IsValid, "feature_check needs a collection and a name.");
@@ -173,10 +176,11 @@ internal sealed record FixtureManifest
             .Append(UsmnNominalsGroup!.Collection)
             .Concat(new[]
                 {
-                    ResultSizePointGroup, ResultSizeCloud, CalloutView, TcpFixture?.Fixture, ProjectionSurface,
+                    ResultSizePointGroup, ResultSizeCloud, CalloutView, TcpFixture?.Fixture,
                     PictureCallout?.View, PictureCallout?.Picture, FeatureCheck
                 }
                 .OfType<ManifestObject>().Select(static item => item.Collection))
+            .Concat(ProjectionSurface is null ? [] : [ProjectionSurface.Collection])
             .Concat(TcpFixture?.Measurements.Select(static point => point.Collection) ?? [])
             .Concat(RobotMachine is null ? [] : [RobotMachine.Collection])
             .Concat(RobotLink is null ? [] : [RobotLink.Collection]);
@@ -269,6 +273,38 @@ internal sealed record ManifestPictureCallout
 
     [JsonIgnore]
     public bool IsValid => View is { IsValid: true } && Picture is { IsValid: true };
+}
+
+/// <summary>
+/// Probes 38 and 46: the projection surface's collection and name, and whether the harness makes
+/// it. <c>construct</c> is optional. Absent or false, the entry names a surface that already
+/// exists in the fixture job, and the plan has no step that makes it. True, the harness makes the
+/// plane and the surface under that collection and name in two setup steps, only in a plan that
+/// selects probe 38 or 46.
+/// </summary>
+internal sealed record ManifestProjectionSurface
+{
+    public string Collection { get; init; } = string.Empty;
+
+    public string Name { get; init; } = string.Empty;
+
+    // The manifest's "construct" value as read: Undefined when absent. It is kept as JSON so that
+    // Validate can refuse any value but true or false with its own message.
+    [JsonPropertyName("construct")]
+    public JsonElement ConstructValue { get; init; }
+
+    [JsonIgnore]
+    public bool Construct
+    {
+        get => ConstructValue.ValueKind == JsonValueKind.True;
+        init => ConstructValue = JsonSerializer.SerializeToElement(value);
+    }
+
+    [JsonIgnore]
+    public bool ConstructIsBoolean => ConstructValue.ValueKind is JsonValueKind.Undefined or JsonValueKind.True or JsonValueKind.False;
+
+    [JsonIgnore]
+    public bool IsValid => !string.IsNullOrWhiteSpace(Collection) && !string.IsNullOrWhiteSpace(Name);
 }
 
 internal sealed record ManifestObject

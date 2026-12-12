@@ -97,7 +97,7 @@ never values.
 | 35 | Do the five corrected callout text setters work ([#220](https://github.com/spatialanalyzer/briosa/issues/220))? | public; opt-in; needs `callout_view` | `p35-*`, `c35-*` |
 | 36 | Does the corrected TCP uncertainty notes getter work (#220)? | public; opt-in; needs `tcp_fixture` | `p36-notes` |
 | 37 | Does the corrected robot `Machine ID` reach Get Robot/Machine Parameter (#220)? | public; opt-in; needs `robot_machine` | `p37-parameter` |
-| 38 | Do the signed axis choices (`+Y Axis`) work on Construct Frame - Copy And Make Left Handed and on a projection parallel to a WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and with `projection_surface` the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
+| 38 | Do the signed axis choices (`+Y Axis`) work on Construct Frame - Copy And Make Left Handed and on a projection parallel to a WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and when `projection_surface` has `construct` true the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
 | 39 | Does Generate General Mesh work with both sizes absent, and with 0.05 and 0.25? | public; opt-in | `p39-*`, `c39-*` |
 | 40 | Does Generate General Mesh read or write its JSON file? | public; opt-in | `p40-*`, `c40-*` |
 | 41 | Do the ZXZ and ZYZ decompositions return two different Rz angles? | public; opt-in | `p41-zxz`, `p41-zyz` |
@@ -630,9 +630,14 @@ never contains.
 ## Selecting probes
 
 `--probe <n>` runs only probe `n` of the selected phase. Repeat it to run several
-probes. Every guard and fixture setup step still runs. It is the only way to run
-the opt-in probes 26 to 29, and the third session uses it so that it does not
-repeat the probes that earlier sessions answered.
+probes. It is the only way to run the opt-in probes 26 to 29, and the third session
+uses it so that it does not repeat the probes that earlier sessions answered.
+
+Every guard step and every shared fixture setup step still runs, whatever the
+selection. Session 5's two projection surface setup steps, `s-plane-PS38` and
+`s-surface-S38`, are not shared: they run only when probe 38 or 46 is selected and
+the manifest's `projection_surface` asks the harness to make the surface
+(`construct` true); see [Session 5 fixtures](#session-5-fixtures).
 
 ```powershell
 & $probe --phase public-api --dry-run --probe 30 --probe 31 --probe 32 --probe 26 --restore-sa-interaction-mode manual
@@ -1526,9 +1531,11 @@ and nothing recorded here applies there.
 All are opt-in: they run only when `--probe` names them, and the default plan never
 contains them. A probe's new objects are created in `B277` by its own probe steps,
 so the default plan's setup is unchanged. The one exception is the projection
-surface of probes 38 and 46: when the manifest gives `projection_surface`, two setup
-steps make it in the fixture job (see [Session 5 fixtures](#session-5-fixtures)), and
-a plan holds them only when it selects probe 38 or 46. A step whose manual fixture
+surface of probes 38 and 46: when the manifest's `projection_surface` has `construct`
+true, two setup steps make it in the fixture job (see
+[Session 5 fixtures](#session-5-fixtures)), and a plan holds them only when it
+selects probe 38 or 46. Without `construct`, or with it false, the key names a
+surface that already exists, and no step makes it. A step whose manual fixture
 the manifest omits is recorded as `fixture-missing`: it is never sent, and it is
 never a pass.
 The harness compares returned values in memory and records only the resulting flag
@@ -1536,7 +1543,7 @@ or count. It never records a value, a name from the job, or a path.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
-| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: the setup steps `s-plane-PS38` and `s-surface-S38`, then `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point` | `projection_surface`, which names the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
+| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point`, preceded by the setup steps `s-plane-PS38` and `s-surface-S38` when the harness makes the surface | `projection_surface`, which names an existing surface, or with `construct` true the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
 | 39 | Does Generate General Mesh work with both sizes absent (the server then sends 0), and with 0.05 and 0.25? | public | `p39-grid`, `p39-cloud`, `c39-cloud`, `p39-sizes-absent`, `c39-sizes-absent`, `p39-sizes-given`, `c39-sizes-given` | none | MP code per step; the mesh count (`match_count`) |
 | 40 | Does Generate General Mesh read or write the JSON file it names? | public | `p40-grid`, `p40-cloud`, `c40-cloud`, `p40-file-absent`, `p40-file-existing` | none | MP code; `json_file_exists_after` and `json_file_created_or_changed` |
 | 41 | The ZXZ and ZYZ decompositions read both Rz angles through one getter label. Do the two outputs differ? | public | `p41-zxz`, `p41-zyz` | none | per decomposition: `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
@@ -1544,7 +1551,7 @@ or count. It never records a value, a name from the job, or a path.
 | 43 | Get Last Instrument Index reads two outputs labelled `Instrument ID`. Which one holds what? | public | `c43-active-collection`, `p43-last-index` | `usmn_instruments` (existing) | `active_collection_matches_fixture`; `index_is_last`, `index_is_other`, `instrument_is_last`, `instrument_is_other`, `outputs_equal` |
 | 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; exactly one of `highlight-shown` and `highlight-not-shown` |
 | 45 | Is SA's own auto-vectors group prefix followed by a space? | public | `p45-relationship`, `c45-auto-vectors` | none | `match_count`, `prefix_then_space`, `prefix_then_name` |
-| 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface (made by the setup steps above): `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
+| 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface (existing, or made by the setup steps above): `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
 | 47 | How does Set Relationship Associated Data treat a skipped list setter, a list with no items, or only some lists sent, on a geometry relationship? | worker | `p47-cloud`, `p47-relationship`, `c47-initial`; for each of the 15 cases: `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
 | 48 | Extract Geometry from Point Clouds with the bounding points, the seed points or the geometry type skipped | worker | `p48-grid`, `p48-cloud`, `p48-seed`, `p48-shipped`, `c48-shipped`, `p48-omit-bounding`, `c48-omit-bounding`, `p48-omit-seed`, `c48-omit-seed`, `p48-omit-type`, `c48-omit-type` | none | outcome kind; the relationship count (`match_count`) |
 | 49 | Does Generate Geometry Relationship Summary work when the list entry carries its item type instead of `Any`? | worker | `p49-geometry`, `p49-shipped`, `p49-relationship`; with the feature check: `p49-feature-shipped`, `p49-feature-typed` | `feature_check` (feature check steps only) | outcome kind, MP code and output retrieval |
@@ -1564,17 +1571,21 @@ or count. It never records a value, a name from the job, or a path.
   `P38PROJ::P5`, which assumes that SA keeps the source point's name;
   `c38-project-names` records whether it did. Only the parallel projection is sent;
   the radial one asks the same question.
-- **The projection surface (probes 38 and 46).** When the manifest gives
-  `projection_surface`, the harness makes the surface; nobody prepares it by hand.
-  `s-plane-PS38` constructs a plane centered at (50, 200, 0) with normal +Y and 400
-  on a side, in the collection the manifest gives, named after the manifest's name
-  followed by ` plane`. `s-surface-S38` then converts that plane into a surface with
-  the manifest's collection and name. Both are setup steps: anything but success
-  stops the run, so no projection or intersection step names a surface that was not
-  made. They run after `c38-copy` and before `p38-active-collection`. A plan holds
-  them only when it selects probe 38 or 46, so P2 and the default plan never make
-  the surface. Without `projection_surface`, neither step is planned and the steps
-  that use the surface are recorded as not run.
+- **The projection surface (probes 38 and 46).** When the manifest's
+  `projection_surface` has `construct` true, the harness makes the surface; nobody
+  prepares it by hand. `s-plane-PS38` constructs a plane centered at (50, 200, 0)
+  with normal +Y and 400 on a side, in the collection the manifest gives, named after
+  the manifest's name followed by ` plane`. `s-surface-S38` then converts that plane
+  into a surface with the manifest's collection and name. Both are setup steps:
+  anything but success stops the run, so no projection or intersection step names a
+  surface that was not made. A plan holds them only when it selects probe 38 or 46,
+  so P2 and the default plan never make the surface. When probe 38 is selected, they
+  run between `c38-copy` and `p38-active-collection`. A `--probe 46` selection holds
+  both of them and no probe 38 step: they run after the shared setup steps and
+  before `p46-vg46a`. Without `construct`, or with it false, the manifest names a
+  surface that already exists in the fixture job: neither step is planned, and the
+  projection and intersection steps use that surface. Without `projection_surface`,
+  neither step is planned and the steps that use the surface are recorded as not run.
 - **Probes 39 and 40.** Each builds a 51 by 51 point grid over 1 by 1 on z = 0,
   0.02 apart (2,601 points, `G39` and `G40`), and its cloud. Both explicit sizes are
   larger than the spacing. Every mesh step sends `Use Scan Direction For Point Normal`
@@ -1647,16 +1658,22 @@ or count. It never records a value, a name from the job, or a path.
   steps and the two callout counts are checkpoints, answered as any other.
 - **Probe 47.** Set Relationship Associated Data acts on geometry relationships, so
   `p47-relationship` makes `R47`, a plane fit of `G1` (Make Geometry Fit Only
-  Relationship); `R1` is a points-to-points relationship. `c47-initial` reads its
-  associations before anything is set. Each case then sends one Set step,
-  `p47-<case>`, and reads the associations back with `c47-<case>`. Each read-back
-  compares every list with the list the shipped request names (the
-  `<list>_match_control` flags keep their earlier name) and records
-  `variation_succeeded`: false means the case's Set step did not succeed, and it is
-  always false for `c47-initial`, which follows no Set step. The lists are the state
-  observed after the attempt; the outcome alone does not show whether anything was
-  rolled back. A read-back that fails is recorded and the run goes on; it records
-  neither lists nor flag, so read the preceding `p47-<case>` step's outcome. No step is a control that must succeed: whether SA accepts the shipped
+  Relationship); `R1` is a points-to-points relationship. `p47-cloud` first makes
+  `C47`, the cloud the cases name. Both must succeed with MP code 2; anything else
+  stops the run before any case names an object that was not made. `c47-initial`
+  reads `R47`'s associations before anything is set. Each case then sends one Set
+  step, `p47-<case>`, and reads the associations back with `c47-<case>`. Only a
+  read-back that succeeds records lists: it compares every list with the list the
+  shipped request names (the `<list>_match_control` flags keep their earlier name)
+  and records `variation_succeeded`, where false means the case's Set step did not
+  succeed. When `c47-initial` records it, it is false, because no Set step precedes
+  it. The lists are the state observed after the attempt; the outcome alone does not
+  show whether anything was rolled back. A read-back that ends in `MpFailed` or
+  `OutputRetrievalFailed` is recorded and the run goes on; it records neither lists
+  nor flag, so read its outcome and its per-output retrieval statuses, and read
+  whether the Set succeeded from the preceding `p47-<case>` step's outcome. Any
+  other read-back outcome, such as a rejected `Relationship Name` setter or an
+  unknown completion, stops the run. No case is a control that must succeed: whether SA accepts the shipped
   sequence on a geometry relationship is itself one of the cases. The cases share
   `R47`, so each starts from what the cases before it left. They run in this order:
   - `shipped`: all four lists, the shipped sequence, with the ignore-empty flag true;
@@ -1704,19 +1721,23 @@ The fixtures of probes 1 to 4 and of session 4 are unchanged. Probe 43 uses the
 existing `usmn_instruments`. Session 5 adds four optional manifest keys. Leave out
 any key you do not give, and its steps are recorded as not run. Prepare the
 fixtures in the same disposable fixture job, never in `B277`. The projection
-surface is the exception: the harness makes it, and its key only names it.
+surface can be the exception: with `construct` true the harness makes it, and its
+key only names it.
 
 | Key | Fixture | Used by |
 | --- | --- | --- |
-| `projection_surface` | `{ "collection", "name" }` under which the harness makes the projection surface in the disposable fixture job: a plane in y = 200 with normal +Y, 400 on a side and centered at (50, 200, 0) in the job's working coordinates, named `<name> plane`, and the surface made from it, named `<name>`, both in that collection. Neither object may already exist in the job. The collection cannot be `B277`. | probe 38's projection steps and probe 46's intersection steps |
+| `projection_surface` | `{ "collection", "name", "construct" }`. `construct` is optional and, when given, must be `true` or `false`; the harness refuses any other value when it reads the manifest. Without `construct`, or with `false`: an existing SA surface object (the harness names it with object type Surface) that lies in the plane y = 200 and covers at least x from -50 to 150 and z from -50 to 50, in the job's working coordinates; no step makes it. With `true`: the collection and name under which the harness makes the projection surface in the disposable fixture job: a plane in y = 200 with normal +Y, 400 on a side and centered at (50, 200, 0) in the job's working coordinates, named `<name> plane`, and the surface made from it, named `<name>`, both in that collection. Both names must be unused in the disposable fixture job. In either form the collection cannot be `B277`. | probe 38's projection steps and probe 46's intersection steps |
 | `robot_link` | `{ "collection", "machine_id", "link_name" }` of a robot or machine model in the job and one of its links | probe 42 |
 | `picture_callout` | `{ "view": { "collection", "name" }, "picture": { "collection", "name" } }` of an existing callout view and a picture in the job; the view may be the one `callout_view` names | probe 46's picture steps |
 | `feature_check` | `{ "collection", "name" }` of a feature check in the job | probe 49's feature check steps |
 
-With that surface, the +Y line from `G1::P5` meets it at (50, 200, 20), and the axis
-of `L46` meets it at (0, 200, 0). The harness makes the surface only in a plan that
-selects probe 38 or 46, and the job is never saved, so each P1 starts from a job
-without it.
+With either form, the +Y line from `G1::P5` meets the surface at (50, 200, 20), and
+the axis of `L46` meets it at (0, 200, 0). The harness makes the surface only with
+`construct` true and only in a plan that selects probe 38 or 46, and the job is
+never saved, so each P1 starts from a job without it. The session 5 runs use the
+constructing form, `"construct": true` (E5). A manifest written before `construct`
+existed, whose `projection_surface` names a surface the operator prepared, keeps
+that meaning: no step makes anything under its name.
 
 **Probe 43's fixture rule (Proposed, E6).** The USMN instrument with the higher
 `instrument_id` is the last instrument added to the fixture job. A robot is an
@@ -1728,7 +1749,7 @@ missing key as `FIXTURE MISSING`. The session 5 part of a manifest:
 
 ```json
 {
-  "projection_surface": { "collection": "B277M", "name": "Surface Y200" },
+  "projection_surface": { "collection": "B277M", "name": "Surface Y200", "construct": true },
   "robot_link": { "collection": "B277M", "machine_id": 2, "link_name": "Link 1" },
   "picture_callout": {
     "view": { "collection": "B277M", "name": "Callouts" },
@@ -1745,9 +1766,10 @@ missing key as `FIXTURE MISSING`. The session 5 part of a manifest:
    evidence. Pass `--harness-revision <sha>` to every harness command.
 2. Write the fixture manifest, then check it with the dry runs of exactly the three
    selections the runs use. Each must exit `0` and print no `FIXTURE MISSING` line
-   that you did not expect. With `projection_surface`, the first public dry run
-   lists the setup steps `s-plane-PS38` and `s-surface-S38`; the probe 42 dry run
-   does not:
+   that you did not expect. Check that the first public dry run shows the form you
+   meant: with `projection_surface` and `construct` true, it lists the setup steps
+   `s-plane-PS38` and `s-surface-S38`; without `construct`, or with it false, it
+   lists neither. The probe 42 dry run never lists them:
 
    ```powershell
    & $probe --phase public-api --dry-run --fixtures <manifest> --probe 38 --probe 39 --probe 40 --probe 41 --probe 43 --probe 44 --probe 45 --probe 46
@@ -1776,9 +1798,12 @@ unknown outcome, which stops its run.
 | P2 | `--phase public-api --probe 42` | as P1 | 38 | 5 to 10 min | 20 min |
 
 The step counts are those of the dry runs with a manifest that gives every session 5
-key. Without `projection_surface`, P1 has 10 fewer steps: the two setup steps are
-not planned, and the eight projection and intersection steps are recorded as not
-run.
+key, with `projection_surface` in the constructing form (`"construct": true`) that
+the session 5 runs use. With `projection_surface` naming an existing surface (no
+`construct`, or `false`), P1 has 2 fewer steps: the two setup steps are not planned.
+Without `projection_surface`, P1 has 10 fewer steps: the two setup steps are not
+planned, and the eight projection and intersection steps are recorded as not run.
+W1 and P2 are the same in every form.
 
 The two admission arguments are the ones the public dry runs print. "Standard
 arguments" are those of [Phase 1](#phase-1-public-api), step 3, as in session 4.
@@ -1846,11 +1871,12 @@ place of R1, W1 in place of R2, and #546 in place of #402:
 - the [abandon rule](#abandon-rule-proposed);
 - the [fallback rules](#fallback-rules-proposed) F1 to F7. In F2, read "a probe 38 to
   49 probe step", and count checks `c38-*` to `c49-*`. F2 has exceptions in session
-  5, the steps later steps rely on: `p38-active-collection`, `p45-relationship` and
-  `p49-geometry` must succeed with MP code 2, and `p48-shipped`, `s-plane-PS38` and
-  `s-surface-S38` must succeed. Their failure is not an answer: it stops the run,
-  which is recorded, and F1 applies. Probe 47 has no such step. In F3, the
-  checkpoints are those of probes 42, 44 and 46;
+  5, the steps later steps rely on: `p38-active-collection`, `p45-relationship`,
+  `p47-cloud`, `p47-relationship` and `p49-geometry` must succeed with MP code 2,
+  `p48-shipped` must succeed, and `s-plane-PS38` and `s-surface-S38`, when planned,
+  must succeed. Their failure is not an answer: it stops the run, which is recorded,
+  and F1 applies. No probe 47 case is such a step. In F3, the checkpoints are those
+  of probes 42, 44 and 46;
 - [postflight](#session-4-postflight): after P1 and P2, stop the server that run
   started, as after R1; after W1 there is no server to stop, as after R2.
 
@@ -1875,7 +1901,7 @@ session 4's [recording](#recording-and-posting) apply. Commit one reviewed summa
 | E2 | The probe build label | `0.13.0-probe-s5`, or the current release line with `-probe-s5`, from this pull request's merge commit. The records keep only a release version or a `-probe-s<n>` build. |
 | E3 | Run order on each target | P1, W1, P2. |
 | E4 | Time boxes and timeouts | As in the run table. The server watchdog of 2 minutes and the harness step timeout of 150 s are session 4's. |
-| E5 | Which optional fixtures to prepare | Give `projection_surface` (the harness makes the surface) and prepare `picture_callout` on both targets: they complete probes 38 and 46. `robot_link` if a robot model can be added. `feature_check` only if a feature check can be prepared. Steps without their fixture are recorded as not run. |
+| E5 | Which optional fixtures to prepare | Give `projection_surface` with `"construct": true` (the harness makes the surface; both names unused in the fixture job) and prepare `picture_callout` on both targets: they complete probes 38 and 46. `robot_link` if a robot model can be added. `feature_check` only if a feature check can be prepared. Steps without their fixture are recorded as not run. |
 | E6 | Probe 43's fixture rule | The USMN instrument with the higher `instrument_id` is the last instrument added to the fixture job, and the job is saved with the instruments' collection active. |
 | E7 | Probe 40's folder | Created by the harness under the operator's temporary folder; deleted by the operator after P1, without opening its files. |
 | E8 | Mesh settings | `Use Scan Direction For Point Normal` false on every mesh step, and a grid spacing of 0.02. |
