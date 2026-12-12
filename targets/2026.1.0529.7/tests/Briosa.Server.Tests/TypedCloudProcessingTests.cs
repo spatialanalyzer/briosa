@@ -190,6 +190,98 @@ public sealed class TypedCloudProcessingTests
         Assert.Empty(worker.Commands);
     }
 
+    // Each omitted size sends its documented default (0.05 and 0.25) on its own,
+    // and an explicit zero is still sent as zero.
+    [Fact]
+    public async Task GeneralMeshSendsEachOmittedSizeAsItsDefaultAndKeepsAnExplicitZero()
+    {
+        var worker = new CloudProcessingWorker();
+        var grpcHost = await GrpcTestHost.StartAsync<CloudAndMeshOperationsService>(worker).ConfigureAwait(true);
+        await using var grpcLifetime = grpcHost.ConfigureAwait(true);
+        var client = new Api.CloudAndMeshOperations.CloudAndMeshOperationsClient(grpcHost.Channel);
+        var options = new CallOptions(deadline: DateTime.UtcNow.AddSeconds(20));
+        Api.GenerateGeneralMeshRequest Mesh() => new()
+        {
+            OutputMeshName = Object("Meshes", "MeshA"), CloudsToMesh = { Object("Scans", "CloudA") }
+        };
+
+        await client.GenerateGeneralMeshAsync(Mesh(), options);
+        var triangleOnly = Mesh();
+        triangleOnly.MaximumTriangleSize = 0.5;
+        await client.GenerateGeneralMeshAsync(triangleOnly, options);
+        var holeOnly = Mesh();
+        holeOnly.SmallestHoleDiameter = 1.5;
+        await client.GenerateGeneralMeshAsync(holeOnly, options);
+        var zeros = Mesh();
+        zeros.MaximumTriangleSize = 0;
+        zeros.SmallestHoleDiameter = 0;
+        await client.GenerateGeneralMeshAsync(zeros, options);
+
+        Assert.Equal(
+            [(0.05, 0.25), (0.5, 0.25), (0.05, 1.5), (0d, 0d)],
+            worker.Commands.Select(command => (MeshSize(command, "Maximum Triangle Size"),
+                MeshSize(command, "Smallest Hole Diameter"))));
+    }
+
+    // The JSON file argument is a plain string, so an embedded file cannot be sent.
+    // Such a request fails validation before dispatch and names the field; an external
+    // file, with embedded_file false or unset, is still sent as its path.
+    [Fact]
+    public async Task GeneralMeshRejectsAnEmbeddedJsonFileBeforeDispatchAndSendsAnExternalOne()
+    {
+        var worker = new CloudProcessingWorker();
+        var grpcHost = await GrpcTestHost.StartAsync<CloudAndMeshOperationsService>(worker).ConfigureAwait(true);
+        await using var grpcLifetime = grpcHost.ConfigureAwait(true);
+        var client = new Api.CloudAndMeshOperations.CloudAndMeshOperationsClient(grpcHost.Channel);
+        var options = new CallOptions(deadline: DateTime.UtcNow.AddSeconds(20));
+        Api.GenerateGeneralMeshRequest Mesh(Api.FileReference jsonFile) => new()
+        {
+            OutputMeshName = Object("Meshes", "MeshA"), CloudsToMesh = { Object("Scans", "CloudA") },
+            JsonFile = jsonFile
+        };
+
+        var exception = await Assert.ThrowsAsync<RpcException>(() => client.GenerateGeneralMeshAsync(
+            Mesh(new() { Path = "mesh.json", EmbeddedFile = true }), options).ResponseAsync);
+
+        Assert.Empty(worker.Commands);
+        Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
+        Assert.Equal("The request is invalid.", exception.Status.Detail);
+        var trailer = Assert.Single(exception.Trailers, entry => entry.Key == GrpcOperationOutcomeMapper.ErrorTrailerName);
+        var operation = GenerateGeneralMeshOperation.Descriptor;
+        Assert.Equal(new Api.OperationError
+        {
+            OperationId = operation.OperationId,
+            Kind = Api.OperationFailureKind.Validation,
+            DiagnosticCode = "request-validation-failed",
+            WorkerGeneration = 0,
+            ExecutionDisposition = Api.ExecutionDisposition.NotStarted,
+            RecoveryGuidance = Api.RecoveryGuidance.None,
+            ReplayGuidance = Api.ReplayGuidance.DoNotReplay,
+            ReplaySafety = operation.ReplaySafety,
+            RequestValidation = new()
+            {
+                FieldPath = "json_file.embedded_file",
+                Constraint = Api.RequestFieldConstraint.SupportedChoice
+            }
+        }, Api.OperationError.Parser.ParseFrom(trailer.ValueBytes));
+        // The trailer is the failure sent without detail, followed by the detail alone.
+        var withoutDetail = Assert.Single(GrpcOperationOutcomeMapper.CreateValidationFailure(
+            operation.OperationId, "request-validation-failed", replaySafety: operation.ReplaySafety).Trailers).ValueBytes;
+        Assert.Equal(withoutDetail, trailer.ValueBytes[..withoutDetail.Length]);
+
+        await client.GenerateGeneralMeshAsync(Mesh(new() { Path = "mesh.json", EmbeddedFile = false }), options);
+        await client.GenerateGeneralMeshAsync(Mesh(new() { Path = "mesh.json" }), options);
+
+        Assert.Equal(2, worker.Commands.Count);
+        Assert.All(worker.Commands, command =>
+        {
+            var jsonFile = Assert.Single(command.InputArguments, argument => argument.Name == "JSON File(optional)");
+            Assert.Equal(WorkerMpValueKind.Text, jsonFile.Kind);
+            Assert.Equal("SetStringArg", jsonFile.SdkBinding);
+            Assert.Equal("mesh.json", jsonFile.RequireValue<WorkerTextValue>().Value);
+        });
+    }
+
     [Fact]
     public void ProcessingOperationsAreTypedAndCloudPointDeletionIsMarkedDestructive()
     {
@@ -224,6 +316,15 @@ public sealed class TypedCloudProcessingTests
     {
         var exception = await Assert.ThrowsAsync<RpcException>(action).ConfigureAwait(false);
         Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
+    }
+
+    // The size the command sends with the exact setter, by MP argument name.
+    private static double MeshSize(WorkerMpCommand command, string name)
+    {
+        var size = Assert.Single(command.InputArguments, argument => argument.Name == name);
+        Assert.Equal(WorkerMpValueKind.FloatingPoint, size.Kind);
+        Assert.Equal("SetDoubleArg", size.SdkBinding);
+        return size.RequireValue<WorkerDoubleValue>().Value;
     }
 
     private static Api.CollectionObjectName Object(string collection, string name) => new()
