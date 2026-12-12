@@ -1663,15 +1663,13 @@ or count. It never records a value, a name from the job, or a path.
   stops the run before any case names an object that was not made. `c47-initial`
   reads `R47`'s associations before anything is set. Each case then sends one Set
   step, `p47-<case>`, and reads the associations back with `c47-<case>`. Only a
-  read-back that succeeds records lists: it compares every list with the list the
+  read-back that succeeds records list counts and comparison flags, never the lists themselves: it compares every list in memory with the list the
   shipped request names (the `<list>_match_control` flags keep their earlier name)
   and records `variation_succeeded`, where false means the case's Set step did not
   succeed. When `c47-initial` records it, it is false, because no Set step precedes
-  it. The lists are the state observed after the attempt; the outcome alone does not
+  it. The counts and flags describe the state observed after the attempt; the outcome alone does not
   show whether anything was rolled back. A read-back that ends in `MpFailed` or
-  `OutputRetrievalFailed` is recorded and the run goes on; it records neither lists
-  nor flag, so read its outcome and its per-output retrieval statuses, and read
-  whether the Set succeeded from the preceding `p47-<case>` step's outcome. Any
+  `OutputRetrievalFailed` is recorded and the run goes on; it records neither counts nor flags, so read its outcome and its per-output retrieval statuses. For a case read-back, read whether the Set succeeded from the preceding `p47-<case>` step's outcome; `c47-initial` has no preceding Set step. Any
   other read-back outcome, such as a rejected `Relationship Name` setter or an
   unknown completion, stops the run. No case is a control that must succeed: whether SA accepts the shipped
   sequence on a geometry relationship is itself one of the cases. The cases share
@@ -1734,7 +1732,7 @@ key only names it.
 With either form, the +Y line from `G1::P5` meets the surface at (50, 200, 20), and
 the axis of `L46` meets it at (0, 200, 0). The harness makes the surface only with
 `construct` true and only in a plan that selects probe 38 or 46, and the job is
-never saved, so each P1 starts from a job without it. The session 5 runs use the
+never saved, so with `construct` true each P1 starts from a job without it. With the existing-surface form, the surface must be in the job before P1 starts. The session 5 runs use the
 constructing form, `"construct": true` (E5). A manifest written before `construct`
 existed, whose `projection_surface` names a surface the operator prepared, keeps
 that meaning: no step makes anything under its name.
@@ -1875,7 +1873,7 @@ place of R1, W1 in place of R2, and #546 in place of #402:
   `p47-cloud`, `p47-relationship` and `p49-geometry` must succeed with MP code 2,
   `p48-shipped` must succeed, and `s-plane-PS38` and `s-surface-S38`, when planned,
   must succeed. Their failure is not an answer: it stops the run, which is recorded,
-  and F1 applies. No probe 47 case is such a step. In F3, the checkpoints are those
+  and F1 applies. No probe 47 case is such a step. The probe 47 read-backs `c47-*` are a second exception to F2: one that ends in `MpFailed` or `OutputRetrievalFailed` is an answer and the run goes on, while a rejected setter or an unknown completion stops the run. In F3, the checkpoints are those
   of probes 42, 44 and 46;
 - [postflight](#session-4-postflight): after P1 and P2, stop the server that run
   started, as after R1; after W1 there is no server to stop, as after R2.

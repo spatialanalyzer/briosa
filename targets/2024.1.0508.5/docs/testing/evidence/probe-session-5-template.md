@@ -102,9 +102,7 @@ Each case starts from what the cases before it left.
 
 Only a read-back that succeeds supplies the per-list counts and flags and
 `variation_succeeded`. A read-back that does not succeed (`MpFailed` or
-`OutputRetrievalFailed`; the run went on) records neither: give its outcome and the
-retrieval status of each output it lists, and read whether the Set succeeded from
-the preceding `p47-<case>` step's outcome. Never fill in a count or flag that the
+`OutputRetrievalFailed`; the run went on) records neither: give its outcome and the retrieval status of each output it lists. For a case read-back, read whether the Set succeeded from the preceding `p47-<case>` step's outcome; `c47-initial` has no preceding Set step. Never fill in a count or flag that the
 record does not give.
 
 Any value the records give as `withheld` (a code, field name or enum value this

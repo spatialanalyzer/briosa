@@ -1099,6 +1099,17 @@ public sealed class SessionFiveProbeTests
             """{ "feature_check": { "collection": "M", "name": "Check", "construct": true } }"""));
     }
 
+    // A repeated key is refused when the manifest is read, so a second construct cannot hide a
+    // first one that is not true or false, or turn a false into a true.
+    [Theory]
+    [InlineData("\"yes\", \"construct\": true")]
+    [InlineData("false, \"construct\": true")]
+    public void TheManifestRefusesARepeatedConstructKey(string values)
+    {
+        Assert.ThrowsAny<JsonException>(() =>
+            ManifestWithSurface($$"""{ "collection": "M", "name": "Surface", "construct": {{values}} }"""));
+    }
+
     [Fact]
     public void OnlyASetupStepMayNameTheProbesItPrepares()
     {

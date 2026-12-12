@@ -13,7 +13,10 @@ internal sealed record FixtureManifest
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        ReadCommentHandling = JsonCommentHandling.Skip
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        // A repeated key is refused, so a later value cannot hide an earlier one that would
+        // have been refused (a second "construct", for example).
+        AllowDuplicateProperties = false
     };
 
     public int SchemaVersion { get; init; }
