@@ -222,15 +222,31 @@ internal static partial class ProbeOperations
         static (invoker, request, options) => Construction(invoker).CreatePictureCalloutAsync(request, options),
         static result => result.Execution);
 
+    // Probes 38 and 46: the harness makes their projection surface from a plane, when the
+    // manifest gives projection_surface.
+    public static ProbeOperation ConstructSurfaceFromPlane { get; } = Op<Api.ConstructSurfaceFromPlaneRequest, Api.ConstructSurfaceFromPlaneResult>(
+        Ops.ConstructionOperations.ConstructSurfaceFromPlaneOperation.Descriptor,
+        Ops.ConstructionOperations.ConstructSurfaceFromPlaneOperation.CreateCommand,
+        static (invoker, request, options) => Construction(invoker).ConstructSurfaceFromPlaneAsync(request, options),
+        static result => result.Execution);
+
+    // Probes 47 and 49: Set Relationship Associated Data and Generate Geometry Relationship
+    // Summary act on geometry relationships, so each probe makes a plane fit of G1.
+    public static ProbeOperation MakeGeometryFitOnlyRelationship { get; } = Op<Api.MakeGeometryFitOnlyRelationshipRequest, Api.MakeGeometryFitOnlyRelationshipResult>(
+        Ops.RelationshipOperations.MakeGeometryFitOnlyRelationshipOperation.Descriptor,
+        Ops.RelationshipOperations.MakeGeometryFitOnlyRelationshipOperation.CreateCommand,
+        static (invoker, request, options) => Relationship(invoker).MakeGeometryFitOnlyRelationshipAsync(request, options),
+        static result => result.Execution);
+
     // Probe 47 (worker): Set Relationship Associated Data, and the associations read back and
-    // compared in memory with what the control step sent.
+    // compared in memory with the lists the shipped request names.
     public static ProbeOperation SetRelationshipAssociatedData { get; } = Op<Api.SetRelationshipAssociatedDataRequest, Api.SetRelationshipAssociatedDataResult>(
         Ops.RelationshipOperations.SetRelationshipAssociatedDataOperation.Descriptor,
         Ops.RelationshipOperations.SetRelationshipAssociatedDataOperation.CreateCommand,
         static (invoker, request, options) => Relationship(invoker).SetRelationshipAssociatedDataAsync(request, options),
         static result => result.Execution);
 
-    // A round's variation step: its observer runs only when the step succeeded, and marks that.
+    // A case's Set step: its observer runs only when the step succeeded, and marks that.
     public static ProbeOperation SetRelationshipAssociatedDataMarking(VariationApplied applied)
     {
         ArgumentNullException.ThrowIfNull(applied);
@@ -400,8 +416,8 @@ internal sealed class ActiveCollectionCheck
 }
 
 /// <summary>
-/// Probe 47: whether one round's variation step succeeded. The step's observer runs only on
-/// success, so a read-back after a variation that did not succeed records that it did not.
+/// Probe 47: whether one case's Set step succeeded. The step's observer runs only on
+/// success, so a read-back after a Set step that did not succeed records that it did not.
 /// </summary>
 internal sealed class VariationApplied
 {
@@ -416,8 +432,8 @@ internal sealed class VariationApplied
 
 /// <summary>
 /// Probe 47: the four association lists read back, each compared in memory with the list the
-/// control step sent, and whether the round's variation succeeded. Only counts and flags are
-/// recorded.
+/// shipped request names (the keys keep the name <c>_match_control</c>), and whether the
+/// case's Set step succeeded. Only counts and flags are recorded.
 /// </summary>
 internal static class AssociatedDataComparison
 {

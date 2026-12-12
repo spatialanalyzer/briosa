@@ -1142,8 +1142,13 @@ internal static partial class ProbeCatalog
         public void Guard(string id, string probe, string purpose, ProbeOperation operation, IMessage request) =>
             _steps.Add(new(id, probe, ProbeStepKind.Guard, Phase, purpose, operation, request, CommandVariant.Shipped, ProbeOutcomes.Succeeded));
 
-        public void Setup(string id, string purpose, ProbeOperation operation, IMessage request) =>
-            _steps.Add(new(id, "setup", ProbeStepKind.Setup, Phase, purpose, operation, request, CommandVariant.Shipped, ProbeOutcomes.Succeeded));
+        // A setup step for named probes only (see ProbeStep.PreparesProbes) gives them; a shared
+        // fixture gives none and stays in every plan.
+        public void Setup(string id, string purpose, ProbeOperation operation, IMessage request, IReadOnlyList<string>? preparesProbes = null) =>
+            _steps.Add(new(id, "setup", ProbeStepKind.Setup, Phase, purpose, operation, request, CommandVariant.Shipped, ProbeOutcomes.Succeeded)
+            {
+                PreparesProbes = preparesProbes ?? []
+            });
 
         public void Check(string id, string probe, string purpose, IMessage request, params ProbeHypothesis[] hypotheses) =>
             _steps.Add(NewCheck(id, probe, purpose, request) with { Hypotheses = hypotheses });

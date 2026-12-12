@@ -629,6 +629,8 @@ internal static class ProbeRecorder
         ArgumentNullException.ThrowIfNull(step);
         return step.Variant.Kind switch
         {
+            VariantKind.OmitArgument when step.Variant.AlsoOmitted.Count > 0 =>
+                $"setters {string.Join(", ", step.Variant.OmittedLabels.Select(static label => $"`{label}`"))} skipped",
             VariantKind.OmitArgument => $"setter `{step.Variant.ArgumentLabel}` skipped",
             VariantKind.BlankArgument => $"`{step.Variant.ArgumentLabel}` blank",
             VariantKind.EmptyListArgument => $"`{step.Variant.ArgumentLabel}` empty list",

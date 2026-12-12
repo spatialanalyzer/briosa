@@ -197,7 +197,7 @@ public sealed class SessionFiveProbeTests
     [Theory]
     [InlineData(38, "p38-active-collection", "p38-project-y")]
     [InlineData(45, "p45-relationship", "c45-auto-vectors")]
-    [InlineData(47, "p47-control-omit-objects-ignore", "p47-omit-objects-ignore")]
+    [InlineData(49, "p49-geometry", "p49-shipped")]
     public async Task AStepLaterStepsRelyOnStopsTheRunUnlessItReturnsMpCodeTwo(int probe, string id, string next)
     {
         if (!OnThisTarget(probe))
@@ -205,7 +205,7 @@ public sealed class SessionFiveProbeTests
             return;
         }
 
-        var phase = probe == 47 ? ProbePhase.Worker : ProbePhase.PublicApi;
+        var phase = probe == 49 ? ProbePhase.Worker : ProbePhase.PublicApi;
         var plan = Select(phase, FullManifest(), probe);
         var step = Step(plan, id);
         Assert.Equal(ProbeOutcomes.Succeeded, step.Acceptable);
@@ -333,43 +333,292 @@ public sealed class SessionFiveProbeTests
         }
     }
 
-    // Probe 47 and 48: one skipped setter per step
+    // Probe 47: a geometry relationship, and its cases in order
+
+    // Every case of probe 47, in run order. The shipped sequence first; then the cases that vary
+    // one setter (Individual Points, then Point Groups, each skipped and empty, with the
+    // ignore-empty flag true and then false); then the cases that send only some lists.
+    private static readonly string[] AssociatedDataCases =
+    [
+        "shipped",
+        "omit-individual-points-ignore", "empty-individual-points-ignore", "omit-individual-points-keep", "empty-individual-points-keep",
+        "omit-point-groups-ignore", "empty-point-groups-ignore", "omit-point-groups-keep", "empty-point-groups-keep",
+        "only-point-groups", "only-individual-points", "only-point-clouds", "only-objects", "only-point-groups-objects",
+        "only-point-groups-again"
+    ];
+
+    private static readonly string[] AssociatedDataLabels = [.. ProbeCatalog.AssociatedDataLists.Select(static list => list.Label)];
+
+    private const string IgnoreEmptyLabel = "Ignore Empty Arguments?";
 
     [Fact]
-    public void EachAssociatedDataStepSkipsOrEmptiesOneSetterAndIsReadBack()
+    public void ProbeFortySevenSetsTheAssociationsOfAHarnessGeometryRelationship()
     {
-        var plan = Select(ProbePhase.Worker, FullManifest(), WorkerRun);
-        var labels = ProbeCatalog.AssociatedDataLists.Select(static list => list.Label).ToList();
-        var varied = plan.Steps.Where(static step => step.Probe == "47" && step.Variant.Kind != VariantKind.Shipped).ToList();
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var relationship = Step(plan, "p47-relationship");
+        var request = Assert.IsType<Api.MakeGeometryFitOnlyRelationshipRequest>(relationship.Request);
 
-        Assert.Equal(9, varied.Count);
-        foreach (var step in varied)
+        Assert.Same(ProbeOperations.MakeGeometryFitOnlyRelationship, relationship.Operation);
+        Assert.Equal((FixtureNames.Collection, SessionFiveNames.AssociatedRelationship, Api.ItemType.Relationship),
+            (request.RelationshipName.CollectionName, request.RelationshipName.ItemName, request.RelationshipName.ItemType));
+        Assert.Equal(Api.GeometryType.Plane, request.GeometryType);
+        var fitted = Assert.Single(request.PointGroupsToFit);
+        Assert.Equal((FixtureNames.Collection, FixtureNames.GroupOne, Api.ObjectType.PointGroup), (fitted.CollectionName, fitted.ObjectName, fitted.ObjectType));
+        Assert.Equal("Make Geometry Fit Only Relationship", relationship.Command.StepName);
+        Assert.Equal(VariantKind.Shipped, relationship.Variant.Kind);
+        Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, relationship.Acceptable);
+
+        // The cloud and the relationship come first, then the read-back before anything is set.
+        var ids = plan.Steps.Where(static step => step.Probe == "47").Select(static step => step.Id).ToList();
+        Assert.Equal(["p47-cloud", "p47-relationship", "c47-initial"], ids.Take(3));
+        Assert.Equal(["p47-relationship"], Step(plan, "c47-initial").Prerequisites);
+
+        // Every Set and read-back names the harness geometry relationship.
+        Assert.All(plan.Steps.Where(static step => step.Probe == "47" && step.Id != "p47-cloud" && step.Id != "p47-relationship"), static step =>
+            Assert.Equal(SessionFiveNames.AssociatedRelationship, step.Request switch
+            {
+                Api.SetRelationshipAssociatedDataRequest set => set.RelationshipName.ItemName,
+                Api.GetRelationshipAssociatedDataRequest get => get.RelationshipName.ItemName,
+                _ => null
+            }));
+    }
+
+    [Fact]
+    public void ProbeFortySevenRunsEveryCaseInOrderEachReadBackWithoutAControl()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var ids = plan.Steps.Where(static step => step.Probe == "47").Select(static step => step.Id).ToList();
+        string[] expected = ["p47-cloud", "p47-relationship", "c47-initial", .. AssociatedDataCases.SelectMany(static name => new[] { $"p47-{name}", $"c47-{name}" })];
+
+        Assert.Equal(expected, ids);
+        Assert.Equal(33, ids.Count);
+
+        // No step of probe 47 must succeed for the next to run: no case is a control.
+        Assert.All(plan.Steps.Where(static step => step.Probe == "47"), static step => Assert.Null(step.Requirement));
+        const ProbeOutcomes readBack = ProbeOutcomes.Succeeded | ProbeOutcomes.MpFailed | ProbeOutcomes.OutputRetrievalFailed;
+        foreach (var name in AssociatedDataCases)
         {
-            var sent = step.Command.InputArguments.Select(static argument => argument.Name).ToList();
-            var control = Step(plan, step.Id.Replace("p47-", "p47-control-", StringComparison.Ordinal));
-            Assert.Equal(VariantKind.Shipped, control.Variant.Kind);
-            Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (control.Acceptable, control.Requirement?.Description));
-            Assert.Equal(control.Id, Assert.Single(step.Prerequisites));
-            if (step.Variant.Kind == VariantKind.OmitArgument)
-            {
-                Assert.Equal(labels.Count - 1, sent.Count(labels.Contains));
-                Assert.DoesNotContain(step.Variant.ArgumentLabel, sent);
-                var ignore = step.Id.EndsWith("-ignore", StringComparison.Ordinal);
-                Assert.Equal(new WorkerBooleanValue(ignore), Input(step, "Ignore Empty Arguments?").Value);
-            }
-            else
-            {
-                Assert.Equal((VariantKind.EmptyListArgument, "Point Groups"), (step.Variant.Kind, step.Variant.ArgumentLabel));
-                Assert.Empty(Assert.IsType<WorkerCollectionObjectNameListValue>(Input(step, "Point Groups").Value).Values);
-            }
-
-            var check = Step(plan, "c" + step.Id[1..]);
-            Assert.Equal(step.Id, Assert.Single(check.Prerequisites));
-            Assert.EndsWith("_match_control", Assert.Single(check.Hypotheses).ObservationKey, StringComparison.Ordinal);
+            var set = Step(plan, $"p47-{name}");
+            var check = Step(plan, $"c47-{name}");
+            Assert.Equal(["p47-cloud", "p47-relationship"], set.Prerequisites);
+            Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, set.Acceptable);
+            Assert.Equal("Set Relationship Associated Data", set.Command.StepName);
+            Assert.Equal([set.Id], check.Prerequisites);
+            Assert.Equal(readBack, check.Acceptable);
+            Assert.Empty(check.Hypotheses);
+            Assert.Equal("Get Relationship Associated Data", check.Command.StepName);
         }
 
-        Assert.Equal(labels, varied.Where(static step => step.Variant.Kind == VariantKind.OmitArgument)
-            .Select(static step => step.Variant.ArgumentLabel!).Distinct());
+        Assert.Equal(readBack, Step(plan, "c47-initial").Acceptable);
+    }
+
+    [Fact]
+    public void EachProbeFortySevenCaseSendsWhatItsNameSays()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var shipped = Step(plan, "p47-shipped");
+        Assert.Equal(VariantKind.Shipped, shipped.Variant.Kind);
+        Assert.Equal(Described(shipped.ShippedCommand.InputArguments), Described(shipped.Command.InputArguments));
+        Assert.Equal(new WorkerBooleanValue(true), Input(shipped, IgnoreEmptyLabel).Value);
+
+        // One setter varied per step, with the flag the case names.
+        foreach (var (label, list) in new[] { ("Individual Points", "individual-points"), ("Point Groups", "point-groups") })
+        {
+            foreach (var (flag, ignore) in new[] { ("ignore", true), ("keep", false) })
+            {
+                var omitted = Step(plan, $"p47-omit-{list}-{flag}");
+                Assert.Equal((VariantKind.OmitArgument, label), (omitted.Variant.Kind, omitted.Variant.ArgumentLabel));
+                Assert.Empty(omitted.Variant.AlsoOmitted);
+                Assert.Equal(AssociatedDataLabels.Where(other => other != label), Sent(omitted));
+                Assert.Equal(new WorkerBooleanValue(ignore), Input(omitted, IgnoreEmptyLabel).Value);
+
+                var empty = Step(plan, $"p47-empty-{list}-{flag}");
+                Assert.Equal((VariantKind.EmptyListArgument, label), (empty.Variant.Kind, empty.Variant.ArgumentLabel));
+                Assert.Equal(AssociatedDataLabels, Sent(empty));
+                var emptied = Input(empty, label);
+                var shippedList = Input(shipped, label);
+                Assert.Equal((shippedList.Kind, shippedList.SdkBinding), (emptied.Kind, emptied.SdkBinding));
+                Assert.Empty(emptied.Value switch
+                {
+                    WorkerPointNameListValue points => points.Values.Cast<object>(),
+                    WorkerCollectionObjectNameListValue objects => objects.Values.Cast<object>(),
+                    _ => throw new InvalidOperationException("Unexpected list kind.")
+                });
+                Assert.Equal(new WorkerBooleanValue(ignore), Input(empty, IgnoreEmptyLabel).Value);
+
+                // Everything but the varied list is the shipped sequence for that flag.
+                Assert.Equal(Described(empty.ShippedCommand.InputArguments.Where(argument => argument.Name != label)),
+                    Described(empty.Command.InputArguments.Where(argument => argument.Name != label)));
+                Assert.Equal(Described(omitted.ShippedCommand.InputArguments.Where(argument => argument.Name != label)),
+                    Described(omitted.Command.InputArguments));
+            }
+        }
+
+        // Only some lists sent: every other list setter skipped in the one step, the flag true.
+        foreach (var (name, sent) in new (string, string[])[]
+        {
+            ("point-groups", ["Point Groups"]), ("individual-points", ["Individual Points"]), ("point-clouds", ["Point Clouds"]),
+            ("objects", ["Objects"]), ("point-groups-objects", ["Point Groups", "Objects"]), ("point-groups-again", ["Point Groups"])
+        })
+        {
+            var step = Step(plan, $"p47-only-{name}");
+            Assert.Equal(VariantKind.OmitArgument, step.Variant.Kind);
+            Assert.Equal(AssociatedDataLabels.Except(sent), step.Variant.OmittedLabels);
+            Assert.Equal(sent.Order(StringComparer.Ordinal), Sent(step).Order(StringComparer.Ordinal));
+            Assert.Equal(["Relationship Name", .. AssociatedDataLabels.Where(sent.Contains), IgnoreEmptyLabel],
+                step.Command.InputArguments.Select(static argument => argument.Name));
+            Assert.Equal(new WorkerBooleanValue(true), Input(step, IgnoreEmptyLabel).Value);
+            Assert.Equal(Described(step.ShippedCommand.InputArguments.Where(argument => !step.Variant.OmittedLabels.Contains(argument.Name))),
+                Described(step.Command.InputArguments));
+        }
+    }
+
+    private static IEnumerable<string> Sent(ProbeStep step) =>
+        step.Command.InputArguments.Select(static argument => argument.Name).Where(AssociatedDataLabels.Contains);
+
+    // Each argument as text, value included, so arguments built by two calls compare by content.
+    private static List<string> Described(IEnumerable<WorkerMpInputArgument> arguments) =>
+        [.. arguments.Select(static argument =>
+            $"{argument.Name}|{argument.Kind}|{argument.SdkBinding}|{JsonSerializer.Serialize(argument.Value, argument.Value.GetType())}")];
+
+    // OmitAll: several setters skipped in one step (probe 47 only)
+
+    private static WorkerMpCommand AssociatedDataCommand(string operationId = ProbePlan.AssociatedDataOperation) => new(
+        operationId,
+        "Set Relationship Associated Data",
+        [
+            new WorkerMpInputArgument("Relationship Name", WorkerMpValueKind.CollectionObjectName,
+                new WorkerCollectionObjectNameValue("B277", "R47", WorkerObjectTypeValue.Any), "SetCollectionObjectNameArg2"),
+            new WorkerMpInputArgument("Individual Points", WorkerMpValueKind.PointNameList,
+                new WorkerPointNameListValue([new WorkerPointNameValue("B277", "G1", "P1")]), "SetPointNameRefListArg"),
+            new WorkerMpInputArgument("Point Groups", WorkerMpValueKind.CollectionObjectNameList,
+                new WorkerCollectionObjectNameListValue([new WorkerCollectionObjectNameValue("B277", "G2", WorkerObjectTypeValue.PointGroup)]),
+                "SetCollectionObjectNameRefListArg"),
+            new WorkerMpInputArgument("Point Clouds", WorkerMpValueKind.CollectionObjectNameList,
+                new WorkerCollectionObjectNameListValue([new WorkerCollectionObjectNameValue("B277", "C47", WorkerObjectTypeValue.Cloud)]),
+                "SetCollectionObjectNameRefListArg"),
+            new WorkerMpInputArgument("Objects", WorkerMpValueKind.CollectionObjectNameList,
+                new WorkerCollectionObjectNameListValue([new WorkerCollectionObjectNameValue("B277", "PA", WorkerObjectTypeValue.Plane)]),
+                "SetCollectionObjectNameRefListArg"),
+            new WorkerMpInputArgument(IgnoreEmptyLabel, WorkerMpValueKind.Logical, new WorkerBooleanValue(true), "SetBoolArg")
+        ],
+        []);
+
+    [Fact]
+    public void OmitAllSkipsEveryNamedSetterAndNothingElse()
+    {
+        var shipped = AssociatedDataCommand();
+        var variant = CommandVariant.OmitAll("Point Clouds", "Individual Points", "Objects");
+        var varied = variant.Apply(shipped);
+
+        Assert.Equal(["Relationship Name", "Point Groups", IgnoreEmptyLabel], varied.InputArguments.Select(static argument => argument.Name));
+        Assert.Equal((shipped.OperationId, shipped.StepName), (varied.OperationId, varied.StepName));
+        Assert.Same(shipped.InputArguments[2], varied.InputArguments[1]);
+        Assert.Equal(shipped.OutputArguments, varied.OutputArguments);
+        Assert.Equal(["Point Clouds", "Individual Points", "Objects"], variant.OmittedLabels);
+        Assert.Equal((VariantKind.OmitArgument, "Point Clouds"), (variant.Kind, variant.ArgumentLabel));
+
+        // Each skipped label is reported as omitted; every other label as sent.
+        Assert.All(variant.OmittedLabels, label => Assert.Equal("omitted", variant.TreatmentOf(label)));
+        Assert.All(varied.InputArguments, argument => Assert.Equal("value", variant.TreatmentOf(argument.Name)));
+        Assert.Empty(CommandVariant.Omit("Objects").AlsoOmitted);
+        Assert.Equal(["Objects"], CommandVariant.Omit("Objects").OmittedLabels);
+        Assert.Empty(CommandVariant.EmptyList("Objects").OmittedLabels);
+    }
+
+    [Fact]
+    public void OmitAllRefusesAnUnknownRepeatedOrMissingLabel()
+    {
+        var shipped = AssociatedDataCommand();
+
+        // Every label must name exactly one shipped input, the first one and each further one.
+        Assert.Throws<InvalidOperationException>(() => CommandVariant.OmitAll("Individual Points", "Missing").Apply(shipped));
+        Assert.Throws<InvalidOperationException>(() => CommandVariant.OmitAll("Missing", "Individual Points").Apply(shipped));
+        Assert.Throws<InvalidOperationException>(() => CommandVariant.OmitAll("Individual Points", "point groups").Apply(shipped));
+        Assert.Throws<ArgumentException>(() => CommandVariant.OmitAll("Objects", "Objects"));
+        Assert.Throws<ArgumentException>(() => CommandVariant.OmitAll("Objects", "Point Clouds", "Objects"));
+        Assert.Throws<ArgumentException>(() => CommandVariant.OmitAll("Objects"));
+        Assert.Throws<ArgumentException>(() => CommandVariant.OmitAll("Objects", " "));
+        Assert.Throws<ArgumentException>(() => CommandVariant.OmitAll(" ", "Objects"));
+    }
+
+    [Fact]
+    public void ThePlanAcceptsSeveralSkippedSettersOnlyAmongTheAssociatedDataLists()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47, 49);
+        var only = Step(plan, "p47-only-point-groups") with { Prerequisites = [] };
+        ProbePlan.Validate(ProbePhase.Worker, [only]);
+
+        // Another of its labels, a non-list label, or another operation: refused before anything is sent.
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [only with { Variant = CommandVariant.OmitAll("Individual Points", "Relationship Name") }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [only with { Variant = CommandVariant.OmitAll("Objects", IgnoreEmptyLabel) }]));
+        var summary = Step(plan, "p49-shipped") with { Prerequisites = [], Variant = CommandVariant.OmitAll(ProbeCatalog.SummaryListLabel, "Summary Table Name") };
+        var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [summary]));
+        Assert.Contains("skips several setters outside the list setters of Set Relationship Associated Data", exception.Message, StringComparison.Ordinal);
+
+        // An unknown label fails when the plan builds the command.
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker,
+            [only with { Variant = CommandVariant.OmitAll("Objects", "Missing") }]));
+
+        // One skipped setter stays allowed on any operation, as before.
+        ProbePlan.Validate(ProbePhase.Worker, [Step(plan, "p49-shipped") with { Prerequisites = [], Variant = CommandVariant.Omit("Summary Table Name") }]);
+    }
+
+    [Fact]
+    public void TheDryRunAndTheRecordNameEverySkippedSetter()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var step = Step(plan, "p47-only-point-groups");
+        var lines = ProbePlan.DescribeSequence(step);
+
+        Assert.Equal(
+        [
+            "SetStep \"Set Relationship Associated Data\"",
+            "SetCollectionObjectNameArg2 \"Relationship Name\" = value",
+            "SetPointNameRefListArg \"Individual Points\" OMITTED (setter not called)",
+            "SetCollectionObjectNameRefListArg \"Point Groups\" = value",
+            "SetCollectionObjectNameRefListArg \"Point Clouds\" OMITTED (setter not called)",
+            "SetCollectionObjectNameRefListArg \"Objects\" OMITTED (setter not called)",
+            "SetBoolArg \"Ignore Empty Arguments?\" = value",
+            "ExecuteStep; GetMPStepResult (MP code 2 is success)"
+        ], lines);
+        var dryRun = plan.RenderDryRun();
+        Assert.Contains(string.Join('\n', lines.Select(static line => "      " + line)), dryRun, StringComparison.Ordinal);
+        Assert.Equal("setters `Individual Points`, `Point Clouds`, `Objects` skipped", ProbeRecorder.VariantText(step));
+        Assert.Equal("setter `Point Groups` skipped", ProbeRecorder.VariantText(Step(plan, "p47-omit-point-groups-keep")));
+        Assert.Equal("`Individual Points` empty list", ProbeRecorder.VariantText(Step(plan, "p47-empty-individual-points-ignore")));
+        Assert.Contains("SetPointNameRefListArg \"Individual Points\" = EMPTY LIST", dryRun, StringComparison.Ordinal);
+    }
+
+    // The empty point name list (probe 47 only)
+
+    [Fact]
+    public void ThePlanAcceptsAnEmptyPointNameListOnlyAsTheAssociatedIndividualPoints()
+    {
+        var worker = Select(ProbePhase.Worker, FullManifest(), 47);
+        var empty = Step(worker, "p47-empty-individual-points-ignore") with { Prerequisites = [] };
+        ProbePlan.Validate(ProbePhase.Worker, [empty]);
+        Assert.Empty(Assert.IsType<WorkerPointNameListValue>(Input(empty, "Individual Points").Value).Values);
+
+        // The empty point name list exists as a value, but another operation's point name list
+        // is refused, here probe 38's projection sources sent from the worker phase.
+        var projection = Step(Select(ProbePhase.PublicApi, FullManifest(), 38), "p38-project-y");
+        var label = projection.ShippedCommand.InputArguments.Single(static argument => argument.Kind == WorkerMpValueKind.PointNameList).Name;
+        var elsewhere = projection with
+        {
+            Phase = ProbePhase.Worker,
+            Variant = CommandVariant.EmptyList(label),
+            Prerequisites = [],
+            RequiredFixture = null
+        };
+        Assert.Empty(Assert.IsType<WorkerPointNameListValue>(elsewhere.Command.InputArguments.Single(argument => argument.Name == label).Value).Values);
+        var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [elsewhere]));
+        Assert.Contains("empties a point name list other than the Individual Points of Set Relationship Associated Data", exception.Message, StringComparison.Ordinal);
+
+        // A collection object name list may still be emptied, as probes 33 and 47 do.
+        ProbePlan.Validate(ProbePhase.Worker, [Step(worker, "p47-empty-point-groups-keep") with { Prerequisites = [] }]);
     }
 
     [Fact]
@@ -394,7 +643,37 @@ public sealed class SessionFiveProbeTests
         }
     }
 
-    // Probe 49: the one new variation
+    // Probe 49: a geometry relationship, and the one new variation
+
+    [Fact]
+    public void ProbeFortyNineSummarizesAHarnessGeometryRelationshipMadeFirst()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 49);
+        var geometry = Step(plan, "p49-geometry");
+        var request = Assert.IsType<Api.MakeGeometryFitOnlyRelationshipRequest>(geometry.Request);
+
+        Assert.Same(ProbeOperations.MakeGeometryFitOnlyRelationship, geometry.Operation);
+        Assert.Equal((FixtureNames.Collection, SessionFiveNames.SummaryRelationship, Api.ItemType.Relationship),
+            (request.RelationshipName.CollectionName, request.RelationshipName.ItemName, request.RelationshipName.ItemType));
+        Assert.Equal(Api.GeometryType.Plane, request.GeometryType);
+        Assert.Equal(FixtureNames.GroupOne, Assert.Single(request.PointGroupsToFit).ObjectName);
+        Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (geometry.Acceptable, geometry.Requirement?.Description));
+        Assert.Empty(geometry.Prerequisites);
+
+        // The relationship steps name it; the feature check steps do not depend on it.
+        Assert.Equal(["p49-geometry", "p49-shipped", "p49-relationship", "p49-feature-shipped", "p49-feature-typed"],
+            plan.Steps.Where(static step => step.Probe == "49").Select(static step => step.Id));
+        Assert.Equal(["p49-geometry"], Step(plan, "p49-shipped").Prerequisites);
+        Assert.Equal(["p49-shipped"], Step(plan, "p49-relationship").Prerequisites);
+        foreach (var id in new[] { "p49-shipped", "p49-relationship" })
+        {
+            var named = Assert.Single(((Api.GenerateGeometryRelationshipSummaryRequest)Step(plan, id).Request).RelationshipRefList);
+            Assert.Equal((FixtureNames.Collection, SessionFiveNames.SummaryRelationship), (named.CollectionName, named.ItemName));
+        }
+
+        Assert.DoesNotContain("p49-geometry", Step(plan, "p49-feature-typed").Prerequisites);
+        Assert.Empty(Step(plan, "p49-feature-shipped").Prerequisites);
+    }
 
     [Fact]
     public void TheRetypedEntryIsTheStepsOneVariation()
@@ -408,7 +687,7 @@ public sealed class SessionFiveProbeTests
         Assert.Equal(WorkerObjectTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionObjectNameListValue>(shipped.Value).Values).ObjectType);
         Assert.Equal((WorkerMpValueKind.CollectionItemNameList, shipped.SdkBinding), (relationship.Kind, relationship.SdkBinding));
         var entry = Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(relationship.Value).Values);
-        Assert.Equal((FixtureNames.Collection, FixtureNames.Relationship, WorkerItemTypeValue.Relationship), (entry.CollectionName, entry.ItemName, entry.ItemType));
+        Assert.Equal((FixtureNames.Collection, SessionFiveNames.SummaryRelationship, WorkerItemTypeValue.Relationship), (entry.CollectionName, entry.ItemName, entry.ItemType));
         Assert.Equal(WorkerItemTypeValue.FeatureCheck, Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(feature.Value).Values).ItemType);
         Assert.Equal(FixtureKeys.FeatureCheck, Step(plan, "p49-feature-typed").RequiredFixture);
 
@@ -634,6 +913,99 @@ public sealed class SessionFiveProbeTests
         Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [step, step with { Id = "p40-file-again" }]));
         Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi,
             [Step(plan, "p40-grid") with { JsonFile = step.JsonFile }]));
+    }
+
+    // Probes 38 and 46: the projection surface the harness makes
+
+    private static readonly string[] SurfaceSetupSteps = ["s-plane-PS38", "s-surface-S38"];
+
+    [Fact]
+    public void TheHarnessMakesTheManifestsSurfaceInTwoSetupStepsBeforeItIsUsed()
+    {
+        var manifest = FullManifest();
+        var plan = Select(ProbePhase.PublicApi, manifest, PublicRun);
+        var ids = plan.Steps.Select(static step => step.Id).ToList();
+        var surface = manifest.ProjectionSurface!;
+
+        var plane = Step(plan, "s-plane-PS38");
+        var made = Step(plan, "s-surface-S38");
+        Assert.All(new[] { plane, made }, static step =>
+        {
+            Assert.Equal((ProbeStepKind.Setup, "setup", ProbeOutcomes.Succeeded), (step.Kind, step.Probe, step.Acceptable));
+            Assert.Equal(ProbeCatalog.SurfaceProbes, step.PreparesProbes);
+            Assert.Null(step.RequiredFixture);
+            Assert.Null(step.CreatesFixture);
+        });
+        Assert.Same(ProbeOperations.ConstructPlane, plane.Operation);
+        Assert.Same(ProbeOperations.ConstructSurfaceFromPlane, made.Operation);
+
+        // A plane in y = 200, normal +Y, 400 on a side, named after the manifest's surface in its
+        // collection, then that plane converted to the surface the manifest names.
+        var planeRequest = Assert.IsType<Api.ConstructPlaneRequest>(plane.Request);
+        Assert.Equal((surface.Collection, surface.Name + " plane", Api.ObjectType.Plane),
+            (planeRequest.PlaneName.CollectionName, planeRequest.PlaneName.ObjectName, planeRequest.PlaneName.ObjectType));
+        Assert.Equal((50.0, 200.0, 0.0), (planeRequest.PlaneCenter.X, planeRequest.PlaneCenter.Y, planeRequest.PlaneCenter.Z));
+        Assert.Equal((0.0, 1.0, 0.0), (planeRequest.PlaneNormal.X, planeRequest.PlaneNormal.Y, planeRequest.PlaneNormal.Z));
+        Assert.Equal(400, planeRequest.PlaneEdgeDimension);
+        var surfaceRequest = Assert.IsType<Api.ConstructSurfaceFromPlaneRequest>(made.Request);
+        Assert.Equal((surface.Collection, surface.Name, Api.ObjectType.Surface),
+            (surfaceRequest.ResultingSurfaceName.CollectionName, surfaceRequest.ResultingSurfaceName.ObjectName, surfaceRequest.ResultingSurfaceName.ObjectType));
+        Assert.Equal(planeRequest.PlaneName, surfaceRequest.PlaneName);
+
+        // Both run after probe 38's frame steps and before any step that names the surface.
+        Assert.Equal(ids.IndexOf("s-plane-PS38") + 1, ids.IndexOf("s-surface-S38"));
+        Assert.True(ids.IndexOf("c38-copy") < ids.IndexOf("s-plane-PS38"));
+        Assert.True(ids.IndexOf("s-surface-S38") < ids.IndexOf("p38-active-collection"));
+        var projection = (Api.ConstructPointsAtProjectionOnSurfacesParallelToWcfAxisRequest)Step(plan, "p38-project-y").Request;
+        Assert.Equal(surfaceRequest.ResultingSurfaceName, Assert.Single(projection.SurfaceList));
+        var intersection = (Api.ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfacesRequest)Step(plan, "p46-point-suffix-absent").Request;
+        Assert.Equal(surfaceRequest.ResultingSurfaceName, Assert.Single(intersection.SurfaceList));
+    }
+
+    [Fact]
+    public void TheSurfaceSetupStepsArePlannedOnlyWithTheManifestsSurfaceAndAProbeThatUsesIt()
+    {
+        bool HasSurfaceSteps(ProbePlan plan) => SurfaceSetupSteps.All(id => plan.CatalogSteps.Any(step => step.Id == id));
+        bool HasNone(ProbePlan plan) => !plan.CatalogSteps.Any(step => SurfaceSetupSteps.Contains(step.Id));
+
+        // With the manifest's surface: in a plan that holds probe 38 or 46.
+        Assert.True(HasSurfaceSteps(Select(ProbePhase.PublicApi, FullManifest(), 38)));
+        Assert.True(HasSurfaceSteps(Select(ProbePhase.PublicApi, FullManifest(), 46)));
+        Assert.True(HasSurfaceSteps(Select(ProbePhase.PublicApi, FullManifest(), 38, 46)));
+
+        // Not with probe 42 alone, nor with another public probe, nor in the default plan.
+        Assert.True(HasNone(Select(ProbePhase.PublicApi, FullManifest(), 42)));
+        Assert.True(HasNone(Select(ProbePhase.PublicApi, FullManifest(), 41, 44)));
+        Assert.True(HasNone(ProbePlan.Create(ProbePhase.PublicApi, FullManifest())));
+        Assert.True(HasNone(ProbePlan.Create(ProbePhase.PublicApi, FixtureManifest.Placeholder)));
+        Assert.True(HasNone(ProbePlan.Create(ProbePhase.PublicApi, FullManifest(), [12])));
+
+        // Without the manifest's surface: never, and its steps are recorded as missing.
+        var without = Select(ProbePhase.PublicApi, TestSupport.SentinelManifest(), 38, 46);
+        Assert.True(HasNone(without));
+        Assert.Contains(FixtureKeys.ProjectionSurface, without.MissingFixtures);
+
+        // The worker phase never makes it.
+        Assert.True(HasNone(Select(ProbePhase.Worker, FullManifest(), WorkerRun)));
+    }
+
+    [Fact]
+    public void OnlyASetupStepMayNameTheProbesItPrepares()
+    {
+        var plan = Select(ProbePhase.PublicApi, FullManifest(), 38);
+        ProbePlan.Validate(ProbePhase.PublicApi, [Step(plan, "s-plane-PS38")]);
+
+        var probe = Step(plan, "p38-frame") with { PreparesProbes = ["38"] };
+        var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.PublicApi, [probe]));
+        Assert.Contains("only a setup step may do", exception.Message, StringComparison.Ordinal);
+
+        // A setup step for named probes is dropped when none of them is selected.
+        var catalog = new[] { Step(plan, "g-collections-before"), Step(plan, "s-plane-PS38"), Step(plan, "p38-frame") };
+        Assert.Equal(["g-collections-before", "s-plane-PS38", "p38-frame"],
+            ProbePlan.SelectSteps(ProbePhase.PublicApi, catalog, [38]).Select(static step => step.Id));
+        var other = catalog.Append(Step(Select(ProbePhase.PublicApi, FullManifest(), 41), "p41-zxz")).ToList();
+        Assert.Equal(["g-collections-before", "p41-zxz"], ProbePlan.SelectSteps(ProbePhase.PublicApi, other, [41]).Select(static step => step.Id));
+        Assert.Equal(["g-collections-before"], ProbePlan.SelectSteps(ProbePhase.PublicApi, catalog, []).Select(static step => step.Id));
     }
 
     // Fixtures and records
@@ -920,16 +1292,16 @@ public sealed class SessionFiveProbeTests
     }
 
     [Fact]
-    public void TheAssociationsReadBackAreComparedWithTheControlPerList()
+    public void TheAssociationsReadBackAreComparedWithTheShippedRequestPerList()
     {
         var plan = Select(ProbePhase.Worker, FullManifest(), 47);
-        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-control-omit-objects-ignore").Request;
-        var check = Step(plan, "c47-omit-objects-ignore");
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var check = Step(plan, "c47-omit-point-groups-ignore");
         WorkerRetrievedOutput Objects(string name, params WorkerCollectionObjectNameValue[] values) =>
             new(name, WorkerMpValueKind.CollectionObjectNameList, new WorkerCollectionObjectNameListValue(values));
         IReadOnlyList<WorkerMpOutputValue> Outputs(params WorkerCollectionObjectNameValue[] objects) =>
         [
-            new WorkerRetrievedOutput("Relationship Type", WorkerMpValueKind.Text, new WorkerTextValue("Points to Points")),
+            new WorkerRetrievedOutput("Relationship Type", WorkerMpValueKind.Text, new WorkerTextValue("Geometry")),
             new WorkerRetrievedOutput("Individual Points", WorkerMpValueKind.PointNameList, new WorkerPointNameListValue(
                 [.. control.IndividualPoints.Values.Select(static point => new WorkerPointNameValue(point.CollectionName, point.GroupName, point.TargetName))])),
             Objects("Point Groups", [.. control.PointGroups.Values.Select(static item => new WorkerCollectionObjectNameValue(item.CollectionName, item.ObjectName, WorkerObjectTypeValue.PointGroup))]),
@@ -945,8 +1317,8 @@ public sealed class SessionFiveProbeTests
         Assert.Equal(("0", "false", "true"), (cleared["objects_count"], cleared["objects_match_control"], cleared["point_groups_match_control"]));
         Assert.Equal("1", same["individual_points_count"]);
 
-        // The variation's observer runs only when the worker reports success, which marks its
-        // round: a read-back after a variation that did not succeed records that it did not.
+        // The Set step's observer runs only when the worker reports success, which marks its
+        // case: a read-back after a Set step that did not succeed records that it did not.
         void Vary(string id, WorkerMpExecutionResult execution)
         {
             var variation = Step(plan, id);
@@ -956,11 +1328,14 @@ public sealed class SessionFiveProbeTests
 
         string ReadBack(string id) => Step(plan, id).Operation.ObserveWorker(check.Request, Outputs())["variation_succeeded"];
         Assert.Equal("false", same["variation_succeeded"]);
-        Vary("p47-omit-objects-ignore", new WorkerMpResultAvailable(0, 1, [], "mp-command-failed"));
-        Assert.Equal("false", ReadBack("c47-omit-objects-ignore"));
-        Vary("p47-omit-objects-ignore", new WorkerMpResultAvailable(2, 1, [], null));
-        Assert.Equal("true", ReadBack("c47-omit-objects-ignore"));
-        Assert.Equal("false", ReadBack("c47-omit-objects-keep"));
+        Vary("p47-omit-point-groups-ignore", new WorkerMpResultAvailable(0, 1, [], "mp-command-failed"));
+        Assert.Equal("false", ReadBack("c47-omit-point-groups-ignore"));
+        Vary("p47-omit-point-groups-ignore", new WorkerMpResultAvailable(2, 1, [], null));
+        Assert.Equal("true", ReadBack("c47-omit-point-groups-ignore"));
+        Assert.Equal("false", ReadBack("c47-omit-point-groups-keep"));
+
+        // The read-back before anything is set has no case of its own, so it never records success.
+        Assert.Equal("false", ReadBack("c47-initial"));
     }
 
     private static WorkerExecutionResponse Completed(WorkerMpExecutionResult execution) => new(

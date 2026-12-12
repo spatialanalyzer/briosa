@@ -182,6 +182,11 @@ internal sealed record ProbeStep(
     // Fixture key this step creates when it succeeds.
     public string? CreatesFixture { get; init; }
 
+    // Setup steps only: the probes this step prepares an object for (session 5's projection
+    // surface, for probes 38 and 46). A plan keeps the step only when it holds one of them;
+    // empty means every plan keeps it, as for the shared fixtures.
+    public IReadOnlyList<string> PreparesProbes { get; init; } = [];
+
     public bool RequiresOperator { get; init; }
 
     public OperatorCheckpoint Checkpoints { get; init; }

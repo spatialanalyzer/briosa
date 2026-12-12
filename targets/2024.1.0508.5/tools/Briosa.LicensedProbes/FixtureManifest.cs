@@ -54,8 +54,9 @@ internal sealed record FixtureManifest
 
     // Licensed session 5 (#546). Each is optional, as in session 4.
 
-    // Probes 38 and 46: a surface that a line from B277::G1::P5 along +Y meets, and that the
-    // lines from P5 along X and Z, and the line through P1 and P3, are placed as the runbook says.
+    // Probes 38 and 46: the collection and name under which the harness makes the projection
+    // surface (and its plane, named with " plane" added) in the disposable fixture job. Neither
+    // object may already exist there. The runbook gives the plane's place and size.
     public ManifestObject? ProjectionSurface { get; init; }
 
     // Probe 42: a robot machine and one of its link names, for Get Robot/Machine Model Link Parameters.
