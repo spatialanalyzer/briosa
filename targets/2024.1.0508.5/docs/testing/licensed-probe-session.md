@@ -1518,8 +1518,11 @@ question is SpatialAnalyzer's reaction, not whether the mapping is as described:
 every public step is the shipped sequence for its request, and every worker step
 starts from that sequence.
 
-**Status: prepared, not run.** Nothing in this section may run against a licensed
-SpatialAnalyzer until the maintainer authorizes the session, and again at each
+**Status: ran on 2026-12-11 with partial coverage.** The session 5 entry under
+[Recorded sessions](#recorded-sessions) links to the record, which gives the harness
+revisions, settings, departures and unrun cases. The instructions below describe
+the current plan. Nothing in this section may run against a licensed
+SpatialAnalyzer until the maintainer authorizes a session, and again at each
 authorization point below (AGENTS.md validation level 5). Every rule marked
 **Proposed** is a recommendation until the maintainer agrees to it on #546; change
 it to **Agreed** with the date before the session starts.
