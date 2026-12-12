@@ -1620,7 +1620,7 @@ public sealed class SessionFiveProbeTests
         Assert.All(publicPlan.ServerAdmissionArguments.Concat(publicPlan.ServerSettingArguments),
             argument => Assert.Contains("`" + argument + "`", Row("P1"), StringComparison.Ordinal));
         Assert.Contains("| as P1 |", Row("P2"), StringComparison.Ordinal);
-        Assert.Contains("**Status: prepared, not run.**", section, StringComparison.Ordinal);
+        Assert.Contains("**Status: ran on 2026-12-11 with partial coverage.**", section, StringComparison.Ordinal);
     }
 
     private static ProbeOptions ParseRunbookCommand(string text)

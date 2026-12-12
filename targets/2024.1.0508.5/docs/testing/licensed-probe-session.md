@@ -1518,8 +1518,11 @@ question is SpatialAnalyzer's reaction, not whether the mapping is as described:
 every public step is the shipped sequence for its request, and every worker step
 starts from that sequence.
 
-**Status: prepared, not run.** Nothing in this section may run against a licensed
-SpatialAnalyzer until the maintainer authorizes the session, and again at each
+**Status: ran on 2026-12-11 with partial coverage.** The session 5 entry under
+[Recorded sessions](#recorded-sessions) links to the record, which gives the harness
+revisions, settings, departures and unrun cases. The instructions below describe
+the current plan. Nothing in this section may run against a licensed
+SpatialAnalyzer until the maintainer authorizes a session, and again at each
 authorization point below (AGENTS.md validation level 5). Every rule marked
 **Proposed** is a recommendation until the maintainer agrees to it on #546; change
 it to **Agreed** with the date before the session starts.
@@ -1927,3 +1930,4 @@ transfer one target's observations to the other target.
 | 2026-10-25 | [Licensed probe session 2 on SA `2024.1.0508.5`](evidence/probe-session-2-2024.1.0508.5-2026-10-25.md). Both phases completed; probe 11 stalled public run 1 and was excluded from run 2. The record answers probes 2, 11, 17, 22, 24, and 25 and lists the follow-ups. |
 | 2026-11-09 | [Licensed probe session 3 on SA `2024.1.0508.5`](evidence/probe-session-3-2024.1.0508.5-2026-11-09.md). Public runs A, B, and C and worker run D completed. The record answers probes 26, 27, 29, 30, 31, 32, and 33 (probe 28 was not run) and lists the follow-ups. |
 | 2026-11-26 | [Licensed probe session 4 on SA `2024.1.0508.5`](evidence/probe-session-4-2024.1.0508.5-2026-11-26.md). Worker attempt 1 stopped at preflight on an SDK registration mismatch; after an approved registration switch, public run R1 and worker attempt 2 completed cleanly, and registration was restored afterwards. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
+| 2026-12-11 | [Licensed probe session 5 on SA `2024.1.0508.5`](evidence/probe-session-5-2024.1.0508.5-2026-12-11.md). Public runs `P1` and `PREP` and worker runs `W1c`, `W1e-local`, and `W1f-local` completed; `W1` and `W1d-local` stopped on unexpected dispositions, and `W1b` was lost to an operator mistake with one residual SDK process stopped by hand under maintainer go-ahead. Records observations for probes 38, 39, 40, 41, 43, 44, 46 (suffix and point-suffix steps), 47 (all 15 geometry-relationship cases), and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 49's feature check steps, and probe 50 were not run, and probes 45 and 48 exist on the 2026 target only. |

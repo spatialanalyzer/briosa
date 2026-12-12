@@ -1514,8 +1514,11 @@ question is SpatialAnalyzer's reaction, not whether the mapping is as described:
 every public step is the shipped sequence for its request, and every worker step
 starts from that sequence.
 
-**Status: prepared, not run.** Nothing in this section may run against a licensed
-SpatialAnalyzer until the maintainer authorizes the session, and again at each
+**Status: ran on 2026-12-11 with partial coverage.** The session 5 entry under
+[Recorded sessions](#recorded-sessions) links to the record, which gives the harness
+revisions, settings, departures and unrun cases. The instructions below describe
+the current plan. Nothing in this section may run against a licensed
+SpatialAnalyzer until the maintainer authorizes a session, and again at each
 authorization point below (AGENTS.md validation level 5). Every rule marked
 **Proposed** is a recommendation until the maintainer agrees to it on #546; change
 it to **Agreed** with the date before the session starts.
@@ -1938,3 +1941,4 @@ transfer one target's observations to the other target.
 | 2026-10-25 | [Licensed probe session 2 on SA `2026.1.0529.7`](evidence/probe-session-2-2026.1.0529.7-2026-10-25.md). Both phases completed; probe 11 stalled public run 1 and was excluded from run 2. The record answers probes 2, 11, 17, 22, 24, and 25 and lists the follow-ups. |
 | 2026-11-09 | [Licensed probe session 3 on SA `2026.1.0529.7`](evidence/probe-session-3-2026.1.0529.7-2026-11-09.md). Public run A stopped at `p30-vector-list` (`outcome-unknown-do-not-replay`); separately authorized rerun A2, public runs B and C, and worker run D completed. The record answers probes 26, 27, 29, 30, 31, 32, and 33 (probe 28 was not run) and lists the follow-ups. |
 | 2026-11-26 | [Licensed probe session 4 on SA `2026.1.0529.7`](evidence/probe-session-4-2026.1.0529.7-2026-11-26.md). Public attempt 1 stopped at `p34-bspline` (`sa-modal-dialog-open`, watchdog) with one residual SDK process that later exited on its own; worker run R2 and public attempt 2 completed cleanly. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
+| 2026-12-11 | [Licensed probe session 5 on SA `2026.1.0529.7`](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md). Public run `P1-local` and worker run `W1-local` completed cleanly with no residual process. Records observations for probes 38, 39, 40, 41, 43, 44, 45, 46 (suffix and point-suffix steps), 47 (7 of 15 geometry-relationship cases), 48, and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 47's eight single-omission and empty-list cases, probe 49's feature check steps, and probe 50 were not run on this target. |
