@@ -5,11 +5,15 @@ using Api = global::Briosa;
 namespace Briosa.LicensedProbes;
 
 /// <summary>
-/// Licensed session 5 (#546): probes 38 to 50. All are opt-in. Each probe creates its own
-/// harness objects in probe steps (never in setup steps, so the default plan is unchanged) and
-/// records only flags and counts. Probes 45 and 48 use operations only the 2026 target ships;
-/// a target that has them adds them through the two partial methods below. Probe 50 is not
-/// prepared (see <see cref="NotPreparedProbes"/>).
+/// Licensed session 5 (#546): probes 38 to 50. All are opt-in. Each probe creates its harness
+/// objects in its own probe steps and records only flags and counts. The one exception is the
+/// projection surface of probes 38 and 46: when the manifest's <c>projection_surface</c> has
+/// <c>construct</c> true, two setup steps make it in the disposable fixture job, and a plan keeps
+/// them only when it holds probe 38 or 46, so the default plan is unchanged. Without
+/// <c>construct</c>, or with it false, the entry names an existing surface and no step makes it.
+/// Probes 45 and 48 use operations only the 2026 target ships; a target that has them adds them
+/// through the two partial methods below. Probe 50 is not prepared (see
+/// <see cref="NotPreparedProbes"/>).
 /// </summary>
 internal static partial class ProbeCatalog
 {
@@ -22,6 +26,10 @@ internal static partial class ProbeCatalog
 
     // Probe 38: the axis choice sent, and the source point projected along it.
     public static Api.FrameAxis LeftHandedAxis => Api.FrameAxis.Y;
+
+    // Probes 38 and 46: the probes that use the projection surface, and so the probes the two
+    // setup steps that make it prepare.
+    public static IReadOnlyList<string> SurfaceProbes { get; } = ["38", "46"];
 
     public static (string Name, double X, double Y, double Z) ProjectionSource { get; } = GroupOnePoints[4];
 
@@ -40,9 +48,13 @@ internal static partial class ProbeCatalog
     public const int DocumentedPictureScaleDefault = 100;
 
     // Probe 47: the four list setters of Set Relationship Associated Data, in shipped order.
+    // Individual Points is the only point name list among them.
+    public const string IndividualPointsLabel = "Individual Points";
+    public const string PointGroupsLabel = "Point Groups";
+
     public static IReadOnlyList<(string Label, string Key)> AssociatedDataLists { get; } =
     [
-        ("Individual Points", "individual_points"), ("Point Groups", "point_groups"),
+        (IndividualPointsLabel, "individual_points"), (PointGroupsLabel, "point_groups"),
         ("Point Clouds", "point_clouds"), ("Objects", "objects")
     ];
 
@@ -94,8 +106,9 @@ internal static partial class ProbeCatalog
 
     // Probe 38: SA's reaction to the signed axis choices the shipped mappings send. A harness
     // frame with the identity transform is copied left-handed with the Y choice; both working
-    // transforms are read and compared in memory. Then, with the manual surface, G1::P5 is
-    // projected along the Y choice and the new point's coordinates are compared with P5's.
+    // transforms are read and compared in memory. Then, with the surface the harness makes,
+    // G1::P5 is projected along the Y choice and the new point's coordinates are compared with
+    // P5's.
     private static void AddFrameAxisProbe(StepList steps, FixtureManifest manifest)
     {
         ProbeHypothesis mp2 = new("MP code 2", ProbeOutcome.FactPrefix + "mp_result_code", "2");
@@ -139,6 +152,35 @@ internal static partial class ProbeCatalog
             ],
             Prerequisites = ["p38-copy-y", "c38-frame"]
         });
+
+        // With "construct": true, the harness makes the projection surface, so no operator has to
+        // build a surface of the right size and place by hand: a plane in y = 200 with normal +Y
+        // and 400 on a side, converted to a surface. Both objects go in the collection the
+        // manifest gives, under the name it gives (the plane's name adds " plane"), in the
+        // disposable fixture job, which is never saved; neither may already exist there. A setup
+        // step that does not succeed stops the run, so no projection or intersection step names a
+        // surface that was not made. The steps are kept only in plans that hold probe 38 or 46,
+        // which use the surface. Without "construct", or with it false, the manifest names a
+        // surface that already exists, and no step makes one.
+        if (manifest.ProjectionSurface is { Construct: true } made)
+        {
+            Api.CollectionObjectName InFixtureCollection(string name, Api.ObjectType type) =>
+                new() { CollectionName = made.Collection, ObjectName = name, ObjectType = type };
+            steps.Setup("s-plane-PS38", "Construct the plane the projection surface is made from (y = 200, normal +Y)",
+                ProbeOperations.ConstructPlane, new Api.ConstructPlaneRequest
+                {
+                    PlaneName = InFixtureCollection(made.Name + " plane", Api.ObjectType.Plane),
+                    PlaneCenter = Vector(50, 200, 0),
+                    PlaneNormal = Vector(0, 1, 0),
+                    PlaneEdgeDimension = 400
+                }, SurfaceProbes);
+            steps.Setup("s-surface-S38", "Construct the projection surface from that plane",
+                ProbeOperations.ConstructSurfaceFromPlane, new Api.ConstructSurfaceFromPlaneRequest
+                {
+                    ResultingSurfaceName = InFixtureCollection(made.Name, Api.ObjectType.Surface),
+                    PlaneName = InFixtureCollection(made.Name + " plane", Api.ObjectType.Plane)
+                }, SurfaceProbes);
+        }
 
         var surface = manifest.ProjectionSurface ?? FixtureManifest.Placeholder.ProjectionSurface!;
         var projection = new Api.ConstructPointsAtProjectionOnSurfacesParallelToWcfAxisRequest
@@ -463,7 +505,7 @@ internal static partial class ProbeCatalog
         });
 
         // The point suffix of Construct Points at Intersection of Principal Object Axes and
-        // Surfaces: the axis of line P1-P3 against the manual surface, into two groups.
+        // Surfaces: the axis of line P1-P3 against the projection surface, into two groups.
         var surface = manifest.ProjectionSurface ?? FixtureManifest.Placeholder.ProjectionSurface!;
         var points = new SkippedSetterComparison();
         steps.Add(steps.NewProbe("p46-line", "46", "Construct the harness line through two harness points",
@@ -549,72 +591,103 @@ internal static partial class ProbeCatalog
             "p46-scale-absent", "p46-scale-default");
     }
 
-    // Probe 47 (worker): does Set Relationship Associated Data accept a skipped list setter? A
-    // harness relationship gets all four lists (the control); then, for each list in turn, one
-    // step skips that setter while the others are sent as shipped, with the ignore-empty flag
-    // true and again false, and the associations are read back. Each skip step is preceded by
-    // the control again, which must succeed with MP code 2 or the run stops, so every read-back
-    // compares with lists that were set. The read-back also records whether its round's
-    // variation succeeded. Then one step sends Point Groups with no items. Several setters
-    // skipped in one step are not covered: a step varies one setter only.
+    // Probe 47 (worker): how does Set Relationship Associated Data treat a skipped or empty list
+    // setter? The command acts on geometry relationships, so the harness relationship is a
+    // plane fit of G1. Its associations are read back once before anything is set. Then each
+    // case sends one Set step and reads the associations back: the shipped sequence with all
+    // four lists; Individual Points, then Point Groups, each skipped and each sent with no
+    // items, with the ignore-empty flag true and then false; and steps that send only one list,
+    // or two, with the other setters skipped in the same step. The cloud and the relationship
+    // the cases name must each succeed with MP code 2, or the run stops before any case names a
+    // missing object. No case is a control that must succeed: whether SpatialAnalyzer accepts
+    // the shipped sequence on a geometry relationship is itself one of the cases, so every case
+    // runs whatever the one before it did.
     private static void AddAssociatedDataProbe(StepList steps)
     {
-        steps.Add(steps.NewProbe("p47-cloud", "47", "Construct the harness cloud for the associations",
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p47-cloud", "47", "Construct the harness cloud for the associations",
             ProbeOperations.ConstructCloudFromGroup, new Api.ConstructPointCloudsFromExistingPointGroupRequest
             {
                 PointGroupName = Object(FixtureNames.GroupRotated, Api.ObjectType.PointGroup),
                 CloudName = Object(SessionFiveNames.AssociatedCloud, Api.ObjectType.Cloud)
-            }));
-        var relationship = new Api.MakePointsToPointsRelationshipRequest
+            })));
+
+        // Set Relationship Associated Data acts on geometry relationships, not on the
+        // points-to-points kind of R1, so the harness relationship is a plane fit of G1.
+        var relationship = new Api.MakeGeometryFitOnlyRelationshipRequest
         {
             RelationshipName = Relationship(SessionFiveNames.AssociatedRelationship),
-            AutoUpdateAVectorGroup = false,
-            Tolerance = MagnitudeTolerance(),
-            Constraint = new Api.ToleranceVectorOptions()
+            GeometryType = Api.GeometryType.Plane
         };
-        relationship.NominalPoints.AddRange(MeasuredPoints.Select(static point => Point(FixtureNames.GroupOne, point.Name)));
-        relationship.MeasuredPoints.AddRange(MeasuredPoints.Select(static point => Point(FixtureNames.GroupMeasured, point.Name)));
-        steps.Add(steps.NewProbe("p47-relationship", "47", "Construct the harness relationship whose associations are set",
-            ProbeOperations.MakePointsToPointsRelationship, relationship));
+        relationship.PointGroupsToFit.Add(Object(FixtureNames.GroupOne, Api.ObjectType.PointGroup));
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p47-relationship", "47", "Construct the harness geometry relationship whose associations are set",
+            ProbeOperations.MakeGeometryFitOnlyRelationship, relationship)));
 
+        // The shipped request, with the ignore-empty flag true: every read-back compares the lists
+        // it reads with the lists this request names.
         var control = AssociatedData(ignoreEmpty: true);
         var read = new Api.GetRelationshipAssociatedDataRequest { RelationshipName = Relationship(SessionFiveNames.AssociatedRelationship) };
-        void Round(string suffix, string purpose, Api.SetRelationshipAssociatedDataRequest request, CommandVariant variant, ProbeHypothesis unchanged)
+
+        // A read-back that ends in MpFailed or OutputRetrievalFailed is recorded and the run goes
+        // on, so every case is observed. Any other outcome, such as a rejected Relationship Name
+        // setter or an unknown completion, stops the run.
+        const ProbeOutcomes readBack = ProbeOutcomes.Succeeded | ProbeOutcomes.MpFailed | ProbeOutcomes.OutputRetrievalFailed;
+
+        // One case: its Set step (any determinate outcome is an answer), then the read-back,
+        // which also records whether that Set step succeeded.
+        void Case(string suffix, string purpose, Api.SetRelationshipAssociatedDataRequest request, CommandVariant variant)
         {
             var applied = new VariationApplied();
-            steps.Add(RequiresMpCodeTwo(steps.NewProbe($"p47-control-{suffix}", "47",
-                "Set all four association lists on the harness relationship (shipped sequence, the control)",
-                ProbeOperations.SetRelationshipAssociatedData, control)) with
+            steps.Add(steps.NewVariant($"p47-{suffix}", "47", purpose, ProbeOperations.SetRelationshipAssociatedDataMarking(applied), request, variant) with
             {
                 Prerequisites = ["p47-cloud", "p47-relationship"]
             });
-            steps.Add(steps.NewVariant($"p47-{suffix}", "47", purpose, ProbeOperations.SetRelationshipAssociatedDataMarking(applied), request, variant) with
-            {
-                Prerequisites = [$"p47-control-{suffix}"]
-            });
-            steps.Add(CountCheck(steps, $"c47-{suffix}", "Read the harness relationship's associations back and compare each list with the control's",
+            steps.Add(CountCheck(steps, $"c47-{suffix}", "Read the harness relationship's associations back and compare each list with the shipped request's",
                 ProbeOperations.RelationshipAssociatedDataComparedWith(control, applied), read) with
             {
-                Hypotheses = [unchanged],
+                Acceptable = readBack,
                 Prerequisites = [$"p47-{suffix}"]
             });
         }
 
-        foreach (var (label, key) in AssociatedDataLists)
+        steps.Add(CountCheck(steps, "c47-initial", "Read the new harness relationship's associations back before anything is set",
+            ProbeOperations.RelationshipAssociatedDataComparedWith(control, new VariationApplied()), read) with
+        {
+            Acceptable = readBack,
+            Prerequisites = ["p47-relationship"]
+        });
+        Case("shipped", "Set all four association lists on the harness relationship (shipped sequence)", control, CommandVariant.Shipped);
+
+        // One setter varied per step: Individual Points, then Point Groups, each skipped and each
+        // sent with no items, with the ignore-empty flag true ("ignore") and then false ("keep").
+        foreach (var (label, list) in new[] { (IndividualPointsLabel, "individual-points"), (PointGroupsLabel, "point-groups") })
         {
             foreach (var ignoreEmpty in new[] { true, false })
             {
                 var flag = ignoreEmpty ? "ignore" : "keep";
-                Round($"omit-{key.Replace('_', '-')}-{flag}",
-                    $"Set the harness relationship's associations with the {label} setter skipped",
-                    AssociatedData(ignoreEmpty), CommandVariant.Omit(label),
-                    new ProbeHypothesis($"{label} left unchanged", $"{key}_match_control", "true"));
+                Case($"omit-{list}-{flag}", $"Set the harness relationship's associations with the {label} setter skipped",
+                    AssociatedData(ignoreEmpty), CommandVariant.Omit(label));
+                Case($"empty-{list}-{flag}", $"Set the harness relationship's associations with {label} sent as a list of no items",
+                    AssociatedData(ignoreEmpty), CommandVariant.EmptyList(label));
             }
         }
 
-        Round("empty-point-groups", "Set the harness relationship's associations with Point Groups sent as a list of no items",
-            control, CommandVariant.EmptyList("Point Groups"),
-            new ProbeHypothesis("Point Groups left unchanged", "point_groups_match_control", "true"));
+        // Only some lists sent: one list, or two, with every other list setter skipped in the same
+        // step, and the ignore-empty flag true. The last case sends Point Groups alone again,
+        // after the case that sent Point Groups and Objects.
+        var labels = AssociatedDataLists.Select(static list => list.Label).ToArray();
+        void Only(string suffix, string purpose, params string[] sent)
+        {
+            var skipped = labels.Except(sent, StringComparer.Ordinal).ToArray();
+            Case($"only-{suffix}", purpose, control, CommandVariant.OmitAll(skipped[0], skipped[1..]));
+        }
+
+        string OnlySent(params string[] sent) => $"Set the harness relationship's associations with only {string.Join(" and ", sent)} sent";
+        Only("point-groups", OnlySent(PointGroupsLabel), PointGroupsLabel);
+        Only("individual-points", OnlySent(IndividualPointsLabel), IndividualPointsLabel);
+        Only("point-clouds", OnlySent("Point Clouds"), "Point Clouds");
+        Only("objects", OnlySent("Objects"), "Objects");
+        Only("point-groups-objects", OnlySent(PointGroupsLabel, "Objects"), PointGroupsLabel, "Objects");
+        Only("point-groups-again", OnlySent(PointGroupsLabel) + ", again, after the case that sent Point Groups and Objects", PointGroupsLabel);
     }
 
     private static Api.SetRelationshipAssociatedDataRequest AssociatedData(bool ignoreEmpty)
@@ -636,9 +709,9 @@ internal static partial class ProbeCatalog
     }
 
     // Probe 49 (worker): six item-list operations send Any for every entry. Generate Geometry
-    // Relationship Summary (it reads and only adds a table) runs with R1 as shipped, then with
-    // that one entry typed Relationship; with the manifest's feature check, as shipped and typed
-    // Feature Check.
+    // Relationship Summary (it reads and only adds a table) runs with the harness geometry
+    // relationship R49 as shipped, then with that one entry typed Relationship; with the
+    // manifest's feature check, as shipped and typed Feature Check.
     private static void AddTypedItemListProbe(StepList steps, FixtureManifest manifest)
     {
         Api.GenerateGeometryRelationshipSummaryRequest Summary(string collection, string item, Api.ItemType type, string table)
@@ -648,12 +721,27 @@ internal static partial class ProbeCatalog
             return request;
         }
 
+        // The summary covers geometry relationships, and R1 is a points-to-points relationship,
+        // so the harness makes R49, a plane fit of G1, and both relationship steps name it. It
+        // must succeed with MP code 2, or the run stops before a summary names it.
+        const string geometryRelationship = SessionFiveNames.SummaryRelationship;
+        var fit = new Api.MakeGeometryFitOnlyRelationshipRequest
+        {
+            RelationshipName = Relationship(geometryRelationship),
+            GeometryType = Api.GeometryType.Plane
+        };
+        fit.PointGroupsToFit.Add(Object(FixtureNames.GroupOne, Api.ObjectType.PointGroup));
+        steps.Add(RequiresMpCodeTwo(steps.NewProbe("p49-geometry", "49", "Construct the harness geometry relationship the summary names",
+            ProbeOperations.MakeGeometryFitOnlyRelationship, fit)));
         steps.Add(steps.NewProbe("p49-shipped", "49", "Geometry relationship summary of the harness relationship (shipped sequence)",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(FixtureNames.Collection, FixtureNames.Relationship, Api.ItemType.Relationship, "B277 P49 shipped")));
+            Summary(FixtureNames.Collection, geometryRelationship, Api.ItemType.Relationship, "B277 P49 shipped")) with
+        {
+            Prerequisites = ["p49-geometry"]
+        });
         steps.Add(steps.NewVariant("p49-relationship", "49", "Geometry relationship summary of the harness relationship with its entry retyped",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(FixtureNames.Collection, FixtureNames.Relationship, Api.ItemType.Relationship, "B277 P49 relationship"),
+            Summary(FixtureNames.Collection, geometryRelationship, Api.ItemType.Relationship, "B277 P49 relationship"),
             CommandVariant.RetypeListEntry(SummaryListLabel, 0, WorkerItemTypeValue.Relationship)) with
         {
             Prerequisites = ["p49-shipped"]
@@ -705,6 +793,7 @@ internal static class SessionFiveNames
     public const string IntersectionGroupDefault = "G46B";
     public const string AssociatedCloud = "C47";
     public const string AssociatedRelationship = "R47";
+    public const string SummaryRelationship = "R49";
     public const string ExtractGroup = "G48";
     public const string ExtractCloud = "C48";
     public const string ExtractSeedGroup = "G48S";

@@ -7,7 +7,9 @@ internal enum VariantKind
     // The exact sequence the shipped server sends for the request.
     Shipped,
 
-    // The named setter is not called at all.
+    // The named setter is not called at all. Probe 47 alone may skip further named setters in
+    // the same step (see CommandVariant.OmitAll); the plan accepts that only for the four
+    // list setters of Set Relationship Associated Data.
     OmitArgument,
 
     // The named setter is called with a blank value of the same SDK binding.
@@ -19,7 +21,9 @@ internal enum VariantKind
     // SetStep receives different step text; every argument is unchanged.
     ReplaceStepText,
 
-    // The named list setter is called with a list of no items and the same SDK binding.
+    // The named list setter is called with a list of no items and the same SDK binding. A
+    // collection object name list may be emptied (probes 33 and 47); a point name list only
+    // where the plan accepts it, Set Relationship Associated Data's Individual Points (probe 47).
     EmptyListArgument,
 
     // One entry of the named list keeps its collection and name and is sent with one named
@@ -32,7 +36,9 @@ internal enum VariantKind
 /// <summary>
 /// One explicit, reviewable difference from a shipped command. A variant never
 /// changes more than one setter or the step text, and never changes a binding.
-/// A retyped list entry changes one entry of one setter, and nothing else.
+/// A retyped list entry changes one entry of one setter, and nothing else. The one
+/// exception is <see cref="OmitAll"/>: it skips several named setters in one step, and
+/// the plan accepts it only for probe 47's list setters.
 /// </summary>
 internal sealed record CommandVariant
 {
@@ -57,6 +63,41 @@ internal sealed record CommandVariant
     public static CommandVariant Shipped { get; } = new(VariantKind.Shipped, null, null);
 
     public static CommandVariant Omit(string label) => new(VariantKind.OmitArgument, Require(label), null);
+
+    // The further shipped labels an OmitAll variant skips, after ArgumentLabel; empty for every
+    // other variant.
+    public IReadOnlyList<string> AlsoOmitted { get; private init; } = [];
+
+    /// <summary>Every label whose setter this variant skips, in the order given.</summary>
+    public IReadOnlyList<string> OmittedLabels => Kind == VariantKind.OmitArgument ? [ArgumentLabel!, .. AlsoOmitted] : [];
+
+    /// <summary>
+    /// Skips the setters of <paramref name="label"/> and of each of <paramref name="others"/> in
+    /// one step (probe 47: a geometry relationship's associations with only some lists sent).
+    /// Every label must name a distinct shipped input argument, as <see cref="Omit"/> requires
+    /// of its one label; the plan accepts this variant only for Set Relationship Associated Data.
+    /// </summary>
+    public static CommandVariant OmitAll(string label, params string[] others)
+    {
+        Require(label);
+        ArgumentNullException.ThrowIfNull(others);
+        if (others.Length == 0)
+        {
+            throw new ArgumentException("Skipping one setter is CommandVariant.Omit; OmitAll names at least two labels.", nameof(others));
+        }
+
+        foreach (var other in others)
+        {
+            Require(other);
+        }
+
+        if (others.Prepend(label).Distinct(StringComparer.Ordinal).Count() != others.Length + 1)
+        {
+            throw new ArgumentException("Each skipped label must be named once.", nameof(others));
+        }
+
+        return new(VariantKind.OmitArgument, label, null) { AlsoOmitted = [.. others] };
+    }
 
     public static CommandVariant Blank(string label) => new(VariantKind.BlankArgument, Require(label), null);
 
@@ -109,7 +150,7 @@ internal sealed record CommandVariant
     /// <summary>How the variant treats a shipped input label, for planning and records.</summary>
     public string TreatmentOf(string shippedLabel) =>
         !string.Equals(shippedLabel, ArgumentLabel, StringComparison.Ordinal)
-            ? "value"
+            ? AlsoOmitted.Contains(shippedLabel, StringComparer.Ordinal) ? "omitted" : "value"
             : Kind switch
             {
                 VariantKind.OmitArgument => "omitted",
@@ -122,16 +163,26 @@ internal sealed record CommandVariant
 
     private List<WorkerMpInputArgument> ReplaceArgument(WorkerMpCommand shipped)
     {
-        var matches = shipped.InputArguments.Count(argument =>
-            string.Equals(argument.Name, ArgumentLabel, StringComparison.Ordinal));
-        if (matches != 1)
+        // Each label the variant names, its one label or every label OmitAll skips, must name
+        // exactly one shipped input argument.
+        foreach (var label in AlsoOmitted.Prepend(ArgumentLabel!))
         {
-            throw new InvalidOperationException("A variant must name exactly one shipped input argument.");
+            var matches = shipped.InputArguments.Count(argument =>
+                string.Equals(argument.Name, label, StringComparison.Ordinal));
+            if (matches != 1)
+            {
+                throw new InvalidOperationException("A variant must name exactly one shipped input argument for each label it changes.");
+            }
         }
 
         var arguments = new List<WorkerMpInputArgument>(shipped.InputArguments.Count);
         foreach (var argument in shipped.InputArguments)
         {
+            if (AlsoOmitted.Contains(argument.Name, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
             if (!string.Equals(argument.Name, ArgumentLabel, StringComparison.Ordinal))
             {
                 arguments.Add(argument);
@@ -175,11 +226,13 @@ internal sealed record CommandVariant
         _ => throw new InvalidOperationException("No reviewed blank value exists for this argument kind.")
     };
 
-    // Empty keeps the SDK binding; only the reviewed collection object name list becomes a
-    // list of no items (probe 33).
-    private static WorkerCollectionObjectNameListValue EmptyValue(WorkerMpInputArgument argument) => argument.Value switch
+    // Empty keeps the SDK binding and the value kind: a collection object name list (probes 33
+    // and 47) or a point name list (probe 47's Individual Points) becomes a list of no items.
+    // The plan accepts the empty point name list only on that one label.
+    private static WorkerMpValue EmptyValue(WorkerMpInputArgument argument) => argument.Value switch
     {
         WorkerCollectionObjectNameListValue => new WorkerCollectionObjectNameListValue([]),
+        WorkerPointNameListValue => new WorkerPointNameListValue([]),
         _ => throw new InvalidOperationException("No reviewed empty value exists for this argument kind.")
     };
 

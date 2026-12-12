@@ -238,7 +238,9 @@ internal sealed class ProbePlan
     /// <summary>
     /// The catalog steps a plan is built from. With no selection, every probe that is not
     /// opt-in (<see cref="ProbeCatalog.OptInProbeNumbers"/>); with one, only the selected
-    /// probes. Guard and fixture setup steps are always kept.
+    /// probes. Guard and fixture setup steps are always kept, except a setup step that
+    /// prepares named probes only (<see cref="ProbeStep.PreparesProbes"/>): it is kept when
+    /// one of those probes is in the plan.
     /// </summary>
     internal static IReadOnlyList<ProbeStep> SelectSteps(ProbePhase phase, IReadOnlyList<ProbeStep> catalog, IReadOnlyList<int> selectedProbes)
     {
@@ -246,8 +248,10 @@ internal sealed class ProbePlan
         ArgumentNullException.ThrowIfNull(selectedProbes);
         if (selectedProbes.Count == 0)
         {
-            return [.. catalog.Where(static step =>
-                !IsProbeOrCheck(step) || !ExpandProbe(step.Probe).Intersect(ProbeCatalog.OptInProbeNumbers, StringComparer.Ordinal).Any())];
+            static bool InDefaultPlan(string probe) => !ProbeCatalog.OptInProbeNumbers.Contains(probe, StringComparer.Ordinal);
+            return [.. catalog.Where(static step => IsProbeOrCheck(step)
+                ? ExpandProbe(step.Probe).All(InDefaultPlan)
+                : PreparesPlannedProbe(step, InDefaultPlan))];
         }
 
         var selected = selectedProbes.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
@@ -265,7 +269,11 @@ internal sealed class ProbePlan
         {
             if (!IsProbeOrCheck(step))
             {
-                kept.Add(step);
+                if (PreparesPlannedProbe(step, selected.Contains))
+                {
+                    kept.Add(step);
+                }
+
                 continue;
             }
 
@@ -396,6 +404,11 @@ internal sealed class ProbePlan
     }
 
     private static bool IsProbeOrCheck(ProbeStep step) => step.Kind is ProbeStepKind.Probe or ProbeStepKind.Check;
+
+    // A guard or setup step stays in every plan, except a setup step that prepares named
+    // probes only: it stays when the plan holds one of them.
+    private static bool PreparesPlannedProbe(ProbeStep step, Func<string, bool> planned) =>
+        step.PreparesProbes.Count == 0 || step.PreparesProbes.Any(planned);
 
     internal static IReadOnlyList<string> CreateServerAdmissionArguments(
         IReadOnlyList<(string Method, IMessage? Request)> requests)
@@ -575,6 +588,25 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' retypes a list entry outside the reviewed operation, label, or item types.");
             }
 
+            // Probe 47: several setters skipped in one step, only among the four list setters of
+            // Set Relationship Associated Data.
+            if (step.Variant.AlsoOmitted.Count > 0)
+            {
+                Require(SeveralOmittedApproved(command.OperationId, step.Variant),
+                    $"Step '{step.Id}' skips several setters outside the list setters of Set Relationship Associated Data.");
+            }
+
+            // Probe 47: a point name list with no items, only as Set Relationship Associated
+            // Data's Individual Points. Probe 33's collection object name list is unchanged.
+            if (step.Variant.Kind == VariantKind.EmptyListArgument &&
+                step.ShippedCommand.InputArguments.Any(argument => argument.Kind == WorkerMpValueKind.PointNameList &&
+                    string.Equals(argument.Name, step.Variant.ArgumentLabel, StringComparison.Ordinal)))
+            {
+                Require(string.Equals(command.OperationId, AssociatedDataOperation, StringComparison.Ordinal) &&
+                    string.Equals(step.Variant.ArgumentLabel, ProbeCatalog.IndividualPointsLabel, StringComparison.Ordinal),
+                    $"Step '{step.Id}' empties a point name list other than the Individual Points of Set Relationship Associated Data.");
+            }
+
             // Probe 40: a JSON file in the harness's own directory, named by the step's mesh request.
             if (step.JsonFile is { } jsonFile)
             {
@@ -613,6 +645,9 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' targets an object no earlier step creates.");
                 Require(TargetsOnly(step), $"Step '{step.Id}' could affect an object other than its disposable target.");
             }
+
+            Require(step.PreparesProbes.Count == 0 || step.Kind == ProbeStepKind.Setup,
+                $"Step '{step.Id}' names probes it prepares, which only a setup step may do.");
 
             if (step.CreatesFixture is not null)
             {
@@ -660,6 +695,14 @@ internal sealed class ProbePlan
         string.Equals(operationId, RetypeOperation, StringComparison.Ordinal) &&
         string.Equals(variant.ArgumentLabel, ProbeCatalog.SummaryListLabel, StringComparison.Ordinal) &&
         variant.ItemType is WorkerItemTypeValue.Relationship or WorkerItemTypeValue.FeatureCheck;
+
+    // Probe 47: the only operation whose setters one step may skip several of, and the only
+    // operation whose point name list a step may send with no items.
+    internal const string AssociatedDataOperation = "relationship_operations.set_relationship_associated_data";
+
+    private static bool SeveralOmittedApproved(string operationId, CommandVariant variant) =>
+        string.Equals(operationId, AssociatedDataOperation, StringComparison.Ordinal) &&
+        variant.OmittedLabels.All(label => ProbeCatalog.AssociatedDataLists.Any(list => string.Equals(list.Label, label, StringComparison.Ordinal)));
 
     /// <summary>The statement every output carries when manual fixtures are missing (#402).</summary>
     public static string FixtureMissingStatement(IReadOnlyList<string> missingFixtures)

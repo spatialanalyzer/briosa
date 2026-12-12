@@ -439,7 +439,7 @@ internal static class ProbeRecorder
         if (record.SelectedProbes.Count > 0)
         {
             text.Append(CultureInfo.InvariantCulture, $"**{ProbePlan.SelectionStatement(record.SelectedProbes)}.** ")
-                .Append("Guard and fixture setup steps always run.\n\n");
+                .Append("Guard steps and the shared fixture setup steps always run. The two projection surface setup steps run only when probe 38 or 46 is selected and the manifest asks for construction.\n\n");
         }
 
         if (record.MissingFixtures.Count > 0)
@@ -629,6 +629,8 @@ internal static class ProbeRecorder
         ArgumentNullException.ThrowIfNull(step);
         return step.Variant.Kind switch
         {
+            VariantKind.OmitArgument when step.Variant.AlsoOmitted.Count > 0 =>
+                $"setters {string.Join(", ", step.Variant.OmittedLabels.Select(static label => $"`{label}`"))} skipped",
             VariantKind.OmitArgument => $"setter `{step.Variant.ArgumentLabel}` skipped",
             VariantKind.BlankArgument => $"`{step.Variant.ArgumentLabel}` blank",
             VariantKind.EmptyListArgument => $"`{step.Variant.ArgumentLabel}` empty list",

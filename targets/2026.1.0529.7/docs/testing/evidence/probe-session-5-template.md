@@ -23,7 +23,7 @@ pass. Nothing here is transferred from the SA 2024.1.0508.5 record.
 | Merge SHA and harness revision | |
 | Package and SHA-256 | `briosa-<label>-sa-2026.1.0529.7-win-x64.zip`, with the label agreed in E2 |
 | Activated SDK and connected SA identity | runtime-verified version; operator attestation alias (`sa-title-bar`, `sa-about-dialog`, `sa-installed-programs`, `sdk-file-version` or `installer-record`) |
-| Manual fixtures present | `projection_surface`, `robot_link`, `picture_callout`, `feature_check`: present or missing (never the values) |
+| Session 5 manifest keys | `projection_surface` (given with `"construct": true`, so it names the surface the harness makes; given without `construct` or with `false`, so it names an existing surface; or missing), `robot_link`, `picture_callout`, `feature_check`: given or missing (never the values) |
 | Operator | |
 
 ## Runs
@@ -50,6 +50,7 @@ manifest.
 | --- | --- | --- | --- |
 | 38 | `p38-copy-y` | |  |
 | 38 | `c38-copy` | | `reversed_axis` (`ambiguous` when the two readings disagree), `origin_unchanged` |
+| 38 | `s-plane-PS38`, `s-surface-S38` | | setup steps that make the projection surface, planned only with `"construct": true`; any outcome but success stopped the run |
 | 38 | `p38-project-y` | |  |
 | 38 | `c38-project-names` | | `match_count`, `source_name_kept` |
 | 38 | `c38-project-point` | | `moved_along` |
@@ -74,19 +75,41 @@ manifest.
 | 46 | `c46-point-suffix-absent` | | `element_count` |
 | 46 | `c46-point-suffix-default` | | `element_count`, `equals_skipped_setter_result` |
 | 46 | `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | | callout counts and checkpoint answers; the scale itself is not read |
-| 47 | each `p47-<case>` and `c47-<case>` | | per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
+| 47 | `p47-cloud`, `p47-relationship` | | each must be MP code 2, or the run stopped |
+| 47 | `c47-initial` | | if it succeeded: per list `<list>_count` and `<list>_match_control`, and `variation_succeeded`, which is false when present (no Set step precedes it); if not: the per-output retrieval statuses |
+| 47 | each `p47-<case>` and `c47-<case>`, in the order below | | `c47-<case>`, if it succeeded: per list `<list>_count` and `<list>_match_control`, and `variation_succeeded`; if not: the per-output retrieval statuses, with whether the Set succeeded read from `p47-<case>`'s outcome |
 | 48 | `p48-shipped`, `c48-shipped` | | `match_count` |
 | 48 | `p48-omit-bounding`, `c48-omit-bounding` | | `match_count` |
 | 48 | `p48-omit-seed`, `c48-omit-seed` | | `match_count` |
 | 48 | `p48-omit-type`, `c48-omit-type` | | `match_count` |
+| 49 | `p49-geometry` | | must be MP code 2, or the run stopped |
 | 49 | `p49-shipped` | |  |
 | 49 | `p49-relationship` | |  |
 | 49 | `p49-feature-shipped` | |  |
 | 49 | `p49-feature-typed` | |  |
 
-Probe 47's cases: `omit-individual-points`, `omit-point-groups`,
-`omit-point-clouds` and `omit-objects`, each with `-ignore` (the ignore-empty flag
-true) and `-keep` (false), and `empty-point-groups`.
+Probe 47's 15 cases, in the order they run, all on the harness geometry
+relationship `R47`:
+
+1. `shipped`: all four lists, the shipped sequence, with the ignore-empty flag true.
+2. `omit-individual-points-ignore`, `empty-individual-points-ignore`,
+   `omit-individual-points-keep` and `empty-individual-points-keep`: the
+   `Individual Points` setter skipped (`omit`) or sent with no items (`empty`), with
+   the flag true (`ignore`) or false (`keep`).
+3. `omit-point-groups-ignore`, `empty-point-groups-ignore`,
+   `omit-point-groups-keep` and `empty-point-groups-keep`: the same for
+   `Point Groups`.
+4. `only-point-groups`, `only-individual-points`, `only-point-clouds`,
+   `only-objects`, `only-point-groups-objects` and `only-point-groups-again`: only
+   the named lists sent and the other list setters skipped in the same step, with
+   the flag true.
+
+Each case starts from what the cases before it left.
+
+Only a read-back that succeeds supplies the per-list counts and flags and
+`variation_succeeded`. A read-back that does not succeed (`MpFailed` or
+`OutputRetrievalFailed`; the run went on) records neither: give its outcome and the retrieval status of each output it lists. For a case read-back, read whether the Set succeeded from the preceding `p47-<case>` step's outcome; `c47-initial` has no preceding Set step. Never fill in a count or flag that the
+record does not give.
 
 Any value the records give as `withheld` (a code, field name or enum value this
 build does not list or define), with its step:
@@ -130,8 +153,7 @@ residual. After P1, whether the `briosa-probe-40-*` folders were deleted unopene
 Every planned item that did not run, with its reason (fixture missing, declined,
 not authorized, stopped, abandoned, license prompt), and every probe left not run
 when its run stopped (F1). Always list the items the runbook does not prepare:
-probe 50, probe 42's set-back step, the picture scale comparison of probe 46, and
-probe 47's combined case.
+probe 50, probe 42's set-back step, and the picture scale comparison of probe 46.
 
 ## Follow-up
 
