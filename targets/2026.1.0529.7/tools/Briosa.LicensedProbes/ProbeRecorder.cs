@@ -13,6 +13,10 @@ namespace Briosa.LicensedProbes;
 /// </summary>
 internal static class ProbeRecorder
 {
+    internal const string StoppedStallGuidance =
+        "Leave SpatialAnalyzer, the server, the worker and any open dialog untouched for the maintainer. " +
+        "Follow the license instructions first if a license prompt appeared.";
+
     // 2 adds the "exclusions" object and the "excluded" step classification.
     // 3 adds "interaction_mode", and per step the planned operator checkpoints, the
     // operator's observations, the client deadline, and the elapsed time.
@@ -529,9 +533,17 @@ internal static class ProbeRecorder
         if (record.EndedInPlannedStall)
         {
             var stall = record.Steps.Last(static step => step.Classification != StepClassification.Excluded).Step.Id;
-            text.Append(CultureInfo.InvariantCulture, $"\nThe run ended as planned in the stall of its last step, `{stall}`. ")
+            if (record.StopReason is null)
+            {
+                text.Append('\n');
+            }
+
+            text.Append(CultureInfo.InvariantCulture, $"The run ended as planned in the stall of its last step, `{stall}`. ")
                 .Append("Completion of that step is unknown. It was not replayed and nothing was sent after it. ")
-                .Append("Follow the runbook's stall recovery before any further SDK use.\n");
+                .Append(record.StopReason is null
+                    ? "Follow the runbook's stall recovery before any further SDK use."
+                    : StoppedStallGuidance)
+                .Append('\n');
         }
         else if (record.StopReason is not null)
         {

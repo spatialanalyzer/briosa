@@ -190,7 +190,9 @@ internal static class LicensedProbeProgram
         {
             await output.WriteLineAsync(
                 "The last step stalled as planned: its completion is unknown and nothing was sent after it. " +
-                "Dismiss the dialog if it is still open, then follow the runbook's stall recovery before any further SDK use.").ConfigureAwait(false);
+                (record.StopReason is null
+                    ? "Dismiss the dialog if it is still open, then follow the runbook's stall recovery before any further SDK use."
+                    : ProbeRecorder.StoppedStallGuidance)).ConfigureAwait(false);
         }
 
         if (plan.ServerSetsSilent && !record.Completed)

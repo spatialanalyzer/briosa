@@ -2957,6 +2957,8 @@ public sealed class SessionSixProbeTests
         // The run's own scratch folder is named by the harness and never matched by a wildcard,
         // and the operator's stop file is named exactly.
         Assert.DoesNotContain(ProbeFileArea.FrameSetDirectoryPrefix + "*", runbook, StringComparison.Ordinal);
+        Assert.DoesNotContain("The stop shows that this file form was not accepted", section, StringComparison.Ordinal);
+        Assert.Contains("A failed import leaves the format inconclusive", section, StringComparison.Ordinal);
         Assert.Contains("`" + FileOperatorConsole.DirectoryName + "\\" + FileOperatorConsole.OperatorStopFileName + "`", section, StringComparison.Ordinal);
 
         // Every flag a session 6 step can record is named, so no record holds a word the runbook does not explain.

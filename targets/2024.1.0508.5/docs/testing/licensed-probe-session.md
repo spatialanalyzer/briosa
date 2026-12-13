@@ -2000,8 +2000,8 @@ until you have confirmed that no call is still pending.
 An importer that needs exclusive access or opens the file for writing may be
 unable to read it while this handle is open. The importer's sharing mode is
 unknown. A failed import alone cannot distinguish a sharing conflict from a
-format problem. Record that direction as inconclusive. Keep the handle open
-and do not retry the step.
+format problem. Record that direction as inconclusive. The harness holds the
+handle until the call ends. Do not retry the step.
 
 - **Probe 51, the variation.** For each operation and axis there are two steps.
   `p51-…-signed-<a>` sends the axis argument as the signed name, with a plus sign;
@@ -2282,7 +2282,7 @@ and do not retry the step.
 | 53 | What a clearing step did when it failed, was rejected, or began with nothing shown | Its `clear_effect` is `not-evaluated`. Nothing shown afterwards is attributed to a step that did not succeed, and nothing can be seen to clear when nothing was shown. |
 | 53 | Whether a skipped setter uses a list older than the last one, or the list of the other kind | The last list before the varied step names the second item of the same kind only. Any other memory shows as `other` or `no-change`, which names no cause. |
 | 53 | Highlight Point | It takes no list. |
-| 54, 55 | Anything, if the harness's own frame-set file is not imported with 3 frames | The run stops there. The stop shows that this file form was not accepted; a later session then needs a frame set the operator prepares, which session 6 does not. |
+| 54, 55 | Anything, if the harness's own frame-set file is not imported with 3 frames | The run stops there. A failed import leaves the format inconclusive because the importer may require exclusive access. Record the observed result and stop without retrying. |
 | 54, 55 | What a layout does with a file written in another layout | No such import is sent. A frame layout's file is not a file of another layout, and nothing known says what reading it as one should give. |
 | 54, 55 | Whether a frame read back is right, when a control read of the harness's own frame set was not `as-expected` | Then no later frame is read (`prerequisite-not-met`): how the getter returns a known frame is itself unknown, so a later read could not be judged. |
 | 54, 55 | Length units, and rotations other than the ones sent | A position that is the known one times one positive factor is recorded as `scaled`; no unit is named. Only a quarter turn about Z and two unturned frames are sent. |
@@ -2457,8 +2457,8 @@ which the operator checks and never produces by closing or terminating a process
 **Proposed:** SA 2026.1.0529.7 first, then SA 2024.1.0508.5 (G1). On each target the
 runs go S6-P1, S6-W1, S6-P2 (G3). Each row is one authorization point: the
 maintainer's go-ahead for that run, given between runs. S6-P1 sends shipped
-sequences only and shows whether the harness's frame-set file is accepted and
-whether its frames read back as sent. S6-W1 holds the eight varied steps. S6-P2
+sequences only. If the import succeeds, check whether the frames read back as
+sent. A failed import leaves the format inconclusive. S6-W1 holds the eight varied steps. S6-P2
 runs last: it sends 36 layouts that are not frame layouts without a checkpoint,
 any of which can end in an unknown outcome, which stops its run.
 
