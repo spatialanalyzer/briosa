@@ -14,15 +14,15 @@ internal static class GetObservationInfoOperation
         "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe, []);
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("observation", "Resulting Instrument", WorkerMpValueKind.CollectionInstrumentId),
-        new("observation", "Resultant Vector", WorkerMpValueKind.Vector),
-        new("observation", "Active?", WorkerMpValueKind.Logical),
-        new("observation", "Timestamp", WorkerMpValueKind.Text),
-        new("observation", "RMS Error", WorkerMpValueKind.FloatingPoint),
-        new("observation", "Temperature (deg F)", WorkerMpValueKind.FloatingPoint),
-        new("observation", "Pressure (in. Hg)", WorkerMpValueKind.FloatingPoint),
-        new("observation", "Humidity (% RH)", WorkerMpValueKind.FloatingPoint),
-        new("observation", "Info Data", WorkerMpValueKind.Text)
+        new("observation.instrument", "Resulting Instrument", WorkerMpValueKind.CollectionInstrumentId),
+        new("observation.spherical_values", "Resultant Vector", WorkerMpValueKind.Vector),
+        new("observation.active", "Active?", WorkerMpValueKind.Logical),
+        new("observation.timestamp", "Timestamp", WorkerMpValueKind.Text),
+        new("observation.rms_error", "RMS Error", WorkerMpValueKind.FloatingPoint),
+        new("observation.temperature", "Temperature (deg F)", WorkerMpValueKind.FloatingPoint),
+        new("observation.pressure", "Pressure (in. Hg)", WorkerMpValueKind.FloatingPoint),
+        new("observation.relative_humidity", "Humidity (% RH)", WorkerMpValueKind.FloatingPoint),
+        new("observation.info_data", "Info Data", WorkerMpValueKind.Text)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.GetObservationInfoRequest request)

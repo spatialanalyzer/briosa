@@ -14,13 +14,13 @@ internal static class PerformRobotCalibrationAlternateOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("metrics", "XYZ Max", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "XYZ Average", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "XYZ RMS", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Orient Max", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Orient Average", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Orient RMS", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Robustness", WorkerMpValueKind.FloatingPoint)
+        new("metrics.xyz_max", "XYZ Max", WorkerMpValueKind.FloatingPoint),
+        new("metrics.xyz_average", "XYZ Average", WorkerMpValueKind.FloatingPoint),
+        new("metrics.xyz_rms", "XYZ RMS", WorkerMpValueKind.FloatingPoint),
+        new("metrics.orient_max", "Orient Max", WorkerMpValueKind.FloatingPoint),
+        new("metrics.orient_average", "Orient Average", WorkerMpValueKind.FloatingPoint),
+        new("metrics.orient_rms", "Orient RMS", WorkerMpValueKind.FloatingPoint),
+        new("metrics.robustness", "Robustness", WorkerMpValueKind.FloatingPoint)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.PerformRobotCalibrationAlternateRequest request)

@@ -13,18 +13,18 @@ internal static class LrSelfTestLoSepOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("result", "Primary LO (indexed from 1)", WorkerMpValueKind.WholeNumber),
-        new("result", "Secondary LO (indexed from 1)", WorkerMpValueKind.WholeNumber),
-        new("result", "Primary LO Measurement Count", WorkerMpValueKind.WholeNumber),
-        new("result", "Primary LO Measurement Range - Mean (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Primary LO Measurement Range - StdDev (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Primary LO Measurement Quality - Mean", WorkerMpValueKind.FloatingPoint),
-        new("result", "Primary LO Measurement Quality - StdDev", WorkerMpValueKind.FloatingPoint),
-        new("result", "Secondary LO Measurement Count", WorkerMpValueKind.WholeNumber),
-        new("result", "Secondary LO Measurement Range - Mean (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Secondary LO Measurement Range - StdDev (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Secondary LO Measurement Quality - Mean", WorkerMpValueKind.FloatingPoint),
-        new("result", "Secondary LO Measurement Quality - StdDev", WorkerMpValueKind.FloatingPoint)
+        new("result.primary_lo", "Primary LO (indexed from 1)", WorkerMpValueKind.WholeNumber),
+        new("result.secondary_lo", "Secondary LO (indexed from 1)", WorkerMpValueKind.WholeNumber),
+        new("result.primary_lo_measurement_count", "Primary LO Measurement Count", WorkerMpValueKind.WholeNumber),
+        new("result.primary_lo_range_mean", "Primary LO Measurement Range - Mean (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.primary_lo_range_standard_deviation", "Primary LO Measurement Range - StdDev (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.primary_lo_quality_mean", "Primary LO Measurement Quality - Mean", WorkerMpValueKind.FloatingPoint),
+        new("result.primary_lo_quality_standard_deviation", "Primary LO Measurement Quality - StdDev", WorkerMpValueKind.FloatingPoint),
+        new("result.secondary_lo_measurement_count", "Secondary LO Measurement Count", WorkerMpValueKind.WholeNumber),
+        new("result.secondary_lo_range_mean", "Secondary LO Measurement Range - Mean (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.secondary_lo_range_standard_deviation", "Secondary LO Measurement Range - StdDev (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.secondary_lo_quality_mean", "Secondary LO Measurement Quality - Mean", WorkerMpValueKind.FloatingPoint),
+        new("result.secondary_lo_quality_standard_deviation", "Secondary LO Measurement Quality - StdDev", WorkerMpValueKind.FloatingPoint)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.LrSelfTestLoSepRequest request)

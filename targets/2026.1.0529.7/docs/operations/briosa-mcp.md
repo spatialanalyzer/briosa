@@ -555,10 +555,11 @@ names, choices, and bounds, never a value. For example, shortened:
   "session":{"state":"attached","attachment_id":"3f9c2a7d01b84e56","endpoint":"http://127.0.0.1:50051","reattached_from":null}}}
 ```
 
-A `request` for `briosa_query` that is an object but breaks the CLI's
-[input rules](briosa-cli.md#input-rules) is decided by the engine, as for `call`: the
-outcome is `rejected_locally` with the input rule's code and position, also with
-`isError: true`.
+A `briosa_query` request object that breaks the CLI's [input rules](briosa-cli.md#input-rules)
+returns `rejected_locally` with `isError: true`, the rule's code in
+`failure.diagnostic_code`, and the schema path in `failure.input.field_path` when
+available. MCP receives a parsed object, so `failure.input` omits `byte_offset`,
+`line`, and `column`. The CLI's `call --input` reports positions in the original file.
 
 ## Session and attachment
 
