@@ -1294,6 +1294,9 @@ public sealed partial class WorkerProcessSupervisorTests
         Assert.NotNull(factory.Child);
         Assert.True(factory.Child.ExitConfirmedBeforeDisposal);
         Assert.False(supervisor.Current.ReadyForExecution);
+        Assert.Null(supervisor.Current.Connection);
+        await AssertMpRefusalAsync(supervisor, SpatialAnalyzerSdkRecoveryState.RecoveryAvailable,
+            "sdk-recovery-required", OperationFailureKind.WorkerUnavailable, RecoveryGuidance.WaitForReadiness);
     }
 
     // Completes when the supervisor logs a dispatch, which follows the consumer's claim.
