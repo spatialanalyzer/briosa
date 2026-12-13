@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using Briosa.Desktop;
 using Briosa.Server.Operations;
 using Briosa.Server.Security;
@@ -289,6 +290,58 @@ public sealed class DesktopHostTests
             store.EndLaunched();
             foreach (var host in hosts) await host.DisposeAsync();
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptedStopWhoseExitWaitExpiresRetainsTheServerWithoutEnablingActions(bool restart)
+    {
+        using var store = new DesktopTestStore();
+        using var selected = store.StartServer();
+        var instance = DesktopProtocol.NewInstance();
+        store.Register(instance, selected, newer: false);
+        DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
+        using var session = new DesktopSession(store.Package, instance)
+        {
+            ConfigureServerLaunch = _ => throw new InvalidOperationException("The selected server is still live.")
+        };
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var info = new GetServerInfoResponse
+        {
+            LifecycleBounds = new LifecycleBounds
+            {
+                HostGracefulShutdown = new GracefulShutdownBound { FiniteMilliseconds = 1 }
+            }
+        };
+        var reply = new DesktopReply
+        {
+            Instance = instance, Target = DesktopProtocol.Target, Endpoint = "http://127.0.0.1:50051",
+            HostState = "Running", CanManage = true, ServerInfoJson = Google.Protobuf.JsonFormatter.Default.Format(info)
+        };
+        var action = restart ? session.RestartAsync(guard.Token) : session.StopAsync(guard.Token);
+        foreach (var expected in new[] { DesktopAction.Status, DesktopAction.StopServer })
+        {
+            await using var pipe = new NamedPipeServerStream(DesktopProtocol.PipeName(instance), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await pipe.WaitForConnectionAsync(guard.Token);
+            var request = await DesktopProtocol.ReadAsync<DesktopRequest>(pipe, guard.Token);
+            Assert.Equal(expected, request.Action);
+            await DesktopProtocol.WriteAsync(pipe, reply, guard.Token);
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action);
+        Assert.False(guard.IsCancellationRequested);
+        Assert.True(session.LastReply?.Accepted);
+        Assert.False(selected.HasExited);
+        Assert.False(session.ReconcileExit());
+        Assert.Equal(instance, session.Instance);
+        Assert.False(session.State.Available);
+        Assert.False(session.State.CanManage);
+        Assert.NotNull(DesktopStore.ReadOwnership(instance));
+
+        DesktopTestStore.End(selected);
+        Assert.True(session.ReconcileExit());
+        Assert.False(session.HasServer);
     }
 
     [Fact]

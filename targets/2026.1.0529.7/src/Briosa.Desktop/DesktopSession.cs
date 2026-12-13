@@ -168,6 +168,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("The exact owned process could not be established.");
         }
         await ActAsync(DesktopAction.StopServer, State.Sdk?.SdkGeneration ?? 0, cancellationToken).ConfigureAwait(false);
+        // The acknowledgement describes the running host just before shutdown.
+        // Keep the selection, but disable actions even if the exit wait expires.
+        State = State.Unavailable();
         // The observation starts after the accepted reply, sized from the host bound it carries.
         await DesktopStopWait.ObserveAsync(_ownedProcess.WaitForExitAsync,
             DesktopStopWait.For(State.Info), cancellationToken).ConfigureAwait(false);
