@@ -25,6 +25,38 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
     [Theory]
     [MemberData(nameof(ReferenceListOutputs))]
+    public void SuccessfulGetterWithNullOutputDoesNotMeanAnEmptyList(string kindName, string binding)
+    {
+        using var calls = new RecordingSdkCalls { ReferenceListReply = static _ => null };
+        var (result, output) = ExecuteOneOutput(calls, kindName, binding);
+        Assert.Equal(WorkerUnavailableOutputReason.ValueMalformed, output.Reason);
+        AssertPlainOutputRetrievalFailure(result, output);
+    }
+
+    [Theory]
+    [MemberData(nameof(ReferenceListOutputs))]
+    public void UnchangedReferenceListBufferIsIndistinguishableFromAnEmptyReply(string kindName, string binding)
+    {
+        using var calls = new RecordingSdkCalls
+        {
+            ReferenceListReply = static buffer =>
+            {
+                var wrapper = Assert.IsType<System.Runtime.InteropServices.VariantWrapper>(buffer);
+                Assert.Empty(Assert.IsType<object[]>(wrapper.WrappedObject));
+                return buffer;
+            }
+        };
+        using var adapter = new SpatialAnalyzerSdkAdapter(calls);
+        var result = adapter.Execute(new WorkerMpCommand("one-output", "One Output", [],
+            [new WorkerMpOutputArgument("List", Enum.Parse<WorkerMpValueKind>(kindName), binding)]));
+        Assert.True(result.MpSucceeded);
+        var output = Assert.IsType<WorkerRetrievedOutput>(Assert.Single(result.OutputValues));
+        Assert.Contains($"{binding}:List", calls.Events);
+        Assert.True(output.Retrieved);
+    }
+
+    [Theory]
+    [MemberData(nameof(ReferenceListOutputs))]
     public void ReferenceListGetterThatReturnsFalseIsRecordedAsRefused(string kindName, string binding)
     {
         using var calls = new RecordingSdkCalls { FailedOutputName = "List" };

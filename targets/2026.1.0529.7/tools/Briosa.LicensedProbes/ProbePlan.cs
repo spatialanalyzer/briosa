@@ -324,6 +324,11 @@ internal sealed class ProbePlan
         }
 
         var probes = kept.Where(IsProbeOrCheck).SelectMany(static step => ExpandProbe(step.Probe)).Distinct(StringComparer.Ordinal).ToList();
+        if (probes.Contains(ProbeCatalog.AssociatedDataReadProbe, StringComparer.Ordinal) && probes.Count > 1)
+        {
+            throw new ProbeUsageException("Run the associated-data getter check alone (--probe 56) on a fresh fixture.");
+        }
+
         if (probes.Contains(ProbeCatalog.RunsAloneProbe, StringComparer.Ordinal) && probes.Count > 1)
         {
             throw new ProbeUsageException(

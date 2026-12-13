@@ -22,7 +22,7 @@ groups omitted or empty
 [Licensed session 4](#licensed-session-4-402). Probes 38 to 49 prepare the fifth
 session ([#546](https://github.com/spatialanalyzer/briosa/issues/546)), except 45 and
 48, which exist on the 2026 target only; probe 50 is not prepared. See
-[Licensed session 5](#licensed-session-5-546). Probes 51 to 55 prepare the sixth
+[Licensed session 5](#licensed-session-5-546). Probes 51 to 56 prepare the sixth
 session ([#573](https://github.com/spatialanalyzer/briosa/issues/573)); see
 [Licensed session 6](#licensed-session-6-573). **Attaching to a running
 SpatialAnalyzer still needs a separate maintainer go-ahead at session time**
@@ -122,6 +122,7 @@ never values.
 | 53 | Does a highlight clear with the list setter skipped clear the highlights ([#555](https://github.com/spatialanalyzer/briosa/issues/555))? | worker; opt-in; the operator reports | `p53-*` |
 | 54 | Do frame-set export and import work with a frame layout, and with one other layout, each on a file of its own layout ([#558](https://github.com/spatialanalyzer/briosa/issues/558))? | public; opt-in; the operator answers | `p54-*`, `c54-*` |
 | 55 | Which of the 44 layouts export and import a frame set (#558)? | public; opt-in; its own run | `p55-*`, `c55-*` |
+| 56 | How do the five associated-data getters report a new plane fit (#556)? | worker, opt-in, alone | `p56-plane`, `p56-read` |
 
 **Probe 2 fixture ([#311](https://github.com/spatialanalyzer/briosa/issues/311)).** The fits
 in probes 2 and 17 fit the coplanar group `GFIT` (the four corners of `G1`). The
@@ -214,7 +215,7 @@ under Silent.
   steps, the plan refuses to end with Silent in effect, and a licensed run that
   includes probe 25 requires the operator's `--restore-sa-interaction-mode`. See
   [Probe 25](#probe-25-interaction-mode). The same holds for probes 26 to 29.
-- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 55 run only when
+- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 56 run only when
   `--probe` names them (see [Selecting probes](#selecting-probes)). A stall step (probes 26
   to 28) accepts only the stall it is planned to end in. The plan holds at most one
   stall step, and it is always the last step, so nothing is ever sent after a
@@ -556,7 +557,7 @@ line to it:
 - `license-prompt-abort` when SpatialAnalyzer shows a license prompt. Do not
   dismiss it and do not copy anything from it. The run then sends nothing more.
 
-At a checkpoint of probes 51 to 55 (session 6) the first word is `none` or
+At a checkpoint of probes 51 to 56 (session 6) the first word is `none` or
 `license-prompt-abort` only. `dialog-seen` and `dialog-dismissed` are refused there,
 because nothing is dismissed for the harness in session 6: when SA shows a dialog
 or a prompt, or does not respond, the operator touches nothing and creates the stop
@@ -650,15 +651,18 @@ justified in the committed evidence**: name the earlier record that stopped (or
 the other reason), the step, and its stop reason, and state that the excluded
 probe remains unanswered by this record.
 
-`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 55, which the default
+`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 56, which the default
 plan never contains.
 
 ## Selecting probes
 
 `--probe <n>` runs only probe `n` of the selected phase. Repeat it to run several
-probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 55 (probe 50
+probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 56 (probe 50
 is not prepared), and the third session uses it so that it does not repeat the
 probes that earlier sessions answered.
+
+Run probe 56 alone in the worker phase. Mixing it with another probe would
+change the starting conditions for the read-back.
 
 Every guard step and every shared fixture setup step still runs, whatever the
 selection. Session 5's two projection surface setup steps, `s-plane-PS38` and
@@ -1975,7 +1979,7 @@ session 4's [recording](#recording-and-posting) apply. Commit one reviewed summa
 ## Licensed session 6 (#573)
 
 [#573](https://github.com/spatialanalyzer/briosa/issues/573) prepares probes 51 to
-55. Each collects what one open decision needs, starting from what session 5
+56. Each collects what one open decision needs, starting from what session 5
 recorded on this target:
 
 | Probes | Decision | Session 5 on this target |
@@ -1984,12 +1988,15 @@ recorded on this target:
 | 52 | [#554](https://github.com/spatialanalyzer/briosa/issues/554): how the ZXZ and ZYZ decompositions can return their second Z rotation | both decompositions returned the first Rz again as the second |
 | 53 | [#555](https://github.com/spatialanalyzer/briosa/issues/555): whether a clear with the list setter skipped clears the highlights | both clears with an empty list were rejected before they started, and the highlights stayed |
 | 54, 55 | [#558](https://github.com/spatialanalyzer/briosa/issues/558): whether frame-set export and import can be limited to the eight frame layouts | not probed |
+| 56 | [#556](https://github.com/spatialanalyzer/briosa/issues/556) and the initial associated-data read | the initial read returned a relationship type and one list. The reasons for the other three unavailable lists were not recorded. |
 
-**Status: prepared, not run.** Nothing in this section may run against a licensed
-SpatialAnalyzer until the maintainer authorizes a session, and again at each
-authorization point below (AGENTS.md validation level 5). Every rule marked
-**Proposed** is a recommendation until the maintainer agrees to it on #573; change
-it to **Agreed** with the date before the session starts.
+**Status: prepared, not run.** Only the maintainer can authorize a licensed
+session (AGENTS.md validation level 5). Record the date and scope of that
+approval and the agreed rules in the evidence template. Items marked
+**Proposed** apply only as agreed for this session. Before each run, check
+that the approval covers its target, steps and operating rules. Keep every
+checkpoint. Stop on a license prompt, a blocking dialog or a hang. Leave
+elevation prompts to the maintainer.
 
 This target is observed on its own. Nothing recorded on SA `2026.1.0529.7` applies here,
 and nothing recorded here applies there.
@@ -2008,7 +2015,7 @@ contains them. Session 6 needs no manual fixture and no new manifest key: every
 object and every file a probe uses is made by its own steps, in the harness
 collection `B277` of the disposable fixture job and in a folder the harness creates.
 The harness compares returned values and file content in memory and records only
-the resulting flag or count. It never records a value, a name from the job, a path,
+the resulting flag, category or count. It never records a value, a name from the job, a path,
 a file name, file content or a hash.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
@@ -2018,6 +2025,7 @@ a file name, file content or a hash.
 | 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 54 | Do frame-set export and import work with a frame layout, and with one layout that is not a frame layout, each reading only a file written in its own layout? | public; the operator answers | `p54-import-harness-frames`, `c54-harness-frames`, `c54-harness-frame-<i>` (`<i>` = `1`, `2`), `p54-export-frame-layout`, `p54-export-other-layout`, `p54-reimport-frame-layout`, `c54-reimport-frame-layout`, `c54-reimport-frame-layout-frame-<i>`, `p54-import-harness-other`, `c54-import-harness-other`, `c54-import-harness-other-frame-<i>`, `p54-reimport-other-layout`, `c54-reimport-other-layout`, `c54-reimport-other-layout-frame-<i>` | none | MP codes; `frame_count`; per file `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`; per export `data_file_written_by_step`, `data_file_fields`, `data_file_positions`, `data_file_frame_names` and, for the other layout's export, `data_file_equals_control`; per frame read `frame_reading`, `frame_is`, `frame_position_known`, `frame_position`, `frame_rotation`, `frame_data` |
 | 55 | Which of the 44 layouts export the frame set to a file, and which read their own export back as the same three frames? | public; its own run | `p55-import-harness-frames`, `c55-harness-frames`, `c55-harness-frame-<i>`; for each layout `<nn>` (`36` to `43`, then `01` to `35` and `44`): `p55-export-<nn>`, `p55-import-<nn>`, `c55-count-<nn>`, `c55-frame-<i>-<nn>` | none | as probe 54, per layout; `data_file_fields` only for layouts `36` and `01` |
+| 56 | What does each getter report on the first read of a new plane fit? | worker, alone | `p56-plane`, `p56-read` | none | MP codes and one category per getter |
 
 A read or an import that depends on what an earlier step made is sent only after
 that step succeeded in the same run. An import of an exported file is sent only
@@ -2312,6 +2320,35 @@ handle until the call ends. Do not retry the step.
   `AsciiFileFormat` enum. The eight frame layouts are numbers 36 to 43, the domain the SA `2026.1.0529.7` value catalog records for frame-set files; this target's captured bindings record only the generic kind, so on this target the split into frame layouts and other layouts is a label for the comparison, not an exact-target fact. Probe 55 has no
   checkpoint; run it only after probe 54 completed (G3).
 
+### Associated data on a new plane (probe 56)
+
+S6-W2 can run independently of the other probes. Use a fresh scratch job
+and the matching worker (private protocol 28). The 28 steps comprise the
+26 setup steps, a plane fit to the harness point group (`p56-plane`) and a
+single associated-data read (`p56-read`). Only MP code 2 on the fit allows
+the read. This follows probe 47's initial read on a new fixture. It never
+calls Set Relationship Associated Data.
+
+Check the step disposition and MP code separately. For the read require MP code
+2, `relationship_type` marked `retrieved` and one category for each of
+`individual_points`, `point_groups`, `point_clouds` and `objects`.
+
+- `retrieved-empty` and `retrieved-nonempty` describe decoded lists. A getter
+  that returns true and leaves the initial empty array unchanged also yields
+  `retrieved-empty`. This observation alone cannot show whether the SDK wrote
+  an empty list.
+- `getter-refused` means the SDK returned false. `value-malformed` means the
+  getter returned true but the worker could not decode the result. For
+  example, a null result and an unreadable entry yield the same category.
+  Leave the contents unresolved. Any further probe needs separate approval.
+- `sdk-call-faulted`, `encoding-rejected`, `unspecified` and missing observations
+  leave the question open. An `unreadable-output-shape` cannot be interpreted.
+
+A read can report `OutputRetrievalFailed` and still supply useful categories.
+A refused getter alone cannot establish that its list contains no entries.
+Record only the categories as getter evidence. Do not include values, list
+sizes or names. Never repeat the read to resolve an ambiguous outcome.
+
 ### Not answered by session 6
 
 | Probe | Question | Why |
@@ -2335,6 +2372,7 @@ handle until the call ends. Do not retry the step.
 | 55 | Whether a layout can import its own kind of file, when its export wrote none | That import is never sent (`prerequisite-not-met`), and probe 55 imports nothing else with that layout. Only the first other layout also reads a harness file of positions (probe 54). |
 | 55 | Whether the export of a layout other than `36` and `01` holds the right fields | The harness knows no independent form for it. Its only evidence is the import of that file in the same layout and the two frames read back. |
 | 55 | Other delimiters, the format header, appending | Every export uses spaces, no format header, six decimals and no append. |
+| 56 | Contents of an unavailable list or behavior after a setter | A getter that leaves its empty input buffer untouched can also yield `retrieved-empty`. A malformed value leaves list contents unresolved. The run makes no association updates. |
 
 `inconclusive`, `other-value`, `no-control`, `invalid-comparison`, `other`,
 `not-evaluated`, `not-attributed`, `unverified`, `not-compared` and
@@ -2348,7 +2386,7 @@ failed step is not attributed to it.
 No manifest key is added, and no manual fixture is prepared. The fixtures of probes
 1 to 4 that the selected phase creates are unchanged. Session 6's own objects, all
 in `B277` and all made by probe or setup steps: `F51`, `F51S<A>`, `F51U<A>`, `PS51`,
-`S51`, the point groups `P51PY`, `P51RS<A>` and `P51RU<A>`, `R53`, and the frame sets
+`S51`, the point groups `P51PY`, `P51RS<A>` and `P51RU<A>`, `R53`, `R56` and the frame sets
 `FS54`, `FS54R`, `FS54H`, `FS54Q`, `FS55` and `FS55I<nn>`. The job is never saved.
 
 When the first frame-set step of a public run is about to be sent, the harness
@@ -2475,12 +2513,13 @@ both in `B277`. For example: `none highlights-1-first`.
 1. Build the package and the harness from the reviewed merge commit, as for session
    4, with the label in G2. Record the merge SHA and the package's SHA-256 in the
    evidence. Pass `--harness-revision <sha>` to every harness command.
-2. Check the manifest with the dry runs of exactly the three selections the runs
+2. Check the manifest with the dry runs of exactly the four selections the runs
    use. Each must exit `0` and print no `FIXTURE MISSING` line for a session 6 step:
 
    ```powershell
    & $probe --phase public-api --dry-run --fixtures <manifest> --probe 52 --probe 54
    & $probe --phase worker --dry-run --fixtures <manifest> --probe 51 --probe 53
+   & $probe --phase worker --dry-run --fixtures <manifest> --probe 56
    & $probe --phase public-api --dry-run --fixtures <manifest> --probe 55
    ```
 
@@ -2491,19 +2530,20 @@ both in `B277`. For example: `none highlights-1-first`.
    `restored and verified`, or `unresolved`. The harness never reads or changes the
    registration, and a registration that is `unresolved` is the maintainer's to
    decide between sessions.
-4. Confirm on #573 that every **Proposed** rule and decision in this section is
-   agreed. Agree the go-ahead for each run separately.
+4. Record the maintainer's session authorization, including which targets and
+   runs it covers. For S6-W1, check that the operator is available for probe 53.
 
 Every run starts from session 4's [clean state](#before-the-session-once-per-target),
 which the operator checks and never produces by closing or terminating a process.
 
-### Session 6 runs and authorization points
+### Session 6 run order and scope
 
 **Proposed:** SA 2026.1.0529.7 first, then SA 2024.1.0508.5 (G1). On each target the
-runs go S6-P1, S6-W1, S6-P2 (G3). Each row is one authorization point: the
-maintainer's go-ahead for that run, given between runs. S6-P1 sends shipped
+suggested order is S6-P1, S6-W1, S6-W2, then S6-P2 if needed (G3 and G7). Use one new
+scratch job at a time and stay within the approved scope. S6-P1 sends shipped
 sequences only. If the import succeeds, check whether the frames read back as
-sent. A failed import leaves the format inconclusive. S6-W1 holds the eight varied steps. S6-P2
+sent. A failed import leaves the format inconclusive. S6-W1 holds the eight varied steps.
+S6-W2 needs no earlier run. S6-P2
 runs last: it sends 36 layouts that are not frame layouts without a checkpoint,
 any of which can end in an unknown outcome, which stops its run.
 
@@ -2511,12 +2551,13 @@ any of which can end in an unknown outcome, which stops its run.
 | --- | --- | --- | --- | --- | --- |
 | S6-P1 | `--phase public-api --probe 52 --probe 54` | the standard arguments, `--Briosa:Security:Operations:Profile=device`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged` and `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00`; harness `--step-timeout-seconds 150` | 63 | 10 to 20 min | 40 min |
 | S6-W1 | `--phase worker --probe 51 --probe 53` | no server | 72 | 15 to 30 min | 60 min |
+| S6-W2 | `--phase worker --probe 56` | no server | 28 | 15 to 30 min | 60 min |
 | S6-P2 | `--phase public-api --probe 55` | as S6-P1 | 261 | 10 to 30 min | 60 min |
 
 The step counts are those of the dry runs, and no manifest key changes them. The
 two admission arguments are the ones the public dry runs print. "Standard
 arguments" are those of [Phase 1](#phase-1-public-api), step 3, as in session 4.
-S6-P1 and S6-P2 follow Phase 1, and S6-W1 follows Phase 2, with the same two
+S6-P1 and S6-P2 follow Phase 1, and S6-W1 and S6-W2 follow Phase 2, with the same two
 differences as session 4's R1 and R2: each starts from the clean state instead of
 Phase 1's step 1, and each ends with session 4's
 [postflight](#session-4-postflight) instead of Phase 1's step 6. Where Phase 1 or
@@ -2545,6 +2586,17 @@ S6-W1's harness command (Phase 2's step 3):
   --harness-revision <sha>
 ```
 
+S6-W2's harness command (Phase 2's step 3):
+
+```powershell
+& $probe --phase worker --confirm-licensed-sa2024 `
+  --probe 56 `
+  --fixtures <manifest> `
+  --output-directory <new folder for S6-W2> `
+  --worker-path <extracted package>\Briosa.Worker.exe `
+  --harness-revision <sha>
+```
+
 S6-P2's harness command (Phase 1's step 5):
 
 ```powershell
@@ -2564,8 +2616,16 @@ public run delete the one folder that run's harness named, as
 
 ### Session 6 rules reused from session 4
 
-**Proposed:** session 6 uses these session 4 rules as written, with S6-P1 and S6-P2
-in place of R1, S6-W1 in place of R2, and #573 in place of #402:
+For session 6, apply the following session 4 rules with S6-P1 and S6-P2
+in place of R1, S6-W1 and S6-W2 in place of R2, and #573 in place of #402.
+
+- In the clean state, F1 and F7, the recorded session approval covers each
+  named run on its approved target. Each authorization point remains a check
+  before the next run. The maintainer reviews each earlier record and decides
+  what to do with every residual before the next run starts. A stopped run
+  cannot be repeated under that approval. A shared step with unknown completion
+  requires a new decision from the maintainer before any later run can send it.
+  Review the stopped run's record with the maintainer first (F1).
 
 - the exclusive-use reservation (D2) and the [clean state](#before-the-session-once-per-target);
 - the [state check wrapper](#running-the-state-check) and the
@@ -2579,10 +2639,12 @@ in place of R1, S6-W1 in place of R2, and #573 in place of #402:
   says, and `dialog-seen` and `dialog-dismissed` are not answers in session 6;
 - the [abandon rule](#abandon-rule-proposed);
 - the [fallback rules](#fallback-rules-proposed) F1, F2 and F4 to F7. In F2, read
-  "a probe 51 to 55 probe step", and count checks `c51-*` to `c55-*`. F2 has
+  "a probe 51 to 56 probe step", and count checks `c51-*` to `c55-*`. F2 has
   exceptions in session 6, the steps later steps rely on. `p51-frame`,
-  `p51-active-collection`, `p53-relationship`, `p54-import-harness-frames` and
-  `p55-import-harness-frames` must succeed with MP code 2. `c51-frame`,
+  `p51-active-collection`, `p53-relationship`, `p54-import-harness-frames`,
+  `p55-import-harness-frames` and `p56-plane` must succeed with MP code 2.
+  The `p56-read` control requires MP code 2, the relationship type and all five
+  getter categories as described above. `c51-frame`,
   `p51-parallel-y`, `c51-parallel-y`, `c54-harness-frames`, `c55-harness-frames`,
   `p54-export-frame-layout`, `s-plane-PS51` and `s-surface-S51` must succeed, and
   each `c…` of these and the export must also show what it requires. The six
@@ -2594,12 +2656,13 @@ in place of R1, S6-W1 in place of R2, and #573 in place of #402:
   [Stopping a run without touching SpatialAnalyzer](#stopping-a-run-without-touching-spatialanalyzer)
   takes its place;
 - [postflight](#session-4-postflight): after S6-P1 and S6-P2, stop the server that
-  run started, as after R1; after S6-W1 there is no server to stop, as after R2.
+  run started, as after R1; after S6-W1 and S6-W2 there is no server to stop, as after R2.
   After an operator stop, postflight's license exception applies instead.
 
 A step whose completion is unknown stops its run with
-`outcome-unknown-do-not-replay`, as in every session. It is never sent again under
-the same authorization, and every later step of that run is recorded as not run.
+`outcome-unknown-do-not-replay`, as in every session. Record every later step of
+that run as not run. The session approval alone never permits a repeat. Apply F1
+before a later named run that shares the step.
 
 ### Session 6 recording and posting
 
@@ -2625,12 +2688,12 @@ and operator answers). The evidence holds no local path, file name or folder nam
 | --- | --- | --- |
 | G1 | Order of targets | SA 2026 first, then SA 2024, as in sessions 4 and 5. Each target's session is complete before the other starts. |
 | G2 | The probe build label | The current release line with `-probe-s6`, from this pull request's merge commit. The records keep only a release version or a `-probe-s<n>` build. |
-| G3 | Run order on each target | S6-P1, S6-W1, S6-P2. S6-P2 only after S6-P1 completed: if the harness's frame-set file is not accepted, S6-P2 would stop at the same step. |
+| G3 | Run order on each target | S6-P1, S6-W1, S6-W2, S6-P2. S6-W2 is independent and may run alone. Run S6-P2 only after S6-P1 completed. If the harness's frame-set file is not accepted, S6-P2 would stop at the same step. |
 | G4 | Time boxes and timeouts | As in the run table. The server watchdog of 2 minutes and the harness step timeout of 150 s are session 4's. |
 | G5 | Probe 53's report | The operator's highlight word is the measurement; a state nobody could see is left unanswered, which stops the run (F6). |
 | G6 | The frame-set folders | Created by the harness under the operator's temporary folder, or under a dedicated folder the operator made for that run; the one folder the harness names is deleted by the operator after SA is closed, without opening its files, and never by a wildcard. |
 | G7 | Whether S6-P2 runs at all | Yes, if #558's restriction is still wanted: it is the only run that sends every layout. If S6-P1 already shows the other layout working in either direction, the restriction as proposed is not supported, and S6-P2 is needed only if a narrower one is wanted. |
-| G8 | Who operates | As in session 4 (D11). Each run still needs its own go-ahead. |
+| G8 | Who operates | G8 replaces D11 for this session. The operator designated by the maintainer follows the approved steps and checks one scratch job at a time. The maintainer handles elevation and decides what to do after a stop. |
 | G9 | A dialog, a prompt or a hang during a run | Nobody dismisses anything: the operator creates the stop file, the run ends, and the maintainer decides between runs what happens next. |
 
 ## Recording

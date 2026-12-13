@@ -3,7 +3,7 @@ using Briosa.Worker.Control;
 
 namespace Briosa.LicensedProbes.Tests;
 
-// The harness speaks worker protocol 27 and, like the server, accepts the worker's
+// The harness uses the current worker protocol and, like the server, accepts the worker's
 // armed readiness reply only when its connected-SA evidence satisfies the exact-target rule.
 public sealed class WorkerTransportVerificationTests
 {
