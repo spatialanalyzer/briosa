@@ -23,11 +23,10 @@ internal static class GetObjectsFromPointsToObjectsMapPointListOperation
     public static WorkerMpCommand CreateCommand(Api.GetObjectsFromPointsToObjectsMapPointListRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var mapName = request.HasPointsToObjectsMapName ? request.PointsToObjectsMapName : "Empty";
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Points to Objects Map Name", WorkerMpValueKind.Text,
-                    new WorkerTextValue(mapName), "SetStringArg"),
+                    new WorkerTextValue(request.HasPointsToObjectsMapName ? request.PointsToObjectsMapName : string.Empty), "SetStringArg"),
                 new("Points", WorkerMpValueKind.PointNameList,
                     PointNameMapper.RequiredList(request.Points, "points"), "SetPointNameRefListArg")
             ],

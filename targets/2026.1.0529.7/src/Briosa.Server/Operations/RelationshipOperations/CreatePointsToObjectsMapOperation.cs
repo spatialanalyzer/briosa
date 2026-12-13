@@ -34,7 +34,7 @@ internal static class CreatePointsToObjectsMapOperation
                 new("Proximity Tolerance", WorkerMpValueKind.FloatingPoint,
                     new WorkerDoubleValue(request.HasProximityTolerance ? request.ProximityTolerance : 0.0), "SetDoubleArg"),
                 new("Points to Objects Map Name", WorkerMpValueKind.Text,
-                    new WorkerTextValue(request.HasPointsToObjectsMapName ? request.PointsToObjectsMapName : "Empty"), "SetStringArg")
+                    new WorkerTextValue(request.HasPointsToObjectsMapName ? request.PointsToObjectsMapName : string.Empty), "SetStringArg")
             ], []);
     }
 

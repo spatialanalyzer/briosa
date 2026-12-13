@@ -26,7 +26,7 @@ public sealed class TypedCloudToSwatchRelationshipTests
             command.InputArguments.Select(argument => argument.SdkBinding));
         Assert.Equal(WorkerObjectTypeValue.Cloud,
             command.InputArguments[1].RequireValue<WorkerCollectionObjectNameValue>().ObjectType);
-        Assert.Equal("Empty", command.InputArguments[2].RequireValue<WorkerTextValue>().Value);
+        Assert.Equal(string.Empty, command.InputArguments[2].RequireValue<WorkerTextValue>().Value);
         Assert.Equal([0.125, -0.125, 0.125], command.InputArguments.Skip(4).Take(3)
             .Select(argument => argument.RequireValue<WorkerDoubleValue>().Value));
         Assert.Equal(WorkerObjectTypeValue.PointGroup,

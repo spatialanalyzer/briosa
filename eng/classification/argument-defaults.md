@@ -394,7 +394,7 @@ defect.
 | Presence ignored but rejected later (`ignored_validated`) | 1 | 1 |
 | Both presence-ignored rows by type: `bool` / `string` / `double` / `int32` | 150 / 146 / 96 / 83 | 149 / 146 / 96 / 82 |
 | Operations with at least one such field | 274 | 273 |
-| Presence checked, but absent still sends an empty string (`checked_sends_blank`) | 82 | 76 |
+| Presence checked, but absent still sends an empty string (`checked_sends_blank`) | 88 | 80 |
 
 Before major 3 the presence-ignored counts were 524 and 522. The 48 decided
 fields per target now check presence, and the `user_prompt` of
@@ -407,8 +407,11 @@ explicit zero cannot be told apart from an omitted field. The one
 `collection_containing_relationships`, is rejected when empty. The
 `checked_sends_blank` rows are not presence-insensitive. They are listed
 because rule 1 forbids sending blank for an absent optional argument it covers.
-In all, an absent optional string is still sent as an empty string for 227
-fields on 2026 and 221 on 2024 (Q3).
+In all, an absent optional string is sent as an empty string for 233
+fields on 2026 and 225 on 2024 (Q3). These totals include the six relationship
+inputs on 2026 and four on 2024 where the server used to send the literal
+word `Empty`. The correction in #553 keeps the setter call. Whether to omit
+that call remains open in #243.
 
 Columns: `operation_id`, `request_message`, `field`, `field_number`,
 `proto_type`, `presence`, `mp_argument` and `sdk_setter` (as the mapping sends
