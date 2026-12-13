@@ -25,7 +25,12 @@ internal static class CollectionInstrumentIdMapper
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value => ToWorker(value, fieldName)).ToImmutableArray());
+        return new(values.Select(value =>
+        {
+            var instrument = ToWorker(value, fieldName);
+            JoinedReference.Component(instrument.CollectionName, fieldName, "collection_name");
+            return instrument;
+        }).ToImmutableArray());
     }
 
     // Both members are required; an element of a list reports the list's path.

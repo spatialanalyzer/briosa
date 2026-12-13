@@ -35,16 +35,28 @@ internal static class CollectionItemNameMapper
         return ToWorker(value, fieldName, itemTypeWhenOmitted);
     }
 
+    public static WorkerCollectionItemNameValue RequiredDatum(Api.CollectionItemName? value, string fieldName)
+    {
+        var datum = Required(value, fieldName);
+        // The datum setter uses the item representation with the narrower
+        // object choices. Shared names have different numbers in the two enums.
+        if (!Enum.IsDefined(typeof(WorkerObjectTypeValue), datum.ItemType.ToString()))
+            throw RequestFieldViolation.SupportedChoice(RequestFieldViolation.Path(fieldName, "item_type"));
+
+        return datum;
+    }
+
     public static WorkerCollectionItemNameListValue RequiredList(
         IReadOnlyList<Api.CollectionItemName> values, string fieldName,
-        WorkerItemTypeValue itemTypeWhenOmitted = WorkerItemTypeValue.Any)
+        WorkerItemTypeValue itemTypeWhenOmitted = WorkerItemTypeValue.Any, bool itemNameRequired = false)
     {
         if (values.Count == 0)
         {
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value => ToWorker(value, fieldName, itemTypeWhenOmitted)).ToImmutableArray());
+        return new(values.Select(value =>
+            ListEntry(value, fieldName, itemTypeWhenOmitted, itemNameRequired)).ToImmutableArray());
     }
 
     // For item lists that once sent every entry as Any whatever its item_type. Each entry keeps
@@ -58,19 +70,27 @@ internal static class CollectionItemNameMapper
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value =>
-        {
-            if (itemNameRequired && string.IsNullOrWhiteSpace(value.ItemName))
-                throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "item_name"));
-            return value.HasItemType && value.ItemType == Api.ItemType.Unspecified
-                ? new WorkerCollectionItemNameValue(value.CollectionName, value.ItemName, WorkerItemTypeValue.Any)
-                : ToWorker(value, fieldName);
-        }).ToImmutableArray());
+        return new(values.Select(value => ListEntry(value, fieldName, WorkerItemTypeValue.Any,
+            itemNameRequired, unspecifiedAsAny: true)).ToImmutableArray());
     }
 
     public static WorkerCollectionItemNameListValue AllowEmptyList(
         IReadOnlyList<Api.CollectionItemName> values, string fieldName) =>
-        new(values.Select(value => ToWorker(value, fieldName)).ToImmutableArray());
+        new(values.Select(value => ListEntry(value, fieldName, WorkerItemTypeValue.Any, itemNameRequired: false)).ToImmutableArray());
+
+    private static WorkerCollectionItemNameValue ListEntry(
+        Api.CollectionItemName value, string fieldName, WorkerItemTypeValue itemTypeWhenOmitted,
+        bool itemNameRequired, bool unspecifiedAsAny = false)
+    {
+        if (itemNameRequired && string.IsNullOrWhiteSpace(value.ItemName))
+            throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "item_name"));
+
+        JoinedReference.Component(value.CollectionName, fieldName, "collection_name");
+        JoinedReference.Component(value.ItemName, fieldName, "item_name");
+        return unspecifiedAsAny && value.HasItemType && value.ItemType == Api.ItemType.Unspecified
+            ? new WorkerCollectionItemNameValue(value.CollectionName, value.ItemName, WorkerItemTypeValue.Any)
+            : ToWorker(value, fieldName, itemTypeWhenOmitted);
+    }
 
     public static Api.CollectionItemName ToProtocol(WorkerCollectionItemNameValue value) => new()
     {

@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
@@ -24,14 +23,10 @@ internal static class FeatureInspectionAutoFilterOperation
         if (request.OffsetDirection == Api.OffsetDirectionType.Unspecified || !Enum.IsDefined(request.OffsetDirection))
             throw RequestFieldViolation.SupportedChoice("offset_direction");
 
-        var points = request.PointNames.Select(point =>
-            new WorkerPointNameValue(point.CollectionName, point.GroupName, point.TargetName)).ToImmutableArray();
-        if (points.IsEmpty)
-            throw RequestFieldViolation.NotEmpty("point_names");
-
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Point Names", WorkerMpValueKind.PointNameList, new WorkerPointNameListValue(points), "SetPointNameRefListArg"),
+            new("Point Names", WorkerMpValueKind.PointNameList,
+                PointNameMapper.RequiredList(request.PointNames, "point_names"), "SetPointNameRefListArg"),
             new("Group Names", WorkerMpValueKind.CollectionObjectNameList,
                 CollectionObjectNameMapper.RequiredList(request.GroupNames, "group_names"), "SetCollectionObjectNameRefListArg"),
             new("Cloud Names", WorkerMpValueKind.CollectionObjectNameList,

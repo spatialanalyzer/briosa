@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
@@ -20,13 +19,7 @@ internal static class DatumAlignmentOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check", WorkerItemTypeValue.FeatureCheck);
-        if (request.InstrumentsToMove.Count == 0)
-            throw RequestFieldViolation.NotEmpty("instruments_to_move");
-
-        var instruments = new WorkerCollectionInstrumentIdListValue(
-            request.InstrumentsToMove.Select(instrument =>
-                new WorkerCollectionInstrumentIdValue(instrument.CollectionName, instrument.InstrumentId))
-                .ToImmutableArray());
+        var instruments = InstrumentIdMapper.RequiredList(request.InstrumentsToMove, "instruments_to_move");
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
             new("Feature Check", WorkerMpValueKind.CollectionItemName, featureCheck, "SetCollectionObjectNameArg2"),

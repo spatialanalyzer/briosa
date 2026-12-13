@@ -1,3 +1,4 @@
+using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
@@ -17,10 +18,7 @@ internal static class MoveInstrumentsDragGraphicallyOperation
     public static WorkerMpCommand CreateCommand(Api.MoveInstrumentsDragGraphicallyRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Instruments.Count == 0)
-            throw RequestFieldViolation.NotEmpty("instruments");
-        var instruments = new WorkerCollectionInstrumentIdListValue(request.Instruments
-            .Select(item => new WorkerCollectionInstrumentIdValue(item.CollectionName, item.InstrumentId)).ToArray());
+        var instruments = InstrumentIdMapper.RequiredList(request.Instruments, "instruments");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Instruments", WorkerMpValueKind.CollectionInstrumentIdList, instruments, "SetColInstIdRefListArg")], []);
     }
