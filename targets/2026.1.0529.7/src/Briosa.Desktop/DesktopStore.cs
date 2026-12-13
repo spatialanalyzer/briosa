@@ -104,7 +104,7 @@ public static class DesktopStore
             {
                 var item = Read<DesktopRegistration>(path);
                 if (item is not null && DesktopProtocol.IsInstance(item.Instance) &&
-                    string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.PackageDirectory)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageDirectory)), StringComparison.OrdinalIgnoreCase) && IsAlive(item))
+                    SamePackage(item.PackageDirectory, packageDirectory) && IsAlive(item))
                     return item;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
@@ -112,17 +112,49 @@ public static class DesktopStore
         return null;
     }
 
-    public static bool IsAlive(DesktopRegistration registration)
+    /// <summary>
+    /// The live process of exactly this instance of this package, verified on the returned handle;
+    /// null when its registration is missing, unreadable, or names another package or process.
+    /// </summary>
+    public static Process? OpenServer(string instance, string packageDirectory)
     {
-        ArgumentNullException.ThrowIfNull(registration);
         try
         {
-            using var process = Process.GetProcessById(registration.ProcessId);
-            return process.StartTime.ToUniversalTime().Ticks == registration.StartTimeUtcTicks &&
-                string.Equals(process.MainModule?.FileName, Path.Combine(registration.PackageDirectory, "Briosa.Server.exe"), StringComparison.OrdinalIgnoreCase);
+            var registration = ReadRegistration(instance);
+            return registration is not null && registration.Instance == instance &&
+                SamePackage(registration.PackageDirectory, packageDirectory) ? Open(registration) : null;
         }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or
+            InvalidDataException or ArgumentException) { return null; }
     }
+
+    public static bool IsAlive(DesktopRegistration registration)
+    {
+        using var process = Open(registration);
+        return process is not null;
+    }
+
+    private static Process? Open(DesktopRegistration registration)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        Process? process = null;
+        try
+        {
+            process = Process.GetProcessById(registration.ProcessId);
+            if (process.StartTime.ToUniversalTime().Ticks != registration.StartTimeUtcTicks ||
+                !string.Equals(process.MainModule?.FileName, Path.Combine(registration.PackageDirectory, "Briosa.Server.exe"), StringComparison.OrdinalIgnoreCase))
+                return null;
+            var verified = process;
+            process = null;
+            return verified;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+        finally { process?.Dispose(); }
+    }
+
+    private static bool SamePackage(string registered, string packageDirectory) => string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(registered)),
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageDirectory)), StringComparison.OrdinalIgnoreCase);
 
     public static void SaveOwnership(DesktopOwnership ownership)
     {

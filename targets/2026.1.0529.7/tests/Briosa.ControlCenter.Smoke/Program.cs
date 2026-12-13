@@ -1,5 +1,6 @@
 using System.Windows;
 using System.IO;
+using System.IO.Pipes;
 using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -21,6 +22,7 @@ internal static class Program
         if (args is ["--package", var package, var worker]) return PackageSmoke.RunAsync(package, worker).GetAwaiter().GetResult();
         if (args is not [var output]) return 2;
         Directory.CreateDirectory(output);
+        using var store = DesktopStore.UseTestRoot(Path.Combine(output, "desktop-store"));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         { Source = new Uri("pack://application:,,,/Briosa.ControlCenter.App;component/Theme.xaml") });
@@ -138,10 +140,114 @@ internal static class Program
         // Uses the current system colors, so a non-contrast session shows the black logo on a white window.
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 0;
         Save(window, Path.Combine(output, "overview-high-contrast.png"), 1140, 800, 1);
+        CheckLifecycleActions(Path.Combine(output, "inert-package"));
         window.Exit();
         app.Shutdown();
-        Console.WriteLine("WPF layout, state gating, and automation labels passed. No server or SDK was started.");
+        Console.WriteLine("WPF layout, state gating, lifecycle action dispatch, and automation labels passed. No server or SDK was started.");
         return 0;
+    }
+
+    // Scripted private channels stand in for a server; each window acts as an operator's click would.
+    private static void CheckLifecycleActions(string package)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var instance = DesktopProtocol.NewInstance();
+        DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
+        using (var session = new DesktopSession(package, instance))
+        {
+            var window = new MainWindow(session);
+            var shown = Serve(instance, Status(instance, SpatialAnalyzerSdkState.Running, 1));
+            Pump(window.ObserveAsync());
+            Pump(shown);
+            if (!((Button)window.FindName("ConnectButton")).IsEnabled)
+                throw new InvalidOperationException("Connect should be offered for the displayed generation.");
+            // Another client replaces generation 1 with generation 2 after the window displayed it.
+            var replaced = Status(instance, SpatialAnalyzerSdkState.Running, 2);
+            var requests = Serve(instance, replaced, replaced with { Accepted = false, Diagnostic = "sdk-generation-stale" });
+            ((Button)window.FindName("ConnectButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var received = Pump(requests);
+            PumpUntil(() => !window.IsBusy);
+            if (received[1] is not { Action: DesktopAction.Connect, ExpectedSdkGeneration: 1 })
+                throw new InvalidOperationException("Connect must carry the generation displayed when it was clicked.");
+            if (((TextBlock)window.FindName("ActionText")).Text != DesktopActionFeedback.Rejected("sdk-generation-stale"))
+                throw new InvalidOperationException("The stale-generation rejection was not shown.");
+            window.Exit();
+        }
+
+        instance = DesktopProtocol.NewInstance();
+        DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
+        using (var session = new DesktopSession(package, instance))
+        {
+            var window = new MainWindow(session);
+            var shown = Serve(instance, Status(instance, SpatialAnalyzerSdkState.Stopped, 0));
+            Pump(window.ObserveAsync());
+            Pump(shown);
+            if (!((Button)window.FindName("StartSdkButton")).IsEnabled)
+                throw new InvalidOperationException("Start SDK should be offered by the last observation.");
+            // The server exits after that poll: its pipe is gone and its registration names no live process.
+            DesktopStore.Register(new(instance, Path.GetFullPath(package), Environment.ProcessId, 1));
+            ((Button)window.FindName("StartSdkButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => !window.IsBusy);
+            if (session.HasServer || window.Current.Heading != "Server exited" ||
+                !((TextBlock)window.FindName("ActionText")).Text.StartsWith("The action could not be confirmed.", StringComparison.Ordinal))
+                throw new InvalidOperationException("A lost server must end the action and release the exited instance.");
+            window.Exit();
+        }
+    }
+
+    private static DesktopReply Status(string instance, SpatialAnalyzerSdkState state, int generation)
+    {
+        var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = state, RecoveryState = SpatialAnalyzerSdkRecoveryState.NotRequired,
+            ConnectionState = SpatialAnalyzerConnectionState.Disconnected };
+        if (generation > 0) sdk.SdkGeneration = generation;
+        return new DesktopReply { Instance = instance, Target = DesktopProtocol.Target, Endpoint = "http://127.0.0.1:50051",
+            HostState = "Running", CanManage = true, ServerInfoJson = JsonFormatter.Default.Format(new GetServerInfoResponse()),
+            SdkStateJson = JsonFormatter.Default.Format(sdk),
+            ApplicationStateJson = JsonFormatter.Default.Format(new SpatialAnalyzerLifecycleState
+            { ApplicationState = SpatialAnalyzerApplicationState.Running, Ownership = SpatialAnalyzerOwnership.External }) };
+    }
+
+    // Answers one request per reply, each on a fresh listener, then closes it.
+    private static Task<DesktopRequest[]> Serve(string instance, params DesktopReply[] replies) => Task.Run(async () =>
+    {
+        var requests = new DesktopRequest[replies.Length];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        for (int i = 0; i < replies.Length; i++)
+        {
+            await using var pipe = new NamedPipeServerStream(DesktopProtocol.PipeName(instance), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            requests[i] = await DesktopProtocol.ReadAsync<DesktopRequest>(pipe, timeout.Token);
+            await DesktopProtocol.WriteAsync(pipe, replies[i], timeout.Token);
+        }
+        return requests;
+    });
+
+    private static void Pump(Task task)
+    {
+        PumpUntil(() => task.IsCompleted);
+        task.GetAwaiter().GetResult();
+    }
+
+    private static T Pump<T>(Task<T> task)
+    {
+        PumpUntil(() => task.IsCompleted);
+        return task.GetAwaiter().GetResult();
+    }
+
+    // Runs the dispatcher until the condition holds; a bounded test deadline, not a fixed delay.
+    private static void PumpUntil(Func<bool> condition)
+    {
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (deadline.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("The window did not reach the expected state.");
+            var frame = new DispatcherFrame();
+            var tick = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(20) };
+            tick.Tick += (_, _) => { tick.Stop(); frame.Continue = false; };
+            tick.Start();
+            Dispatcher.PushFrame(frame);
+        }
     }
 
     // Brand v2 tokens apply unchanged (light accents use link blue because the light jaw is

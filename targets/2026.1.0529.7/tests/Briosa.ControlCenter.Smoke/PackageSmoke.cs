@@ -50,7 +50,7 @@ internal static class PackageSmoke
                 Require(!monitor.CanManage, "Status granted ownership.");
                 var rejected = await DesktopProtocol.SendAsync(new(instance!, DesktopAction.StopServer, DesktopProtocol.NewCredential()), timeout.Token);
                 Require(!rejected.Accepted, "Wrong ownership credential accepted.");
-                await first.ActAsync(DesktopAction.StartSdk, timeout.Token);
+                await first.ActAsync(DesktopAction.StartSdk, first.State.Sdk?.SdkGeneration ?? 0, timeout.Token);
                 Require(first.State.Sdk?.HasSdkGeneration == true, "Fake SDK did not start.");
                 // No Connect or MP request is made. Application observation is read-only.
             }

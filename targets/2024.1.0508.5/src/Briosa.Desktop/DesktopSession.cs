@@ -4,6 +4,9 @@ namespace Briosa.Desktop;
 
 public sealed class DesktopSession : IDisposable
 {
+    /// <summary>The owner check before an action, independent of the accepted action's own wait.</summary>
+    public static readonly TimeSpan PreflightTimeout = TimeSpan.FromSeconds(10);
+
     private readonly string _packageDirectory;
     private Process? _ownedProcess;
     private DesktopOwnership? _ownership;
@@ -42,6 +45,11 @@ public sealed class DesktopSession : IDisposable
             await RefreshAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
+        await LaunchAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task LaunchAsync(CancellationToken cancellationToken)
+    {
         var identitySettings = ReadIdentitySettings();
         Instance = DesktopProtocol.NewInstance();
         _ownership = new(Instance, DesktopProtocol.NewCredential());
@@ -115,14 +123,23 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
-    public async Task ActAsync(DesktopAction action, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sends one lifecycle action for the SDK generation the operator reviewed when choosing it.
+    /// </summary>
+    public async Task ActAsync(DesktopAction action, int reviewedSdkGeneration, CancellationToken cancellationToken)
     {
         if (Instance is null || _ownership is null) throw new InvalidOperationException("This server is monitored only.");
-        // Refresh the owner proof and generation; the server validates both again when it acts.
-        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        // Refresh the owner proof under its own short bound, so a server that exited after the last
+        // observation cannot hold the action open. The refresh never replaces the reviewed generation:
+        // the server checks it again, so a generation another client started meanwhile is rejected as stale.
+        using (var preflight = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            preflight.CancelAfter(PreflightTimeout);
+            await RefreshAsync(preflight.Token).ConfigureAwait(false);
+        }
         if (!State.Available || !State.CanManage) throw new InvalidOperationException("Server management is unavailable.");
         var reply = await DesktopProtocol.SendAsync(new(Instance, action, _ownership.Credential,
-            State.Sdk?.SdkGeneration ?? 0), cancellationToken).ConfigureAwait(false);
+            reviewedSdkGeneration), cancellationToken).ConfigureAwait(false);
         LastReply = reply;
         State = DesktopState.FromReply(reply);
         HistoricalUnknownOutcome |= State.OutcomeUnknown;
@@ -132,11 +149,11 @@ public sealed class DesktopSession : IDisposable
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (Instance is null) return;
-        var registration = DesktopStore.Find(_packageDirectory);
-        if (_ownedProcess is null && registration?.Instance == Instance)
-            _ownedProcess = Process.GetProcessById(registration.ProcessId);
+        // The selected instance's own registration names its process, even when another server
+        // from the same package registered more recently.
+        _ownedProcess ??= DesktopStore.OpenServer(Instance, _packageDirectory);
         if (_ownedProcess is null) throw new InvalidOperationException("The exact owned process could not be established.");
-        await ActAsync(DesktopAction.StopServer, cancellationToken).ConfigureAwait(false);
+        await ActAsync(DesktopAction.StopServer, State.Sdk?.SdkGeneration ?? 0, cancellationToken).ConfigureAwait(false);
         // The observation starts after the accepted reply, sized from the host bound it carries.
         await DesktopStopWait.ObserveAsync(_ownedProcess.WaitForExitAsync,
             DesktopStopWait.For(State.Info), cancellationToken).ConfigureAwait(false);
@@ -147,7 +164,9 @@ public sealed class DesktopSession : IDisposable
     public async Task RestartAsync(CancellationToken cancellationToken)
     {
         await StopAsync(cancellationToken).ConfigureAwait(false);
-        await StartAsync(cancellationToken).ConfigureAwait(false);
+        // Launch the replacement this restart promised. Attaching to another live server from the
+        // same package would manage a server the operator did not choose.
+        await LaunchAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public bool ReconcileExit()

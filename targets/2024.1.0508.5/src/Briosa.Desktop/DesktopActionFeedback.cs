@@ -17,6 +17,8 @@ public static class DesktopActionFeedback
         "spatial-analyzer-application-not-found" => "The matching SpatialAnalyzer application was not found. Open it, then connect again.",
         "sdk-client-activation-failed" => "Windows could not activate the SDK. Check the matching SpatialAnalyzer installation and SDK registration before recovery.",
         "sdk-reconnect-not-required" => "The SDK is already ready. Reconnection is unnecessary.",
+        "sdk-lifecycle-caller-stopped-waiting" => "The server accepted the action and is still finishing it within its own limits. Review the current state before continuing. Nothing was retried.",
+        "sdk-lifecycle-request-withdrawn" => "The server could not begin the action in time, so nothing changed. Review the current state before trying again.",
         _ => "The server rejected the action. Review its current state. Diagnostic: " + SafeText.Code(diagnostic)
     };
 }
