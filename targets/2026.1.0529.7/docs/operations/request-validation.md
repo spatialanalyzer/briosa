@@ -61,7 +61,7 @@ are:
 | `NOT_EMPTY` | have at least one element. |
 | `ELEMENT_COUNT` | have the exact number of elements its value needs, such as 16 for a transform. |
 | `RANGE` | be a number the target accepts, such as 0 to 255 for a color channel or a font size. |
-| `SUPPORTED_CHOICE` | hold a choice this operation supports on this target. For an enum, a number the schema does not define and a value the operation does not accept fail. Each operation decides whether `UNSPECIFIED` fails: some read it as the operation's default, as `ScaleObjectsRequest` does for the `object_type` of an `objects` entry, and others reject it. A string that names a target choice fails for a name the target does not define. |
+| `SUPPORTED_CHOICE` | hold a choice this operation supports on this target. For an enum, a number the schema does not define and a value the operation does not accept fail. Each operation decides whether `UNSPECIFIED` fails: some read it as the operation's default, as `ScaleObjectsRequest` does for the `object_type` of an `objects` entry, and others reject it. A string that names a target choice fails for a name the target does not define. A Boolean fails for a value the operation cannot carry out on this target, such as `true` for `json_file.embedded_file` in `GenerateGeneralMeshRequest`, whose JSON file can only be an external path. |
 | `ONEOF_REQUIRED` | set one field of its oneof. The path names the message that holds the oneof, such as `report_output_options` without `external_path` or `embedded_file`. |
 
 A newer server can send a constraint that an older client does not know. The
