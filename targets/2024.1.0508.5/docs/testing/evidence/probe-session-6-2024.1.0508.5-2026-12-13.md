@@ -70,8 +70,11 @@ There was no superseded reason.
 
 When an MP code appears below, both `ExecuteStep` and result retrieval
 returned true. Worker successes have disposition `Completed`. Successful
-public replies have gRPC OK and no disposition field. All 37 setup steps
-in each public run and all 26 in each worker run succeeded with MP 2.
+public replies have gRPC OK and no disposition field.
+
+Each public run had 37 guard and setup steps. All worker runs shared 26.
+S6-W1 also set up the plane and surface for probe 51, for a total of
+28 guard and setup steps in that run. All of these returned MP code 2.
 No diagnostic, field or enum value was recorded as `withheld`.
 
 ## Single-object selection (57)
@@ -144,9 +147,9 @@ reads marked `prerequisite-not-met` was sent.
 
 The plane, surface and active-collection steps and `p51-parallel-y`
 succeeded with MP 2. While the parallel call was pending, the monitor
-raised the stop file for a window condition recorded as
-`attention-required`. The precise trigger was not recorded. The harness
-kept the completed result. The record has `operator-stop-signal`
+reported `attention-required` and raised the stop file. The precise
+trigger was not recorded. The harness kept the completed result.
+The record has `operator-stop-signal`
 with no superseded reason. The following 28 steps were not run.
 
 - `c51-parallel-y` was never sent, so the control point was not verified.
@@ -274,7 +277,7 @@ found no SpatialAnalyzer, Briosa or SDK process.
 - [Single-object selection](https://github.com/spatialanalyzer/briosa/issues/543) passed for the plane with both filters.
 - [Axis mapping](https://github.com/spatialanalyzer/briosa/issues/551) has MP evidence for the unsigned copies. Keep the parallel and radial bindings unchanged. Handedness and the radial comparison remain open.
 - [Euler angles](https://github.com/spatialanalyzer/briosa/issues/554) have a reconstruction candidate for ZXZ and ZYZ. Require the returned angles to rebuild the input.
-- [Highlight clearing](https://github.com/spatialanalyzer/briosa/issues/555) supports omitting the list setter only on the worker path tested here.
+- [Highlight clearing](https://github.com/spatialanalyzer/briosa/issues/555) supports the tested worker sequence for clearing all highlights with the flag set to `false`.
 - [Relationship data](https://github.com/spatialanalyzer/briosa/issues/556) needs separate treatment of populated and refused outputs. Preserve the refusals.
 - [Frame layouts](https://github.com/spatialanalyzer/briosa/issues/558) remain unrestricted by this experiment.
 - [Session 6](https://github.com/spatialanalyzer/briosa/issues/573) ended with the gaps above. The records confer no authority to repeat a stopped call.

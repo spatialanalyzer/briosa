@@ -2391,7 +2391,8 @@ For each of the two steps:
    harness allows `--operator-timeout-seconds` (default 300) for each selection.
    The default interactive watchdog is 30 minutes. Stop immediately if SA is
    blocked. In the [completed run](evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#single-object-selection-57),
-   the operator double-clicked the plane in the tree.
+   the operator authorized by the maintainer for that session double-clicked
+   the plane in the tree.
 3. Checkpoint after: answer `none` only if SA responds and no prompt or dialog is open.
 
 At either checkpoint, stop for any open prompt or dialog.
