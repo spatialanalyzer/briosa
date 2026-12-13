@@ -117,7 +117,7 @@
       <Grid x:Name="SetupPage" Visibility="Collapsed">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><Border Style="{StaticResource Card}"><StackPanel>
           <TextBlock Text="Version evidence" Style="{StaticResource SectionTitle}" />
-          <TextBlock Text="Briosa reads the activated SDK version at runtime and the connected SpatialAnalyzer version during Connect. Start the server and SDK from Overview, then connect. Use the optional fields below only when Briosa cannot read a version." Margin="0,0,0,12" />
+          <TextBlock Text="Briosa reads the activated SDK version at runtime and the connected SpatialAnalyzer version during Connect." Margin="0,0,0,12" />
           <TextBlock x:Name="SetupStatus" Margin="0,0,0,12" FontWeight="SemiBold" />
           <StackPanel x:Name="IdentityFields">
             <Expander x:Name="ApplicationFallback" Header="Connected SA fallback · optional" Margin="0,0,0,12"><StackPanel Margin="0,12,0,0">
@@ -136,7 +136,7 @@
             </StackPanel></Expander>
             <Button x:Name="SaveSetupButton" Content="Save connection setup" Click="SaveSetupClicked" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,20,0,12" />
           </StackPanel>
-          <TextBlock Text="Runtime evidence takes precedence over these entries. Saved evidence applies to future servers launched by this Control Center. Empty pairs keep existing configuration and inherited environment values. Exit and relaunch Control Center from the corrected environment to apply changes to those variables. Evidence references are excluded from logs and support exports." />
+          <TextBlock x:Name="SetupNotes" Text="Runtime evidence takes precedence over these entries. Saved evidence applies to future servers launched by this Control Center. Empty pairs keep existing configuration and inherited environment values. Exit and relaunch Control Center from the corrected environment to apply changes to those variables. Evidence references are excluded from logs and support exports." />
         </StackPanel></Border></ScrollViewer>
       </Grid>
     </Grid>
