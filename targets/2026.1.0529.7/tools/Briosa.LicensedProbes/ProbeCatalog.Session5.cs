@@ -708,16 +708,18 @@ internal static partial class ProbeCatalog
         return request;
     }
 
-    // Probe 49 (worker): six item-list operations send Any for every entry. Generate Geometry
-    // Relationship Summary (it reads and only adds a table) runs with the harness geometry
-    // relationship R49 as shipped, then with that one entry typed Relationship; with the
-    // manifest's feature check, as shipped and typed Feature Check.
+    // Probe 49 (worker): six item-list operations sent Any for every entry before they kept each
+    // entry's item type. Generate Geometry Relationship Summary (it reads and only adds a table)
+    // runs with the harness geometry relationship R49 as shipped, then with that one entry typed
+    // Relationship; with the manifest's feature check, as shipped and typed Feature Check. Each
+    // step names its entry with no item type, which the shipped sequence sends as Any, so the
+    // variation alone types it.
     private static void AddTypedItemListProbe(StepList steps, FixtureManifest manifest)
     {
-        Api.GenerateGeometryRelationshipSummaryRequest Summary(string collection, string item, Api.ItemType type, string table)
+        Api.GenerateGeometryRelationshipSummaryRequest Summary(string collection, string item, string table)
         {
             var request = new Api.GenerateGeometryRelationshipSummaryRequest { SummaryTableName = table };
-            request.RelationshipRefList.Add(new Api.CollectionItemName { CollectionName = collection, ItemName = item, ItemType = type });
+            request.RelationshipRefList.Add(new Api.CollectionItemName { CollectionName = collection, ItemName = item });
             return request;
         }
 
@@ -735,13 +737,13 @@ internal static partial class ProbeCatalog
             ProbeOperations.MakeGeometryFitOnlyRelationship, fit)));
         steps.Add(steps.NewProbe("p49-shipped", "49", "Geometry relationship summary of the harness relationship (shipped sequence)",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(FixtureNames.Collection, geometryRelationship, Api.ItemType.Relationship, "B277 P49 shipped")) with
+            Summary(FixtureNames.Collection, geometryRelationship, "B277 P49 shipped")) with
         {
             Prerequisites = ["p49-geometry"]
         });
         steps.Add(steps.NewVariant("p49-relationship", "49", "Geometry relationship summary of the harness relationship with its entry retyped",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(FixtureNames.Collection, geometryRelationship, Api.ItemType.Relationship, "B277 P49 relationship"),
+            Summary(FixtureNames.Collection, geometryRelationship, "B277 P49 relationship"),
             CommandVariant.RetypeListEntry(SummaryListLabel, 0, WorkerItemTypeValue.Relationship)) with
         {
             Prerequisites = ["p49-shipped"]
@@ -750,13 +752,13 @@ internal static partial class ProbeCatalog
         var check = manifest.FeatureCheck ?? FixtureManifest.Placeholder.FeatureCheck!;
         steps.Add(steps.NewProbe("p49-feature-shipped", "49", "Geometry relationship summary of the manifest's feature check (shipped sequence)",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(check.Collection, check.Name, Api.ItemType.FeatureCheck, "B277 P49 feature check shipped")) with
+            Summary(check.Collection, check.Name, "B277 P49 feature check shipped")) with
         {
             RequiredFixture = FixtureKeys.FeatureCheck
         });
         steps.Add(steps.NewVariant("p49-feature-typed", "49", "Geometry relationship summary of the manifest's feature check with its entry retyped",
             ProbeOperations.GenerateGeometryRelationshipSummary,
-            Summary(check.Collection, check.Name, Api.ItemType.FeatureCheck, "B277 P49 feature check typed"),
+            Summary(check.Collection, check.Name, "B277 P49 feature check typed"),
             CommandVariant.RetypeListEntry(SummaryListLabel, 0, WorkerItemTypeValue.FeatureCheck)) with
         {
             RequiredFixture = FixtureKeys.FeatureCheck,

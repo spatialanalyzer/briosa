@@ -20,9 +20,7 @@ internal static class MakeGdtFeatureCheckAnnotationOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         var auxiliaryRelationship = CollectionItemNameMapper.Required(
-            request.AuxiliaryGeometryRelationship, "auxiliary_geometry_relationship");
-        if (auxiliaryRelationship.ItemType == WorkerItemTypeValue.Any)
-            auxiliaryRelationship = auxiliaryRelationship with { ItemType = WorkerItemTypeValue.Relationship };
+            request.AuxiliaryGeometryRelationship, "auxiliary_geometry_relationship", WorkerItemTypeValue.Relationship);
 
         var featureType = request.HasFeatureType ? request.FeatureType : Api.GdtFeatureType.TruePosition;
         var toleranceZoneType = request.HasToleranceZoneType

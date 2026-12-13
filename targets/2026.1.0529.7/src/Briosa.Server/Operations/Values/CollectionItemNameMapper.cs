@@ -47,6 +47,27 @@ internal static class CollectionItemNameMapper
         return new(values.Select(value => ToWorker(value, fieldName, itemTypeWhenOmitted)).ToImmutableArray());
     }
 
+    // For item lists that once sent every entry as Any whatever its item_type. Each entry keeps
+    // its type now, and a number the target does not define fails. An omitted type and an
+    // explicit UNSPECIFIED both stay Any, because those lists accepted UNSPECIFIED.
+    public static WorkerCollectionItemNameListValue RequiredListWithUnspecifiedAsAny(
+        IReadOnlyList<Api.CollectionItemName> values, string fieldName, bool itemNameRequired)
+    {
+        if (values.Count == 0)
+        {
+            throw RequestFieldViolation.NotEmpty(fieldName);
+        }
+
+        return new(values.Select(value =>
+        {
+            if (itemNameRequired && string.IsNullOrWhiteSpace(value.ItemName))
+                throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "item_name"));
+            return value.HasItemType && value.ItemType == Api.ItemType.Unspecified
+                ? new WorkerCollectionItemNameValue(value.CollectionName, value.ItemName, WorkerItemTypeValue.Any)
+                : ToWorker(value, fieldName);
+        }).ToImmutableArray());
+    }
+
     public static WorkerCollectionItemNameListValue AllowEmptyList(
         IReadOnlyList<Api.CollectionItemName> values, string fieldName) =>
         new(values.Select(value => ToWorker(value, fieldName)).ToImmutableArray());

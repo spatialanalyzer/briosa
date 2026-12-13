@@ -709,8 +709,8 @@ public sealed class SessionFiveProbeTests
         var relationship = Input(Step(plan, "p49-relationship"), ProbeCatalog.SummaryListLabel);
         var feature = Input(Step(plan, "p49-feature-typed"), ProbeCatalog.SummaryListLabel);
 
-        Assert.Equal(WorkerMpValueKind.CollectionObjectNameList, shipped.Kind);
-        Assert.Equal(WorkerObjectTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionObjectNameListValue>(shipped.Value).Values).ObjectType);
+        Assert.Equal(WorkerMpValueKind.CollectionItemNameList, shipped.Kind);
+        Assert.Equal(WorkerItemTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(shipped.Value).Values).ItemType);
         Assert.Equal((WorkerMpValueKind.CollectionItemNameList, shipped.SdkBinding), (relationship.Kind, relationship.SdkBinding));
         var entry = Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(relationship.Value).Values);
         Assert.Equal((FixtureNames.Collection, SessionFiveNames.SummaryRelationship, WorkerItemTypeValue.Relationship), (entry.CollectionName, entry.ItemName, entry.ItemType));
@@ -730,13 +730,13 @@ public sealed class SessionFiveProbeTests
         Assert.DoesNotContain(TestSupport.Sentinel, dryRun, StringComparison.Ordinal);
     }
 
-    private static WorkerMpCommand SummaryCommand(params WorkerObjectTypeValue[] types) => new(
+    private static WorkerMpCommand SummaryCommand(params WorkerItemTypeValue[] types) => new(
         ProbePlan.RetypeOperation,
         "Shipped Step",
         [
-            new WorkerMpInputArgument(ProbeCatalog.SummaryListLabel, WorkerMpValueKind.CollectionObjectNameList,
-                new WorkerCollectionObjectNameListValue([.. types.Select(static (type, index) =>
-                    new WorkerCollectionObjectNameValue("B277", $"R{index + 1}", type))]),
+            new WorkerMpInputArgument(ProbeCatalog.SummaryListLabel, WorkerMpValueKind.CollectionItemNameList,
+                new WorkerCollectionItemNameListValue([.. types.Select(static (type, index) =>
+                    new WorkerCollectionItemNameValue("B277", $"R{index + 1}", type))]),
                 "SetCollectionObjectNameRefListArg"),
             new WorkerMpInputArgument("Summary Table Name", WorkerMpValueKind.Text, new WorkerTextValue("T"), "SetStringArg")
         ],
@@ -746,7 +746,7 @@ public sealed class SessionFiveProbeTests
     public void ARetypeChangesOneEntryAndRefusesASecondVariation()
     {
         var retype = CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 1, WorkerItemTypeValue.Relationship);
-        var once = retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.Any));
+        var once = retype.Apply(SummaryCommand(WorkerItemTypeValue.Any, WorkerItemTypeValue.Any));
         var entries = Assert.IsType<WorkerCollectionItemNameListValue>(once.InputArguments[0].Value).Values;
 
         Assert.Equal([WorkerItemTypeValue.Any, WorkerItemTypeValue.Relationship], entries.Select(static entry => entry.ItemType));
@@ -757,10 +757,10 @@ public sealed class SessionFiveProbeTests
         // A list that a variation already changed, or that is not all Any, or too short: refused.
         Assert.Throws<InvalidOperationException>(() => retype.Apply(once));
         Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.FeatureCheck).Apply(once));
-        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.PointGroup)));
-        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerItemTypeValue.Any, WorkerItemTypeValue.Alignment)));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerItemTypeValue.Any)));
         Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry("Summary Table Name", 0, WorkerItemTypeValue.Relationship)
-            .Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+            .Apply(SummaryCommand(WorkerItemTypeValue.Any)));
         Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Any));
         Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Unspecified));
         Assert.Throws<ArgumentOutOfRangeException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, -1, WorkerItemTypeValue.Relationship));

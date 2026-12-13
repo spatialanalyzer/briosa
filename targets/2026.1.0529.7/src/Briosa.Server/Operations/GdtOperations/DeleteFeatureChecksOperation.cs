@@ -20,8 +20,8 @@ internal static class DeleteFeatureChecksOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Feature Check Name List", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.FeatureChecks, "feature_checks"),
+            new("Feature Check Name List", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredListWithUnspecifiedAsAny(request.FeatureChecks, "feature_checks", itemNameRequired: true),
                 "SetCollectionObjectNameRefListArg")
         ], []);
     }

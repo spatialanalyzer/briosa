@@ -82,6 +82,23 @@ fail closed. For SDK `ref object` lists, use `VariantWrapper`: a live
 Collection-object-named SDK calls can carry either the 26-choice object domain
 or the 42-choice item domain; choose per exact argument.
 
+Six item lists bound to the collection object name list setter send each
+entry's own item type: `DeleteFeatureChecks`, `EvaluateFeatureChecks`,
+`FeatureInspectionAutoFilter`, `GenerateFeatureCheckSummary`,
+`GenerateGeometryRelationshipSummary`, and `AutoMeasureBatchOfFeatures`. An
+entry whose type is omitted or `UNSPECIFIED` is sent as `Any`. Fifteen GD&T
+item and object references send an explicit `Any` as `Any`, and only an
+omitted type takes the input's own type, such as `Feature Check`. On this
+release, a licensed run saw `GenerateGeometryRelationshipSummary` succeed with
+MP code `2` for a geometry relationship entry sent as `Any` and as
+`Relationship`
+([session 5 record](../testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md)).
+No typed entry has been run on the other five lists. No `Feature Check` entry
+or reference, typed or sent as `Any`, has been run on any of these operations.
+Probe 49's feature check steps need a `feature_check` fixture. They are the
+opt-in scenario for a `Feature Check` entry in the summary list; see the
+[probe session guide](../testing/licensed-probe-session.md).
+
 SA 2026.1.0529.7 was observed listening on TCP 901, 902, and 903, with SDK
 traffic observed on 902. These are observations, not a vendor-guaranteed
 protocol behavior. After the first eligible SA instance closes, an already
