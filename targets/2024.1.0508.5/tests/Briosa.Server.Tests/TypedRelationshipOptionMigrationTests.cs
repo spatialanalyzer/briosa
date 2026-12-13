@@ -23,14 +23,45 @@ public sealed class TypedRelationshipOptionMigrationTests
         Assert.Equal(3, command.InputArguments[2].RequireValue<WorkerIntegerValue>().Value);
         Assert.Equal(new WorkerFontValue("MS Shell Dlg", 8, new(0, 0, 0)),
             command.InputArguments[3].RequireValue<WorkerFontValue>());
-        Assert.Equal(new WorkerRgbColorValue(255, 0, 0),
+        Assert.Equal(new WorkerRgbColorValue(0, 0, 255),
             command.InputArguments[4].RequireValue<WorkerRgbColorValue>());
+        Assert.Equal(new WorkerRgbColorValue(255, 255, 255),
+            command.InputArguments[5].RequireValue<WorkerRgbColorValue>());
+        Assert.Equal(new WorkerRgbColorValue(255, 0, 0),
+            command.InputArguments[6].RequireValue<WorkerRgbColorValue>());
         Assert.Equal("SetUdpTransmitSettingsArg", command.InputArguments[11].SdkBinding);
         Assert.Equal(new WorkerUdpTransmitSettingsValue(false, true, string.Empty, 10000),
             command.InputArguments[11].RequireValue<WorkerUdpTransmitSettingsValue>());
         Assert.True(command.InputArguments[7].RequireValue<WorkerBooleanValue>().Value);
         request.UdpNetworkTransmitSettings = null;
         Assert.Throws<RequestFieldViolation>(() => RelationshipWatchWindowTemplateOperation.CreateCommand(request));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void WatchColorsAreDefaultedIndependently(bool text, bool background, bool highlight)
+    {
+        var request = new Api.RelationshipWatchWindowTemplateRequest
+        {
+            WatchWindowTemplateName = Object("watch"),
+            UdpNetworkTransmitSettings = new(),
+            TextColor = text ? new() { Red = 11, Green = 22, Blue = 33 } : null,
+            BackgroundColor = background ? new() : null,
+            HighlightColor = highlight ? new() { Red = 44, Green = 55, Blue = 66 } : null
+        };
+        var calls = ProductionWorkerAdapterRecorder.Record(RelationshipWatchWindowTemplateOperation.CreateCommand(request));
+        Assert.Equal([
+            text ? "SetColorArg(\"Text Color\", 11, 22, 33)" : "SetColorArg(\"Text Color\", 0, 0, 255)",
+            background ? "SetColorArg(\"Background Color\", 0, 0, 0)" : "SetColorArg(\"Background Color\", 255, 255, 255)",
+            highlight ? "SetColorArg(\"Highlight Color\", 44, 55, 66)" : "SetColorArg(\"Highlight Color\", 255, 0, 0)"
+        ], calls.Where(call => call.StartsWith("SetColorArg(", StringComparison.Ordinal)));
     }
 
     [Fact]
