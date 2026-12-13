@@ -13,7 +13,7 @@ namespace Briosa.Server.Tests;
 public sealed class TypedSetRelationshipAssociatedDataTests
 {
     [Fact]
-    public void CreateCommandUsesTypedRelationshipAndRequiredAssociatedData()
+    public void CreateCommandUsesTypedRelationshipAndSuppliedAssociatedData()
     {
         var command = SetRelationshipAssociatedDataOperation.CreateCommand(Request(ignoreEmpty: false));
 
@@ -31,9 +31,20 @@ public sealed class TypedSetRelationshipAssociatedDataTests
             Assert.Single(command.InputArguments[4].RequireValue<WorkerCollectionObjectNameListValue>().Values));
         Assert.False(command.InputArguments[5].RequireValue<WorkerBooleanValue>().Value);
 
-        var missingLists = Request();
-        missingLists.PointGroups = null;
-        Assert.Throws<RequestFieldViolation>(() => SetRelationshipAssociatedDataOperation.CreateCommand(missingLists));
+        // An absent list leaves its argument out; the others keep their order.
+        var withoutPointGroups = Request();
+        withoutPointGroups.PointGroups = null;
+        Assert.Equal(
+            ["Relationship Name", "Individual Points", "Point Clouds", "Objects", "Ignore Empty Arguments?"],
+            SetRelationshipAssociatedDataOperation.CreateCommand(withoutPointGroups).InputArguments
+                .Select(static argument => argument.Name));
+
+        // A list that is present without entries, and a request without any list, are rejected.
+        var emptyPointGroups = Request();
+        emptyPointGroups.PointGroups = new();
+        Assert.Throws<RequestFieldViolation>(() => SetRelationshipAssociatedDataOperation.CreateCommand(emptyPointGroups));
+        var noLists = new Api.SetRelationshipAssociatedDataRequest { RelationshipName = Request().RelationshipName };
+        Assert.Throws<RequestFieldViolation>(() => SetRelationshipAssociatedDataOperation.CreateCommand(noLists));
     }
 
     [Fact]

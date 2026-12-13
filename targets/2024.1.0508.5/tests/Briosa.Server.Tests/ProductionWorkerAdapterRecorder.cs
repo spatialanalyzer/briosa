@@ -32,6 +32,36 @@ internal static class ProductionWorkerAdapterRecorder
         return ((SdkCallRecorder)proxy).Calls;
     }
 
+    /// <summary>
+    /// Runs the command through the same production adapter against a scripted managed SDK.
+    /// Every setter and <c>ExecuteStep</c> return true, <c>GetMPStepResult</c> returns the
+    /// scripted MP code, and each output getter answers as its script says. Returns the
+    /// adapter's own result and the SDK calls it made, in order.
+    /// </summary>
+    public static (WorkerMpExecutionResult Result, IReadOnlyList<string> Calls) Execute(
+        WorkerMpCommand command, SdkScript script)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(script);
+        var unscripted = command.OutputArguments.Select(static output => output.Name)
+            .Where(name => !script.Getters.ContainsKey(name)).ToList();
+        if (unscripted.Count > 0)
+        {
+            throw new InvalidOperationException($"No getter script for: {string.Join(", ", unscripted)}.");
+        }
+
+        var (calls, adapterType, execute) = Adapter.Value;
+        var proxy = DispatchProxy.Create(calls, typeof(ScriptedSdkCalls));
+        var sdk = (ScriptedSdkCalls)proxy;
+        sdk.Script = script;
+        var adapter = (IDisposable)Activator.CreateInstance(
+            adapterType, BindingFlags.Instance | BindingFlags.NonPublic, null, [proxy], CultureInfo.InvariantCulture)!;
+        using (adapter)
+        {
+            return ((WorkerMpExecutionResult)execute.Invoke(adapter, [command])!, sdk.Calls);
+        }
+    }
+
     private static (Type, Type, MethodInfo) Load()
     {
         var worker = Assembly.LoadFrom(
@@ -77,7 +107,7 @@ public class SdkCallRecorder : DispatchProxy
         return targetMethod.ReturnType.IsValueType ? Activator.CreateInstance(targetMethod.ReturnType) : null;
     }
 
-    private static string Render(object? value) => value switch
+    internal static string Render(object? value) => value switch
     {
         null => "null",
         VariantWrapper wrapper => Render(wrapper.WrappedObject),
@@ -87,4 +117,98 @@ public class SdkCallRecorder : DispatchProxy
         IEnumerable items => $"[{string.Join(", ", items.Cast<object?>().Select(Render))}]",
         _ => value.ToString() ?? string.Empty
     };
+}
+
+/// <summary>What the scripted SDK answers: one MP result code and one answer per output getter.</summary>
+internal sealed class SdkScript
+{
+    public int MpResultCode { get; init; } = 2;
+
+    /// <summary>The answer of each output getter, by the exact MP argument label it is asked for.</summary>
+    public Dictionary<string, SdkGetter> Getters { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>One output getter's answer.</summary>
+internal sealed record SdkGetter
+{
+    private SdkGetter()
+    {
+    }
+
+    public bool Returns { get; private init; }
+
+    public bool ReplacesBuffer { get; private init; }
+
+    public object? Value { get; private init; }
+
+    public Exception? Fault { get; private init; }
+
+    /// <summary>The getter returns false and leaves the caller's buffer as it was.</summary>
+    public static SdkGetter Refuses { get; } = new();
+
+    /// <summary>The getter returns true and leaves the caller's buffer as it was.</summary>
+    public static SdkGetter LeavesBuffer { get; } = new() { Returns = true };
+
+    /// <summary>The getter returns true and puts <paramref name="value"/> in the caller's buffer.</summary>
+    public static SdkGetter Delivers(object? value) => new() { Returns = true, ReplacesBuffer = true, Value = value };
+
+    /// <summary>The getter returns true with a list of these strings, as a COM array of variants.</summary>
+    public static SdkGetter DeliversList(params string[] entries) => Delivers(entries.Cast<object>().ToArray());
+
+    /// <summary>The getter throws.</summary>
+    public static SdkGetter Throws(Exception fault) => new() { Fault = fault };
+}
+
+/// <summary>Answers each SDK call from an <see cref="SdkScript"/> and records the calls.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage(
+    "Performance", "CA1515:Consider making public types internal",
+    Justification = "DispatchProxy creates its derived proxy type in another assembly.")]
+public class ScriptedSdkCalls : DispatchProxy
+{
+    private readonly List<string> _calls = [];
+
+    internal SdkScript Script { get; set; } = new();
+
+    internal IReadOnlyList<string> Calls => _calls;
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        args ??= [];
+        var name = targetMethod.Name;
+        if (string.Equals(name, nameof(IDisposable.Dispose), StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (string.Equals(name, "GetMPStepResult", StringComparison.Ordinal))
+        {
+            _calls.Add("GetMPStepResult()");
+            args[0] = Script.MpResultCode;
+            return true;
+        }
+
+        if (name.StartsWith("Get", StringComparison.Ordinal))
+        {
+            // Only the label is recorded: the other arguments are the caller's buffers.
+            var label = (string)args[0]!;
+            _calls.Add($"{name}(\"{label}\")");
+            var getter = Script.Getters[label];
+            if (getter.Fault is { } fault)
+            {
+                throw fault;
+            }
+
+            if (getter.ReplacesBuffer)
+            {
+                args[1] = getter.Value;
+            }
+
+            return getter.Returns;
+        }
+
+        _calls.Add(string.Create(CultureInfo.InvariantCulture,
+            $"{name}({string.Join(", ", args.Select(SdkCallRecorder.Render))})"));
+        return targetMethod.ReturnType == typeof(bool) ? true : null;
+    }
 }

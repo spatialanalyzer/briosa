@@ -19,32 +19,53 @@ internal static class SetRelationshipAssociatedDataOperation
     public static WorkerMpCommand CreateCommand(Api.SetRelationshipAssociatedDataRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionItemNameMapper.Required(
-            request.RelationshipName, "relationship_name", WorkerItemTypeValue.Relationship);
-        var individualPoints = request.IndividualPoints?.Values ??
-            throw RequestFieldViolation.Required("individual_points");
-        var pointGroups = request.PointGroups?.Values ??
-            throw RequestFieldViolation.Required("point_groups");
-        var pointClouds = request.PointClouds?.Values ??
-            throw RequestFieldViolation.Required("point_clouds");
+        var inputs = new List<WorkerMpInputArgument>
+        {
+            new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.Required(
+                    request.RelationshipName, "relationship_name", WorkerItemTypeValue.Relationship),
+                "SetCollectionObjectNameArg2")
+        };
 
-        return new(Descriptor.OperationId, Descriptor.MpStep,
-            [
-                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
-                    relationship, "SetCollectionObjectNameArg2"),
-                new("Individual Points", WorkerMpValueKind.PointNameList,
-                    PointNameMapper.RequiredList(individualPoints, "individual_points.values"), "SetPointNameRefListArg"),
-                new("Point Groups", WorkerMpValueKind.CollectionObjectNameList,
-                    CollectionObjectNameMapper.RequiredList(pointGroups, "point_groups.values"), "SetCollectionObjectNameRefListArg"),
-                new("Point Clouds", WorkerMpValueKind.CollectionObjectNameList,
-                    CollectionObjectNameMapper.RequiredList(pointClouds, "point_clouds.values"), "SetCollectionObjectNameRefListArg"),
-                new("Objects", WorkerMpValueKind.CollectionObjectNameList,
-                    CollectionObjectNameMapper.RequiredList(request.Objects?.Values ??
-                        throw RequestFieldViolation.Required("objects"), "objects.values"),
-                    "SetCollectionObjectNameRefListArg"),
-                new("Ignore Empty Arguments?", WorkerMpValueKind.Logical,
-                    new WorkerBooleanValue(!request.HasIgnoreEmptyArguments || request.IgnoreEmptyArguments), "SetBoolArg")
-            ], []);
+        // #556: at least one list is needed. The four lists are not a oneof, so the
+        // violation names the first of them, as it did when all four were required.
+        if (request.IndividualPoints is null && request.PointGroups is null &&
+            request.PointClouds is null && request.Objects is null)
+        {
+            throw RequestFieldViolation.Required("individual_points");
+        }
+
+        // #556: an absent list skips its setter. Probe 47 (licensed session 5, both targets)
+        // sent one list with the other three setters skipped, and SA returned MP code 2 for
+        // Individual Points, for Point Groups and for Point Clouds. A list that is present
+        // without entries is still rejected: no record shows SA accepting an empty list.
+        if (request.IndividualPoints is { } individualPoints)
+        {
+            inputs.Add(new("Individual Points", WorkerMpValueKind.PointNameList,
+                PointNameMapper.RequiredList(individualPoints.Values, "individual_points.values"), "SetPointNameRefListArg"));
+        }
+
+        if (request.PointGroups is { } pointGroups)
+        {
+            inputs.Add(new("Point Groups", WorkerMpValueKind.CollectionObjectNameList,
+                CollectionObjectNameMapper.RequiredList(pointGroups.Values, "point_groups.values"), "SetCollectionObjectNameRefListArg"));
+        }
+
+        if (request.PointClouds is { } pointClouds)
+        {
+            inputs.Add(new("Point Clouds", WorkerMpValueKind.CollectionObjectNameList,
+                CollectionObjectNameMapper.RequiredList(pointClouds.Values, "point_clouds.values"), "SetCollectionObjectNameRefListArg"));
+        }
+
+        if (request.Objects is { } objects)
+        {
+            inputs.Add(new("Objects", WorkerMpValueKind.CollectionObjectNameList,
+                CollectionObjectNameMapper.RequiredList(objects.Values, "objects.values"), "SetCollectionObjectNameRefListArg"));
+        }
+
+        inputs.Add(new("Ignore Empty Arguments?", WorkerMpValueKind.Logical,
+            new WorkerBooleanValue(!request.HasIgnoreEmptyArguments || request.IgnoreEmptyArguments), "SetBoolArg"));
+        return new(Descriptor.OperationId, Descriptor.MpStep, inputs, []);
     }
 
     public static Api.SetRelationshipAssociatedDataResult CreateResult(SuccessfulOperationExecution completed) =>
