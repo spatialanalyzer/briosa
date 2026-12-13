@@ -24,6 +24,7 @@
 
 - [Relationship creation](relationship-creation.md)
 - [Relationship fitting and filtering](relationship-fitting-and-filtering.md)
+- [Relationship associated data](relationship-associated-data.md)
 - [Transform utilities](transform-utilities.md)
 - [Utility display and log commands](utility-display-and-log-commands.md)
 - [Reporting frame validation](reporting-frame-validation.md)

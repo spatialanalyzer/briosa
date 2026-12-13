@@ -94,6 +94,13 @@ restriction header. The CLI never sends a call to a server that would ignore its
 restriction; it fails closed with exit code 5 instead. The envelope carries a
 warning naming what an older server does not report.
 
+A CLI from an earlier package that still passes the version checks of Server
+0.14.0 or later does not accept that server's one
+[reviewed result](#ok-results) with rows that are not `RETRIEVED`. It exits with
+code 10 and `result-execution-contract-violation`. Use the CLI from the server's
+own package; see
+[older CLI and MCP builds](relationship-associated-data.md#older-cli-and-mcp-builds).
+
 ## Commands
 
 | Command | What it does |
@@ -648,11 +655,38 @@ it.
 
 A gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
-`PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED` (the server answers
-OK only when every output was retrieved), and its rows name and cover the result.
-Otherwise: `ok-with-operation-error`, `result-execution-missing`,
+`PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
+and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
+
+Starting with Server 0.14.0, the server answers OK with rows that are not
+`RETRIEVED` for one reviewed result, and the CLI shipped with it accepts exactly
+that result. It is the reply of
+`relationship_operations.get_relationship_associated_data` in which the SDK
+refused the getters of three lists; see
+[relationship associated data](relationship-associated-data.md). The CLI accepts
+it only when all of this holds:
+
+- the call is that operation and its method;
+- `execution` is `SUCCEEDED` with code 2;
+- the rows are exactly `relationship_type`, `individual_points`, `point_groups`,
+  `point_clouds` and `objects`, in that order;
+- the first two rows are `RETRIEVED` without a diagnostic code, and the result
+  holds a relationship type that is not blank and at least one individual point,
+  each with a target name; and
+- the last three rows are `FAILED` with the diagnostic code
+  `sdk-output-getter-refused`, and those three lists are empty in the result.
+
+The outcome is then `succeeded`, exit code 0, with the `COMPLETED` disposition
+from `grpc_ok`. `execution.mp_execution` keeps the five rows. The warning
+`output-getters-refused` says that the three lists are empty because they were
+not delivered, which does not show that the relationship has no such entries.
+Check for that warning, or for `FAILED` rows, before you read an empty list from
+this operation as "none". Calling the operation again is a new call and is not
+known to deliver the lists. Any other OK result with a row that is not
+`RETRIEVED`, including one that differs from this result in a single row or
+value, is `result-execution-contract-violation`.
 
 ### What the CLI cannot tell apart
 
@@ -666,8 +700,9 @@ operation `call` serves, an MP failure with code 4 is something the server never
 sends, and the CLI treats it as conflicting evidence. A test pins that none of the
 four is in the read-only tier, so this rule fails loudly if that ever changes.
 
-The CLI keeps no table of operations, so it cannot tell the four from the others
-outside the read-only tier. A later tier that serves mutating operations must
+Apart from the one reviewed result under [OK results](#ok-results), the CLI keeps
+no table of operations, so it cannot tell the four from the others outside the
+read-only tier. A later tier that serves mutating operations must
 accept code 4 in their MP failures again, and would then accept it for any of
 them, and a partial success of those four.
 
@@ -688,7 +723,7 @@ outputs, or whole result, the server could not deliver, for example
 
 | Exit code | `outcome` | Meaning |
 | ---: | --- | --- |
-| 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved. |
+| 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved, or the one [reviewed result](#ok-results) whose warning `output-getters-refused` names three lists that were not delivered. |
 | 1 | `internal_error` | The CLI failed unexpectedly before sending any operation. |
 | 2 | `usage_error` | The command line could not be read. Nothing was sent. When present, `data.usage` shows the current `help` text. |
 | 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending, including cancellation during a lifecycle state read. Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
@@ -698,7 +733,7 @@ outputs, or whole result, the server could not deliver, for example
 | 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance names the field when the server named one, says that it named none when the path is empty, and otherwise only says to correct the request. When the server rejected the restriction header the CLI sent (`caller-restriction-invalid`), the guidance instead says that this is a defect in the CLI, not in the request, and not to retry. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |
 | 9 | `partial_success` or `outputs_incomplete` | MP code 4, or the server reported that the operation completed but at least one output, or its whole result, was not delivered. Completed; do not replay to change the outcome or to recover an output. |
-| 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved), or a blocked resend. The operation may have run. |
+| 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved, other than in the one [reviewed result](#ok-results)), or a blocked resend. The operation may have run. |
 | 11 | `started_outcome_unknown` | The server reported `STARTED_OUTCOME_UNKNOWN`. The operation may have run. |
 | 12 | `output_write_failed` | The operation completed, as its own evidence established, but its result could not be delivered as requested: the `--output` file failed, even if a spill copy holds the result, or the [delivery state](#delivery-states) is not `inline` or `file`. When completion is not established and the write also fails, the outcome stays `completion_evidence_unavailable` (exit code 10), and `data.result_delivery_error` records the failed write. |
 
@@ -1048,6 +1083,9 @@ servers older than the one selected for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
+- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
+  through the corrected RPC, the CLI and the MCP server. Until then that result
+  is at-risk: its handling is covered by portable tests only.
 - A licensed run of the CLI and MCP server on SpatialAnalyzer `2024.1.0508.5`,
   for read-only calls and lifecycle changes alike. It is a separate, separately
   authorized step.

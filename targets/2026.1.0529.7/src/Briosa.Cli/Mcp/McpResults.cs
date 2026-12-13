@@ -316,6 +316,14 @@ internal static class McpResults
         var session = outcome.Session;
         return envelope.Outcome switch
         {
+            // The one success that does not hold every output: its notice names the
+            // lists that were not delivered instead of saying that all were retrieved.
+            BridgeOutcome.Succeeded when tool == McpTool.Query && envelope.Warnings.Any(warning =>
+                warning.Code == ReviewedOutputGetterRefusals.WarningCode) =>
+                "Completed: the operation returned MP code 2, and the relationship type and the individual points " +
+                "were retrieved. The SDK refused the getters of point_groups, point_clouds, and objects, so those " +
+                "three lists are empty in the result because they were not delivered. That does not show that the " +
+                "relationship has no such entries. Calling it again is a new call and is not known to deliver them.",
             BridgeOutcome.Succeeded => tool == McpTool.Query
                 ? "Completed: the operation returned MP code 2, and every output was retrieved."
                 : "Succeeded.",

@@ -139,9 +139,19 @@ internal static class MpOutcome
         {
             // The server answers OK only with MP code 2 or 4 and every output
             // retrieved, in rows that name and cover this result's fields. Anything
-            // else is not evidence of a success.
+            // else is not evidence of a success, with one reviewed exception.
             if (conflict == EvidenceConsistency.ResultExecutionContractViolation)
             {
+                if (ReviewedOutputGetterRefusals.Accepts(response, details, call))
+                {
+                    // The call completed and returned what was retrieved. The rows keep
+                    // the three refused getters, and the warning says that their lists
+                    // are empty because they were not delivered.
+                    Completed(execution, details);
+                    envelope.Warn(ReviewedOutputGetterRefusals.WarningCode, ReviewedOutputGetterRefusals.WarningMessage);
+                    return BridgeOutcome.Succeeded;
+                }
+
                 execution["mp_execution"] = ProtocolJson.ToNode(details);
             }
 
@@ -149,13 +159,7 @@ internal static class MpOutcome
         }
 
         var partial = details.State == MpExecutionState.PartialSuccess;
-
-        // gRPC OK with a consistent MP result is the server's statement that the
-        // operation completed (execution outcomes guide).
-        execution["disposition"] = "EXECUTION_DISPOSITION_COMPLETED";
-        execution["disposition_source"] = "grpc_ok";
-        execution["completion_evidence"] = "available";
-        execution["mp_execution"] = ProtocolJson.ToNode(details);
+        Completed(execution, details);
         if (partial)
         {
             envelope.Warn("partial-success",
@@ -165,6 +169,16 @@ internal static class MpOutcome
         }
 
         return BridgeOutcome.Succeeded;
+    }
+
+    // gRPC OK with a consistent MP result is the server's statement that the
+    // operation completed (execution outcomes guide).
+    private static void Completed(JsonObject execution, MpExecutionDetails details)
+    {
+        execution["disposition"] = "EXECUTION_DISPOSITION_COMPLETED";
+        execution["disposition_source"] = "grpc_ok";
+        execution["completion_evidence"] = "available";
+        execution["mp_execution"] = ProtocolJson.ToNode(details);
     }
 
     private static BridgeOutcome ClassifyFailure(MpCallObservation observation, MpCallContext call, JsonObject execution,

@@ -89,6 +89,7 @@ public sealed class DiagnosticVocabularyTests
                  "sdk-output-retrieval-failed", "worker-execution-failed", "worker-output-encoding-rejected",
                  "worker-output-shape-invalid", "worker-result-missing"]),
             ("Briosa.Server/Services/Outcomes/OperationExecutor.cs", ["request-violation-after-mapping"]),
+            ("Briosa.Server/Services/Outcomes/ReviewedOutputGetterRefusals.cs", ["sdk-output-getter-refused"]),
             ("Briosa.Server/Workers/WorkerProcessSupervisor.cs",
                 ["client-wait-cancelled", "operation-duration-unreviewed", "queued-request-abandoned",
                  "request-encoding-rejected", "runtime-identity-not-ready", "sa-modal-dialog-open",

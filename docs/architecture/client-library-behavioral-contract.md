@@ -233,6 +233,34 @@ never collapsed into one state.
 The language contracts own concrete domain-model, enum, named-result, optional,
 integer, iterable, and collection types.
 
+### A success with outputs that were not delivered
+
+Starting with Server 0.14.0, one reviewed result returns `OK` although three of
+its output getters returned false. It is `GetRelationshipAssociatedData`, when
+the type and at least one individual point were retrieved and the SDK refused
+the getters of `point_groups`, `point_clouds` and `objects` (see
+[execution outcomes](execution-outcomes-and-recovery.md#refused-list-getters-on-one-reviewed-read)).
+The three lists are empty on the wire. Only their `Failed` output rows, with the
+diagnostic code `sdk-output-getter-refused`, say that they were not delivered.
+
+A first-party client must not present those lists as known to be empty:
+present-but-empty and absent are never collapsed into one state. How a client
+expresses this is **not decided**. Candidates are a result type on which each
+list can be unavailable, and a typed failure that carries the retrieved values.
+The choice needs an accepted change to this document before any client
+implements it.
+
+Until then:
+
+- A client that checks only the `execution` state and code, as this document
+  requires, returns the three lists as empty collections from such a server.
+  That is a known gap, not accepted behavior. Before Server 0.14.0 the same read
+  failed with `OutputRetrievalFailure`.
+- A caller that needs the three lists must not rely on a client that has this
+  gap. The Briosa CLI and MCP server shipped with the server report the result
+  with a warning that names the lists.
+- No client retries the call, or replays it to recover the lists.
+
 ## Reviewed fixed defaults
 
 When the shared command contract declares a reviewed fixed MP default, every
