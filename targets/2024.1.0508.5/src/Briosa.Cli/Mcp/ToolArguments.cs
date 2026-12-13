@@ -45,8 +45,8 @@ internal sealed record ArgumentViolation(string? Argument, string Rule, string D
 /// element's type, then every element's enum, then distinct items. Every check is done
 /// before the session is touched.
 /// </para>
-/// The request of <c>briosa_query</c> is passed on as the caller wrote it, for the
-/// engine's strict input rules to decide; their rejections are tool results too.
+/// The request of <c>briosa_query</c> is passed to the engine as JSON for strict
+/// input validation. Its rejections are tool results too.
 /// </summary>
 internal sealed record ToolArguments(
     string? ReattachAttachmentId,
@@ -63,10 +63,9 @@ internal sealed record ToolArguments(
     /// <summary>
     /// Reads the arguments of one <c>tools/call</c>. The argument names come from the raw
     /// parameters, because the SDK's argument dictionary keeps only the last of two
-    /// arguments with the same name; the values come from that dictionary, whose JSON
-    /// elements keep the text exactly as it was received, escapes included. Returns null
-    /// with the first <paramref name="violation"/> when the arguments break the schema;
-    /// throws a protocol error when the envelope is malformed.
+    /// arguments with the same name. Values come from that dictionary as parsed JSON
+    /// elements. Returns null with the first <paramref name="violation"/> when the
+    /// arguments break the schema. Throws a protocol error when the envelope is malformed.
     /// </summary>
     public static ToolArguments? Read(McpTool tool, JsonNode? parameters, IDictionary<string, JsonElement>? parsed,
         out ArgumentViolation? violation)
@@ -265,7 +264,7 @@ internal sealed record ToolArguments(
                 : Fail<string>(name, ArgumentViolation.Enum, name + " must be one of " + string.Join(", ", choices) + ".");
         }
 
-        // The JSON object's own text, exactly as it was received.
+        // Use the parsed element's JSON for the engine's strict input validation.
         public string? Object(string name)
         {
             if (!TryGet(name, out var value))
