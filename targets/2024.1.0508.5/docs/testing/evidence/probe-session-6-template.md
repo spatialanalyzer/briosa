@@ -52,7 +52,8 @@ Nothing from it was run again under the same authorization.
 
 Operator stop, per run: whether the stop file was created. If it was: the record's
 stop reason (`operator-stop-signal`), its `superseded_stop_reason` if any, the step
-the run stopped at, and that step's recorded disposition: not sent, completed with
+the run stopped at (or shutdown if no step was pending), and any affected step's
+recorded disposition. Indicate whether it was never sent, completed with
 its own outcome, or completion unknown (`operator-stop-while-pending`). Never what
 was on screen. No dialog was dismissed during any run: yes, or the step where one
 was and who decided it.
@@ -96,7 +97,7 @@ never sent.
 | 53 | `p53-objects-named-clear-all` | | as for `p53-objects-omit-clear` |
 | 53 | the seven `p53-relationships-*` steps, in the same order | | as for the object steps |
 | 54 | `p54-import-harness-frames`, `c54-harness-frames` | | MP code 2 and `frame_count` 3, or the run stopped |
-| 54 | `c54-harness-frame-1`, `c54-harness-frame-2` | | `frame_reading`, `frame_is`, `frame_position`, `frame_rotation`, `frame_data`. When either is not `as-expected`, no later frame was read |
+| 54 | `c54-harness-frame-1`, `c54-harness-frame-2` | | `frame_reading`, `frame_is`, `frame_position`, `frame_rotation`, `frame_data` and `control_pair_verified`. Only first/second or second/third in order can enable later frame reads |
 | 54 | `p54-export-frame-layout` | | `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`, `data_file_written_by_step` (must be `true`, or the run stopped), `data_file_fields`, `data_file_positions`, `data_file_frame_names` |
 | 54 | `p54-export-other-layout` | | the same file flags, without the frame names, and `data_file_equals_control`; checkpoint answer |
 | 54 | `p54-reimport-frame-layout`, `c54-reimport-frame-layout` | | `frame_count`, or `prerequisite-not-met` |
@@ -106,7 +107,7 @@ never sent.
 | 54 | `p54-reimport-other-layout`, `c54-reimport-other-layout` | | `frame_count`, or `prerequisite-not-met`; checkpoint answers |
 | 54 | `c54-reimport-other-layout-frame-1`, `c54-reimport-other-layout-frame-2` | | the frame flags, or `prerequisite-not-met` |
 | 55 | `p55-import-harness-frames`, `c55-harness-frames` | | MP code 2 and `frame_count` 3, or the run stopped |
-| 55 | `c55-harness-frame-1`, `c55-harness-frame-2` | | the frame flags. When either is not `as-expected`, no later frame was read |
+| 55 | `c55-harness-frame-1`, `c55-harness-frame-2` | | the frame flags and `control_pair_verified`. Unless the pair passed, no later frame was read |
 
 Probe 55, one row per layout, by its number `<nn>` (never a file name):
 

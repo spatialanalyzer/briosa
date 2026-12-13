@@ -722,6 +722,24 @@ internal static class FrameSetData
         string.Join(' ', values.Select(static value => value.ToString("0.0", CultureInfo.InvariantCulture)));
 
     /// <summary>
+    /// Indices 1 and 2 must return consecutive known frames including the turned frame.
+    /// Either index base is possible. Preserve both individual readings, even on a mismatch.
+    /// </summary>
+    public static Func<IReadOnlyDictionary<string, ProbeOutcome>, ProbeOutcome, IReadOnlyDictionary<string, string>> ControlPair(string firstId)
+    {
+        return (history, second) =>
+        {
+            var valid = history.TryGetValue(firstId, out var first) &&
+                Known(first) && Known(second) &&
+                (first.Fact("frame_is"), second.Fact("frame_is")) is ("first", "second") or ("second", "third");
+            return Observations.Of(("control_pair_verified", Observations.Flag(valid)));
+        };
+
+        static bool Known(ProbeOutcome outcome) => outcome is { Kind: ProbeOutcomeKind.Succeeded, MpResultCode: 2 } &&
+            outcome.Fact("frame_data") == "as-expected";
+    }
+
+    /// <summary>
     /// The observer of one frame's transform. <paramref name="withRotation"/> is false when the
     /// file the frame set was read from holds positions only, so every frame is expected unturned.
     /// </summary>

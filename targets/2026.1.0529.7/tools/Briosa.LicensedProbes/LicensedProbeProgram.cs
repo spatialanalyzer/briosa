@@ -161,7 +161,8 @@ internal static class LicensedProbeProgram
             record = await ProbeSession.RunAsync(plan, transport, clock, operatorIdentity, console, cancellationToken).ConfigureAwait(false);
         }
 
-        // A license prompt signalled while the transport was being disposed still takes precedence.
+        // The operator can signal a stop during graceful shutdown. A license prompt still takes precedence.
+        record = ProbeSession.WithOperatorStop(record, console.OperatorStop, transport: null);
         record = ProbeSession.WithLicensePrecedence(record, console.LicenseAbort, transport: null);
         if (!TryWrite(record, options.OutputDirectory!, out var written))
         {

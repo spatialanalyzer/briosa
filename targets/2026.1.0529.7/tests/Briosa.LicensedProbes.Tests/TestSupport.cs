@@ -117,12 +117,15 @@ internal sealed class FakeTransport(ProbePhase phase, Func<ProbeStep, ProbeOutco
 
     public LicenseAbortSignal? LicenseAbort { get; private set; }
 
+    public OperatorStopSignal? OperatorStop { get; private set; }
+
     public ProbePhase Phase { get; } = phase;
 
-    public Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken)
+    public Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken)
     {
         Started = true;
-        LicenseAbort = licenseAbort;
+        LicenseAbort = signals.LicenseAbort;
+        OperatorStop = signals.OperatorStop;
         if (Refusal is not null)
         {
             throw Refusal;

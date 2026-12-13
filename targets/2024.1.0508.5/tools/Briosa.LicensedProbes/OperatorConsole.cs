@@ -60,7 +60,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         Write(string.Create(CultureInfo.InvariantCulture,
             $"OPERATOR STOP: if SpatialAnalyzer shows a license prompt or a dialog that blocks, or a step hangs, do not click, type or " +
             $"dismiss anything and copy no text: create {DirectoryName}\\{OperatorStopFileName} inside the --output-directory folder. " +
-            $"The harness looks for it while it starts, before each step is sent, while a step is pending and while a checkpoint waits. From then on " +
+            $"The harness looks for it while it starts, before each step is sent, while a step is pending, while a checkpoint waits and during shutdown. From then on " +
             $"nothing more is sent, started or terminated. A step in flight is waited for at most {pendingWait.TotalSeconds:0.###} s: " +
             $"if it returns, its own outcome is recorded; if not, its completion is recorded as unknown. It is never sent again."));
     }

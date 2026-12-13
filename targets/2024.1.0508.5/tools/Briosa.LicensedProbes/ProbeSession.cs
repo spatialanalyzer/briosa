@@ -3,6 +3,16 @@ using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes;
 
+/// <summary>Both signals latch for the run, including transport startup and disposal.</summary>
+internal sealed record ProbeStopSignals(LicenseAbortSignal LicenseAbort, OperatorStopSignal OperatorStop)
+{
+    public static ProbeStopSignals Never => new(LicenseAbortSignal.Never, OperatorStopSignal.Never);
+
+    public bool Raised => LicenseAbort.Raised || OperatorStop.Raised;
+
+    public string Reason => LicenseAbort.Raised ? ProbeSession.LicensePromptStop : ProbeSession.OperatorStopSignalStop;
+}
+
 /// <summary>
 /// Executes planned steps through exactly one client. Implementations never
 /// retry: a step is sent at most once, and an unknown outcome is reported, not
@@ -14,10 +24,10 @@ internal interface IProbeTransport : IAsyncDisposable
 
     /// <summary>
     /// Verifies identity and readiness. Throws <see cref="ProbeRefusedException"/> to refuse. The
-    /// transport consults <paramref name="licenseAbort"/> before it starts, sends or terminates
+    /// transport consults <paramref name="signals"/> before it starts, sends or terminates
     /// anything, including in disposal, for the rest of the run.
     /// </summary>
-    Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken);
+    Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken);
 
     /// <summary>
     /// Sends one step once. Transport failures become an indeterminate outcome.
@@ -27,7 +37,7 @@ internal interface IProbeTransport : IAsyncDisposable
     Task<ProbeOutcome> ExecuteAsync(ProbeStep step, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A license prompt is open (#402): from now on the transport sends nothing, not even a
+    /// A stop was signalled. From now on the transport sends nothing, not even a
     /// graceful stop, and terminates nothing. Disposal then only releases the harness's own handles.
     /// </summary>
     void Abandon();
@@ -323,6 +333,61 @@ internal static class ProbeSession
             return true;
         }
 
+        async Task<(ProbeOutcome Outcome, long Elapsed, bool InvalidInput)?> DispatchAsync(
+            ProbeStep step, IReadOnlyList<OperatorObservation> operatorObservations)
+        {
+            // Probes 54 and 55: the frame-set file is prepared right before the step. A file an
+            // earlier step was to produce and did not is a prerequisite that was not met: the step
+            // is never sent and the run goes on. A file the harness cannot prepare stops the run.
+            using var verifiedInput = ProbeDataFile.Prepare(step.DataFile, out var preparation);
+            if (preparation == ProbeDataFilePreparation.NotProduced)
+            {
+                ordinal--;
+                records.Add(PrerequisiteNotMet(step) with { OperatorObservations = operatorObservations });
+                return null;
+            }
+
+            if (preparation != ProbeDataFilePreparation.Ready)
+            {
+                // A file that is no longer what its export's observation saw, or one the
+                // harness could not prepare: the step is not sent and the run stops.
+                var reason = preparation == ProbeDataFilePreparation.ChangedSinceProduced ? DataFileChangedStop : DataFileStop;
+                records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(reason), StepClassification.Refused, [], null)
+                {
+                    OperatorObservations = operatorObservations
+                });
+                (stoppedAt, stopReason) = (step.Id, reason);
+                return null;
+            }
+
+            // The last look for the operator's stop signal before the step is sent.
+            if (StoppedByOperator(step, operatorObservations))
+            {
+                return null;
+            }
+
+            console.Dispatching(step, ordinal, plan.Steps.Count);
+            var dispatched = clock.GetUtcNow();
+            var outcome = await ExecuteAsync(transport, step, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
+            var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
+            if (step.JsonFile is { } observedFile)
+            {
+                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
+            }
+
+            // The file is attributed to the step only when the step succeeded with MP code 2.
+            if (step.DataFile is { } observedDataFile)
+            {
+                outcome = outcome with
+                {
+                    Observations = WithFileFlags(outcome.Observations, observedDataFile.Observe(SucceededWithCodeTwo(outcome)))
+                };
+            }
+
+            var invalidInput = verifiedInput is not null && outcome.Fact("data_file_created_or_changed") != "false";
+            return (outcome, elapsed, invalidInput);
+        }
+
         foreach (var step in plan.CatalogSteps)
         {
             // An operator-excluded step, or one whose manual fixture is missing, is recorded
@@ -423,6 +488,11 @@ internal static class ProbeSession
                 continue;
             }
 
+            if (StoppedByOperator(step, operatorObservations))
+            {
+                continue;
+            }
+
             // Probe 40: the JSON file is prepared right before the step; if it cannot be, the
             // step is never sent.
             if (step.JsonFile is { } jsonFile && !jsonFile.TryPrepare())
@@ -435,64 +505,20 @@ internal static class ProbeSession
                 continue;
             }
 
-            // Probes 54 and 55: the frame-set file is prepared right before the step. A file an
-            // earlier step was to produce and did not is a prerequisite that was not met: the step
-            // is never sent and the run goes on. A file the harness cannot prepare stops the run.
-            if (step.DataFile is { } dataFile)
-            {
-                var preparation = dataFile.Prepare();
-                if (preparation == ProbeDataFilePreparation.NotProduced)
-                {
-                    ordinal--;
-                    records.Add(PrerequisiteNotMet(step) with { OperatorObservations = operatorObservations });
-                    continue;
-                }
-
-                if (preparation != ProbeDataFilePreparation.Ready)
-                {
-                    // A file that is no longer what its export's observation saw, or one the
-                    // harness could not prepare: the step is not sent and the run stops.
-                    var reason = preparation == ProbeDataFilePreparation.ChangedSinceProduced ? DataFileChangedStop : DataFileStop;
-                    records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(reason), StepClassification.Refused, [], null)
-                    {
-                        OperatorObservations = operatorObservations
-                    });
-                    (stoppedAt, stopReason) = (step.Id, reason);
-                    continue;
-                }
-            }
-
-            // The last look for the operator's stop signal before the step is sent.
-            if (StoppedByOperator(step, operatorObservations))
+            var dispatched = await DispatchAsync(step, operatorObservations).ConfigureAwait(false);
+            if (dispatched is null)
             {
                 continue;
             }
 
-            console.Dispatching(step, ordinal, plan.Steps.Count);
-            var dispatched = clock.GetUtcNow();
-            var outcome = await ExecuteAsync(transport, step, operatorStop, cancellationToken).ConfigureAwait(false);
-            var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
-            if (step.JsonFile is { } observedFile)
-            {
-                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
-            }
-
-            // The file is attributed to the step only when the step succeeded with MP code 2.
-            if (step.DataFile is { } observedDataFile)
-            {
-                outcome = outcome with
-                {
-                    Observations = WithFileFlags(outcome.Observations, observedDataFile.Observe(SucceededWithCodeTwo(outcome)))
-                };
-            }
-
+            var (outcome, elapsed, invalidInput) = dispatched.Value;
             console.Completed(step, ordinal, plan.Steps.Count, outcome, elapsed);
             history[step.Id] = outcome;
 
             // A stall step accepts only the stall it plans to end in (#313); every other
             // step accepts only its determinate outcomes.
             var stalled = step.ExpectedStall?.Matches(outcome) == true;
-            var accepted = stalled || step.Acceptable.Accepts(outcome);
+            var accepted = !invalidInput && (stalled || step.Acceptable.Accepts(outcome));
             bool? requirement = step.Requirement is null || !accepted ? null : step.Requirement.IsSatisfied(history, outcome);
 
             // Whatever the outcome, the operator records and dismisses any dialog
@@ -556,7 +582,7 @@ internal static class ProbeSession
             }
 
             // An inconclusive comparison with the fixture evaluates none of the step's hypotheses.
-            List<HypothesisResult> hypotheses = Observations.IsInconclusive(outcome.Observations) ? [] : step.Hypotheses
+            List<HypothesisResult> hypotheses = invalidInput || Observations.IsInconclusive(outcome.Observations) ? [] : step.Hypotheses
                 .Select(hypothesis => new HypothesisResult(hypothesis.Label, hypothesis.ObservationKey, hypothesis.ExpectedValue,
                     string.Equals(outcome.Fact(hypothesis.ObservationKey), hypothesis.ExpectedValue, StringComparison.Ordinal)))
                 .ToList();
@@ -614,6 +640,7 @@ internal static class ProbeSession
             // run, and keeps this reason as superseded.
             stopReason = outcome.CompletionUnknown
                 ? UnknownOutcomeStop
+                : invalidInput ? DataFileChangedStop
                 : accepted ? RequirementStop : UnexpectedDispositionStop;
         }
 
@@ -630,7 +657,7 @@ internal static class ProbeSession
     private static async Task<SessionIdentity> StartAsync(
         IProbeTransport transport, ProbePlan plan, LicenseAbortSignal licenseAbort, OperatorStopSignal operatorStop, CancellationToken cancellationToken)
     {
-        var pending = transport.StartAsync(plan, licenseAbort, cancellationToken);
+        var pending = transport.StartAsync(plan, new ProbeStopSignals(licenseAbort, operatorStop), cancellationToken);
         using var waiting = new CancellationTokenSource();
         try
         {
@@ -654,15 +681,7 @@ internal static class ProbeSession
                 throw new ProbeRefusedException(OperatorStopSignalStop);
             }
 
-            try
-            {
-                return await pending.ConfigureAwait(false);
-            }
-            catch (ProbeRefusedException refusal) when (refusal.DiagnosticCode == LicensePromptStop && !licenseAbort.Raised)
-            {
-                // An abandoned transport refuses with the license reason; here the operator's stop abandoned it.
-                throw new ProbeRefusedException(OperatorStopSignalStop, refusal.Identity);
-            }
+            return await pending.ConfigureAwait(false);
         }
         finally
         {
@@ -675,7 +694,7 @@ internal static class ProbeSession
     // more, and the step is waited for at most the signal's bounded wait: when it returns, its own
     // outcome stands; when it does not, its completion is unknown, and it is never sent again.
     private static async Task<ProbeOutcome> ExecuteAsync(
-        IProbeTransport transport, ProbeStep step, OperatorStopSignal operatorStop, CancellationToken cancellationToken)
+        IProbeTransport transport, ProbeStep step, OperatorStopSignal operatorStop, VerifiedProbeInput? verifiedInput, CancellationToken cancellationToken)
     {
         var pending = transport.ExecuteAsync(step, cancellationToken);
         using var waiting = new CancellationTokenSource();
@@ -698,6 +717,7 @@ internal static class ProbeSession
                 return await pending.ConfigureAwait(false);
             }
 
+            verifiedInput?.KeepUntilSettled(pending);
             // The step is left behind, never awaited again; a later failure of it is observed here.
             _ = pending.ContinueWith(static left => _ = left.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -720,7 +740,7 @@ internal static class ProbeSession
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(operatorStop);
-        if (!operatorStop.Raised)
+        if (!operatorStop.Raised || record.StopReason == LicensePromptStop)
         {
             return record;
         }

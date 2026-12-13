@@ -81,7 +81,7 @@ public sealed class SessionSixCounterexampleTests
 
         public ProbePhase Phase { get; } = phase;
 
-        public Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken)
+        public Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken)
         {
             Started = true;
             StartEntered.TrySetResult();
@@ -169,6 +169,47 @@ public sealed class SessionSixCounterexampleTests
     }
 
     [Fact]
+    public async Task AnImportLeftPendingAtStopKeepsItsFileUntilTheCallSettles()
+    {
+        var root = Directory.CreateTempSubdirectory("briosa-stop-");
+        var plan = Select(ProbePhase.PublicApi, 54);
+        const string import = "p54-import-harness-frames";
+        var transport = new PendingTransport(plan.Phase, import);
+        var path = Step(plan, import).DataFile!.Path;
+        try
+        {
+            var run = ProbeSession.RunAsync(plan, transport, Clock, new SessionIdentity(), FileConsole(root, TimeSpan.FromMilliseconds(250)), CancellationToken.None);
+            await transport.Dispatched.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            SignalStop(root);
+            var record = await run.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(ProbeSession.UnknownOutcomeStop, record.SupersededStopReason);
+            Assert.Equal(import, transport.Executed[^1]);
+            Assert.Throws<IOException>(() => File.Delete(path));
+        }
+        finally
+        {
+            transport.Pending.TrySetResult(TestSupport.Outcome(ProbeOutcomeKind.Succeeded));
+            // The transport task's continuations run asynchronously.
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (File.Exists(path))
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (IOException) when (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(10);
+                }
+            }
+
+            RemoveFileAreas(plan);
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AStopSignalledWhileAStepNeverReturnsEndsTheWaitAndRecordsAnUnknownOutcome()
     {
         var root = Directory.CreateTempSubdirectory("briosa-stop-");
@@ -186,6 +227,10 @@ public sealed class SessionSixCounterexampleTests
             // ordinary reason for such a stop is kept next to the operator's.
             var pending = Of(record, "p52-zxz-first");
             Assert.Equal((StopReason, "p52-zxz-first", ProbeSession.UnknownOutcomeStop), (record.StopReason, record.StoppedAt, record.SupersededStopReason));
+            var markdown = ProbeRecorder.ToMarkdown(record);
+            Assert.DoesNotContain("A license prompt was signalled", markdown, StringComparison.Ordinal);
+            Assert.Contains("Completion of that step is unknown", markdown, StringComparison.Ordinal);
+            Assert.Contains("before any further SDK use", markdown, StringComparison.Ordinal);
             Assert.Equal((StepClassification.Unexpected, ProbeOutcomeKind.Indeterminate, true, "operator-stop-while-pending"),
                 (pending.Classification, pending.Outcome!.Kind, pending.Outcome.CompletionUnknown, pending.Outcome.DiagnosticCode));
             Assert.Single(transport.Executed, static id => id == "p52-zxz-first");
@@ -841,6 +886,8 @@ public sealed class SessionSixCounterexampleTests
         Assert.Empty(sa.OutOfRangeReads);
         Assert.DoesNotContain(record.Steps, static step => step.Classification == StepClassification.PrerequisiteNotMet);
 
+        Assert.Equal("true", Observed(record, "c54-harness-frame-2", "control_pair_verified"));
+
         // The control export holds the harness's three frames, field by field.
         Assert.Equal(("true", "as-expected", positions), (Observed(record, "p54-export-frame-layout", "data_file_written_by_step"),
             Observed(record, "p54-export-frame-layout", "data_file_fields"), Observed(record, "p54-export-frame-layout", "data_file_positions")));
@@ -958,6 +1005,96 @@ public sealed class SessionSixCounterexampleTests
         Assert.Empty(MatchedLabels(record, "p54-export-other-layout"));
         Assert.Equal(StepClassification.PrerequisiteNotMet, Of(record, "p54-reimport-other-layout").Classification);
         Assert.DoesNotContain("p54-reimport-other-layout", transport.Executed);
+    }
+
+    [Theory]
+    [InlineData(54, "p54-reimport-frame-layout")]
+    [InlineData(55, "p55-import-36")]
+    [InlineData(54, "p54-import-harness-frames")]
+    [InlineData(55, "p55-import-harness-frames")]
+    public async Task ImportKeepsVerifiedFileReadOnlyThroughTheCall(int number, string consumer)
+    {
+        var plan = Select(ProbePhase.PublicApi, number);
+        var sa = new FrameSa();
+        var blocked = false;
+        ProbeOutcome Respond(ProbeStep step)
+        {
+            if (step.Id != consumer)
+            {
+                return sa.Respond(step);
+            }
+
+            var path = step.DataFile!.Path;
+            var original = File.ReadAllText(path);
+            Assert.Throws<IOException>(() => File.Move(path, path + ".renamed"));
+            Assert.Throws<IOException>(() => File.Delete(path));
+            var offset = original.IndexOf(' ', StringComparison.Ordinal) + 1;
+            var altered = original.ToCharArray();
+            Assert.True(offset > 0 && char.IsAsciiDigit(altered[offset]));
+            altered[offset] = altered[offset] == '1' ? '2' : '1';
+            try
+            {
+                File.WriteAllText(path, new string(altered));
+            }
+            catch (IOException)
+            {
+                blocked = true;
+                return sa.Respond(step);
+            }
+
+            try
+            {
+                return sa.Respond(step);
+            }
+            finally
+            {
+                File.WriteAllText(path, original);
+            }
+        }
+
+        var (record, transport) = await Run(plan, Respond);
+        Assert.Contains(consumer, transport.Executed);
+        Assert.Equal("false", Observed(record, consumer, "data_file_created_or_changed"));
+        Assert.True(blocked, "The importer was allowed to replace verified bytes during the call.");
+    }
+
+    [Theory]
+    [InlineData(54, "c54-reimport-frame-layout-frame-1")]
+    [InlineData(55, "c55-frame-1-36")]
+    public async Task ImportKeepsDependentReadsOffWhenTheControlReturnsTheSameUnturnedFrameTwice(int number, string child)
+    {
+        var plan = Select(ProbePhase.PublicApi, number);
+        var sa = new FrameSa { FirstIndex = 1 };
+        var prefix = "c" + Observations.Count(number) + "-harness-frame-";
+        ProbeOutcome Respond(ProbeStep step) =>
+            sa.Respond(step.Id == prefix + "2" ? Step(plan, prefix + "1") : step);
+
+        var (record, transport) = await Run(plan, Respond);
+        Assert.Equal("first", Observed(record, prefix + "1", "frame_is"));
+        Assert.Equal("first", Observed(record, prefix + "2", "frame_is"));
+        Assert.Equal("false", Observed(record, prefix + "2", "control_pair_verified"));
+        Assert.DoesNotContain(child, transport.Executed);
+        Assert.Equal(StepClassification.PrerequisiteNotMet, Of(record, child).Classification);
+    }
+
+    [Theory]
+    [InlineData(54, 0)]
+    [InlineData(54, 1)]
+    [InlineData(55, 0)]
+    [InlineData(55, 1)]
+    public async Task ReversedControlFramesDoNotEnableLaterReads(int number, int firstIndex)
+    {
+        var plan = Select(ProbePhase.PublicApi, number);
+        var sa = new FrameSa { FirstIndex = firstIndex };
+        var prefix = "c" + Observations.Count(number) + "-harness-frame-";
+        ProbeOutcome Respond(ProbeStep step) => sa.Respond(step.Id == prefix + "1" ? Step(plan, prefix + "2")
+            : step.Id == prefix + "2" ? Step(plan, prefix + "1") : step);
+
+        var (record, transport) = await Run(plan, Respond);
+        Assert.Equal("as-expected", Observed(record, prefix + "1", "frame_data"));
+        Assert.Equal("as-expected", Observed(record, prefix + "2", "frame_data"));
+        Assert.Equal("false", Observed(record, prefix + "2", "control_pair_verified"));
+        Assert.DoesNotContain(number == 54 ? "c54-reimport-frame-layout-frame-1" : "c55-frame-1-36", transport.Executed);
     }
 
     // What happens to an export's file between the step that wrote it and the import that reads it.

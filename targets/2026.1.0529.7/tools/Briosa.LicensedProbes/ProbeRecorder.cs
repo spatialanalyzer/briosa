@@ -513,15 +513,23 @@ internal static class ProbeRecorder
 
         if (record.StopReason is not null)
         {
-            text.Append(CultureInfo.InvariantCulture, $"\nThe session stopped{(record.StoppedAt is null ? " before any step" : $" at `{record.StoppedAt}`")} (`{record.StopReason}`). ");
+            var where = record.StoppedAt is { } id ? $" at `{id}`"
+                : record.Steps.Any(static step => step.ElapsedMilliseconds.HasValue) ? " during shutdown" : " before any step";
+            text.Append(CultureInfo.InvariantCulture, $"\nThe session stopped{where} (`{record.StopReason}`). ");
             if (record.SupersededStopReason is { } superseded)
             {
+                var signal = record.StopReason == ProbeSession.LicensePromptStop
+                    ? "A license prompt was signalled" : "The operator signalled a stop";
                 text.Append(CultureInfo.InvariantCulture,
-                    $"A license prompt was signalled while `{superseded}` was being handled, and takes precedence: from the harness's next check of the signal it sent, started and terminated nothing more; an action already sent was not recalled. ");
+                    $"{signal} while `{superseded}` was being handled. The signal takes precedence. ")
+                    .Append("Once the harness saw it, it sent, started and terminated nothing more. An action already sent was not recalled. ");
             }
 
-            text.Append(string.Equals(record.StopReason, ProbeSession.UnknownOutcomeStop, StringComparison.Ordinal)
-                ? "Completion of that step is unknown. It was not replayed and later steps were not run; follow the runbook's recovery before any further SDK use.\n"
+            var unknown = record.StopReason == ProbeSession.UnknownOutcomeStop ||
+                record.SupersededStopReason == ProbeSession.UnknownOutcomeStop ||
+                record.Steps.Any(static step => step.Outcome?.CompletionUnknown == true);
+            text.Append(unknown
+                ? "Completion of that step is unknown. It was not replayed and later steps were not run. Follow the runbook's recovery before any further SDK use.\n"
                 : "Later steps were not run and nothing was replayed.\n");
         }
         else if (record.EndedInPlannedStall)

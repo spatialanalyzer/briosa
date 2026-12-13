@@ -699,7 +699,7 @@ internal static partial class ProbeCatalog
     // harness's own frame set recorded the known frames. Otherwise it is never sent: a read that
     // cannot be compared is not worth a call that might fail. Returns the ids of the reads.
     private static List<string> AddFrameReads(
-        StepList steps, string prefix, Func<int, string> suffix, string frameSet, bool withRotation, string countId, IReadOnlyList<string> controls)
+        StepList steps, string prefix, Func<int, string> suffix, string frameSet, bool withRotation, string countId, List<string> controls)
     {
         var ids = new List<string>();
         foreach (var index in FrameReadIndices)
@@ -719,12 +719,13 @@ internal static partial class ProbeCatalog
                     new ProbeHypothesis("the frame is at a known frame's position", "frame_position_known", "true"),
                     new ProbeHypothesis("with that frame's rotation", "frame_rotation", "as-expected")
                 ],
+                Derives = controls.Count == 0 && ids.Count == 1 ? FrameSetData.ControlPair(ids[0]) : null,
                 Prerequisites = [.. after, .. controls],
                 OnlyAfterSuccessOf = after,
                 OnlyAfterObservation =
                 [
                     new RequiredObservation(countId, "frame_count", Observations.Count(HarnessFrameCount)),
-                    .. controls.Select(static control => new RequiredObservation(control, "frame_data", "as-expected"))
+                    .. controls.TakeLast(1).Select(static control => new RequiredObservation(control, "control_pair_verified", "true"))
                 ]
             });
             ids.Add(id);

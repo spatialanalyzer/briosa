@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Briosa.LicensedProbes;
 
@@ -53,6 +54,25 @@ internal sealed class ProbeDataFileControl
 }
 
 /// <summary>
+/// Deny writes and replacement through the import and its observation. If the operator
+/// stops waiting for a pending call, keep the handle until the call settles or the harness exits.
+/// </summary>
+internal sealed class VerifiedProbeInput(FileStream file) : IDisposable
+{
+    private FileStream? _file = file;
+
+    public void KeepUntilSettled(Task pending)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        _ = pending.ContinueWith(static (_, state) => ((FileStream)state!).Dispose(), _file,
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _file = null;
+    }
+
+    public void Dispose() => _file?.Dispose();
+}
+
+/// <summary>
 /// Probes 54 and 55: one text file that an Export ASCII Frame Set or Import ASCII: Predefined
 /// Frame Set Formats request names, in a directory the harness creates for the run. Right
 /// before the step the session prepares it according to its role. After the step the session
@@ -61,7 +81,7 @@ internal sealed class ProbeDataFileControl
 /// an export, whether the step wrote it, whether its fields are the known ones where the
 /// harness knows the layout's form, and whether it equals the control export.
 ///
-/// A file is read once, and never more than the size limit: the size is checked before a byte
+/// Each read is bounded. The size is checked before a byte
 /// is read or hashed. What an export's observation saw (presence, size and SHA-256) is kept in
 /// memory, and the import that names the file is sent only when the file is still exactly
 /// that, and was seen written with content. The path, the content and the hash are never
@@ -162,66 +182,102 @@ internal sealed class ProbeDataFile
         return new(export.Area, export.Path, ProbeDataFileRole.ProducedEarlier, [], null, null, null, export);
     }
 
-    /// <summary>Prepares the file for its step. Anything but Ready means the step is never sent.</summary>
-    public ProbeDataFilePreparation Prepare()
+    /// <summary>
+    /// Only a ready step may be sent. For an import the caller must keep the verified
+    /// file open through the call. Exports have no input file to hold.
+    /// </summary>
+    public static VerifiedProbeInput? Prepare(ProbeDataFile? file, out ProbeDataFilePreparation state)
     {
+        state = ProbeDataFilePreparation.Ready;
+        return file?.Prepare(out state);
+    }
+
+    private VerifiedProbeInput? Prepare(out ProbeDataFilePreparation state)
+    {
+        state = ProbeDataFilePreparation.Failed;
         try
         {
-            switch (Role)
+            if (Role == ProbeDataFileRole.ProducedEarlier)
             {
-                case ProbeDataFileRole.AbsentBefore:
-                    Area.EnsureCreated();
-                    return File.Exists(Path) ? ProbeDataFilePreparation.Failed : ProbeDataFilePreparation.Ready;
-                case ProbeDataFileRole.HarnessWritten:
-                    Area.EnsureCreated();
-                    if (File.Exists(Path))
-                    {
-                        return ProbeDataFilePreparation.Failed;
-                    }
-
-                    File.WriteAllText(Path, string.Join('\n', _harnessLines) + "\n");
-                    _hashBefore = Look(out _).Hash;
-                    return _hashBefore is null ? ProbeDataFilePreparation.Failed : ProbeDataFilePreparation.Ready;
-                default:
-                    return PrepareProduced();
+                return PrepareProduced(out state);
             }
+
+            Area.EnsureCreated();
+            if (Role == ProbeDataFileRole.AbsentBefore)
+            {
+                state = File.Exists(Path) ? ProbeDataFilePreparation.Failed : ProbeDataFilePreparation.Ready;
+                return null;
+            }
+
+            // Verify against the intended bytes, even if the file changed as we reopened it.
+            var bytes = Encoding.UTF8.GetBytes(string.Join('\n', _harnessLines) + "\n");
+            if (bytes.Length > MaximumCountedBytes)
+            {
+                return null;
+            }
+
+            using (var output = new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                output.Write(bytes);
+            }
+
+            return VerifyInput(bytes.Length, SHA256.HashData(bytes), true, out state);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return ProbeDataFilePreparation.Failed;
+            state = ProbeDataFilePreparation.Failed;
+            return null;
         }
     }
 
-    // The file must still be exactly what its export's observation saw. Only then does it
-    // matter whether that export was seen to write content.
-    private ProbeDataFilePreparation PrepareProduced()
+    private VerifiedProbeInput? PrepareProduced(out ProbeDataFilePreparation state)
     {
-        // The export's observation never happened: nothing is known about the file.
+        state = ProbeDataFilePreparation.NotProduced;
         if (_producer?._seen is not { } produced)
         {
-            return ProbeDataFilePreparation.NotProduced;
+            return null;
         }
 
-        // Presence and size first, without reading: a file that grew past the limit is not read.
         var exists = File.Exists(Path);
         if (exists != (produced.Content != Content.Absent) || (exists && new FileInfo(Path).Length != produced.Length))
         {
-            return ProbeDataFilePreparation.ChangedSinceProduced;
+            state = ProbeDataFilePreparation.ChangedSinceProduced;
+            return null;
         }
 
-        if (!produced.WrittenByStep || produced.Hash is null)
+        // An absent, unreadable or over-limit export never supplies an import.
+        return produced.Hash is null ? null : VerifyInput(produced.Length, produced.Hash, produced.WrittenByStep, out state);
+    }
+
+    private VerifiedProbeInput? VerifyInput(long length, byte[] hash, bool written, out ProbeDataFilePreparation state)
+    {
+        state = ProbeDataFilePreparation.ChangedSinceProduced;
+        FileStream? input = null;
+        try
         {
-            return ProbeDataFilePreparation.NotProduced;
-        }
+            input = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // Check length and hash on the very handle that excludes writers and deletion.
+            if (length > MaximumCountedBytes || input.Length != length || !SHA256.HashData(input).AsSpan().SequenceEqual(hash))
+            {
+                return null;
+            }
 
-        var now = Look(out _);
-        if (now.Hash is null || now.Length != produced.Length || !now.Hash.AsSpan().SequenceEqual(produced.Hash))
+            if (!written)
+            {
+                state = ProbeDataFilePreparation.NotProduced;
+                return null;
+            }
+
+            _hashBefore = hash;
+            state = ProbeDataFilePreparation.Ready;
+            var verified = new VerifiedProbeInput(input);
+            input = null;
+            return verified;
+        }
+        finally
         {
-            return ProbeDataFilePreparation.ChangedSinceProduced;
+            input?.Dispose();
         }
-
-        _hashBefore = now.Hash;
-        return ProbeDataFilePreparation.Ready;
     }
 
     /// <summary>

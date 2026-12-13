@@ -1901,6 +1901,12 @@ public sealed class SessionSixProbeTests
 
     // Probes 54 and 55: frame-set files
 
+    private static ProbeDataFilePreparation PrepareAndRelease(ProbeDataFile file)
+    {
+        using var input = ProbeDataFile.Prepare(file, out var state);
+        return state;
+    }
+
     [Fact]
     public void AFrameSetFileIsPreparedByItsRoleAndObservedByFlagsOnly()
     {
@@ -1924,17 +1930,17 @@ public sealed class SessionSixProbeTests
             // created by the first preparation and by nothing earlier. A file whose export was
             // never observed is not produced.
             Assert.False(Directory.Exists(area.DirectoryPath));
-            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, PrepareAndRelease(produced));
             Assert.False(Directory.Exists(area.DirectoryPath));
-            Assert.Equal(ProbeDataFilePreparation.Ready, export.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Ready, PrepareAndRelease(export));
             Assert.True(Directory.Exists(area.DirectoryPath));
             var absent = export.Observe(stepSucceeded: true);
             Assert.Equal(("false", "false", "0", "false"), (Flags(absent).Item1, Flags(absent).Item2, Flags(absent).Item3, absent["data_file_written_by_step"]));
-            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, PrepareAndRelease(produced));
 
             // Before the control export wrote anything there is nothing to compare with, and a
             // file that is not there is not compared at all.
-            Assert.Equal(ProbeDataFilePreparation.Ready, other.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Ready, PrepareAndRelease(other));
             File.WriteAllText(other.Path, "x\n");
             Assert.Equal("no-control", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
             Assert.Equal("no-control", new ProbeDataFileControl().Compare([1]));
@@ -1946,7 +1952,9 @@ public sealed class SessionSixProbeTests
             File.WriteAllText(export.Path, " \n\n\t\n");
             var blank = export.Observe(stepSucceeded: true);
             Assert.Equal(("true", "true", "0", "false"), (Flags(blank).Item1, Flags(blank).Item2, Flags(blank).Item3, blank["data_file_written_by_step"]));
-            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, PrepareAndRelease(produced));
+            File.WriteAllText(export.Path, "1 2 3");
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, PrepareAndRelease(produced));
             File.WriteAllText(other.Path, " \n\n\t\n");
             Assert.Equal("not-compared", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
 
@@ -1956,7 +1964,7 @@ public sealed class SessionSixProbeTests
             var failed = export.Observe(stepSucceeded: false);
             Assert.Equal(("true", "true", "2", "not-attributed"), (Flags(failed).Item1, Flags(failed).Item2, Flags(failed).Item3, failed["data_file_written_by_step"]));
             Assert.True(Observations.IsInconclusive(failed));
-            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, PrepareAndRelease(produced));
             File.WriteAllText(other.Path, "one 1\n\n   \ntwo 2\n");
             Assert.Equal("no-control", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
 
@@ -1965,7 +1973,7 @@ public sealed class SessionSixProbeTests
             var written = export.Observe(stepSucceeded: true);
             Assert.Equal(("true", "true", "2", "true"), (Flags(written).Item1, Flags(written).Item2, Flags(written).Item3, written["data_file_written_by_step"]));
             Assert.False(Observations.IsInconclusive(written));
-            Assert.Equal(ProbeDataFilePreparation.Ready, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Ready, PrepareAndRelease(produced));
             Assert.Equal(("true", "false", "2"), Flags(produced.Observe(stepSucceeded: true)));
             Assert.False(produced.Observe(stepSucceeded: true).ContainsKey("data_file_equals_control"));
             Assert.False(produced.Observe(stepSucceeded: true).ContainsKey("data_file_written_by_step"));
@@ -1979,27 +1987,27 @@ public sealed class SessionSixProbeTests
             // The file an import is to read must still be the file its export's observation saw:
             // other bytes of the same size, fewer bytes, more bytes, no file, and the file again.
             File.WriteAllText(export.Path, "one 1\n\n   \ntwo 3\n");
-            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, PrepareAndRelease(produced));
             File.WriteAllText(export.Path, "one 1\n");
-            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, PrepareAndRelease(produced));
             File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n" + new string('x', ProbeDataFile.MaximumCountedBytes));
-            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, PrepareAndRelease(produced));
             File.Delete(export.Path);
-            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, PrepareAndRelease(produced));
             File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n");
-            Assert.Equal(ProbeDataFilePreparation.Ready, produced.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Ready, PrepareAndRelease(produced));
 
             // A file that should be absent but exists is never overwritten, and its step is not sent.
-            Assert.Equal(ProbeDataFilePreparation.Failed, export.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Failed, PrepareAndRelease(export));
             Assert.Equal("one 1\n\n   \ntwo 2\n", File.ReadAllText(export.Path));
 
             // The harness's own file: its fixed lines, written once, then compared by hash.
-            Assert.Equal(ProbeDataFilePreparation.Ready, harness.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Ready, PrepareAndRelease(harness));
             Assert.Equal("first 1\nsecond 2\n", File.ReadAllText(harness.Path));
             Assert.Equal(("true", "false", "2"), Flags(harness.Observe(stepSucceeded: true)));
             File.AppendAllText(harness.Path, "third 3\n");
             Assert.Equal(("true", "true", "3"), Flags(harness.Observe(stepSucceeded: true)));
-            Assert.Equal(ProbeDataFilePreparation.Failed, harness.Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Failed, PrepareAndRelease(harness));
             Assert.Equal("first 1\nsecond 2\nthird 3\n", File.ReadAllText(harness.Path));
             File.Delete(harness.Path);
             Assert.Equal(("false", "true", "0"), Flags(harness.Observe(stepSucceeded: true)));
@@ -2021,8 +2029,8 @@ public sealed class SessionSixProbeTests
                 over["data_file_equals_control"]));
 
             // A directory the harness did not create is not its own.
-            Assert.Equal(ProbeDataFilePreparation.Failed, ProbeDataFile.AbsentBefore(ProbeFileArea.At(root.FullName), "elsewhere.txt").Prepare());
-            Assert.Equal(ProbeDataFilePreparation.Failed, ProbeDataFile.HarnessWritten(ProbeFileArea.At(root.FullName), "elsewhere.txt", ["x"]).Prepare());
+            Assert.Equal(ProbeDataFilePreparation.Failed, PrepareAndRelease(ProbeDataFile.AbsentBefore(ProbeFileArea.At(root.FullName), "elsewhere.txt")));
+            Assert.Equal(ProbeDataFilePreparation.Failed, PrepareAndRelease(ProbeDataFile.HarnessWritten(ProbeFileArea.At(root.FullName), "elsewhere.txt", ["x"])));
             Assert.False(File.Exists(Path.Combine(root.FullName, "elsewhere.txt")));
 
             // Only an export's file can be read back; a harness file has content on every line;
@@ -2131,7 +2139,7 @@ public sealed class SessionSixProbeTests
             // later import made also waits for both reads of the harness's own frame set to
             // have given the known frames.
             string[] reads = bootstrap ? controlReads : [count.Id + "-frame-1", count.Id + "-frame-2"];
-            RequiredObservation[] controls = bootstrap ? [] : [.. controlReads.Select(static read => new RequiredObservation(read, "frame_data", "as-expected"))];
+            RequiredObservation[] controls = bootstrap ? [] : [new RequiredObservation(controlReads[1], "control_pair_verified", "true")];
             Assert.Equal([1, 2], reads.Select(read => Read(read).FrameSetIndex));
             Assert.Equal([count.Id], Step(plan, reads[0]).OnlyAfterSuccessOf);
             Assert.Equal([count.Id, reads[0]], Step(plan, reads[1]).OnlyAfterSuccessOf);
@@ -2402,8 +2410,8 @@ public sealed class SessionSixProbeTests
                 Assert.Equal(imported.FrameSetContainerName.ObjectName, ((Api.GetTransformForIthFrameInFrameSetRequest)read.Request).FrameSet.ObjectName);
                 Assert.Equal(
                 [
-                    new RequiredObservation(count.Id, "frame_count", "3"), new RequiredObservation("c55-harness-frame-1", "frame_data", "as-expected"),
-                    new RequiredObservation("c55-harness-frame-2", "frame_data", "as-expected")
+                    new RequiredObservation(count.Id, "frame_count", "3"),
+                    new RequiredObservation("c55-harness-frame-2", "control_pair_verified", "true")
                 ], read.OnlyAfterObservation);
             });
         }
@@ -2707,7 +2715,7 @@ public sealed class SessionSixProbeTests
         var read = publicSteps["c54-reimport-frame-layout-frame-1"];
         Assert.Equal(
         [
-            "c54-reimport-frame-layout frame_count 3", "c54-harness-frame-1 frame_data as-expected", "c54-harness-frame-2 frame_data as-expected"
+            "c54-reimport-frame-layout frame_count 3", "c54-harness-frame-2 control_pair_verified true"
         ], read.GetProperty("only_after_observation").EnumerateArray().Select(static needed =>
             $"{needed.GetProperty("step").GetString()} {needed.GetProperty("key").GetString()} {needed.GetProperty("value").GetString()}"));
         Assert.Equal(["frame_data", "frame_is", "frame_position", "frame_position_known", "frame_readable", "frame_reading", "frame_rotation"],
@@ -2957,7 +2965,7 @@ public sealed class SessionSixProbeTests
             {
                 HighlightEffect.BeforeKey, HighlightEffect.EffectKey, HighlightEffect.ReasonKey, "data_file_written_by_step", "data_file_fields",
                 "data_file_positions", "data_file_frame_names", "data_file_equals_control", "frame_count", "frame_is", "frame_position_known",
-                "frame_position", "frame_rotation", "frame_data", "frame_reading", "convention", "second_rz_retrieval", "matrix_candidate",
+                "frame_position", "frame_rotation", "frame_data", "control_pair_verified", "frame_reading", "convention", "second_rz_retrieval", "matrix_candidate",
                 "matrix_second_matches_sent", "complement_candidate", "complement_rule", "complement_agrees_with_matrix"
             },
             key => Assert.Contains("`" + key + "`", section, StringComparison.Ordinal));

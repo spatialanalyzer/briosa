@@ -1991,13 +1991,22 @@ when its export succeeded with MP code 2 and was seen to write the file, and onl
 while the file is still the one that observation saw: right before the import the
 harness compares its presence, size and SHA-256 in memory. A frame is read only
 after its frame set's count was three and, for a frame set a later import made,
-only after both reads of the harness's own frame set gave the known frames.
+only after both control reads returned the expected pair in order.
 Otherwise the step is never sent and is recorded as `prerequisite-not-met`, which
 is not a pass and not an answer to its own question. The dry run prints each rule
 on its step, as `sent only after success of` or as
 `sent only after <step> recorded <flag> = <value>`. A file that changed between
 its export's observation and its import stops the run with
 `data-file-changed-since-produced` before the import is sent.
+
+The harness opens each import file for shared reading only. It checks the size
+and hash on that handle, then holds it through the call and its observation so
+the file cannot be written, deleted or replaced. For files it creates itself the
+reference is the exact bytes it intended to write. If the file cannot be opened
+this way, the import is withheld. If the file appears changed or unreadable
+afterwards, the run stops before the count and frame reads. An unknown outcome
+still requires recovery. Leave the files alone even after the harness exits,
+until you have confirmed that no call is still pending.
 
 - **Probe 51, the variation.** For each operation and axis there are two steps.
   `p51-…-signed-<a>` sends the axis argument as the signed name, with a plus sign;
@@ -2183,9 +2192,9 @@ its export's observation and its import stops the run with
   `Get Transform for i-th Frame in Frame Set` and compares each with the known
   frames in memory. These two reads are the control of every later frame read:
   they show that an import of a known file gives the known frames back, and how
-  this getter returns them. They do not stop the run. When either does not record
-  `frame_data` `as-expected`, no later frame is read (`prerequisite-not-met`); the
-  exports, imports and counts still run.
+  this getter returns them. Unless the second control records
+  `control_pair_verified` as `true`, later frame reads are skipped
+  (`prerequisite-not-met`). The exports, imports and counts still run.
 
   The control `p54-export-frame-layout` exports `FS54` in the first frame layout
   and must be seen to write its file (`data_file_written_by_step` `true`), or the
@@ -2239,10 +2248,13 @@ its export's observation and its import stops the run with
   - `frame_data`: `as-expected` only when the position and the rotation both are;
     `unreadable` when the result holds no transform of 16 values.
 
-  The two indices read are 1 and 2. Whichever of 0 and 1 is the first index, both
-  name a frame, the two reads return two different frames, and one of them is the
-  turned frame. For `FS54H`, read from a file of positions only, every frame is
-  expected unturned.
+  Indices 1 and 2 should return the first and second frames if indexing starts at
+  1, or the second and third if it starts at 0. Both pairs include the turned
+  frame. The second control records `control_pair_verified` as `true` only for
+  one of those ordered pairs with two MP code 2 successes and both `frame_data`
+  values `as-expected`. Duplicate or reversed readings leave the control
+  inconclusive. Keep the individual observations. For `FS54H`, read from a file
+  of positions only, every frame is expected unturned.
 - **Probe 55.** The same bootstrap makes `FS55`, with the same two control reads
   `c55-harness-frame-<i>`. For each of the 44 layouts, the eight frame layouts
   first: `p55-export-<nn>` exports to a file of its own; `p55-import-<nn>` imports
@@ -2362,9 +2374,15 @@ in the record.
 **What the stop does, and what it cannot do.** The harness looks for the file
 before it starts its transport, about once a second while the transport starts
 (the connection and its readiness read) and while a step is pending, before each
-step is sent, and while a checkpoint waits. From the moment it sees the file it
-sends, starts and terminates nothing more, not even a graceful stop, and it asks
-no further checkpoint. A start that was in progress is waited for at most 30 s,
+step is sent and while a checkpoint waits. Keep watching through shutdown.
+The harness checks again before sending a worker frame, before any fallback
+termination and after transport disposal. If the signal arrives while a graceful
+stop is pending, the harness waits within its existing shutdown bounds and
+records the operator stop. A shutdown request already sent cannot be recalled.
+Once it sees the signal it sends, starts and terminates nothing more, including
+a graceful stop, and asks no further checkpoint.
+
+A start that was in progress is waited for at most 30 s,
 and no step is sent whether it returns or not; what the start had already sent is
 not recalled. A step that was about to be sent is recorded as refused and was not
 sent. A step already in flight is not recalled and is never
@@ -2374,7 +2392,9 @@ does not, its completion is recorded as unknown, with the code
 `operator-stop-while-pending`. Either way the run's stop reason is
 `operator-stop-signal`, the reason it took precedence over (for example
 `outcome-unknown-do-not-replay`) is kept as `superseded_stop_reason`, and every
-later step is recorded as not run. Nothing is replayed.
+later step is recorded as not run. Nothing is replayed. A stop first seen during
+shutdown can leave all step outcomes intact and still end the run as stopped.
+Report a license prompt only when the license signal or answer was given.
 
 After an operator stop the run is over (F1), and the license exception of
 [Session 4 postflight](#session-4-postflight) applies whatever was on screen:
@@ -2590,7 +2610,9 @@ classification, and per outcome `response_size`. Schema 6 adds
 Schema 7 adds the `replace-list-entry-item-type` variant kind with `entry_index`
 and `item_type`, and per step `json_file`. Schema 8 adds the `unsigned-axis-name`
 and `signed-axis-name` variant kinds, the `prerequisite-not-met` classification, and per step `data_file`,
-`only_after_success_of` and `required_operator_detail`)
+`only_after_success_of`, `only_after_observation`, `derives_flags` and
+`required_operator_detail`. The new stop reasons are `operator-stop-signal`
+and `data-file-changed-since-produced`.)
 and a markdown draft in the style of
 [`string-setters-2026-09-28.md`](evidence/string-setters-2026-09-28.md). Review
 the draft, add follow-up tasks, and commit it under `docs/testing/evidence/`

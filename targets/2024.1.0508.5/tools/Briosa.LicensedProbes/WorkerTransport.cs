@@ -22,9 +22,9 @@ namespace Briosa.LicensedProbes;
 /// each command once, never retries, and terminates the worker after an unknown
 /// outcome instead of replaying. Like the
 /// server supervisor, it checks for a SpatialAnalyzer modal dialog when a step's
-/// deadline elapses (#313), with the server's own detector. Once the operator's
-/// license-abort signal is raised (#402) it launches, sends and terminates nothing more,
-/// not even a graceful stop; disposal then only releases the harness's own handles.
+/// deadline elapses (#313), with the server's own detector. Once it sees either stop
+/// signal it launches, sends and terminates nothing more. Disposal then only releases
+/// the harness's own handles, without even a graceful stop.
 /// </summary>
 internal sealed class WorkerTransport : IProbeTransport
 {
@@ -41,7 +41,7 @@ internal sealed class WorkerTransport : IProbeTransport
     private readonly IProcessCensus _census;
     private readonly Func<bool>? _modalDialogOpen;
     private readonly bool _matchingConnectedSaAttestation;
-    private LicenseAbortSignal _licenseAbort = LicenseAbortSignal.Never;
+    private ProbeStopSignals _signals = ProbeStopSignals.Never;
     private NamedPipeServerStream? _pipe;
     private CountingStream? _counter;
     private WorkerControlChannel? _channel;
@@ -105,11 +105,11 @@ internal sealed class WorkerTransport : IProbeTransport
 
     public ProbePhase Phase => ProbePhase.Worker;
 
-    public async Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken)
+    public async Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(licenseAbort);
-        _licenseAbort = licenseAbort;
+        ArgumentNullException.ThrowIfNull(signals);
+        _signals = signals;
 
         // One clean SA and no other Briosa or SDK client: this worker becomes the only one.
         if (_census.Count(ProcessCensus.SpatialAnalyzer) != 1)
@@ -140,7 +140,7 @@ internal sealed class WorkerTransport : IProbeTransport
         // example a file that is not a program) is a fixed refusal; its message, which can
         // hold the path, is never passed on.
         if (Abandoning())
-            throw new ProbeRefusedException(ProbeSession.LicensePromptStop);
+            throw new ProbeRefusedException(_signals.Reason);
         try
         {
             _process = Process.Start(startInfo) ?? throw new ProbeRefusedException("worker-start-failed");
@@ -163,7 +163,7 @@ internal sealed class WorkerTransport : IProbeTransport
                 throw new ProbeRefusedException("worker-pipe-client-mismatch");
 
             // The channel reads through a byte counter, so each frame's size is known (#402),
-            // and writes through it, so the license signal is checked once more after a frame is
+            // and writes through it, so both stop signals are checked once more after a frame is
             // serialized and immediately before its first byte reaches the pipe.
             _counter = new CountingStream(_pipe, ThrowIfAbandoning);
             _channel = new WorkerControlChannel(_counter, leaveOpen: true);
@@ -215,11 +215,11 @@ internal sealed class WorkerTransport : IProbeTransport
                 throw new ProbeRefusedException("execution-readiness-not-verified", identity);
             return identity;
         }
-        catch (LicenseAbortedException)
+        catch (TransportStoppedException)
         {
             // Raised during startup: Connect or VerifyExecution was never sent, and the launched
             // worker is left as it is.
-            throw new ProbeRefusedException(ProbeSession.LicensePromptStop);
+            throw new ProbeRefusedException(_signals.Reason);
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or InvalidDataException or TimeoutException)
         {
@@ -233,7 +233,7 @@ internal sealed class WorkerTransport : IProbeTransport
         ArgumentNullException.ThrowIfNull(step);
         if (Abandoning())
         {
-            return ProbeOutcome.Refused(ProbeSession.LicensePromptStop);
+            return ProbeOutcome.Refused(_signals.Reason);
         }
 
         if (_faulted || _channel is null)
@@ -265,10 +265,10 @@ internal sealed class WorkerTransport : IProbeTransport
 
             return outcome;
         }
-        catch (LicenseAbortedException)
+        catch (TransportStoppedException)
         {
             // Raised just before the send: the step was never sent.
-            return ProbeOutcome.Refused(ProbeSession.LicensePromptStop);
+            return ProbeOutcome.Refused(_signals.Reason);
         }
         catch (WorkerMessageRejectedException)
         {
@@ -292,26 +292,18 @@ internal sealed class WorkerTransport : IProbeTransport
 
     public void Abandon() => _abandoned = true;
 
-    // Whether disposal would send the worker a graceful stop: never after a license prompt.
+    // Whether disposal would send the worker a graceful stop: never after a stop signal.
     internal bool WouldSendStopOnDispose => !Abandoning() && _process is not null && !_process.HasExited && !_faulted && _channel is not null;
 
     private void ThrowIfAbandoning()
     {
         if (Abandoning())
-            throw new LicenseAbortedException();
+            throw new TransportStoppedException();
     }
 
-    // Latches the operator's license-abort signal into this transport: once true, nothing more
+    // Both signals stay latched. Once true, nothing more
     // is launched, sent or terminated.
-    private bool Abandoning()
-    {
-        if (!_abandoned && _licenseAbort.Raised)
-        {
-            _abandoned = true;
-        }
-
-        return _abandoned;
-    }
+    private bool Abandoning() => _abandoned || _signals.Raised;
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Best-effort graceful stop; termination below is the bounded fallback.")]
@@ -319,7 +311,7 @@ internal sealed class WorkerTransport : IProbeTransport
     {
         if (Abandoning())
         {
-            // After a license prompt nothing is sent and nothing is terminated: the harness only
+            // After a stop signal nothing is sent and nothing is terminated: the harness only
             // releases its own handles. The worker's own parent monitor ends it once the harness
             // has exited, so postflight observes what is actually left.
             await ReleaseAsync().ConfigureAwait(false);
@@ -368,7 +360,7 @@ internal sealed class WorkerTransport : IProbeTransport
     {
         // The last check before every frame the harness sends.
         if (Abandoning())
-            throw new LicenseAbortedException();
+            throw new TransportStoppedException();
         using var bounded = Linked(timeout, cancellationToken);
         await _channel!.SendAsync(request, bounded.Token).ConfigureAwait(false);
         var response = await _channel.ReceiveAsync(bounded.Token).ConfigureAwait(false);
@@ -407,8 +399,8 @@ internal sealed class WorkerTransport : IProbeTransport
         {
             if (!_process.HasExited)
             {
-                // The last check, immediately before the fallback termination: after a license
-                // prompt the worker is left as it is.
+                // The last check, immediately before the fallback termination: after either
+                // signal the worker is left as it is.
                 if (Abandoning())
                 {
                     return;
@@ -458,8 +450,8 @@ internal sealed class WorkerTransport : IProbeTransport
     }
 
     [SuppressMessage("Design", "CA1032:Implement standard exception constructors",
-        Justification = "Unwinds a send that the license-abort signal refused; never leaves the transport.")]
-    private sealed class LicenseAbortedException() : Exception("A license prompt was signalled.");
+        Justification = "Unwinds a send that a stop signal refused; never leaves the transport.")]
+    private sealed class TransportStoppedException() : Exception("A stop was signalled.");
 
     private static class NativeMethods
     {
