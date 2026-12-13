@@ -11,6 +11,7 @@ public sealed class DiagnosticVocabularyTests
     {
         { "worker-execution-watchdog-timeout", "worker-execution-watchdog-timeout", true },
         { "sdk-connection-not-ready", "sdk-connection-not-ready", false },
+        { "sdk-recovery-required", "sdk-recovery-required", false },
         { "runtime-identity-not-ready", "runtime-identity-not-ready", false },
         { "sa-modal-dialog-open", "sa-modal-dialog-open", true },
         { "worker-watchdog-timeout", "server-diagnostic", true },
@@ -91,7 +92,8 @@ public sealed class DiagnosticVocabularyTests
             ("Briosa.Server/Workers/WorkerProcessSupervisor.cs",
                 ["client-wait-cancelled", "operation-duration-unreviewed", "queued-request-abandoned",
                  "request-encoding-rejected", "runtime-identity-not-ready", "sa-modal-dialog-open",
-                 "sdk-connection-not-ready", "worker-admission-full", "worker-execution-watchdog-timeout"]),
+                 "sdk-connection-not-ready", "sdk-recovery-required", "worker-admission-full",
+                 "worker-execution-watchdog-timeout"]),
             ("Briosa.Worker.Control/Execution/WorkerSdkFaultDiagnosticCodes.cs",
                 ["sdk-call-faulted-before-execute", "sdk-execute-step-faulted",
                  "sdk-mp-result-retrieval-faulted", "sdk-output-getter-faulted"])
@@ -121,7 +123,12 @@ public sealed class DiagnosticVocabularyTests
         var operation = GenuineResponses.Operation(ServerMapperShapes.OperationId);
         var connection = watchdog ? null : ServerMapperShapes.Disconnected() with
         {
-            State = code == "runtime-identity-not-ready" ? WorkerConnectionState.Connected : WorkerConnectionState.Disconnected,
+            State = code switch
+            {
+                "runtime-identity-not-ready" => WorkerConnectionState.Connected,
+                "sdk-recovery-required" => WorkerConnectionState.Faulted,
+                _ => WorkerConnectionState.Disconnected
+            },
             DiagnosticCode = code
         };
         var reply = GenuineResponses.MapTransport(operation, watchdog ? "WatchdogTimeout" : "Unavailable",

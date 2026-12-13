@@ -28,7 +28,7 @@ internal static class DiagnosticVocabulary
         "worker-output-shape-invalid", "worker-result-missing", "result-mapping-failed",
         "request-violation-after-mapping", "internal-operation-failure", "worker-execution-failed",
         "worker-execution-watchdog-timeout", "sa-modal-dialog-open",
-        "sdk-connection-not-ready", "runtime-identity-not-ready"
+        "sdk-connection-not-ready", "runtime-identity-not-ready", "sdk-recovery-required"
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> LifecycleCodes = new[]
