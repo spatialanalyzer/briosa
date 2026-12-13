@@ -17,9 +17,25 @@ internal static class BriosaLogging
         configuration ??= new ConfigurationBuilder().Build();
         var options = BriosaLoggingOptions.Bind(configuration);
         logging.ClearProviders();
-        var levels = configuration.GetSection("Logging:LogLevel").GetChildren()
+        var settings = configuration.GetSection("Logging");
+        // The host binds these settings before our filter rules replace the
+        // defaults. Reject malformed values before that binder can echo them.
+        _ = settings.GetValue<bool?>("CaptureScopes");
+        foreach (var provider in settings.GetChildren())
+        {
+            if (provider.Key.Equals("LogLevel", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var level in provider.GetSection("LogLevel").GetChildren())
+            {
+                if (!string.IsNullOrEmpty(level.Value) && !Enum.TryParse<LogLevel>(level.Value, true, out _))
+                    throw new InvalidOperationException("Invalid provider logging level.");
+            }
+        }
+        var levels = settings.GetSection("LogLevel").GetChildren()
             .ToDictionary(section => section.Key, section => BriosaLoggingOptions.ParseLevel(section.Value),
                 StringComparer.OrdinalIgnoreCase);
+        // LoggerRuleSelector otherwise fails only when the host creates a logger.
+        if (levels.Keys.Any(category => category.Count(character => character == '*') > 1))
+            throw new InvalidOperationException("A logging category can contain at most one wildcard.");
         // Capture startup filtering; logging policy is not reloaded.
         logging.Services.PostConfigure<LoggerFilterOptions>(filters =>
         {

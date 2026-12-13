@@ -105,6 +105,29 @@ public sealed class DesktopStartupFailureTests
     }
 
     [Fact]
+    public async Task OwnedStartUsesProcessExitCodeWhenConfigurationCannotProduceAMarker()
+    {
+        using var profile = TestProfile.Create();
+        await File.WriteAllTextAsync(Path.Combine(profile.Root, "appsettings.json"), "{");
+        using var session = new DesktopSession(AppContext.BaseDirectory)
+        {
+            ConfigureServerLaunch = start =>
+            {
+                InertServerProcess.RemoveInheritedSettings(start, keepDesktopOwnership: true);
+                profile.ApplyTo(start);
+                start.Environment["DOTNET_CONTENTROOT"] = profile.Root;
+            }
+        };
+
+        await Assert.ThrowsAsync<IOException>(() => session.StartAsync(CancellationToken.None));
+
+        Assert.False(session.HasServer);
+        Assert.Empty(Directory.GetFiles(profile.Store, "*.exit.json"));
+        Assert.Equal(InvalidConfiguration, session.State.Heading);
+        AssertNoRefreshAdvice(session);
+    }
+
+    [Fact]
     public async Task OwnedLaunchFailureNamesTheNextStepInsteadOfRefresh()
     {
         using var profile = TestProfile.Create();
@@ -156,12 +179,15 @@ public sealed class DesktopStartupFailureTests
     /// </summary>
     private sealed class TestProfile : IDisposable
     {
+        private readonly IDisposable _storeScope;
+
         private TestProfile(string root)
         {
             Root = root;
             LocalApplicationData = Path.Combine(root, "AppData", "Local");
             Store = Path.Combine(LocalApplicationData, "Briosa", "ControlCenter", DesktopProtocol.Target);
             Logs = Path.Combine(root, "logs");
+            _storeScope = DesktopStore.UseTestRoot(Store);
         }
 
         public string Root { get; }
@@ -173,7 +199,6 @@ public sealed class DesktopStartupFailureTests
         {
             var profile = new TestProfile(Directory.CreateTempSubdirectory("briosa-564-").FullName);
             Directory.CreateDirectory(profile.LocalApplicationData);
-            DesktopStore.UseRootForTests(profile.Store);
             return profile;
         }
 
@@ -207,7 +232,7 @@ public sealed class DesktopStartupFailureTests
 
         public void Dispose()
         {
-            DesktopStore.UseRootForTests(null);
+            _storeScope.Dispose();
             Directory.Delete(Root, recursive: true);
         }
     }

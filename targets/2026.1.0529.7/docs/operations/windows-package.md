@@ -61,7 +61,7 @@ The public endpoint has one authoritative configuration surface: `Briosa:Endpoin
 
 LAN, Internet, reverse-proxy, tunnel, shared-host, and other remotely reachable deployments are unsupported. Briosa currently has no client authentication, per-operation authorization, or TLS configuration. See the [public endpoint operator guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/endpoint-security.md) and [current threat model](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/security/threat-model.md) before deployment.
 
-The worker admission budget defaults to 32 MiB and can be set with `Briosa__Worker__MaxRetainedWorkMiB`, a whole number of MiB from 1 through 1024. Each accepted request reserves 16 KiB plus eight times its protobuf wire size, capped at 1 MiB, before MP command mapping. The reservation remains charged while queued or in flight; this is a conservative retained-work budget, not an exact CLR heap measurement. The existing queue count remains an independent limit. Results have their own size limit (below), with one active exchange per worker.
+The worker admission budget defaults to 32 MiB and can be set with `Briosa__Worker__MaxRetainedWorkMiB`, a decimal integer from 1 through 1024 MiB. Hexadecimal values are refused. Each accepted request reserves 16 KiB plus eight times its protobuf wire size, capped at 1 MiB, before MP command mapping. The reservation remains charged while queued or in flight; this is a conservative retained-work budget, not an exact CLR heap measurement. The existing queue count remains an independent limit. Results have their own size limit (below), with one active exchange per worker.
 
 ### Startup refusals
 

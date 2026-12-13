@@ -14,12 +14,24 @@ public static class DesktopStore
         return directory.Name.Equals("desktop", StringComparison.OrdinalIgnoreCase) && directory.Parent is { } parent &&
             File.Exists(Path.Combine(parent.FullName, "Briosa.Server.exe")) ? parent.FullName : directory.FullName;
     }
-    private static readonly AsyncLocal<string?> TestRoot = new();
     public static string Root => TestRoot.Value ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Briosa", "ControlCenter", DesktopProtocol.Target);
 
-    /// <summary>Tests keep this process's store in a directory of their own, for the calling flow only.</summary>
-    internal static void UseRootForTests(string? root) => TestRoot.Value = root;
+    // A test redirects only its own asynchronous flow; the product always uses the per-user location.
+    private static readonly AsyncLocal<string?> TestRoot = new();
+
+    /// <summary>Redirects this asynchronous flow's private store to a disposable test directory.</summary>
+    internal static IDisposable UseTestRoot(string root)
+    {
+        var previous = TestRoot.Value;
+        TestRoot.Value = Path.GetFullPath(root);
+        return new TestRootScope(previous);
+    }
+
+    private sealed class TestRootScope(string? previous) : IDisposable
+    {
+        public void Dispose() => TestRoot.Value = previous;
+    }
 
     public static string EnsurePrivateDirectory(string path)
     {

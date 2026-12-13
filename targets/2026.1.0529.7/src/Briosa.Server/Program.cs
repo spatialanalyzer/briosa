@@ -26,9 +26,9 @@ try
         ContentRootPath = HasExplicitContentRoot(args) ? null : AppContext.BaseDirectory
     });
 }
-catch (InvalidDataException)
+catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
 {
-    // A configuration file that cannot be read; its message names the file.
+    // Configuration loading errors can include a file name or content root.
     Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
         ServerStartupFailure.InvalidConfigurationLine, announcement: null, logging: null);
     return;

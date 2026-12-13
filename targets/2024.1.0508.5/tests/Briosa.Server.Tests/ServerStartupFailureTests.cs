@@ -24,7 +24,10 @@ public sealed class ServerStartupFailureTests
         { "Briosa:SpatialAnalyzer:InteractionMode", "silent", "Briosa:SpatialAnalyzer:InteractionMode", true },
         { "Briosa:Worker:ExecutablePath", @"C:\briosa-missing-worker-564\Briosa.Worker.exe", "Briosa:Worker:ExecutablePath", true },
         { "Briosa:Desktop:Mode", "Sometimes", "desktop mode", false },
-        { "Briosa:Telemetry:SampleRatio", "ratio-abc", "observability", false }
+        { "Briosa:Telemetry:SampleRatio", "ratio-abc", "observability", false },
+        { "Logging:CaptureScopes", "not-a-boolean", "observability", false },
+        { "Logging:Console:LogLevel:Default", "not-a-level", "observability", false },
+        { "Logging:LogLevel:Briosa.Server.*.*", "Warning", "observability", false }
     };
 
     [Theory]
@@ -45,7 +48,7 @@ public sealed class ServerStartupFailureTests
             Assert.Equal(2, run.ExitCode);
             var line = AssertOneValueFreeLine(run, value);
             Assert.Contains(named, line, StringComparison.Ordinal);
-            var events = InertServerProcess.ReadEvents(logs);
+            var events = InertServerProcess.ReadEvents(logs, rejectedValue: value);
             AssertNeverReady(events);
             if (logged)
                 Assert.Contains(events, record => record is ("StartupFailed", "InvalidConfiguration"));
@@ -56,18 +59,29 @@ public sealed class ServerStartupFailureTests
         }
     }
 
-    [Fact]
-    public async Task UnreadableConfigurationFileRefusesStartupWithExitCodeTwo()
+    [Theory]
+    [InlineData("malformed")]
+    [InlineData("locked")]
+    [InlineData("missing")]
+    [InlineData("DOTNET_CONTENTROOT")]
+    [InlineData("ASPNETCORE_CONTENTROOT")]
+    public async Task UnreadableConfigurationRefusesStartupWithExitCodeTwo(string reason)
     {
         var directory = Directory.CreateTempSubdirectory("briosa-564-");
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "appsettings.json"), "{ \"Briosa\": ").ConfigureAwait(true);
-            var run = await InertServerProcess.RunToExitAsync(InertServerProcess.StartInfo(
-                $"--contentRoot={directory.FullName}",
+            var config = Path.Combine(directory.FullName, "appsettings.json");
+            if (reason == "malformed")
+                await File.WriteAllTextAsync(config, "{ \"Briosa\": ").ConfigureAwait(true);
+            using var held = reason == "locked" ? File.Open(config, FileMode.Create, FileAccess.Write, FileShare.None) : null;
+            var root = reason is "malformed" or "locked" ? directory.FullName : Path.Combine(directory.FullName, "missing");
+            var start = InertServerProcess.StartInfo(
                 $"--Briosa:Endpoint:Port={InertServerProcess.ReserveLoopbackPort()}",
                 "--Briosa:Desktop:Mode=Disabled",
-                "--Briosa:Logging:File:Enabled=false")).ConfigureAwait(true);
+                "--Briosa:Logging:File:Enabled=false");
+            if (reason is "DOTNET_CONTENTROOT" or "ASPNETCORE_CONTENTROOT") start.Environment[reason] = root;
+            else start.ArgumentList.Add($"--contentRoot={root}");
+            var run = await InertServerProcess.RunToExitAsync(start).ConfigureAwait(true);
 
             Assert.Equal(2, run.ExitCode);
             Assert.Equal("Invalid Briosa server configuration.", AssertOneValueFreeLine(run, directory.FullName));
@@ -119,6 +133,7 @@ public sealed class ServerStartupFailureTests
                 $"--Briosa:Endpoint:Port={port}",
                 "--Briosa:Desktop:Mode=Disabled",
                 "--Briosa:Logging:ConsoleEnabled=false",
+                "--Logging:LogLevel:Briosa.*.Unused=Warning",
                 $"--Briosa:Logging:File:Directory={logs}"))!;
             var output = server.StandardOutput.ReadToEndAsync();
             var error = server.StandardError.ReadToEndAsync();
@@ -157,6 +172,9 @@ public sealed class ServerStartupFailureTests
         var lines = run.StandardError.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var line = Assert.Single(lines);
         Assert.DoesNotContain(value, line, StringComparison.Ordinal);
+        Assert.DoesNotContain(System.Text.Json.JsonSerializer.Serialize(value), run.StandardOutput, StringComparison.Ordinal);
+        if (!int.TryParse(value, CultureInfo.InvariantCulture, out _))
+            Assert.DoesNotContain(value, run.StandardOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("Exception", run.StandardError, StringComparison.Ordinal);
         Assert.DoesNotContain("   at ", run.StandardError, StringComparison.Ordinal);
         Assert.DoesNotContain("Unhandled", run.StandardOutput, StringComparison.Ordinal);

@@ -88,7 +88,7 @@ internal static class InertServerProcess
     }
 
     /// <summary>The JSONL records the server wrote below <paramref name="directory"/>, in file order.</summary>
-    public static IReadOnlyList<(string Name, string? StartupFailure)> ReadEvents(string directory)
+    public static IReadOnlyList<(string Name, string? StartupFailure)> ReadEvents(string directory, string? rejectedValue = null)
     {
         if (!Directory.Exists(directory)) return [];
         var events = new List<(string, string?)>();
@@ -99,6 +99,12 @@ internal static class InertServerProcess
             while (reader.ReadLine() is { } line)
             {
                 if (line.Length == 0) continue;
+                if (rejectedValue is not null)
+                {
+                    Assert.DoesNotContain(JsonSerializer.Serialize(rejectedValue), line, StringComparison.Ordinal);
+                    if (!int.TryParse(rejectedValue, System.Globalization.CultureInfo.InvariantCulture, out _))
+                        Assert.DoesNotContain(rejectedValue, line, StringComparison.Ordinal);
+                }
                 try
                 {
                     using var record = JsonDocument.Parse(line);
