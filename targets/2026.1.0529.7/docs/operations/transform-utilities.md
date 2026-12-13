@@ -20,7 +20,7 @@ The read/calculation commands are registered as read-only. The decomposition com
 `Euler Rz`. The SDK getter takes a name. On this release, the two reads
 [returned the first angle twice](../testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md)
 even though the step succeeded with MP code 2. The resulting angles did
-not reproduce the input rotation. [Session 6](https://github.com/spatialanalyzer/briosa/issues/554#issuecomment-7678698780) confirmed
+not reproduce the input rotation. [Session 6](https://github.com/spatialanalyzer/briosa/issues/554) confirmed
 the same failure and verified the calculation below on two rotations
 per sequence. The inverse controls independently agreed with it.
 
