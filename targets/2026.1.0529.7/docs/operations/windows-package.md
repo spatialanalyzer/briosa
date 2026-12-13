@@ -78,7 +78,8 @@ with one of these codes.
 These codes apply to starting the server; the `diagnostics` command keeps its
 own exit codes (above). A refused server never records `ControlPlaneReady` or
 `EndpointListening`. Once the server has read its logging settings, a refusal is
-also recorded as a `StartupFailed` event in the
+also recorded as a `StartupFailed` event in each enabled log destination
+regardless of category filters. See the
 [server log](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/operations/server-observability.md).
 An unreadable configuration file, or an invalid Control Center, logging or
 telemetry setting, is reported on standard error only. Control Center shows the

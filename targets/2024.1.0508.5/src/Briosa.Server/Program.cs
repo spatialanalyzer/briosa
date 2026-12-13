@@ -26,9 +26,10 @@ try
         ContentRootPath = HasExplicitContentRoot(args) ? null : AppContext.BaseDirectory
     });
 }
-catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException
+    or InvalidOperationException or FormatException)
 {
-    // Configuration loading errors can include a file name or content root.
+    // Host binding and command-line errors can include paths, switches, or rejected values.
     Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
         ServerStartupFailure.InvalidConfigurationLine, announcement: null, logging: null);
     return;
@@ -93,7 +94,7 @@ catch (InvalidOperationException exception)
 var app = builder.Build();
 try
 {
-    var startupLogging = app.Services.GetRequiredService<ILoggerFactory>();
+    var startupLogging = app.Services.GetRequiredService<ILoggerProvider>();
     try
     {
         // The admission policy is the one setting otherwise bound lazily, during host start.

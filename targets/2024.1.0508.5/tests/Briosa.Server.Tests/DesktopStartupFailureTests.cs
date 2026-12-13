@@ -72,6 +72,38 @@ public sealed class DesktopStartupFailureTests
         AssertNoRefreshAdvice(monitor);
     }
 
+    [Fact]
+    public async Task ReattachedServerExitUsesItsRecordWhenTheProcessHandleWasReleased()
+    {
+        using var profile = TestProfile.Create();
+        var instance = DesktopProtocol.NewInstance();
+        var start = InertServerProcess.StartInfo(
+            $"--Briosa:Endpoint:Port={InertServerProcess.ReserveLoopbackPort()}",
+            "--Briosa:Desktop:Mode=Disabled", "--Briosa:Logging:File:Enabled=false");
+        DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
+        using var reattached = new DesktopSession(AppContext.BaseDirectory, instance);
+        using (var server = Process.Start(start)!)
+        {
+            try
+            {
+                DesktopStore.Register(new(instance, AppContext.BaseDirectory, server.Id,
+                    server.StartTime.ToUniversalTime().Ticks));
+                // Stop acquires the process by ID before its status request is cancelled.
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    reattached.StopAsync(new CancellationToken(canceled: true)));
+            }
+            finally
+            {
+                if (!server.HasExited) server.Kill();
+                await server.WaitForExitAsync();
+            }
+        }
+        DesktopStore.MarkExit(instance, clean: false, exitCode: 3);
+        Assert.True(reattached.ReconcileExit());
+        Assert.Equal(EndpointUnavailable, reattached.State.Heading);
+        AssertNoRefreshAdvice(reattached);
+    }
+
     [Theory]
     [InlineData(2, InvalidConfiguration)]
     [InlineData(3, EndpointUnavailable)]

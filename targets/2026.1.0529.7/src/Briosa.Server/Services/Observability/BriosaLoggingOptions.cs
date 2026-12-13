@@ -59,7 +59,8 @@ internal sealed record BriosaLoggingOptions
 
     public static LogLevel ParseLevel(string? value)
     {
-        if (value is null || !Enum.TryParse<LogLevel>(value, true, out var level) ||
+        // Enum.TryParse combines comma-separated names even for non-flags enums.
+        if (value is null || value.Contains(',', StringComparison.Ordinal) || !Enum.TryParse<LogLevel>(value, true, out var level) ||
             !Enum.IsDefined(level) || int.TryParse(value, CultureInfo.InvariantCulture, out _))
         {
             throw new InvalidOperationException("Invalid logging level.");

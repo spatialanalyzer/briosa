@@ -92,8 +92,31 @@ public sealed class ServerStartupFailureTests
         }
     }
 
-    [Fact]
-    public async Task OccupiedEndpointRefusesStartupWithExitCodeThreeAndNeverReportsReady()
+    [Theory]
+    [InlineData("--hostBuilder:reloadConfigOnChange=bad-host-flag", "bad-host-flag")]
+    [InlineData("-unknown-host-flag=bad-switch", "bad-switch")]
+    [InlineData("--Logging:LogLevel:Briosa.Server.Test=Debug,Information", "Debug,Information")]
+    [InlineData("--Logging:Console:LogLevel:Default=Information,Warning", "Information,Warning")]
+    public async Task InvalidHostSettingIsRefusedBeforeBinding(string argument, string rejectedValue)
+    {
+        using var occupant = new TcpListener(IPAddress.Loopback, 0);
+        occupant.Start();
+        var port = ((IPEndPoint)occupant.LocalEndpoint).Port;
+        var run = await InertServerProcess.RunToExitAsync(InertServerProcess.StartInfo(
+            $"--Briosa:Endpoint:Port={port}",
+            "--Briosa:Desktop:Mode=Disabled",
+            "--Briosa:Logging:File:Enabled=false",
+            argument)).ConfigureAwait(true);
+
+        Assert.Equal(2, run.ExitCode);
+        AssertOneValueFreeLine(run, rejectedValue);
+    }
+
+    [Theory]
+    [InlineData("Information")]
+    [InlineData("Critical")]
+    [InlineData("None")]
+    public async Task OccupiedEndpointRefusesStartupWithExitCodeThreeAndNeverReportsReady(string minimumLevel)
     {
         var directory = Directory.CreateTempSubdirectory("briosa-564-");
         using var occupant = new TcpListener(IPAddress.Loopback, 0);
@@ -105,6 +128,7 @@ public sealed class ServerStartupFailureTests
             var run = await InertServerProcess.RunToExitAsync(InertServerProcess.StartInfo(
                 $"--Briosa:Endpoint:Port={port}",
                 "--Briosa:Desktop:Mode=Disabled",
+                $"--Logging:LogLevel:Default={minimumLevel}",
                 $"--Briosa:Logging:File:Directory={logs}")).ConfigureAwait(true);
 
             Assert.Equal(3, run.ExitCode);
@@ -112,7 +136,8 @@ public sealed class ServerStartupFailureTests
             Assert.Contains("Briosa:Endpoint:Port", line, StringComparison.Ordinal);
             var events = InertServerProcess.ReadEvents(logs);
             AssertNeverReady(events);
-            Assert.Contains(events, record => record is ("StartupFailed", "EndpointBindFailed"));
+            var refusal = Assert.Single(events, record => record.Name == "StartupFailed");
+            Assert.Equal("EndpointBindFailed", refusal.StartupFailure);
         }
         finally
         {

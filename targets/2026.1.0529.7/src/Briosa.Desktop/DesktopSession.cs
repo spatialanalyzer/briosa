@@ -189,13 +189,19 @@ public sealed class DesktopSession : IDisposable
         // read. A record from an earlier server carries only Clean.
         bool exited = _ownedProcess?.HasExited == true;
         bool? clean = null;
-        int? exitCode = exited ? _ownedProcess!.ExitCode : null;
-        if (exited) clean = exitCode == 0;
-        else if (Instance is not null && !State.Available)
+        int? exitCode = null;
+        if (exited)
+        {
+            // A process reopened by ID can be known dead after Windows has released its exit code.
+            try { exitCode = _ownedProcess!.ExitCode; }
+            catch (InvalidOperationException) { }
+            if (exitCode is not null) clean = exitCode == 0;
+        }
+        if (exitCode is null && Instance is not null && (exited || !State.Available))
         {
             var registration = DesktopStore.ReadRegistration(Instance);
             var exit = DesktopStore.ReadExit(Instance);
-            exited = exit is not null || registration is not null && !DesktopStore.IsAlive(registration);
+            exited = exited || exit is not null || registration is not null && !DesktopStore.IsAlive(registration);
             clean = exit?.Clean;
             exitCode = exit?.ExitCode;
         }
