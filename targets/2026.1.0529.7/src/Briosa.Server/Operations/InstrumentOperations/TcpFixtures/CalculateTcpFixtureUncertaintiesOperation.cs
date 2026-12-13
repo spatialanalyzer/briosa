@@ -13,15 +13,15 @@ internal static class CalculateTcpFixtureUncertaintiesOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("uncertainties", "Solution Valid", WorkerMpValueKind.Logical),
-        new("uncertainties", "Refined TCP In Working Frame", WorkerMpValueKind.Transform),
-        new("uncertainties", "Uncertainties in TCP Fixture Frame", WorkerMpValueKind.DoubleArray),
-        new("uncertainties", "Uncertainties in Working Frame", WorkerMpValueKind.DoubleArray),
-        new("uncertainties", "RMS Error", WorkerMpValueKind.FloatingPoint),
-        new("uncertainties", "MAX Abs Error", WorkerMpValueKind.FloatingPoint),
-        new("uncertainties", "Goodness Of Fit", WorkerMpValueKind.FloatingPoint),
-        new("uncertainties", "Robustness", WorkerMpValueKind.FloatingPoint),
-        new("uncertainties", "Result Notes", WorkerMpValueKind.EditText)
+        new("uncertainties.solution_valid", "Solution Valid", WorkerMpValueKind.Logical),
+        new("uncertainties.refined_tcp_in_working", "Refined TCP In Working Frame", WorkerMpValueKind.Transform),
+        new("uncertainties.uncertainties_in_tcp_fixture_frame", "Uncertainties in TCP Fixture Frame", WorkerMpValueKind.DoubleArray),
+        new("uncertainties.uncertainties_in_working_frame", "Uncertainties in Working Frame", WorkerMpValueKind.DoubleArray),
+        new("uncertainties.rms_error", "RMS Error", WorkerMpValueKind.FloatingPoint),
+        new("uncertainties.maximum_absolute_error", "MAX Abs Error", WorkerMpValueKind.FloatingPoint),
+        new("uncertainties.goodness_of_fit", "Goodness Of Fit", WorkerMpValueKind.FloatingPoint),
+        new("uncertainties.robustness", "Robustness", WorkerMpValueKind.FloatingPoint),
+        new("uncertainties.result_notes", "Result Notes", WorkerMpValueKind.EditText)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.CalculateTcpFixtureUncertaintiesRequest request)

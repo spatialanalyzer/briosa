@@ -236,15 +236,16 @@ internal sealed record CommandVariant
         _ => throw new InvalidOperationException("No reviewed empty value exists for this argument kind.")
     };
 
-    // The shipped form of the item-list operations: an object name list whose entries are all
-    // Any. Anything else, including a list another variation already changed, is refused.
+    // The shipped form of the item-list operations when no entry names its item type: an item
+    // name list whose entries are all Any. Anything else, including a list another variation
+    // already changed, is refused.
     private WorkerCollectionItemNameListValue RetypedValue(WorkerMpInputArgument argument)
     {
-        if (argument.Kind != WorkerMpValueKind.CollectionObjectNameList ||
-            argument.Value is not WorkerCollectionObjectNameListValue list ||
-            list.Values.Any(static entry => entry.ObjectType != WorkerObjectTypeValue.Any))
+        if (argument.Kind != WorkerMpValueKind.CollectionItemNameList ||
+            argument.Value is not WorkerCollectionItemNameListValue list ||
+            list.Values.Any(static entry => entry.ItemType != WorkerItemTypeValue.Any))
         {
-            throw new InvalidOperationException("Only a shipped object name list whose entries are all Any can have one entry retyped.");
+            throw new InvalidOperationException("Only a shipped item name list whose entries are all Any can have one entry retyped.");
         }
 
         if (EntryIndex is not { } index || index >= list.Values.Count || ItemType is not { } type)
@@ -253,7 +254,7 @@ internal sealed record CommandVariant
         }
 
         return new WorkerCollectionItemNameListValue([.. list.Values.Select((entry, position) =>
-            new WorkerCollectionItemNameValue(entry.CollectionName, entry.ObjectName, position == index ? type : WorkerItemTypeValue.Any))]);
+            new WorkerCollectionItemNameValue(entry.CollectionName, entry.ItemName, position == index ? type : WorkerItemTypeValue.Any))]);
     }
 
     private static string Require(string value)

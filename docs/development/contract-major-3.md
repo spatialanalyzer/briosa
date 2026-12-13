@@ -81,7 +81,9 @@ unchanged until licensed probes settle them.
 
 Each later change is classified against the 3.x contract first, and only then
 versioned. Raising an internal limit or adding an API can be compatible. A new
-rejection of a request that 3.x accepts is breaking.
+rejection of a request that 3.x accepts is breaking. Rejecting, before
+dispatch, a request that could never have produced a correct result is a fix,
+not a breaking change.
 
 ## Revision 1
 

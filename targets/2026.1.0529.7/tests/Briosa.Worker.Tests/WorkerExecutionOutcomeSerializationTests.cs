@@ -172,10 +172,51 @@ public sealed class WorkerExecutionOutcomeSerializationTests
         Assert.DoesNotContain("local-only", System.Text.Encoding.UTF8.GetString(stream.ToArray()), StringComparison.Ordinal);
     }
 
+    // The two list-getter reasons cross the channel as their numbers, and no output-level
+    // diagnostic code crosses with them.
+    [Fact]
+    public void ListGetterReasonsCrossTheChannel()
+    {
+        const WorkerUnavailableOutputReason refused = WorkerUnavailableOutputReason.GetterRefused;
+        const WorkerUnavailableOutputReason malformed = WorkerUnavailableOutputReason.ValueMalformed;
+        Assert.Equal((3, 4), ((int)refused, (int)malformed));
+        var outcome = new WorkerMpResultAvailable(2, 1,
+            [
+                new WorkerRetrievedOutput("Type", WorkerMpValueKind.Text, new WorkerTextValue("T")),
+                new WorkerUnavailableOutput("Refused", WorkerMpValueKind.PointNameList, reason: refused),
+                new WorkerUnavailableOutput("Malformed", WorkerMpValueKind.CollectionObjectNameList, reason: malformed),
+                new WorkerRetrievedOutput("Empty", WorkerMpValueKind.CollectionObjectNameList, new WorkerCollectionObjectNameListValue([]))
+            ], "sdk-output-retrieval-failed");
+        using var stream = new MemoryStream();
+        using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+        channel.Send(WorkerControlMessage.ExecutionResult(Guid.NewGuid(), new(
+            WorkerExecutionResponseStatus.Completed, outcome,
+            new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
+                null, 0, 1, "disconnected", DateTimeOffset.UnixEpoch), null)));
+
+        using var document = JsonDocument.Parse(stream.ToArray().AsMemory(sizeof(int)));
+        var outputs = document.RootElement.GetProperty("executionResponse").GetProperty("execution")
+            .GetProperty("outputs").EnumerateArray().ToArray();
+        Assert.Equal(
+            [null, 3, 4, null],
+            outputs.Select(static output => output.TryGetProperty("reason", out var reason) ? reason.GetInt32() : (int?)null));
+        Assert.All(outputs, static output => Assert.False(output.TryGetProperty("diagnosticCode", out _)));
+
+        stream.Position = 0;
+        var decoded = Assert.IsType<WorkerMpResultAvailable>(channel.Receive().ExecutionResponse!.Execution);
+        Assert.Equal(outcome.OutputValues, decoded.OutputValues);
+        Assert.Equal(
+            [null, refused, malformed, null],
+            decoded.OutputValues.Select(static output => (output as WorkerUnavailableOutput)?.Reason));
+        Assert.Equal("sdk-output-retrieval-failed", decoded.DiagnosticCode);
+    }
+
     [Theory]
     [InlineData(-1, false)]
-    [InlineData(3, false)]
+    [InlineData(5, false)]
     [InlineData(1, true)]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
     public void UnknownUnavailableReasonIsAChannelFailure(int reason, bool known)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
@@ -218,7 +259,7 @@ public sealed class WorkerExecutionOutcomeSerializationTests
         if (known)
         {
             var fault = Assert.IsType<WorkerSdkCallFaulted>(channel.Receive().ExecutionResponse!.Execution);
-            Assert.Equal(WorkerUnavailableOutputReason.SdkCallFaulted,
+            Assert.Equal((WorkerUnavailableOutputReason)reason,
                 Assert.IsType<WorkerUnavailableOutput>(Assert.Single(fault.Outputs)).Reason);
         }
         else

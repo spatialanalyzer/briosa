@@ -6,6 +6,30 @@ namespace Briosa.Worker.Tests;
 
 public sealed partial class SpatialAnalyzerSdkAdapterTests
 {
+    [Theory]
+    [InlineData("A::B", "C")]
+    [InlineData("A", "B::C")]
+    [InlineData("A:", "B")]
+    [InlineData("A", ":B")]
+    public void AmbiguousEmbeddedReportNamesAreRejectedBeforeTheSetter(string collection, string file)
+    {
+        using var calls = new RecordingSdkCalls();
+        using var adapter = new SpatialAnalyzerSdkAdapter(calls);
+        var options = new WorkerReportOutputOptionsValue(
+            (int)WorkerReportOutputTypeValue.SaReport, null, new WorkerEmbeddedReportFileValue(collection, file));
+        var command = new WorkerMpCommand(
+            "ambiguous-report", "Ambiguous Report",
+            [new WorkerMpInputArgument("Output", WorkerMpValueKind.ReportOutputOptions, options,
+                sdkBinding: "SetReportOutputOptionsArg")],
+            []);
+
+        var result = adapter.Execute(command);
+
+        Assert.IsType<WorkerArgumentsRejected>(result);
+        Assert.Equal("sdk-argument-rejected", result.DiagnosticCode);
+        Assert.Equal(["SetStep:Ambiguous Report"], calls.Events);
+    }
+
     public static TheoryData<object, object, string, string>
         SpecializedEnumCases => new()
         {

@@ -386,11 +386,12 @@ internal static partial class ProbeOperations
         Func<CallInvoker, TRequest, CallOptions, AsyncUnaryCall<TResult>> call,
         Func<TResult, Api.MpExecutionDetails?> execution,
         Func<TRequest, TResult, IReadOnlyDictionary<string, string>>? observePublic = null,
-        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeWorker = null)
+        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeWorker = null,
+        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeUnretrievedWorker = null)
         where TRequest : class, Google.Protobuf.IMessage<TRequest>
         where TResult : class, Google.Protobuf.IMessage<TResult>, new() =>
         new(descriptor.FullyQualifiedMethod, descriptor.RiskFlags.Contains("destructive", StringComparer.Ordinal),
-            build, call, execution, observePublic, observeWorker);
+            build, call, execution, observePublic, observeWorker, observeUnretrievedWorker);
 
     private static Api.AnalysisOperations.AnalysisOperationsClient Analysis(CallInvoker invoker) => new(invoker);
 

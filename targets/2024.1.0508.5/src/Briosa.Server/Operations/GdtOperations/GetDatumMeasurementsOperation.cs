@@ -23,7 +23,7 @@ internal static class GetDatumMeasurementsOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Datum", WorkerMpValueKind.CollectionItemName,
-                CollectionItemNameMapper.Required(request.Datum, "datum"), "SetCollectionObjectNameArg2")],
+                CollectionItemNameMapper.RequiredDatum(request.Datum, "datum"), "SetCollectionObjectNameArg2")],
             [
                 new("Point Names", WorkerMpValueKind.PointNameList, "GetPointNameRefListArg"),
                 new("Cloud Names", WorkerMpValueKind.CollectionObjectNameList, "GetCollectionObjectNameRefListArg")

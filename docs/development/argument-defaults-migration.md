@@ -5,16 +5,16 @@ absent or explicitly empty
 ([#243](https://github.com/spatialanalyzer/briosa/issues/243)). The reviewed
 table, with evidence and per-target rows, is
 [eng/classification/argument-defaults.md](../../eng/classification/argument-defaults.md).
-This page lists what callers and client libraries change. Both exact-SA targets
-behave the same.
+This page lists what callers and client libraries change. Differences between
+the two exact-SA targets are noted below.
 
 ## What changes for callers
 
 A rejected request fails before dispatch with InvalidArgument, an
 `OperationError` of kind Validation, diagnostic `request-validation-failed`, and
 disposition NotStarted. Nothing reaches SpatialAnalyzer, so the request is safe
-to correct and resend. On Server 0.10.2 and later, the error's
-`request_validation` also names the rejected field and the constraint, for
+to correct and resend. Starting with Server 0.10.2, a single-field violation
+also includes `request_validation` naming the field and the constraint, for
 example `REQUIRED` for an absent required scalar
 ([#442](https://github.com/spatialanalyzer/briosa/issues/442)).
 
@@ -46,6 +46,29 @@ example `REQUIRED` for an absent required scalar
 
 An explicit 0 or false is still sent as given. A caller that relied on an old
 zero, false or blank default sends that value explicitly.
+
+## Relationship lists
+
+Server 0.13.0 requires all four lists on `SetRelationshipAssociatedData`.
+It also requires `bounding_points` on the 2026-only
+`ExtractGeometryFromPointClouds`. The following changes are planned for
+Server 0.13.1. Calls that already supply all the lists keep working.
+
+- On both targets, supply one or more associated-data lists. For example,
+  to send only point groups, supply the relationship name and a nonempty
+  `point_groups` wrapper. Leave the other three wrappers unset. With no
+  lists, the request fails before dispatch without a `request_validation`
+  field detail because no particular list is required.
+- On SA 2026.1.0529.7, leave `bounding_points` unset to extract without a
+  boundary. Still supply the relationship and cloud names, geometry type
+  and at least one seed point.
+
+In either operation an empty wrapper fails with `NOT_EMPTY` on its
+`values` field. The server skips the corresponding SDK setter only when
+the wrapper is absent. Skipping a setter does not establish whether
+SpatialAnalyzer preserves or clears existing data. See the
+[client contract](../architecture/client-library-behavioral-contract.md#reviewed-fixed-defaults)
+for how clients represent omitted lists.
 
 ## What does not change
 

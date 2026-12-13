@@ -19,7 +19,7 @@ internal static class DeleteObjectsOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Object Names", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.ObjectNames, "object_names"),
+                CollectionObjectNameMapper.RequiredList(request.ObjectNames, "object_names", objectNameRequired: true),
                 "SetCollectionObjectNameRefListArg")], []);
     }
 
