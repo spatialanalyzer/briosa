@@ -22,8 +22,9 @@ internal static class GenerateGeometryRelationshipSummaryOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Ref List", WorkerMpValueKind.CollectionObjectNameList,
-                    CollectionObjectNameMapper.RequiredList(request.RelationshipRefList, "relationship_ref_list"), "SetCollectionObjectNameRefListArg"),
+                new("Relationship Ref List", WorkerMpValueKind.CollectionItemNameList,
+                    CollectionItemNameMapper.RequiredListWithUnspecifiedAsAny(request.RelationshipRefList, "relationship_ref_list", itemNameRequired: true),
+                    "SetCollectionObjectNameRefListArg"),
                 new("Summary Table Name", WorkerMpValueKind.Text,
                     new WorkerTextValue(request.HasSummaryTableName ? request.SummaryTableName : "Geometry Relationship Summary"), "SetStringArg")
             ], []);

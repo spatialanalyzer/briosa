@@ -62,18 +62,6 @@ internal static class CollectionObjectNameMapper
     public static WorkerCollectionObjectNameListValue AllowEmptyList(
         IReadOnlyList<Api.CollectionObjectName> values, string fieldName) =>
         new(values.Select(value => ToWorker(value, fieldName, WorkerObjectTypeValue.Any)).ToImmutableArray());
-    public static WorkerCollectionObjectNameListValue RequiredList(IReadOnlyList<Api.CollectionItemName> values, string fieldName)
-    {
-        if (values.Count == 0)
-            throw RequestFieldViolation.NotEmpty(fieldName);
-
-        return new(values.Select(value =>
-        {
-            if (string.IsNullOrWhiteSpace(value.ItemName))
-                throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "item_name"));
-            return new WorkerCollectionObjectNameValue(value.CollectionName, value.ItemName, WorkerObjectTypeValue.Any);
-        }).ToImmutableArray());
-    }
 
     public static Api.CollectionObjectName ToProtocol(WorkerCollectionObjectNameValue value)
     {

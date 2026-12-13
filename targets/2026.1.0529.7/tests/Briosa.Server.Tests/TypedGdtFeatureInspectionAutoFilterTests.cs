@@ -31,7 +31,7 @@ public sealed class TypedGdtFeatureInspectionAutoFilterTests
             .Select(x => x.RequireValue<WorkerBooleanValue>().Value));
         Assert.Equal(0, command.InputArguments[8].RequireValue<WorkerIntegerValue>().Value);
         Assert.Equal("FC", Assert.Single(command.InputArguments[9]
-            .RequireValue<WorkerCollectionObjectNameListValue>().Values).ObjectName);
+            .RequireValue<WorkerCollectionItemNameListValue>().Values).ItemName);
         Assert.True(command.InputArguments[10].RequireValue<WorkerBooleanValue>().Value);
         Assert.False(command.InputArguments[11].RequireValue<WorkerBooleanValue>().Value);
 

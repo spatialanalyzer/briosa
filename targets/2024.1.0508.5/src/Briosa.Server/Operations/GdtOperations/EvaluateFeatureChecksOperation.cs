@@ -25,8 +25,8 @@ internal static class EvaluateFeatureChecksOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Feature Check List", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.FeatureCheckList, "feature_check_list"),
+            new("Feature Check List", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredListWithUnspecifiedAsAny(request.FeatureCheckList, "feature_check_list", itemNameRequired: true),
                 "SetCollectionObjectNameRefListArg"),
             new("Simultaneous Evaluation?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(request.SimultaneousEvaluation), "SetBoolArg"),

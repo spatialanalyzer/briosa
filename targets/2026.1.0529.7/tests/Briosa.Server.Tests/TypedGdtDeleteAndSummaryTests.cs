@@ -18,9 +18,9 @@ public sealed class TypedGdtDeleteAndSummaryTests
 
         Assert.Equal("SetCollectionObjectNameRefListArg", Assert.Single(command.InputArguments).SdkBinding);
         var featureCheck = Assert.Single(command.InputArguments[0]
-            .RequireValue<WorkerCollectionObjectNameListValue>().Values);
-        Assert.Equal("FC", featureCheck.ObjectName);
-        Assert.Equal(WorkerObjectTypeValue.Any, featureCheck.ObjectType);
+            .RequireValue<WorkerCollectionItemNameListValue>().Values);
+        Assert.Equal("FC", featureCheck.ItemName);
+        Assert.Equal(WorkerItemTypeValue.Relationship, featureCheck.ItemType);
         Assert.Contains("destructive", DeleteFeatureChecksOperation.Descriptor.RiskFlags);
         Assert.Throws<RequestFieldViolation>(() => DeleteFeatureChecksOperation.CreateCommand(new()));
         AssertRegisteredAndRemoved(DeleteFeatureChecksOperation.Descriptor.OperationId);
@@ -37,9 +37,9 @@ public sealed class TypedGdtDeleteAndSummaryTests
         Assert.Equal(["SetCollectionObjectNameRefListArg", "SetStringArg"],
             command.InputArguments.Select(x => x.SdkBinding));
         var featureCheck = Assert.Single(command.InputArguments[0]
-            .RequireValue<WorkerCollectionObjectNameListValue>().Values);
-        Assert.Equal("FC", featureCheck.ObjectName);
-        Assert.Equal(WorkerObjectTypeValue.Any, featureCheck.ObjectType);
+            .RequireValue<WorkerCollectionItemNameListValue>().Values);
+        Assert.Equal("FC", featureCheck.ItemName);
+        Assert.Equal(WorkerItemTypeValue.Any, featureCheck.ItemType);
         Assert.Equal("GDT Feature Check Summary", command.InputArguments[1].RequireValue<WorkerTextValue>().Value);
         request.SummaryTableName = "Checks";
         Assert.Equal("Checks", GenerateFeatureCheckSummaryOperation.CreateCommand(request)
