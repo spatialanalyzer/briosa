@@ -385,7 +385,7 @@ public sealed class McpQueryOutcomeTests
                     CallOutcomeTests.Details(MpExecutionState.Failed, 0, OutputRetrievalState.NotAttempted)));
                 break;
             case "outcome-unknown":
-                var unknown = CallOutcomeTests.Error(OperationFailureKind.WorkerWatchdogTimeout, "worker-watchdog-timeout",
+                var unknown = CallOutcomeTests.Error(OperationFailureKind.WorkerWatchdogTimeout, "worker-execution-watchdog-timeout",
                     ExecutionDisposition.StartedOutcomeUnknown, ReplayGuidance.MayReplay);
                 unknown.RecoveryGuidance = RecoveryGuidance.WorkerReplacement;
                 server.Reply = _ => FakeReply.Error(StatusCode.Unavailable, unknown);
