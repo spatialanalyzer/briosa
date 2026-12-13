@@ -1855,6 +1855,35 @@ public sealed class SessionSixProbeTests
         Assert.False(OperatorObservationText.HasDetail("none", "highlights-2"));
     }
 
+    [Theory]
+    [InlineData("objects", true)]
+    [InlineData("objects", false)]
+    [InlineData("relationships", true)]
+    [InlineData("relationships", false)]
+    public void AControlThatClearsItsItemCannotEstablishHighlights(string kind, bool changeFirst)
+    {
+        var plan = Select(ProbePhase.Worker, 53);
+        var first = Step(plan, $"p53-{kind}-highlight-first") with { Prerequisites = [] };
+        var second = Step(plan, $"p53-{kind}-highlight-second");
+        var omit = Step(plan, $"p53-{kind}-omit-clear");
+        ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]);
+
+        var control = changeFirst ? first : second;
+        if (control.Request is Api.HighlightObjectsRequest objects)
+        {
+            objects.HighLightObjects = false;
+        }
+        else
+        {
+            Assert.IsType<Api.HighlightRelationshipsRequest>(control.Request).HighLightRelationships = false;
+        }
+
+        var flag = Assert.Single(control.Command.InputArguments, static argument => argument.Kind == WorkerMpValueKind.Logical);
+        Assert.False(flag.RequireValue<WorkerBooleanValue>().Value);
+        var error = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]));
+        Assert.Contains("skips a highlight list setter without an operator answer after it", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ThePlanRefusesASkippedHighlightListWithoutItsControlsAndAnyVariationButTheEmptyList()
     {

@@ -701,6 +701,7 @@ internal sealed class ProbePlan
                     Require(step.Checkpoints.HasFlag(OperatorCheckpoint.After) && second is not null && first is not null &&
                         step.Prerequisites.Contains(second.Id, StringComparer.Ordinal) &&
                         string.Equals(second.RequiredOperatorDetail, OperatorObservationText.HighlightsBoth, StringComparison.Ordinal) &&
+                        HighlightsOneItem(first) && HighlightsOneItem(second) &&
                         ProbeCatalog.HighlightedNames(second.Request).Count == 1 && ProbeCatalog.HighlightedNames(first.Request).Count == 1 &&
                         !string.Equals(ProbeCatalog.HighlightedNames(second.Request)[0], ProbeCatalog.HighlightedNames(first.Request)[0], StringComparison.Ordinal),
                         $"Step '{step.Id}' skips a highlight list setter without an operator answer after it, or the two highlights before it were not made by two calls that each named one item and that the operator confirmed, the last of them right before it.");
@@ -890,6 +891,16 @@ internal sealed class ProbePlan
         [HighlightObjectsOperation] = ProbeCatalog.HighlightObjectsListLabel,
         [HighlightRelationshipsOperation] = ProbeCatalog.HighlightRelationshipsListLabel
     };
+
+    private static bool HighlightsOneItem(ProbeStep step) =>
+        step.Command.InputArguments is
+        [
+            {
+                SdkBinding: "SetCollectionObjectNameRefListArg",
+                Value: WorkerCollectionObjectNameListValue { Values.Count: 1 } or WorkerCollectionItemNameListValue { Values.Count: 1 }
+            },
+            { Kind: WorkerMpValueKind.Logical, SdkBinding: "SetBoolArg", Value: WorkerBooleanValue { Value: true } }
+        ];
 
     // Probes 54 and 55: the path a frame-set export or import request names; null for any other request.
     private static string? FrameSetFilePath(IMessage request) => request switch
