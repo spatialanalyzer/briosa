@@ -8,6 +8,7 @@ internal sealed class DesktopAnnouncement : IDisposable
 {
     private readonly DesktopHostOptions _options;
     private bool _clean;
+    private int? _exitCode;
     public DesktopAnnouncement(DesktopHostOptions options)
     {
         _options = options;
@@ -28,10 +29,12 @@ internal sealed class DesktopAnnouncement : IDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
     public void Complete() => _clean = true;
+    // A refused start records its documented exit code, the only reason a monitor can read.
+    public void Refused(int exitCode) => _exitCode = exitCode;
     public void Dispose()
     {
         if (!_options.Enabled) return;
-        try { DesktopStore.MarkExit(_options.Instance, _clean); }
+        try { DesktopStore.MarkExit(_options.Instance, _clean, _clean ? null : _exitCode); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 }

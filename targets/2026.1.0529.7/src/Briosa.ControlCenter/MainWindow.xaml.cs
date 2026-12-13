@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         try { await action(_closing.Token); ActionText.Text = "Action completed. Review the current state before continuing."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         {
-            ActionText.Text = "The action could not be confirmed. Refresh and review server state before trying again. No action was retried.";
+            ActionText.Text = DesktopActionFeedback.Unconfirmed(_session.HasServer);
             if (exception is DesktopActionRejectedException rejection) ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
         }
         finally { _busy = false; if (!_exiting) Render(_session.State); }

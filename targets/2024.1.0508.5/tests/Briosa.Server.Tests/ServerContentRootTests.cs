@@ -67,7 +67,8 @@ public sealed class ServerContentRootTests
 
             var exitCode = await server.WaitForExitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(true);
 
-            Assert.NotEqual(0, exitCode);
+            // The documented invalid-configuration exit code, not a crash.
+            Assert.Equal(2, exitCode);
         }
         finally
         {

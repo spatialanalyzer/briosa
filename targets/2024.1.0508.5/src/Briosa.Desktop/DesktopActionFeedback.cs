@@ -2,6 +2,11 @@ namespace Briosa.Desktop;
 
 public static class DesktopActionFeedback
 {
+    // Without a selected server, as after a refused start, Refresh has nothing to observe.
+    public static string Unconfirmed(bool serverSelected) => serverSelected
+        ? "The action could not be confirmed. Refresh and review server state before trying again. No action was retried."
+        : "The action did not complete. Follow the status guidance above before trying again. No action was retried.";
+
     // The text names no evidence source. The state that arrives with a rejection can already
     // describe a later generation, so only Overview, which is rendered from the current state,
     // says which recovery applies.
