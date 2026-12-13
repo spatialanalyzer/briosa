@@ -17,11 +17,7 @@ internal static class LockUnlockSelectedItemsOperation
     public static WorkerMpCommand CreateCommand(Api.LockUnlockSelectedItemsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Instruments.Count == 0)
-            throw RequestFieldViolation.NotEmpty("instruments");
-
-        var instruments = new WorkerCollectionInstrumentIdListValue(request.Instruments
-            .Select(item => new WorkerCollectionInstrumentIdValue(item.CollectionName, item.InstrumentId)).ToArray());
+        var instruments = InstrumentIdMapper.RequiredList(request.Instruments, "instruments");
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
             new("Item List", WorkerMpValueKind.CollectionItemNameList,

@@ -43,25 +43,36 @@ internal static class CollectionObjectNameMapper
         return new(value.CollectionName, value.ObjectName, type);
     }
 
-    public static WorkerCollectionObjectNameListValue RequiredList(IReadOnlyList<Api.CollectionObjectName> values, string fieldName)
-        => RequiredList(values, fieldName, WorkerObjectTypeValue.Any);
-
     public static WorkerCollectionObjectNameListValue RequiredList(
         IReadOnlyList<Api.CollectionObjectName> values,
         string fieldName,
-        WorkerObjectTypeValue objectTypeWhenOmitted)
+        WorkerObjectTypeValue objectTypeWhenOmitted = WorkerObjectTypeValue.Any,
+        bool objectNameRequired = false)
     {
         if (values.Count == 0)
         {
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value => ToWorker(value, fieldName, objectTypeWhenOmitted)).ToImmutableArray());
+        return new(values.Select(value =>
+            ListEntry(value, fieldName, objectTypeWhenOmitted, objectNameRequired)).ToImmutableArray());
     }
 
     public static WorkerCollectionObjectNameListValue AllowEmptyList(
         IReadOnlyList<Api.CollectionObjectName> values, string fieldName) =>
-        new(values.Select(value => ToWorker(value, fieldName, WorkerObjectTypeValue.Any)).ToImmutableArray());
+        new(values.Select(value => ListEntry(value, fieldName, WorkerObjectTypeValue.Any, objectNameRequired: false)).ToImmutableArray());
+
+    private static WorkerCollectionObjectNameValue ListEntry(
+        Api.CollectionObjectName value, string fieldName, WorkerObjectTypeValue objectTypeWhenOmitted,
+        bool objectNameRequired)
+    {
+        if (objectNameRequired && string.IsNullOrWhiteSpace(value.ObjectName))
+            throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "object_name"));
+
+        JoinedReference.Component(value.CollectionName, fieldName, "collection_name");
+        JoinedReference.Component(value.ObjectName, fieldName, "object_name");
+        return ToWorker(value, fieldName, objectTypeWhenOmitted);
+    }
 
     public static Api.CollectionObjectName ToProtocol(WorkerCollectionObjectNameValue value)
     {

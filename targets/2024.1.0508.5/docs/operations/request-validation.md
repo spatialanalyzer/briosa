@@ -49,6 +49,8 @@ message fields before it, separated by dots, from the request message down:
 | `GetPointNotesRequest` whose `point.target_name` is `"  "` | `point.target_name` | `NOT_BLANK` |
 | `ConstructFrameRequest` whose transform has 15 values | `transform_in_working_coordinates.values` | `ELEMENT_COUNT` |
 | `ScaleObjectsRequest` with an `objects` entry whose `object_type` is unknown | `objects.object_type` | `SUPPORTED_CHOICE` |
+| `ShowHidePointsRequest` with a collection name ending in a colon | `point_names.collection_name` | `SUPPORTED_CHOICE` |
+| `DeleteItemsRequest` with a whitespace-only item name | `item_list.item_name` | `NOT_BLANK` |
 
 A path through a repeated message field names the element's field without an
 index, so `objects.object_type` means some entry of `objects`. The constraints
@@ -63,6 +65,19 @@ are:
 | `RANGE` | be a number the target accepts, such as 0 to 255 for a color channel or a font size. |
 | `SUPPORTED_CHOICE` | hold a choice this operation supports on this target. For an enum, a number the schema does not define and a value the operation does not accept fail. Each operation decides whether `UNSPECIFIED` fails: some read it as the operation's default, as `ScaleObjectsRequest` does for the `object_type` of an `objects` entry, and others reject it. A string that names a target choice fails for a name the target does not define. A Boolean fails for a value the operation cannot carry out on this target, such as `true` for `json_file.embedded_file` in `GenerateGeneralMeshRequest`, whose JSON file can only be an external path. |
 | `ONEOF_REQUIRED` | set one field of its oneof. The path names the message that holds the oneof, such as `report_output_options` without `external_path` or `embedded_file`. |
+
+The SDK joins reference-list components and embedded report destinations with
+`::`. A component containing `::` or beginning or ending with `:` can change
+where one name ends and the next begins. The server reports `SUPPORTED_CHOICE`
+on that component, such as `report_output_options.embedded_file.file_name`.
+A single interior colon is allowed. This rule leaves separately passed
+single-reference components and external report paths unchanged.
+
+The two datum measurement operations accept only object types in
+`datum.item_type`. An item-only type such as `EVENT` fails with
+`SUPPORTED_CHOICE`. In delete lists, each `object_names.object_name` in
+`DeleteObjects` and each `item_list.item_name` in `DeleteItems` must contain
+at least one non-whitespace character.
 
 A newer server can send a constraint that an older client does not know. The
 path still names the field.

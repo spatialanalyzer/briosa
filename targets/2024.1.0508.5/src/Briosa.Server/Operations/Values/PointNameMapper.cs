@@ -28,7 +28,10 @@ internal static class PointNameMapper
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value => new WorkerPointNameValue(value.CollectionName, value.GroupName, value.TargetName)).ToImmutableArray());
+        return new(values.Select(value => new WorkerPointNameValue(
+            JoinedReference.Component(value.CollectionName, fieldName, "collection_name"),
+            JoinedReference.Component(value.GroupName, fieldName, "group_name"),
+            JoinedReference.Component(value.TargetName, fieldName, "target_name"))).ToImmutableArray());
     }
 
     public static Api.PointName ToProtocol(WorkerPointNameValue value) => new()

@@ -11,7 +11,8 @@ internal static class CollectionVectorGroupNameListMapper
     {
         if (values.Count == 0)
             throw RequestFieldViolation.NotEmpty(fieldName);
-        return new(values.Select(value =>
-            new WorkerCollectionVectorGroupNameValue(value.CollectionName, value.VectorGroupName)).ToImmutableArray());
+        return new(values.Select(value => new WorkerCollectionVectorGroupNameValue(
+            JoinedReference.Component(value.CollectionName, fieldName, "collection_name"),
+            JoinedReference.Component(value.VectorGroupName, fieldName, "vector_group_name"))).ToImmutableArray());
     }
 }
