@@ -637,6 +637,16 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 // Abandonment won before the consumer claimed the item, so it is
                 // never sent to the worker. Only this caller can prove NotStarted.
+                // While it still waits in the queue, its slot, retained bytes and
+                // request go at once, so a live caller can use that capacity during
+                // the active execution. Once the consumer or the drain has taken it
+                // out, that party releases it instead.
+                if (queue.TryRemove(item))
+                {
+                    Interlocked.Decrement(ref _queuedRequestCount);
+                    queue.ReleaseReservation(item.RetainedBytes);
+                }
+
                 Interlocked.Increment(ref _abandonedRequestCount);
                 var abandoned = new WorkerExecutionOutcome(
                     WorkerExecutionStatus.ClientCancelled,
@@ -663,14 +673,15 @@ internal sealed partial class WorkerProcessSupervisor :
         var cancellationToken = queue.CancellationToken;
         try
         {
-            await foreach (var item in queue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var item in queue.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 await item.WaitUntilAdmitted().ConfigureAwait(false);
                 Interlocked.Decrement(ref _queuedRequestCount);
                 queue.ReleaseCountReservation();
                 if (item.IsAbandoned)
                 {
-                    // Its caller already resolved it as NotStarted; never dispatch it.
+                    // Its caller abandoned it just as this read took it out of the queue;
+                    // that caller resolves it as NotStarted, so never dispatch it.
                     queue.ReleaseBytes(item.RetainedBytes);
                     continue;
                 }
@@ -710,7 +721,7 @@ internal sealed partial class WorkerProcessSupervisor :
         finally
         {
             await queue.CloseAsync().ConfigureAwait(false);
-            while (queue.Reader.TryRead(out var item))
+            while (queue.TryRead(out var item))
             {
                 await item.WaitUntilAdmitted().ConfigureAwait(false);
                 Interlocked.Decrement(ref _queuedRequestCount);

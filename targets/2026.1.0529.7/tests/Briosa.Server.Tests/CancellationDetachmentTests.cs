@@ -30,6 +30,9 @@ public sealed class CancellationDetachmentTests
     private static readonly string[] FirstAndNext = ["first", "next"];
     private static readonly string[] RacingOnly = ["racing"];
     private static readonly string[] FirstOnly = ["first"];
+    private static readonly string[] ActiveOnly = ["active"];
+    private static readonly string[] ActiveAndFresh = ["active", "fresh"];
+    private static readonly string[] ActiveAndRacing = ["active", "racing"];
     private static readonly string[] UnavailableBeforeDispatch =
         ["worker-not-ready", "worker-supervisor-stopping", "worker-execution-queue-closed"];
 
@@ -209,6 +212,178 @@ public sealed class CancellationDetachmentTests
         Assert.Equal("not_started", failed.Value("ExecutionDisposition"));
         Assert.Equal(StatusCode.Cancelled, failed.Value("GrpcStatus"));
         Assert.Equal("queued-request-abandoned", failed.Value("DiagnosticCode"));
+    }
+
+    // #562: abandonment gives the queued request's slot and retained bytes back before
+    // its caller's outcome returns, while the active exchange keeps its own charge. In
+    // a one-slot queue a fresh request is then admitted before the active one ends, and
+    // only the active and fresh requests reach the worker.
+    [Fact]
+    public async Task CancellationWhileQueuedReleasesItsCapacityBeforeTheActiveExchangeEnds()
+    {
+        var active = new Hold();
+        var worker = new ScriptedWorker { ExecuteHold = id => id == "active" ? active : null };
+        var (supervisor, _, _) = Create(worker, queueCapacity: 1);
+        await using var scope = supervisor.ConfigureAwait(false);
+        Assert.True((await supervisor.StartAsync()).Succeeded);
+
+        var first = supervisor.ExecuteAsync(Plain("active"));
+        Task<WorkerExecutionOutcome> fresh;
+        try
+        {
+            await active.Entered.WaitAsync(HangGuard);
+            var activeCharge = supervisor.ExecutionSnapshot.ReservedWorkBytes;
+            Assert.True(activeCharge > 0);
+            using var cancellation = new CancellationTokenSource();
+            var queued = supervisor.ExecuteAsync(Plain("cancelled"), cancellation.Token);
+            await WaitUntil(() => supervisor.ExecutionSnapshot.QueuedRequests == 1);
+            Assert.Equal(2 * activeCharge, supervisor.ExecutionSnapshot.ReservedWorkBytes);
+            // The one slot is taken, so a further request is refused before admission.
+            var refused = await supervisor.ExecuteAsync(Plain("refused")).WaitAsync(HangGuard);
+            Assert.Equal(WorkerExecutionStatus.Overloaded, refused.Status);
+            Assert.Equal("worker-admission-full", refused.DiagnosticCode);
+
+            await cancellation.CancelAsync();
+            var abandoned = await queued.WaitAsync(HangGuard);
+            Assert.Equal(WorkerExecutionStatus.ClientCancelled, abandoned.Status);
+            Assert.Equal(WorkerExecutionDisposition.NotStarted, abandoned.ExecutionDisposition);
+            Assert.Equal("queued-request-abandoned", abandoned.DiagnosticCode);
+            var released = supervisor.ExecutionSnapshot;
+            Assert.Equal(0, released.QueuedRequests);
+            Assert.Equal(activeCharge, released.ReservedWorkBytes);
+            Assert.Equal(1, released.ActiveExecutions);
+            Assert.Equal(2, released.AdmittedRequests);
+            Assert.Equal(1, released.TerminalRequests);
+            Assert.Equal(1, released.AbandonedRequests);
+
+            fresh = supervisor.ExecuteAsync(Plain("fresh"));
+            Assert.False(fresh.IsCompleted);
+            var admitted = supervisor.ExecutionSnapshot;
+            Assert.Equal(3, admitted.AdmittedRequests);
+            Assert.Equal(1, admitted.QueuedRequests);
+            Assert.Equal(2 * activeCharge, admitted.ReservedWorkBytes);
+            Assert.False(first.IsCompleted);
+        }
+        finally
+        {
+            active.Release();
+        }
+
+        Assert.Equal(WorkerExecutionStatus.Completed, (await first.WaitAsync(HangGuard)).Status);
+        Assert.Equal(WorkerExecutionStatus.Completed, (await fresh.WaitAsync(HangGuard)).Status);
+        Assert.Equal(ActiveAndFresh, worker.ExecutedOperations);
+        await WaitUntil(() => supervisor.ExecutionSnapshot is { ReservedWorkBytes: 0, ActiveExecutions: 0 });
+        var drained = supervisor.ExecutionSnapshot;
+        Assert.Equal(0, drained.QueuedRequests);
+        Assert.Equal(3, drained.AdmittedRequests);
+        Assert.Equal(3, drained.TerminalRequests);
+        Assert.Equal(1, drained.AbandonedRequests);
+        Assert.Equal(1, drained.ClientCancellationsAfterAdmission);
+    }
+
+    // #562: repeated abandonment while one exchange stays active never accumulates.
+    // Each cancelled request takes the one free slot, gives it back at once and never
+    // reaches the worker; the charge stays exactly the active request's.
+    [Fact]
+    public async Task RepeatedCancellationWhileQueuedNeverAccumulatesCapacity()
+    {
+        const int Repetitions = 100;
+        var active = new Hold();
+        var worker = new ScriptedWorker { ExecuteHold = id => id == "active" ? active : null };
+        var (supervisor, _, _) = Create(worker, queueCapacity: 1);
+        await using var scope = supervisor.ConfigureAwait(false);
+        Assert.True((await supervisor.StartAsync()).Succeeded);
+
+        var first = supervisor.ExecuteAsync(Plain("active"));
+        try
+        {
+            await active.Entered.WaitAsync(HangGuard);
+            var activeCharge = supervisor.ExecutionSnapshot.ReservedWorkBytes;
+            for (var repetition = 0; repetition < Repetitions; repetition++)
+            {
+                using var cancellation = new CancellationTokenSource();
+                var queued = supervisor.ExecuteAsync(Plain("cancelled"), cancellation.Token);
+                // Admission completes synchronously; a refused request would already be done.
+                Assert.False(queued.IsCompleted);
+                Assert.Equal(1, supervisor.ExecutionSnapshot.QueuedRequests);
+                await cancellation.CancelAsync();
+                Assert.Equal("queued-request-abandoned", (await queued.WaitAsync(HangGuard)).DiagnosticCode);
+                var released = supervisor.ExecutionSnapshot;
+                Assert.Equal(0, released.QueuedRequests);
+                Assert.Equal(activeCharge, released.ReservedWorkBytes);
+            }
+        }
+        finally
+        {
+            active.Release();
+        }
+
+        Assert.Equal(WorkerExecutionStatus.Completed, (await first.WaitAsync(HangGuard)).Status);
+        Assert.Equal(WorkerExecutionStatus.Completed, (await supervisor.ExecuteAsync(Plain("fresh"))).Status);
+        Assert.Equal(ActiveAndFresh, worker.ExecutedOperations);
+        await WaitUntil(() => supervisor.ExecutionSnapshot is { ReservedWorkBytes: 0, ActiveExecutions: 0 });
+        var drained = supervisor.ExecutionSnapshot;
+        Assert.Equal(0, drained.QueuedRequests);
+        Assert.Equal(Repetitions + 2, drained.AdmittedRequests);
+        Assert.Equal(Repetitions + 2, drained.TerminalRequests);
+        Assert.Equal(Repetitions, drained.AbandonedRequests);
+        Assert.Equal(1, drained.PeakQueuedRequests);
+    }
+
+    // #562: abandonment races the consumer taking the request off the queue. Whichever
+    // wins releases the slot and bytes exactly once: the counters return to zero, and
+    // the one slot admits exactly one request again.
+    [Fact]
+    public async Task CancellationRacingTheConsumerReleasesTheQueuedCapacityOnce()
+    {
+        const int Iterations = 40;
+        for (var iteration = 0; iteration < Iterations; iteration++)
+        {
+            var active = new Hold();
+            var holding = new Hold();
+            var worker = new ScriptedWorker
+            {
+                ExecuteHold = id => id switch { "active" => active, "holding" => holding, _ => null }
+            };
+            var (supervisor, _, _) = Create(worker, queueCapacity: 1);
+            await using var scope = supervisor.ConfigureAwait(false);
+            Assert.True((await supervisor.StartAsync()).Succeeded);
+            var first = supervisor.ExecuteAsync(Plain("active"));
+            await active.Entered.WaitAsync(HangGuard);
+            using var cancellation = new CancellationTokenSource();
+            var racing = supervisor.ExecuteAsync(Plain("racing"), cancellation.Token);
+            Assert.Equal(1, supervisor.ExecutionSnapshot.QueuedRequests);
+
+            await Task.WhenAll(Task.Run(cancellation.CancelAsync), Task.Run(active.Release));
+            var outcome = await racing.WaitAsync(HangGuard);
+            Assert.Equal(WorkerExecutionStatus.Completed, (await first.WaitAsync(HangGuard)).Status);
+            await WaitUntil(() => supervisor.ExecutionSnapshot is
+                { TerminalRequests: 2, ActiveExecutions: 0, ReservedWorkBytes: 0 });
+            var settled = supervisor.ExecutionSnapshot;
+            Assert.Equal(0, settled.QueuedRequests);
+            if (outcome.ExecutionDisposition == WorkerExecutionDisposition.NotStarted)
+            {
+                Assert.Equal("queued-request-abandoned", outcome.DiagnosticCode);
+                Assert.Equal(1, settled.AbandonedRequests);
+                Assert.Equal(ActiveOnly, worker.ExecutedOperations);
+            }
+            else
+            {
+                // The consumer claimed it first: it ran, whether or not its caller still waited.
+                Assert.Equal(0, settled.AbandonedRequests);
+                Assert.Equal(ActiveAndRacing, worker.ExecutedOperations);
+            }
+
+            // One slot again, never two: the held request fills it and the next is refused.
+            var held = supervisor.ExecuteAsync(Plain("holding"));
+            await holding.Entered.WaitAsync(HangGuard);
+            var queuedAgain = supervisor.ExecuteAsync(Plain("queued"));
+            Assert.Equal(1, supervisor.ExecutionSnapshot.QueuedRequests);
+            Assert.Equal(WorkerExecutionStatus.Overloaded, (await supervisor.ExecuteAsync(Plain("refused"))).Status);
+            holding.Release();
+            Assert.Equal(WorkerExecutionStatus.Completed, (await held.WaitAsync(HangGuard)).Status);
+            Assert.Equal(WorkerExecutionStatus.Completed, (await queuedAgain.WaitAsync(HangGuard)).Status);
+        }
     }
 
     // F9: once dispatched, the exchange drains under its execution budget with its own
@@ -461,7 +636,7 @@ public sealed class CancellationDetachmentTests
         var failed = await first.WaitAsync(HangGuard);
         var outcome = await queued.WaitAsync(HangGuard);
         await cancellation.CancelAsync();
-        // An abandoned request leaves the channel only when the drain dequeues it.
+        // An abandoned request leaves the queue at once (#562); the drain takes out the other.
         await WaitUntil(() => supervisor.ExecutionSnapshot is { QueuedRequests: 0, ReservedWorkBytes: 0 });
         var snapshot = supervisor.ExecutionSnapshot;
 
@@ -1542,14 +1717,15 @@ public sealed class CancellationDetachmentTests
         ScriptedWorker first,
         ScriptedWorker? second = null,
         ILogger<WorkerProcessSupervisor>? supervisorLogger = null,
-        TimeSpan? heartbeatInterval = null)
+        TimeSpan? heartbeatInterval = null,
+        int queueCapacity = 4)
     {
         var clock = new HeartbeatTestClock();
         var factory = new SequenceFactory(second is null ? [first] : [first, second]);
         var supervisor = new WorkerProcessSupervisor(factory,
             new WorkerLifecyclePolicy(heartbeatInterval ?? HeartbeatInterval, HeartbeatTimeout, StartupTimeout,
                 ShutdownTimeout, readinessProbeTimeout: ReadinessProbeTimeout),
-            TestDurationClasses.SyntheticQuickPolicy(ExecutionBudget, queueCapacity: 4),
+            TestDurationClasses.SyntheticQuickPolicy(ExecutionBudget, queueCapacity),
             clock,
             supervisorLogger);
         return (supervisor, clock, factory);
