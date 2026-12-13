@@ -25,15 +25,15 @@ A failed read preserves the MP result and the `Completed` execution disposition.
 
 ## What has been observed
 
-No licensed run on SpatialAnalyzer 2026.1.0529.7 has read this output, with `GetObjectNameArg` or with `GetCollectionObjectNameArg`, the getter used before this correction. It is therefore not known whether the call returned an object on this release before the correction, or whether it does now.
+The initial [diagnosis](https://github.com/spatialanalyzer/briosa/issues/543) was on SpatialAnalyzer 2024.1.0508.5. It did not establish how the previous getter behaved on this target. The licensed check here used the corrected binding only.
 
-The correction follows a licensed diagnosis on SpatialAnalyzer 2024.1.0508.5 ([#543](https://github.com/spatialanalyzer/briosa/issues/543)). The reported calls failed with both a specific filter and `ANY`. Only the `ANY` run compared the getters for the same selection. `GetCollectionObjectNameArg` supplied the collection and name without a type. `GetObjectNameArg` also supplied the selected type, `Vector Group`. The committed interop for 2026.1.0529.7 exposes `GetObjectNameArg` with the same signature. That is the only exact-target evidence for this getter on this release. If this release answers in another shape, the call fails as described above.
+On SpatialAnalyzer 2026.1.0529.7, [session 6](../testing/evidence/probe-session-6-2026.1.0529.7-2026-12-13.md#single-object-selection-57) verified the corrected public call with a plane on build `0.13.0-probe-s6`. In the completed run, both `OBJECT_TYPE_PLANE` and `OBJECT_TYPE_ANY` returned the selected plane with its actual type and MP code 2. All four operator checkpoints were clear. The record keeps match flags only.
 
-The corrected operation has **not** been run against a licensed SpatialAnalyzer 2026.1.0529.7 instance, and it remains at-risk until the scenario below has been run. Portable tests cover the mapping with the answer observed on 2024.1.0508.5 and with each failure above, from a generated gRPC client through the production worker adapter to a managed SDK fake.
+Other object types, names containing commas and partial success remain unverified on this release. Portable tests exercise the mapping and failures through the production worker adapter with a managed SDK fake.
 
 Only this output changed getter. `MakeCollectionObjectNameRefListRuntimeSelect` and the other operations that read a single name with `GetCollectionObjectNameArg` are unchanged.
 
-## Opt-in licensed scenario (not run)
+## Opt-in licensed scenario
 
 This check requires an authorized operator at the SpatialAnalyzer desktop and a fresh scratch job containing a known plane. Run it only with a build whose dry plan for this selection shows `GetObjectNameArg`.
 

@@ -25,7 +25,7 @@ licensed validation on this release.
 `Euler Rz`. The SDK getter takes a name. On this release, the two reads
 [returned the first angle twice](../testing/evidence/probe-session-5-2024.1.0508.5-2026-12-11.md)
 even though the step succeeded with MP code 2. The resulting angles did
-not reproduce the input rotation. [Session 6](https://github.com/spatialanalyzer/briosa/issues/554) confirmed
+not reproduce the input rotation. [Session 6](../testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#euler-rotations-52) confirmed
 the same failure and verified the calculation below on two rotations
 per sequence. The inverse controls independently agreed with it.
 

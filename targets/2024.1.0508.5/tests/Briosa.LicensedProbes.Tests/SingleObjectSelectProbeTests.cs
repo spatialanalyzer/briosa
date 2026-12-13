@@ -844,7 +844,7 @@ public sealed class SingleObjectSelectProbeTests
     }
 
     [Fact]
-    public void TheRunbookMarksTheCheckPreparedAndUnrunAndStatesItsStepsFlagsAndStops()
+    public void TheRunbookLinksTheObservedSelectionAndStatesItsStepsFlagsAndStops()
     {
         static string Flat(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var docs = Path.Combine(TestSupport.TargetRoot(), "docs", "testing");
@@ -855,9 +855,10 @@ public sealed class SingleObjectSelectProbeTests
         var section = Flat(runbook[start..end]);
         var plan = Plan();
 
-        // Prepared and not run, until a build holds the output correction.
-        Assert.Contains("**Status: prepared, not run.** S6-P3 waits for a build that holds the output correction of " +
-            "[#543](https://github.com/spatialanalyzer/briosa/issues/543).", section, StringComparison.Ordinal);
+        // The dated record covers one plane. Keep the dry-plan gate for future sessions.
+        var record = $"probe-session-6-{ProbeTarget.SpatialAnalyzerTarget}-2026-12-13.md";
+        Assert.Contains($"(evidence/{record}#single-object-selection-57)", section, StringComparison.Ordinal);
+        Assert.Contains("Use a build whose dry run prints `GetObjectNameArg`", section, StringComparison.Ordinal);
         Assert.Contains("so S6-P3 is not run on it.", section, StringComparison.Ordinal);
 
         // The operator's steps, the two flags and the pass rule are the plan's own.

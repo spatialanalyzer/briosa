@@ -2869,7 +2869,12 @@ public sealed class SessionSixProbeTests
             }
         }
 
-        Assert.Contains("**Status: prepared, not run.**", section, StringComparison.Ordinal);
+        var record = $"probe-session-6-{ProbeTarget.SpatialAnalyzerTarget}-2026-12-13.md";
+        Assert.Contains($"(evidence/{record})", section, StringComparison.Ordinal);
+        var evidence = File.ReadAllText(Path.Combine(TestSupport.TargetRoot(), "docs", "testing", "evidence", record));
+        Assert.StartsWith($"# SA {ProbeTarget.SpatialAnalyzerTarget} licensed probe session 6, 2026-12-13\n",
+            evidence, StringComparison.Ordinal);
+        Assert.DoesNotContain("**Status: prepared, not run.**", section, StringComparison.Ordinal);
 
         // Every confirmation flag in the section is this target's own.
         var flags = section.Split(CommandSeparators, StringSplitOptions.RemoveEmptyEntries)
