@@ -98,6 +98,7 @@ public sealed class ServerStartupFailureTests
     [InlineData("--Logging:LogLevel:Briosa.Server.Test=Debug,Information", "Debug,Information")]
     [InlineData("--Logging:Console:LogLevel:Default=Information,Warning", "Information,Warning")]
     [InlineData("--Logging:Console:LogLevel:Default=123456789", "123456789")]
+    [InlineData("--Logging:LogLevel:Default=", "Default=")]
     [InlineData("--Logging:LogLevel:Microsoft:AspNetCore=invalid-nested-level", "invalid-nested-level")]
     [InlineData("--Logging:Console:LogLevel:Microsoft:AspNetCore=Information,Warning", "Information,Warning")]
     [InlineData("--Logging:LogLevel:Briosa*:Server*=Warning", "Briosa*:Server*")]
@@ -163,6 +164,8 @@ public sealed class ServerStartupFailureTests
                 "--Briosa:Desktop:Mode=Disabled",
                 "--Briosa:Logging:ConsoleEnabled=false",
                 "--Logging:LogLevel:Briosa.*.Unused=Warning",
+                "--Logging:Console:LogLevel:Default=",
+                "--Logging:Console:LogLevel:Microsoft:Unused=",
                 "--Logging:LogLevel:Microsoft:AspNetCore=Warning",
                 "--Logging:Console:LogLevel:Microsoft:AspNetCore=Information",
                 $"--Briosa:Logging:File:Directory={logs}"))!;

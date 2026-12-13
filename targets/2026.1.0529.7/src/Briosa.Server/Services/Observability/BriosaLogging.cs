@@ -27,9 +27,12 @@ internal static class BriosaLogging
             // The host reads nested category paths for both global and provider filters.
             var global = section.Key.Equals("LogLevel", StringComparison.OrdinalIgnoreCase);
             var filters = global ? section : section.GetSection("LogLevel");
-            foreach (var (category, value) in filters.AsEnumerable(makePathsRelative: true))
+            // Restore GetChildren's key order. The last matching rule wins equal-length ties.
+            foreach (var (category, value) in filters.AsEnumerable(makePathsRelative: true)
+                         .OrderBy(pair => pair.Key, ConfigurationKeyComparer.Instance))
             {
-                if (value is null) continue;
+                // The host ignores empty provider levels. Global levels still require a name.
+                if (value is null || (!global && value.Length == 0)) continue;
                 if (category.Count(character => character == '*') > 1)
                     throw new InvalidOperationException("A logging category can contain at most one wildcard.");
                 var level = BriosaLoggingOptions.ParseLevel(value);
