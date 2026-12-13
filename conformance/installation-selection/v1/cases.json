@@ -772,6 +772,35 @@
       ],
       "selectedId": null,
       "error": "server-installation-incompatible"
+    },
+    {
+      "name": "explicit-path-excludes-portable",
+      "target": "2026.1.0529.7",
+      "requiredMajor": 1,
+      "minimumRevision": 0,
+      "options": {
+        "executablePath": "C:/ProgramData/Briosa/Packages/products/briosa-0.7.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe",
+        "allowedScopes": [
+          "machine",
+          "user"
+        ]
+      },
+      "candidates": [
+        {
+          "id": "pinned",
+          "version": "0.7.0",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 1,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "portable",
+          "path": "C:/ProgramData/Briosa/Packages/products/briosa-0.7.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": null,
+      "error": "server-installation-incompatible"
     }
   ]
 }

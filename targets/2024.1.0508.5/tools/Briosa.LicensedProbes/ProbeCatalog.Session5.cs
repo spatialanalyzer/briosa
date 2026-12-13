@@ -232,8 +232,8 @@ internal static partial class ProbeCatalog
         }, "p38-project-y");
     }
 
-    // Probe 39: Generate General Mesh with both sizes absent (the shipped server then sends 0)
-    // and with 0.05 and 0.25, each on the same harness cloud; whether each made its mesh. The
+    // Probe 39 compares omitted sizes with explicit 0.05 and 0.25 on the same harness cloud.
+    // Both now send the defaults. Server 0.13.0 sent zero for each absent size. The
     // count matches the mesh's name with any object type, so it does not depend on the type SA
     // gives a general mesh.
     private static void AddMeshSizeProbe(StepList steps)

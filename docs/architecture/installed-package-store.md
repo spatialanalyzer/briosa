@@ -74,14 +74,21 @@ Selecting a verified installer for launch is a separate action.
 
 ## Client server discovery
 
-The rules below describe published exact-pinned clients through 0.1.1. New
-contract-aware clients follow [the accepted selection contract](installation-selection-and-compatibility.md),
+Contract-aware clients follow [the accepted selection contract](installation-selection-and-compatibility.md),
 which supersedes the exact-build lookup and ambient environment-variable precedence.
 Schema-3 manifests add a `compatibility` object; old manifests are eligible only
 through the specified legacy exception. Registry indexing leaves receipts and
 filesystem transactions authoritative for committed installation state.
 
-First-party clients select the first eligible executable in this order:
+During elevated automatic discovery on Windows, record
+`server-installation-unprotected` for each machine-store path excluded by the
+protection check. Use the same startup diagnostic if this alone excludes every
+candidate. An empty search yields `server-distribution-not-found`. A damaged
+package yields `server-installation-invalid`.
+
+### Exact-pinned clients through 0.1.1
+
+These clients select the first eligible executable in this order:
 
 1. `BRIOSA_SERVER_PATH`, pointing to `Briosa.Server.exe`.
 2. The client's existing local `briosa-server/Briosa.Server.exe` location
