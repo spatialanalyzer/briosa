@@ -30,7 +30,32 @@ internal enum VariantKind
     // item type; every other entry keeps its type. The list goes in the item-type domain with
     // the same SDK binding (probe 49). Only a shipped object name list whose entries are all
     // Any can be retyped, so this never combines with another variation.
-    ReplaceListEntryItemType
+    ReplaceListEntryItemType,
+
+    // The named axis setter is called with the unsigned name of the same axis ("X Axis" in
+    // place of the shipped "+X Axis"), with the same label and the same SDK binding (probe 51).
+    // Only a shipped positive axis choice can be sent this way; the plan accepts it only on the
+    // two reviewed operations and labels.
+    UnsignedAxisName,
+
+    // The reverse, for an operation whose shipped sequence sends the unsigned name (probe 51):
+    // the named axis setter is called with the positive signed name of the same axis ("+X Axis"
+    // in place of the shipped "X Axis"), with the same label and the same SDK binding. Only a
+    // shipped unsigned axis choice can be sent this way, on the same two operations and labels.
+    SignedAxisName
+}
+
+/// <summary>
+/// The two families of names one axis name setter can receive (probe 51). Which family an
+/// operation's shipped sequence sends is read from the shipped command, never assumed.
+/// </summary>
+internal enum AxisNameFamily
+{
+    // A signed axis choice with a plus sign, for example "+X Axis".
+    Signed,
+
+    // An unsigned axis choice, for example "X Axis".
+    Unsigned
 }
 
 /// <summary>
@@ -134,6 +159,52 @@ internal sealed record CommandVariant
         return new(VariantKind.ReplaceListEntryItemType, label, itemType.ToString()) { EntryIndex = entryIndex, ItemType = itemType };
     }
 
+    /// <summary>
+    /// Sends the named axis argument as the unsigned name of the axis the shipped sequence sends
+    /// with a plus sign (probe 51). The label and the SDK binding stay as shipped.
+    /// </summary>
+    public static CommandVariant UnsignedAxis(string label) => new(VariantKind.UnsignedAxisName, Require(label), null);
+
+    /// <summary>
+    /// Sends the named axis argument as the positive signed name of the axis the shipped sequence
+    /// sends unsigned (probe 51). The label and the SDK binding stay as shipped.
+    /// </summary>
+    public static CommandVariant SignedAxis(string label) => new(VariantKind.SignedAxisName, Require(label), null);
+
+    /// <summary>
+    /// The variation that sends the named axis argument in <paramref name="family"/> (probe 51).
+    /// It applies only to a shipped sequence that sends the other family.
+    /// </summary>
+    public static CommandVariant AxisName(string label, AxisNameFamily family) => family switch
+    {
+        AxisNameFamily.Signed => SignedAxis(label),
+        AxisNameFamily.Unsigned => UnsignedAxis(label),
+        _ => throw new ArgumentOutOfRangeException(nameof(family))
+    };
+
+    /// <summary>The family of axis name this variant sends in place of the shipped one; null for every other kind.</summary>
+    public AxisNameFamily? SentAxisNameFamily => Kind switch
+    {
+        VariantKind.SignedAxisName => AxisNameFamily.Signed,
+        VariantKind.UnsignedAxisName => AxisNameFamily.Unsigned,
+        _ => null
+    };
+
+    /// <summary>
+    /// The family of the axis name <paramref name="command"/> sends for <paramref name="label"/>,
+    /// and the axis it names (0, 1 or 2 for X, Y or Z): a positive signed choice or an unsigned
+    /// choice, sent through the axis name setter. Null for anything else: a negative axis, which
+    /// has no unsigned name for the same direction, another setter, a value that is not an axis
+    /// choice, or a label the command does not have exactly once.
+    /// </summary>
+    public static (AxisNameFamily Family, int Axis)? AxisNameOf(WorkerMpCommand command, string label)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        Require(label);
+        var arguments = command.InputArguments.Where(argument => string.Equals(argument.Name, label, StringComparison.Ordinal)).ToList();
+        return arguments.Count == 1 ? AxisNameOf(arguments[0]) : null;
+    }
+
     public WorkerMpCommand Apply(WorkerMpCommand shipped)
     {
         ArgumentNullException.ThrowIfNull(shipped);
@@ -158,6 +229,8 @@ internal sealed record CommandVariant
                 VariantKind.RecaseArgumentLabel => "recased",
                 VariantKind.EmptyListArgument => "empty",
                 VariantKind.ReplaceListEntryItemType => "retyped",
+                VariantKind.UnsignedAxisName => "unsigned",
+                VariantKind.SignedAxisName => "signed",
                 _ => "value"
             };
 
@@ -209,6 +282,12 @@ internal sealed record CommandVariant
                     arguments.Add(new WorkerMpInputArgument(
                         argument.Name, WorkerMpValueKind.CollectionItemNameList, RetypedValue(argument), argument.SdkBinding));
                     break;
+                case VariantKind.UnsignedAxisName:
+                    arguments.Add(OtherAxisName(argument, AxisNameFamily.Unsigned));
+                    break;
+                case VariantKind.SignedAxisName:
+                    arguments.Add(OtherAxisName(argument, AxisNameFamily.Signed));
+                    break;
                 default:
                     throw new InvalidOperationException("The variant does not replace an argument.");
             }
@@ -255,6 +334,69 @@ internal sealed record CommandVariant
 
         return new WorkerCollectionItemNameListValue([.. list.Values.Select((entry, position) =>
             new WorkerCollectionItemNameValue(entry.CollectionName, entry.ItemName, position == index ? type : WorkerItemTypeValue.Any))]);
+    }
+
+    // The SDK binding both axis families share. Any other binding is not an axis name setter.
+    internal const string AxisNameBinding = "SetAxisNameArg";
+
+    // The two shipped forms of the axis choices probe 51 varies: a signed axis choice with a
+    // plus sign, or an unsigned axis choice, each sent through the axis name setter with the
+    // value kind of its own family. Anything else has no family and no axis here.
+    private static (AxisNameFamily Family, int Axis)? AxisNameOf(WorkerMpInputArgument argument)
+    {
+        if (!string.Equals(argument.SdkBinding, AxisNameBinding, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return (argument.Kind, argument.Value) switch
+        {
+            (WorkerMpValueKind.AxisIdentifier, WorkerChoiceValue<WorkerAxisIdentifierValue> signed) => signed.Value switch
+            {
+                WorkerAxisIdentifierValue.PositiveX => (AxisNameFamily.Signed, 0),
+                WorkerAxisIdentifierValue.PositiveY => (AxisNameFamily.Signed, 1),
+                WorkerAxisIdentifierValue.PositiveZ => (AxisNameFamily.Signed, 2),
+                _ => null
+            },
+            (WorkerMpValueKind.WcfAxisIdentifier, WorkerChoiceValue<WorkerWcfAxisIdentifierValue> unsigned) => unsigned.Value switch
+            {
+                WorkerWcfAxisIdentifierValue.X => (AxisNameFamily.Unsigned, 0),
+                WorkerWcfAxisIdentifierValue.Y => (AxisNameFamily.Unsigned, 1),
+                WorkerWcfAxisIdentifierValue.Z => (AxisNameFamily.Unsigned, 2),
+                _ => null
+            },
+            _ => null
+        };
+    }
+
+    // The same axis, named in the other family, with the label and the SDK binding as shipped.
+    // The shipped argument must be an axis name of the family that is not sent: a negative
+    // axis, an argument that already has the sent family (as after this same variation), one
+    // sent through another setter, or one that is not an axis choice is refused.
+    private static WorkerMpInputArgument OtherAxisName(WorkerMpInputArgument argument, AxisNameFamily sent)
+    {
+        if (AxisNameOf(argument) is not { } shipped || shipped.Family == sent)
+        {
+            throw new InvalidOperationException(sent == AxisNameFamily.Unsigned
+                ? "Only a shipped positive signed axis choice sent through the axis name setter can be sent unsigned."
+                : "Only a shipped unsigned axis choice sent through the axis name setter can be sent signed.");
+        }
+
+        return sent == AxisNameFamily.Unsigned
+            ? new WorkerMpInputArgument(argument.Name, WorkerMpValueKind.WcfAxisIdentifier,
+                new WorkerChoiceValue<WorkerWcfAxisIdentifierValue>(shipped.Axis switch
+                {
+                    0 => WorkerWcfAxisIdentifierValue.X,
+                    1 => WorkerWcfAxisIdentifierValue.Y,
+                    _ => WorkerWcfAxisIdentifierValue.Z
+                }), argument.SdkBinding)
+            : new WorkerMpInputArgument(argument.Name, WorkerMpValueKind.AxisIdentifier,
+                new WorkerChoiceValue<WorkerAxisIdentifierValue>(shipped.Axis switch
+                {
+                    0 => WorkerAxisIdentifierValue.PositiveX,
+                    1 => WorkerAxisIdentifierValue.PositiveY,
+                    _ => WorkerAxisIdentifierValue.PositiveZ
+                }), argument.SdkBinding);
     }
 
     private static string Require(string value)

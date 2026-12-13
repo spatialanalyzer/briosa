@@ -92,7 +92,7 @@ public sealed class SessionThreeProbeTests
     [Theory]
     [InlineData("selected more than once", "--probe", "30", "--probe", "30")]
     [InlineData("named a retired probe", "--probe", "22")]
-    [InlineData("a probe that is not in the approved list", "--probe", "51")]
+    [InlineData("a probe that is not in the approved list", "--probe", "56")]
     [InlineData("takes one probe number", "--probe", "030")]
     [InlineData("cannot be combined", "--probe", "30", "--exclude-probe", "2")]
     [InlineData("names an opt-in probe", "--exclude-probe", "29")]
@@ -247,6 +247,14 @@ public sealed class SessionThreeProbeTests
         Assert.Contains("Stalled as planned.", markdown, StringComparison.Ordinal);
         Assert.Contains("Recovery guidance `OperatorInterventionRequired`.", markdown, StringComparison.Ordinal);
         Assert.Contains("stall recovery", markdown, StringComparison.Ordinal);
+
+        var stop = new OperatorStopSignal(static () => true, TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        var stopped = ProbeRecorder.ToMarkdown(ProbeSession.WithOperatorStop(record, stop, null));
+        Assert.Contains("during shutdown", stopped, StringComparison.Ordinal);
+        Assert.Contains("stall of its last step, `p26-zero-match-stall`", stopped, StringComparison.Ordinal);
+        Assert.Contains("Leave SpatialAnalyzer", stopped, StringComparison.Ordinal);
+        Assert.DoesNotContain("stall recovery", stopped, StringComparison.Ordinal);
+        Assert.DoesNotContain("later steps were not run", stopped, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -868,8 +876,11 @@ public sealed class SessionThreeProbeTests
         Assert.Equal(JsonValueKind.Null, defaults.RootElement.GetProperty("server_interaction_mode_setting").ValueKind);
     }
 
-    [Fact]
-    public async Task ALicensedStallRunExitsCompletedAndSaysToRecover()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ProbeSession.OperatorStopSignalStop)]
+    [InlineData(ProbeSession.LicensePromptStop)]
+    public async Task AShutdownSignalTakesPrecedenceOverOrdinaryStallRecovery(string? stop)
     {
         var root = Path.Combine(Path.GetTempPath(), "briosa-probe-s3-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -890,15 +901,46 @@ public sealed class SessionThreeProbeTests
             using var output = new StringWriter();
             using var error = new StringWriter();
 
+            var console = new FakeOperator();
             var exit = await LicensedProbeProgram.RunAsync(
                 ["--phase", "public-api", ProbeTarget.ConfirmFlag, "--fixtures", manifest, "--output-directory", Path.Combine(root, "run"),
                     "--probe", "26", ProbeOptions.RestoreModeOption, "manual"],
                 output, error,
-                options => new FakeTransport(options.Phase, step => StallResponder(step, ServerReports(StallExpectation.ModalDialogDiagnosticCode))),
-                FakeOperator.Factory, Clock, CancellationToken.None);
+                options => new FakeTransport(options.Phase, step => StallResponder(step, ServerReports(StallExpectation.ModalDialogDiagnosticCode)))
+                {
+                    OnDispose = () =>
+                    {
+                        if (stop == ProbeSession.LicensePromptStop)
+                        {
+                            console.LicenseAbort.Raise();
+                        }
+                        else if (stop == ProbeSession.OperatorStopSignalStop)
+                        {
+                            console.OperatorStop.Raise();
+                        }
+                    }
+                },
+                (_, _) => console, Clock, CancellationToken.None);
 
-            Assert.Equal(0, exit);
-            Assert.Contains("completed=True", output.ToString(), StringComparison.Ordinal);
+            Assert.Equal(stop is null ? 0 : 1, exit);
+            Assert.Contains(stop is null ? "completed=True" : "stop_reason=" + stop, output.ToString(), StringComparison.Ordinal);
+            var draft = await File.ReadAllTextAsync(Directory.EnumerateFiles(Path.Combine(root, "run"), "*.md").Single());
+            foreach (var message in new[] { output.ToString(), draft })
+            {
+                if (stop is null)
+                {
+                    Assert.Contains("stall recovery", message, StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Contains("Leave SpatialAnalyzer", message, StringComparison.Ordinal);
+                    Assert.Contains("unknown", message, StringComparison.Ordinal);
+                    Assert.DoesNotContain("stall recovery", message, StringComparison.Ordinal);
+                    Assert.DoesNotContain("Dismiss the dialog", message, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            Assert.Contains("stall of its last step, `p26-zero-match-stall`", draft, StringComparison.Ordinal);
             Assert.Contains("stalled as planned", output.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain(TestSupport.Sentinel, output.ToString(), StringComparison.Ordinal);
         }

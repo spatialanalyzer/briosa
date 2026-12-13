@@ -22,7 +22,7 @@ internal sealed class PublicApiTransport : IProbeTransport
     private readonly TimeSpan _stepTimeout;
     private readonly TimeSpan _operatorTimeout;
     private readonly IProcessCensus _census;
-    private LicenseAbortSignal _licenseAbort = LicenseAbortSignal.Never;
+    private ProbeStopSignals _signals = ProbeStopSignals.Never;
     private bool _abandoned;
 
     public PublicApiTransport(Uri address, TimeSpan stepTimeout, TimeSpan operatorTimeout, IProcessCensus census,
@@ -47,11 +47,11 @@ internal sealed class PublicApiTransport : IProbeTransport
 
     public ProbePhase Phase => ProbePhase.PublicApi;
 
-    public async Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken)
+    public async Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(licenseAbort);
-        _licenseAbort = licenseAbort;
+        ArgumentNullException.ThrowIfNull(signals);
+        _signals = signals;
 
         // Exactly one SA and one Briosa worker: the server's worker is the only SDK client.
         if (_census.Count(ProcessCensus.SpatialAnalyzer) != 1)
@@ -66,7 +66,7 @@ internal sealed class PublicApiTransport : IProbeTransport
         SessionIdentity? identity = null;
         try
         {
-            // Each read-only discovery call is sent only while no license prompt is signalled.
+            // Each read-only discovery call is sent only while neither stop signal is raised.
             RefuseIfAbandoning();
             info = await discovery.GetServerInfoAsync(new Api.GetServerInfoRequest(), deadline: deadline,
                 cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
@@ -113,7 +113,7 @@ internal sealed class PublicApiTransport : IProbeTransport
         ArgumentNullException.ThrowIfNull(step);
         if (Abandoning())
         {
-            return ProbeOutcome.Refused(ProbeSession.LicensePromptStop);
+            return ProbeOutcome.Refused(_signals.Reason);
         }
 
         var timeout = step.ClientTimeout ?? (step.RequiresOperator ? _operatorTimeout : _stepTimeout);
@@ -128,23 +128,15 @@ internal sealed class PublicApiTransport : IProbeTransport
         }
     }
 
-    // The public path sends nothing on disposal; after a license prompt it sends nothing at all.
+    // The public path sends nothing on disposal; after a stop signal it sends nothing at all.
     public void Abandon() => _abandoned = true;
 
-    private bool Abandoning()
-    {
-        if (!_abandoned && _licenseAbort.Raised)
-        {
-            _abandoned = true;
-        }
-
-        return _abandoned;
-    }
+    private bool Abandoning() => _abandoned || _signals.Raised;
 
     private void RefuseIfAbandoning(SessionIdentity? identity = null)
     {
         if (Abandoning())
-            throw new ProbeRefusedException(ProbeSession.LicensePromptStop, identity);
+            throw new ProbeRefusedException(_signals.Reason, identity);
     }
 
     public ValueTask DisposeAsync()

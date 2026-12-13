@@ -22,6 +22,11 @@ internal sealed class FileOperatorConsole : IOperatorConsole
     // shows a license prompt (#402). Only its existence is read, never its content.
     public const string LicenseAbortFileName = "license-prompt-abort.signal";
 
+    // Created by the operator at any time, in the checkpoint directory, when SpatialAnalyzer
+    // shows a license prompt or a dialog that blocks, or a step hangs (session 6, #573). Only
+    // its existence is read, never its content.
+    public const string OperatorStopFileName = "operator-stop.signal";
+
     private readonly string _directory;
     private readonly TextWriter _output;
     private readonly TimeSpan _timeout;
@@ -48,9 +53,21 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             "appears: an action whose check had already passed may still be sent, and nothing already sent is recalled. " +
             "After that check nothing more is sent, started or terminated, not even a graceful stop. Ctrl+C instead " +
             "cancels and lets the run clean up.");
+
+        // The wait for a step in flight is never longer than the operator's own timeout.
+        var pendingWait = timeout < OperatorStopSignal.MaximumPendingWait ? timeout : OperatorStopSignal.MaximumPendingWait;
+        OperatorStop = OperatorStopSignal.ForFile(Path.Combine(_directory, OperatorStopFileName), _pollInterval, pendingWait);
+        Write(string.Create(CultureInfo.InvariantCulture,
+            $"OPERATOR STOP: if SpatialAnalyzer shows a license prompt or a dialog that blocks, or a step hangs, do not click, type or " +
+            $"dismiss anything and copy no text: create {DirectoryName}\\{OperatorStopFileName} inside the --output-directory folder. " +
+            $"The harness looks for it while it starts, before each step is sent, while a step is pending, while a checkpoint waits and during shutdown. From then on " +
+            $"nothing more is sent, started or terminated. A step in flight is waited for at most {pendingWait.TotalSeconds:0.###} s: " +
+            $"if it returns, its own outcome is recorded; if not, its completion is recorded as unknown. It is never sent again."));
     }
 
     public LicenseAbortSignal LicenseAbort { get; }
+
+    public OperatorStopSignal OperatorStop { get; }
 
     /// <summary>Where the operator creates the license-abort signal for a run writing to this output directory.</summary>
     public static string LicenseAbortPath(string outputDirectory) => Path.Combine(outputDirectory, DirectoryName, LicenseAbortFileName);
@@ -102,7 +119,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         }
 
         Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. " +
-            $"Write one line to {name}{ResponseSuffix}: none, dialog-seen, dialog-dismissed or license-prompt-abort.");
+            $"Write one line to {name}{ResponseSuffix}: {(ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.");
         var deadline = _clock.GetUtcNow() + _timeout;
         var refused = 0;
         while (true)
@@ -111,6 +128,13 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             {
                 Write($"OPERATOR CHECKPOINT {name}: license prompt signalled; nothing more is sent.");
                 return OperatorObservationText.LicensePromptAbort;
+            }
+
+            // The operator's stop signal ends the wait without an answer: nothing is asked again.
+            if (OperatorStop.Raised)
+            {
+                Write($"OPERATOR CHECKPOINT {name}: operator stop signalled; nothing more is sent.");
+                return null;
             }
 
             if (TryRead(response, out var text))
@@ -127,7 +151,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
                 if (TryMove(response, setAside))
                 {
                     refused++;
-                    Write($"OPERATOR CHECKPOINT {name}: response refused. {OperatorObservationText.Rule} Write it again.");
+                    Write($"OPERATOR CHECKPOINT {name}: response refused. {OperatorObservationText.RuleFor(step)} Write it again.");
                 }
             }
 
@@ -155,6 +179,21 @@ internal sealed class FileOperatorConsole : IOperatorConsole
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"Step {step.Id} (probe {step.Probe}): {step.Purpose}\n");
+
+        // Session 6 (#573): the operator never dismisses a dialog for the harness. Anything that
+        // blocks is signalled, and the run stops with SpatialAnalyzer left as it is.
+        if (ProbeCatalog.IsSessionSix(step))
+        {
+            text.Append(timing == OperatorCheckpoint.Before ? "Before this step is sent: " : "This step has returned. ")
+                .Append("Answer none when SpatialAnalyzer shows no dialog and no prompt and responds.\n");
+            text.Append(CultureInfo.InvariantCulture,
+                $"If it shows a license prompt or any dialog, or does not respond: do not click, type or dismiss anything, copy no text, " +
+                $"and create the empty file {OperatorStopFileName} in this folder instead of answering. Nothing more is sent then. " +
+                $"A license prompt may also be answered with license-prompt-abort.\n");
+            text.Append(CultureInfo.InvariantCulture, $"Write one line to the matching {ResponseSuffix} file. {OperatorObservationText.RuleFor(step)}\n");
+            return text.ToString();
+        }
+
         text.Append((timing, step.ExpectedStall is not null) switch
         {
             (OperatorCheckpoint.Before, false) =>
@@ -278,6 +317,71 @@ internal sealed class LicenseAbortSignal
 }
 
 /// <summary>
+/// The operator's stop signal (session 6, #573): SpatialAnalyzer shows a license prompt or a
+/// dialog that blocks, or a step hangs, and the operator touches nothing and creates the signal
+/// file. Once seen it stays raised for the rest of the run. The session looks for it before the
+/// transport starts, every <see cref="PollInterval"/> while the transport starts, before each
+/// step, immediately before each dispatch, every <see cref="PollInterval"/> while a step is
+/// pending, and after each step; a waiting checkpoint looks for it too. From the check that sees it, nothing more is sent, started or terminated,
+/// and no step is sent again. A step that was pending is waited for at most
+/// <see cref="PendingWait"/>: when it returns in that time its own outcome is recorded, and
+/// otherwise its completion is recorded as unknown. A start that was pending is waited for as
+/// long, and no step is sent whether it returns or not.
+/// </summary>
+internal sealed class OperatorStopSignal
+{
+    private readonly Func<bool> _probe;
+    private int _raised;
+
+    public OperatorStopSignal(Func<bool> probe, TimeSpan pollInterval, TimeSpan pendingWait)
+    {
+        ArgumentNullException.ThrowIfNull(probe);
+        _probe = probe;
+        PollInterval = pollInterval;
+        PendingWait = pendingWait;
+    }
+
+    /// <summary>The longest wait for a step that was pending when the signal was seen.</summary>
+    public static TimeSpan MaximumPendingWait { get; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>A signal that is never raised, for a console without one.</summary>
+    public static OperatorStopSignal Never => new(static () => false, Timeout.InfiniteTimeSpan, TimeSpan.Zero);
+
+    /// <summary>The signal file; only its existence is read, never its content.</summary>
+    public static OperatorStopSignal ForFile(string path, TimeSpan pollInterval, TimeSpan pendingWait)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return new(() => File.Exists(path), pollInterval, pendingWait);
+    }
+
+    public TimeSpan PollInterval { get; }
+
+    public TimeSpan PendingWait { get; }
+
+    public bool Raised
+    {
+        get
+        {
+            if (Volatile.Read(ref _raised) != 0)
+            {
+                return true;
+            }
+
+            if (!_probe())
+            {
+                return false;
+            }
+
+            Interlocked.Exchange(ref _raised, 1);
+            return true;
+        }
+    }
+
+    /// <summary>Latches the signal without its file (tests).</summary>
+    public void Raise() => Interlocked.Exchange(ref _raised, 1);
+}
+
+/// <summary>
 /// The closed vocabulary of operator checkpoint answers (#402). An answer is one of four words,
 /// optionally followed by up to two detail words, separated by single spaces. Nothing else is
 /// accepted, so no dialog text, name, path, process id or license text can reach a record.
@@ -299,20 +403,40 @@ internal static class OperatorObservationText
     public const string HighlightShown = "highlight-shown";
     public const string HighlightNotShown = "highlight-not-shown";
 
+    // Probe 53: which of the probe's two harness objects, or relationships, show a highlight in
+    // SpatialAnalyzer after the step: neither, only the first, only the second, or both. A count
+    // of one always says which item it is, so a clear of one item is told from a clear of the other.
+    public const string HighlightsNone = "highlights-0";
+    public const string HighlightsFirstOnly = "highlights-1-first";
+    public const string HighlightsSecondOnly = "highlights-1-second";
+    public const string HighlightsBoth = "highlights-2";
+
+    public static IReadOnlyList<string> HighlightCounts { get; } = [HighlightsNone, HighlightsFirstOnly, HighlightsSecondOnly, HighlightsBoth];
+
     public static IReadOnlyList<string> Answers { get; } = [None, DialogSeen, DialogDismissed, LicensePromptAbort];
 
-    // The callout lines of probe 35, the InteractionMode registry digit of probe 25, and the
-    // highlight state of probe 44.
+    // The callout lines of probe 35, the InteractionMode registry digit of probe 25, the
+    // highlight state of probe 44, and the highlights of probe 53.
     public static IReadOnlyList<string> Details { get; } =
     [
         LinesShown, LinesNotShown, HighlightShown, HighlightNotShown,
-        .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture))
+        .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture)),
+        .. HighlightCounts
     ];
 
     public const string Rule =
         "Write one of none, dialog-seen, dialog-dismissed or license-prompt-abort, optionally followed by one or two of " +
-        "lines-shown, lines-not-shown, highlight-shown, highlight-not-shown or registry-<digit>, separated by single spaces. " +
-        "Nothing else is accepted.";
+        "lines-shown, lines-not-shown, highlight-shown, highlight-not-shown or registry-<digit>, " +
+        "separated by single spaces. Nothing else is accepted.";
+
+    // Session 6 (#573): no answer says that a dialog was seen or dismissed. A dialog is signalled
+    // with the operator's stop file and never dismissed for the harness.
+    public const string SessionSixRule =
+        "Write none or license-prompt-abort. After a probe 53 highlight step, follow none with exactly one of highlights-0, " +
+        "highlights-1-first, highlights-1-second or highlights-2, separated by a single space. Nothing else is accepted.";
+
+    /// <summary>The rule a checkpoint of this step states to the operator.</summary>
+    public static string RuleFor(ProbeStep step) => ProbeCatalog.IsSessionSix(step) ? SessionSixRule : Rule;
 
     public static bool TryNormalize(string raw, out string observation)
     {
@@ -343,7 +467,10 @@ internal static class OperatorObservationText
     /// <summary>
     /// <see cref="TryNormalize(string, out string)"/> for one checkpoint. A probe 44 after-checkpoint
     /// is the only measurement of highlight state, so unless it is license-prompt-abort the answer
-    /// names exactly one of highlight-shown and highlight-not-shown.
+    /// names exactly one of highlight-shown and highlight-not-shown. A probe 53 after-checkpoint
+    /// of a step that asks for the highlight count names exactly one of highlights-0,
+    /// highlights-1-first, highlights-1-second and highlights-2 in the same way. A checkpoint of a
+    /// session 6 step accepts neither dialog-seen nor dialog-dismissed.
     /// </summary>
     public static bool TryNormalize(string raw, ProbeStep step, OperatorCheckpoint timing, out string observation)
     {
@@ -353,20 +480,68 @@ internal static class OperatorObservationText
             return false;
         }
 
-        if (timing != OperatorCheckpoint.After || !string.Equals(step.Probe, ProbeCatalog.HighlightProbe, StringComparison.Ordinal) ||
-            IsLicensePromptAbort(observation))
-        {
-            return true;
-        }
-
+        // A highlight count belongs only to the after-checkpoint of a step that asks for it, so
+        // every other checkpoint accepts exactly what it accepted before probe 53.
         var words = observation.Split(' ');
-        if (words.Count(static word => word is HighlightShown or HighlightNotShown) == 1)
+        if ((timing != OperatorCheckpoint.After || !ProbeCatalog.AsksHighlightCount(step)) &&
+            words.Any(static word => HighlightCounts.Contains(word, StringComparer.Ordinal)))
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        // Session 6: a dialog is never dismissed for the harness, so no answer can say it was,
+        // and the only detail word is the one a probe 53 highlight step asks for.
+        if (ProbeCatalog.IsSessionSix(step) &&
+            (words[0] is DialogSeen or DialogDismissed || words.Skip(1).Any(static word => !HighlightCounts.Contains(word, StringComparer.Ordinal))))
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        if (timing != OperatorCheckpoint.After || IsLicensePromptAbort(observation))
         {
             return true;
         }
 
-        observation = string.Empty;
-        return false;
+        if (string.Equals(step.Probe, ProbeCatalog.HighlightProbe, StringComparison.Ordinal) &&
+            words.Count(static word => word is HighlightShown or HighlightNotShown) != 1)
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        if (ProbeCatalog.AsksHighlightCount(step) && words.Count(static word => HighlightCounts.Contains(word, StringComparer.Ordinal)) != 1)
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether a normalized answer holds one detail word.</summary>
+    public static bool HasDetail(string observation, string detail)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(detail);
+        return observation.Split(' ').Skip(1).Contains(detail, StringComparer.Ordinal);
+    }
+
+    // Probe 53: the observation key under which a step records the count the operator reported.
+    public const string HighlightCountKey = "operator_highlights_shown";
+
+    private const string HighlightCountPrefix = "highlights-";
+
+    /// <summary>
+    /// What a normalized answer reports as highlighted ("0", "1-first", "1-second" or "2"), or
+    /// null when it reports nothing of the kind.
+    /// </summary>
+    public static string? HighlightCountOf(string observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        var word = observation.Split(' ').Skip(1).FirstOrDefault(static word => HighlightCounts.Contains(word, StringComparer.Ordinal));
+        return word?[HighlightCountPrefix.Length..];
     }
 
     /// <summary>The operator reported a license prompt: nothing more may be sent.</summary>

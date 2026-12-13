@@ -70,6 +70,9 @@ internal sealed class FakeOperator(Func<ProbeStep, OperatorCheckpoint, string?>?
     // The operator's license-abort signal, raised outside any checkpoint.
     public LicenseAbortSignal LicenseAbort { get; } = new(static () => false);
 
+    // The operator's stop signal; a test raises it between or during steps.
+    public OperatorStopSignal OperatorStop { get; } = new(static () => false, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(200));
+
     public bool LicenseAbortRaised
     {
         get => LicenseAbort.Raised;
@@ -114,12 +117,15 @@ internal sealed class FakeTransport(ProbePhase phase, Func<ProbeStep, ProbeOutco
 
     public LicenseAbortSignal? LicenseAbort { get; private set; }
 
+    public OperatorStopSignal? OperatorStop { get; private set; }
+
     public ProbePhase Phase { get; } = phase;
 
-    public Task<SessionIdentity> StartAsync(ProbePlan plan, LicenseAbortSignal licenseAbort, CancellationToken cancellationToken)
+    public Task<SessionIdentity> StartAsync(ProbePlan plan, ProbeStopSignals signals, CancellationToken cancellationToken)
     {
         Started = true;
-        LicenseAbort = licenseAbort;
+        LicenseAbort = signals.LicenseAbort;
+        OperatorStop = signals.OperatorStop;
         if (Refusal is not null)
         {
             throw Refusal;

@@ -118,7 +118,9 @@ internal enum OperatorCheckpoint
     // Before dispatch: the operator confirms that no SpatialAnalyzer dialog is open.
     Before = 1,
 
-    // After the result: the operator records any dialog the step raised and dismisses it.
+    // After the result: the operator reports what SpatialAnalyzer shows. Before session 6 the
+    // operator also dismissed a dialog the step raised; a session 6 step's checkpoint never asks
+    // for that (see OperatorStopSignal).
     After = 2
 }
 
@@ -163,6 +165,9 @@ internal sealed record StallExpectation(string Transport, string DiagnosticCode,
 internal sealed record ProbeRequirement(
     string Description,
     Func<IReadOnlyDictionary<string, ProbeOutcome>, ProbeOutcome, bool> IsSatisfied);
+
+/// <summary>One observation an earlier step must have recorded, by step, key and exact value.</summary>
+internal sealed record RequiredObservation(string StepId, string Key, string Value);
 
 /// <summary>One planned call. Steps are immutable and executed at most once.</summary>
 internal sealed record ProbeStep(
@@ -216,6 +221,30 @@ internal sealed record ProbeStep(
     // Probe 40: the JSON file this step's request names. The session prepares it right before
     // the step and adds two flags about it to the step's observations; never its path.
     public ProbeJsonFile? JsonFile { get; init; }
+
+    // Probes 54 and 55: the frame-set text file this step's request names, in the harness's own
+    // directory. The session prepares it right before the step and adds flags and a line count
+    // about it to the step's observations; never its path or content.
+    public ProbeDataFile? DataFile { get; init; }
+
+    // Session 6: steps this step is sent only after, each with a Succeeded outcome in this run.
+    // When one of them did not succeed, or was not sent, this step is recorded as
+    // prerequisite-not-met and never sent, and the run goes on. Each is also a prerequisite.
+    public IReadOnlyList<string> OnlyAfterSuccessOf { get; init; } = [];
+
+    // Session 6: observations of earlier steps this step is sent only after. When such a step
+    // did not record exactly that value in this run, this step is recorded as
+    // prerequisite-not-met and never sent, and the run goes on. Each is also a prerequisite.
+    public IReadOnlyList<RequiredObservation> OnlyAfterObservation { get; init; } = [];
+
+    // Session 6: flags worked out in memory from this step's outcome and the outcomes of earlier
+    // steps, after the operator's answer joined the step's observations. They join them too.
+    public Func<IReadOnlyDictionary<string, ProbeOutcome>, ProbeOutcome, IReadOnlyDictionary<string, string>>? Derives { get; init; }
+
+    // Probe 53: the detail word the operator's answer after this step must hold for the run to
+    // go on (the highlights a control step must have made visible). Any other answer stops the
+    // run, so no later step is sent on a state the operator did not see.
+    public string? RequiredOperatorDetail { get; init; }
 
     // Steps that must run earlier in the same session for this step's result to
     // mean what the plan says (for example a control or a before-count). An

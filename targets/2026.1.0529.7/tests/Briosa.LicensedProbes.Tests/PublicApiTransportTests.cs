@@ -19,7 +19,7 @@ public sealed class PublicApiTransportTests
         var plan = ProbePlan.Create(ProbePhase.PublicApi, TestSupport.SentinelManifest());
 
         var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() =>
-            transport.StartAsync(plan, LicenseAbortSignal.Never, CancellationToken.None));
+            transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None));
 
         Assert.Equal(2, handler.CallCount);
         Assert.Equal("server-discovery-unavailable", refusal.DiagnosticCode);

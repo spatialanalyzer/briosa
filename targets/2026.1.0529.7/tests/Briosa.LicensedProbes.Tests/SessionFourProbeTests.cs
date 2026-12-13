@@ -534,8 +534,9 @@ public sealed class SessionFourProbeTests
         Assert.True(untouched.Abandoned);
         Assert.Equal(ProbeSession.LicensePromptStop, refused.StopReason);
 
-        // The transport is given the session's one signal.
+        // The transport checks the same two signals as the session.
         Assert.Same(console.LicenseAbort, transport.LicenseAbort);
+        Assert.Same(console.OperatorStop, transport.OperatorStop);
     }
 
     [Fact]
@@ -556,6 +557,8 @@ public sealed class SessionFourProbeTests
         signalFile = false;
 
         Assert.Equal((ProbeSession.LicensePromptStop, ProbeSession.UnknownOutcomeStop), (superseded.StopReason, superseded.SupersededStopReason));
+        var stop = new OperatorStopSignal(static () => true, TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        Assert.Same(superseded, ProbeSession.WithOperatorStop(superseded, stop, transport));
         Assert.True(transport.Abandoned);
         Assert.True(signal.Raised);
         using var json = JsonDocument.Parse(ProbeRecorder.ToJson(superseded));
@@ -563,8 +566,10 @@ public sealed class SessionFourProbeTests
         Assert.Contains("takes precedence", ProbeRecorder.ToMarkdown(superseded), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task ARaisedSignalStopsTheWorkerTransportBeforeItLaunchesTheWorker()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARaisedSignalStopsTheWorkerTransportBeforeItLaunchesTheWorker(bool license)
     {
         // An empty file named like the worker: if the transport ever tried to launch it, the
         // start would fail with a different error. Nothing can start.
@@ -574,12 +579,13 @@ public sealed class SessionFourProbeTests
             var worker = Path.Combine(root.FullName, "Briosa.Worker.exe");
             await File.WriteAllBytesAsync(worker, []);
             var transport = new WorkerTransport(worker, TimeSpan.FromSeconds(5), new OneSpatialAnalyzer());
-            var signal = new LicenseAbortSignal(static () => true);
+            var signals = new ProbeStopSignals(new LicenseAbortSignal(() => license),
+                new OperatorStopSignal(() => !license, TimeSpan.FromSeconds(1), TimeSpan.Zero));
             var plan = Select(ProbePhase.Worker, FullManifest(), 34);
 
-            var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() => transport.StartAsync(plan, signal, CancellationToken.None));
+            var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() => transport.StartAsync(plan, signals, CancellationToken.None));
 
-            Assert.Equal(ProbeSession.LicensePromptStop, refusal.DiagnosticCode);
+            Assert.Equal(license ? ProbeSession.LicensePromptStop : ProbeSession.OperatorStopSignalStop, refusal.DiagnosticCode);
             Assert.False(transport.WouldSendStopOnDispose);
             Assert.Equal(ProbeOutcomeKind.RefusedByHarness, (await transport.ExecuteAsync(plan.Steps[0], CancellationToken.None)).Kind);
             await transport.DisposeAsync();
@@ -664,7 +670,7 @@ public sealed class SessionFourProbeTests
             await using var transport = new WorkerTransport(worker, TimeSpan.FromSeconds(5), new OneSpatialAnalyzer());
             var plan = Select(ProbePhase.Worker, FullManifest(), 34);
 
-            var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() => transport.StartAsync(plan, LicenseAbortSignal.Never, CancellationToken.None));
+            var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() => transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None));
 
             Assert.Equal("worker-start-failed", refusal.DiagnosticCode);
             Assert.DoesNotContain(root.FullName, refusal.Message, StringComparison.OrdinalIgnoreCase);
