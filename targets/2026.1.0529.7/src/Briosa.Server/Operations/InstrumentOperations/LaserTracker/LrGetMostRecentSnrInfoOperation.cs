@@ -12,11 +12,11 @@ internal static class LrGetMostRecentSnrInfoOperation
         "instrument_operations.lr_get_most_recent_snr_info", "LR Get Most Recent SNR Info", "LrGetMostRecentSnrInfo");
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("info", "SNR", WorkerMpValueKind.FloatingPoint),
-        new("info", "Size of Data Array", WorkerMpValueKind.WholeNumber),
-        new("info", "Peak Value Index", WorkerMpValueKind.WholeNumber),
-        new("info", "Peak Value (dB)", WorkerMpValueKind.FloatingPoint),
-        new("info", "Measured Range (m)", WorkerMpValueKind.FloatingPoint)
+        new("info.snr", "SNR", WorkerMpValueKind.FloatingPoint),
+        new("info.size_of_data_array", "Size of Data Array", WorkerMpValueKind.WholeNumber),
+        new("info.peak_value_index", "Peak Value Index", WorkerMpValueKind.WholeNumber),
+        new("info.peak_value", "Peak Value (dB)", WorkerMpValueKind.FloatingPoint),
+        new("info.measured_range", "Measured Range (m)", WorkerMpValueKind.FloatingPoint)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.LrGetMostRecentSnrInfoRequest request)

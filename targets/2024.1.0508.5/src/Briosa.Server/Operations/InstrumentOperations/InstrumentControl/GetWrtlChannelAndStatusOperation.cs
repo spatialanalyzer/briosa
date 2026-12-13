@@ -13,8 +13,8 @@ internal static class GetWrtlChannelAndStatusOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("status", "Connection Status", WorkerMpValueKind.Logical),
-        new("status", "Active Channel", WorkerMpValueKind.WholeNumber)
+        new("status.connection_status", "Connection Status", WorkerMpValueKind.Logical),
+        new("status.active_channel", "Active Channel", WorkerMpValueKind.WholeNumber)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.GetWrtlChannelAndStatusRequest request)

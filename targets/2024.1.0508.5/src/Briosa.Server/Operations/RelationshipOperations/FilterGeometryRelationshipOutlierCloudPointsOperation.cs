@@ -17,16 +17,16 @@ internal static class FilterGeometryRelationshipOutlierCloudPointsOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("metrics", "First Pass RMS Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "First Pass Maximum Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "First Pass Minimum Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "First Pass Average Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Final Pass RMS Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Final Pass Maximum Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Final Pass Minimum Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Final Pass Average Error", WorkerMpValueKind.FloatingPoint),
-        new("metrics", "Total Input Point Count", WorkerMpValueKind.WholeNumber),
-        new("metrics", "Exclude Point Count", WorkerMpValueKind.WholeNumber)
+        new("metrics.first_pass_rms_error", "First Pass RMS Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.first_pass_maximum_error", "First Pass Maximum Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.first_pass_minimum_error", "First Pass Minimum Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.first_pass_average_error", "First Pass Average Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.final_pass_rms_error", "Final Pass RMS Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.final_pass_maximum_error", "Final Pass Maximum Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.final_pass_minimum_error", "Final Pass Minimum Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.final_pass_average_error", "Final Pass Average Error", WorkerMpValueKind.FloatingPoint),
+        new("metrics.total_input_point_count", "Total Input Point Count", WorkerMpValueKind.WholeNumber),
+        new("metrics.exclude_point_count", "Exclude Point Count", WorkerMpValueKind.WholeNumber)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.FilterGeometryRelationshipOutlierCloudPointsRequest request)
