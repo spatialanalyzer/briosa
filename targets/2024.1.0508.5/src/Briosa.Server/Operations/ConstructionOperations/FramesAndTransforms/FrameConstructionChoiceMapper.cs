@@ -12,12 +12,13 @@ internal static class FrameConstructionChoiceMapper
         return new((WorkerAxisIdentifierValue)((int)value - 1));
     }
 
-    public static WorkerChoiceValue<WorkerAxisIdentifierValue> FrameAxis(Api.FrameAxis value, string fieldName)
+    public static WorkerChoiceValue<WorkerWcfAxisIdentifierValue> FrameAxis(Api.FrameAxis value, string fieldName) => value switch
     {
-        if (value == Api.FrameAxis.Unspecified || !Enum.IsDefined(value))
-            throw RequestFieldViolation.SupportedChoice(fieldName);
-        return new((WorkerAxisIdentifierValue)(((int)value - 1) * 2));
-    }
+        Api.FrameAxis.X => new(WorkerWcfAxisIdentifierValue.X),
+        Api.FrameAxis.Y => new(WorkerWcfAxisIdentifierValue.Y),
+        Api.FrameAxis.Z => new(WorkerWcfAxisIdentifierValue.Z),
+        _ => throw RequestFieldViolation.SupportedChoice(fieldName)
+    };
 
     public static string Method(Api.FrameConstructionMethod value, string fieldName) => (int)value switch
     {

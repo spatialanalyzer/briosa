@@ -75,12 +75,40 @@ public sealed class TypedFrameConstructionOperationTests
         Assert.False(probes.InputArguments[1].RequireValue<WorkerBooleanValue>().Value);
     }
 
+    [Theory]
+    [InlineData(Api.FrameAxis.X, WorkerWcfAxisIdentifierValue.X, "X Axis")]
+    [InlineData(Api.FrameAxis.Y, WorkerWcfAxisIdentifierValue.Y, "Y Axis")]
+    [InlineData(Api.FrameAxis.Z, WorkerWcfAxisIdentifierValue.Z, "Z Axis")]
+    public void LeftHandedCopyReversesAnUnsignedAxis(
+        Api.FrameAxis axis, WorkerWcfAxisIdentifierValue expected, string text)
+    {
+        var command = ConstructFrameCopyAndMakeLeftHandedOperation.CreateCommand(new()
+            { ReferenceFrame = Frame(), FrameName = Frame("New"), AxisToReverse = axis });
+
+        var calls = ProductionWorkerAdapterRecorder.Record(command);
+        Assert.Equal($"SetAxisNameArg(\"Axis to reverse\", \"{text}\")",
+            Assert.Single(calls, call => call.StartsWith("SetAxisNameArg(", StringComparison.Ordinal)));
+        var argument = command.InputArguments[2];
+        Assert.Equal(WorkerMpValueKind.WcfAxisIdentifier, argument.Kind);
+        Assert.Equal(expected, argument.RequireValue<WorkerChoiceValue<WorkerWcfAxisIdentifierValue>>().Value);
+    }
+
+    [Theory]
+    [InlineData(Api.FrameAxis.Unspecified)]
+    [InlineData((Api.FrameAxis)4)]
+    [InlineData((Api.FrameAxis)(-1))]
+    public void LeftHandedCopyRejectsUnsupportedAxes(Api.FrameAxis axis)
+    {
+        Assert.Throws<RequestFieldViolation>(() => ConstructFrameCopyAndMakeLeftHandedOperation.CreateCommand(new()
+            { ReferenceFrame = Frame(), AxisToReverse = axis }));
+    }
+
     [Fact]
     public void FrameAxisPointAndPlaneChoicesPreserveExactOrder()
     {
         Assert.Throws<RequestFieldViolation>(() => FrameConstructionChoiceMapper.Axis(Api.AxisIdentifier.Unspecified, "clocked_axis"));
         Assert.Throws<RequestFieldViolation>(() => FrameConstructionChoiceMapper.Method(Api.FrameConstructionMethod.Unspecified, "construction_method"));
-        Assert.Equal(WorkerAxisIdentifierValue.PositiveX,
+        Assert.Equal(WorkerWcfAxisIdentifierValue.X,
             FrameConstructionChoiceMapper.FrameAxis((Api.FrameAxis)1, "axis_to_reverse").Value);
         var clocked = ConstructFrameAtPointWithWorkingZAndClockedAxisOperation.CreateCommand(new()
         {
@@ -100,8 +128,8 @@ public sealed class TypedFrameConstructionOperationTests
             { ReferenceFrame = Frame(), AxisToReverse = (Api.FrameAxis)3 });
         Assert.Equal(["SetCollectionObjectNameArg2", "SetAxisNameArg"],
             copy.InputArguments.Select(input => input.SdkBinding));
-        Assert.Equal(WorkerAxisIdentifierValue.PositiveZ, copy.InputArguments[1]
-            .RequireValue<WorkerChoiceValue<WorkerAxisIdentifierValue>>().Value);
+        Assert.Equal(WorkerWcfAxisIdentifierValue.Z, copy.InputArguments[1]
+            .RequireValue<WorkerChoiceValue<WorkerWcfAxisIdentifierValue>>().Value);
         Assert.Equal(3, ConstructFrameCopyAndMakeLeftHandedOperation.CreateCommand(new()
             { ReferenceFrame = Frame(), FrameName = Frame("New"), AxisToReverse = (Api.FrameAxis)1 })
             .InputArguments.Count);
