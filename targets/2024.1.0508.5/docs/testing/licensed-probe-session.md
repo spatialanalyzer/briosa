@@ -1563,7 +1563,7 @@ or count. It never records a value, a name from the job, or a path.
 | 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; exactly one of `highlight-shown` and `highlight-not-shown` |
 | 45 | SA's own auto-vectors group prefix | 2026 target only | none | none | none |
 | 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface (existing, or made by the setup steps above): `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
-| 47 | How does Set Relationship Associated Data treat a skipped list setter, a list with no items, or only some lists sent, on a geometry relationship? | worker | `p47-cloud`, `p47-relationship`, `c47-initial`; for each of the 15 cases: `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
+| 47 | How does Set Relationship Associated Data treat a skipped list setter, a list with no items, or only some lists sent, on a geometry relationship? | worker | `p47-cloud`, `p47-relationship`, `c47-initial`; for each of the 15 cases: `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded`; on a read-back whose outputs were not all retrieved, `<output>_unavailable_reason` for each output that was not |
 | 48 | Extract Geometry from Point Clouds with one setter skipped | 2026 target only | none | none | none |
 | 49 | Does Generate Geometry Relationship Summary work when the list entry carries its item type instead of `Any`? | worker | `p49-geometry`, `p49-shipped`, `p49-relationship`; with the feature check: `p49-feature-shipped`, `p49-feature-typed` | `feature_check` (feature check steps only) | outcome kind, MP code and output retrieval |
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared | none | none | none |
@@ -1661,17 +1661,21 @@ or count. It never records a value, a name from the job, or a path.
   `C47`, the cloud the cases name. Both must succeed with MP code 2; anything else
   stops the run before any case names an object that was not made. `c47-initial`
   reads `R47`'s associations before anything is set. Each case then sends one Set
-  step, `p47-<case>`, and reads the associations back with `c47-<case>`. Only a
-  read-back that succeeds records list counts and comparison flags, never the lists themselves: it compares every list in memory with the list the
-  shipped request names (the `<list>_match_control` flags keep their earlier name)
-  and records `variation_succeeded`, where false means the case's Set step did not
-  succeed. When `c47-initial` records it, it is false, because no Set step precedes
-  it. The counts and flags describe the state observed after the attempt; the outcome alone does not
-  show whether anything was rolled back. A read-back that ends in `MpFailed` or
-  `OutputRetrievalFailed` is recorded and the run goes on; it records neither counts nor flags, so read its outcome and its per-output retrieval statuses. For a case read-back, read whether the Set succeeded from the preceding `p47-<case>` step's outcome; `c47-initial` has no preceding Set step. Any
-  other read-back outcome, such as a rejected `Relationship Name` setter or an
-  unknown completion, stops the run. No case is a control that must succeed: whether SA accepts the shipped
-  sequence on a geometry relationship is itself one of the cases. The cases share
+  step, `p47-<case>`, and reads the associations back with `c47-<case>`. For each
+  retrieved list, the harness records its count and whether it matches the list
+  in the shipped request (`<list>_match_control`). It compares the entries in
+  memory and never records them. The `variation_succeeded` flag describes the
+  preceding Set step. It is false for `c47-initial`, which has no preceding Set.
+  The observed state alone cannot establish whether a change was rolled back.
+  The run continues after a read-back ends in `MpFailed` or
+  `OutputRetrievalFailed`. An `MpFailed` read-back has no counts or flags.
+  Check the preceding Set step's own outcome. If an `OutputRetrievalFailed`
+  read-back includes all five output states, it records `variation_succeeded`,
+  the counts and comparisons for the lists retrieved and a reason for each
+  unavailable output (see below). Any other read-back outcome, such as a rejected
+  `Relationship Name` setter or unknown completion, stops the run. Whether SA
+  accepts the shipped sequence on a geometry relationship is itself one of
+  the questions. No case is a control that must succeed. The cases share
   `R47`, so each starts from what the cases before it left. They run in this order:
   - `shipped`: all four lists, the shipped sequence, with the ignore-empty flag true;
   - `omit-individual-points-ignore`, `empty-individual-points-ignore`,
@@ -1687,6 +1691,46 @@ or count. It never records a value, a name from the job, or a path.
 
   The `only-*` cases and the empty `Individual Points` are probe 47's own
   variations; see the variation rules under [Design](#design).
+
+  **Why a list was not retrieved.** A public Get reports a refused list getter
+  and an undecodable list as `sdk-output-retrieval-failed`. A getter that throws
+  produces `sdk-output-getter-faulted`. Read the MP result code separately.
+  Codes 2 and 4 both allow output retrieval. The worker's private result
+  distinguishes the causes. An `OutputRetrievalFailed` read-back records each as
+  `<output>_unavailable_reason`, where `<output>` is `relationship_type`,
+  `individual_points`, `point_groups`, `point_clouds` or `objects`. The value is one
+  of five fixed words, never text from SA:
+
+  | Reason | Meaning |
+  |---|---|
+  | `getter-refused` | The list getter returned false. |
+  | `value-malformed` | The list getter returned true with a value the worker could not decode as that list. |
+  | `sdk-call-faulted` | The getter threw. |
+  | `encoding-rejected` | The worker read a value it could not send to the harness. |
+  | `unspecified` | No more specific cause. A refused `Relationship Type` records this, because only list getters separate the first two causes. |
+
+  A retrieved list without entries records `<list>_count` = `0`. When the
+  worker withholds the output states the record has no counts or reasons.
+  Use the worker built from the same revision as the harness. Worker protocol
+  version 27 distinguished getter faults and encoding failures but could not
+  distinguish a refused list getter from an undecodable list. Version 28
+  rejects a version 27 peer before any step runs.
+
+  These reasons have not been observed in a licensed session. This target's
+  session 5 record was made before them and holds only per-output retrieval
+  statuses, so it does not say which cause a failed list getter had. Neither
+  `getter-refused` nor `value-malformed` shows by itself that a list has no entries,
+  and Briosa keeps reporting both as a failed Get until a licensed observation
+  settles it. To collect that observation, run the worker phase with `--probe 47`
+  alone on a scratch job and read, for every `c47-<case>`, the reason of each list
+  beside what the preceding `p47-<case>` sent. What that run cannot show:
+  - whether a list that records a reason holds entries in SA. The harness has no
+    other reader for the associations, so that needs an independent reading of the
+    relationship in SA, at least after `c47-initial` and one `only-*` case;
+  - what a `value-malformed` value was: no list at all, or a list with an entry the
+    worker could not read;
+  - `Point Clouds` or `Objects` skipped or sent empty beside the other lists, which
+    no case does.
 - **Probe 49.** Generate Geometry Relationship Summary covers geometry
   relationships, and `R1` is a points-to-points relationship, so `p49-geometry`
   first makes `R49`, a plane fit of `G1`. It must succeed with MP code 2; anything

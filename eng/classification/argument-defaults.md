@@ -48,7 +48,13 @@ summarizes what changes.
    follows, with one more row, after licensed session 3 (2026-11-09,
    [#363](https://github.com/spatialanalyzer/briosa/pull/363)): probe 33 showed
    that SA runs USMN correctly with the setter skipped, and that the SDK setter
-   refuses an empty list.
+   refuses an empty list. The four `Set Relationship Associated Data` lists
+   (`Individual Points`, `Point Groups`, `Point Clouds` and `Objects`) follow,
+   with four more rows, after licensed session 5 (2026-12-11,
+   [#556](https://github.com/spatialanalyzer/briosa/issues/556)): probe 47
+   showed that SA accepts the command with one list sent and the other three
+   setters skipped. Each list is omitted on its own, and at least one of the
+   four is still required.
 3. **An explicit empty value is rejected before dispatch** with
    InvalidArgument and NotStarted (`request-validation-failed`), as a missing
    required field is. The one exception is the USMN nominals group, which the
@@ -57,7 +63,9 @@ summarizes what changes.
    collection and object names, as probe 1 sent it (Q2). An explicit empty plane
    name is rejected, because SA rejects it with a blocking dialog. A repeated
    field has no separate empty form: its empty list is the absent value. So the
-   USMN excluded-groups list omits its setter when empty, as when absent.
+   USMN excluded-groups list omits its setter when empty, as when absent. The
+   four relationship lists are list messages, which do have presence: a list
+   that is set without entries is an explicit empty value and is rejected.
 4. **Unobserved arguments keep their behavior** until a licensed probe settles
    them: the other F6 arguments and the optional scalars in the appendix. The
    relationship tolerance and constraint stay required, and the clients change
@@ -94,6 +102,7 @@ the field type (Q1):
 | `FileReference` | The message is set, but `path` is empty or whitespace. |
 | `string` | Empty or whitespace. |
 | `ToleranceVectorOptions` | The message is set with no limits; it is sent as all eight limits disabled. |
+| `PointNameList`, `CollectionObjectNameList` | The message is set, but `values` has no entries. |
 | `repeated` fields | An empty list. It is the absent value on the wire, so it behaves like absent. |
 | scalars and enums | Not applicable. An explicit 0 or false is a value; `UNSPECIFIED` is treated like absent. |
 
@@ -129,7 +138,7 @@ Behavior values:
 
 ## Rows
 
-The 73 rows below apply to both targets. SA 2026.1.0529.7 has an additional
+The 77 rows below apply to both targets. SA 2026.1.0529.7 has an additional
 `optional_omit` row for `Extract Geometry From Point Clouds`. The server
 skips the `Bounding Points` setter for an absent wrapper and rejects a
 present wrapper with no values. This operation is unavailable on SA
@@ -137,18 +146,22 @@ present wrapper with no values. This operation is unavailable on SA
 
 | Category | Rows | Arguments | Change in major 3 |
 |---|---:|---|---|
-| `optional_omit` | 9 | USMN `Nominals Group Name (blank for none)`; `Template Chart Name (optional)`; `Profile File Name (optional)`; `Resulting 'High' Plane Name`; `Resulting 'Low' Plane Name`; `Starting Condition Geometry (optional)` of the three fit operations (#311); USMN `Groups to be Excluded` (probe 33) | Absent: rejected → omitted. Explicit empty: stays rejected, except the nominals group, which is sent blank, and the excluded groups, whose empty list is the absent value. |
+| `optional_omit` | 13 | USMN `Nominals Group Name (blank for none)`; `Template Chart Name (optional)`; `Profile File Name (optional)`; `Resulting 'High' Plane Name`; `Resulting 'Low' Plane Name`; `Starting Condition Geometry (optional)` of the three fit operations (#311); USMN `Groups to be Excluded` (probe 33); `Individual Points`, `Point Groups`, `Point Clouds` and `Objects` of `set_relationship_associated_data` (probe 47, #556) | Absent: rejected → omitted. Explicit empty: stays rejected, except the nominals group, which is sent blank, and the excluded groups, whose empty list is the absent value. A `set_relationship_associated_data` request without any of its four lists stays rejected. |
 | `required_clients_align` | 8 | `Tolerance` and `Constraint` of `make_group_to_group_relationship`, `make_group_to_nominal_group_relationship`, `make_point_to_point_relationship` and `make_points_to_points_relationship` | None on the server. The clients make both required. |
 | `unchanged_pending_probe` | 2 | `ask_for_point_name` `Initial Value`; `import_sa_file` `Selected Collections (optional)` | None. Neither was probed. |
 | `removed_in_major_3` | 6 | The callout view and instrument wildcard getters (#308); the callout view list, Circle Line Mode and mirror frame plane setters (#310); the `construct_polygonized_surface_from_point_clouds` `Mesh Orientation` setter (#309) | The operation is removed: #308 and #310 by #320, #309 after licensed session 2. |
 | `required_risky_default` | 47 | R1: 6 joints. R2: 4 weather fields. R3: 1 and R4: 2 scale factors. R5: 22 model-link parameters and the robot parameter value. R6: 3 indexes. R7: 8 names and patterns. | Absent: sent as 0, false or blank → rejected (R2 values only when `set_automatically` is false). R7 explicit empty: sent blank → rejected. |
 | `default_flip` | 1 | `measure_existing_single_point_manual_guide` `Measure Immediately` | Absent: false → true. |
 
-The twelve F6 arguments are 8 of the 9 `optional_omit` rows (the 5 D2 point 2
+The twelve F6 arguments are 8 of the 13 `optional_omit` rows (the 5 D2 point 2
 arguments and the 3 fit seeds), the 2 `unchanged_pending_probe` rows, and the
 two `make_points_to_points_relationship` rows. The ninth `optional_omit` row,
 the USMN excluded groups, came from
 [briosa-dotnet#39](https://github.com/spatialanalyzer/briosa-dotnet/issues/39).
+The last four, the `set_relationship_associated_data` lists, came from
+[#556](https://github.com/spatialanalyzer/briosa/issues/556), after major 3
+shipped. Their `current_*` columns are still the contract 2.0 behavior, which
+major 3 kept until that change.
 
 ## Optional-input coverage
 
@@ -166,11 +179,12 @@ the server does when the field is absent.
 | A default is sent when absent | 31 | 9 |
 | Implemented in total | 83 | 57 |
 
-Major 3 moved eight of the nine `optional_omit` inputs from rejected to omitted
+Major 3 moved eight of the `optional_omit` inputs from rejected to omitted
 in these files (six on 2024, whose label-based list does not include the plane
-names). The ninth, USMN `Groups to be Excluded`, is not marked optional in
-either target's evidence, so these files do not list it. Every input still
-rejected when absent has a defaults-table row.
+names). The other five, USMN `Groups to be Excluded` and the four
+`set_relationship_associated_data` lists, are not marked optional in either
+target's evidence, so these files do not list them. Every input still rejected
+when absent has a defaults-table row.
 
 **2026** reads the committed inventory: every input whose presence is
 `optional`. An operation matches when its descriptor MP step is the same text
@@ -225,7 +239,9 @@ same status on both targets.
   `targets/<target>/docs/testing/evidence/probe-session-2-<target>-2026-10-25.md`.
   The excluded-groups row, which licensed session 3 settled, cites
   `targets/<target>/docs/testing/evidence/probe-session-3-<target>-2026-11-09.md`,
-  which [#370](https://github.com/spatialanalyzer/briosa/pull/370) added.
+  which [#370](https://github.com/spatialanalyzer/briosa/pull/370) added. The
+  four relationship-list rows, which licensed session 5 settled, cite
+  `targets/<target>/docs/testing/evidence/probe-session-5-<target>-2026-12-11.md`.
   Nothing is transferred between targets. For example, the
   2026 record shows a blocking "Template Chart Not found" dialog for a template
   name that matches no chart, which the 2024 session did not exercise.
@@ -248,6 +264,25 @@ same status on both targets.
   list omits the setter and is never sent. Because excluding `G3` does not
   change the solution, the probe cannot tell a skipped setter from one that SA
   kept from the control.
+- Probe 47 in licensed session 5 ran `Set Relationship Associated Data` on a
+  plane-fit geometry relationship on both targets. With one list sent and the
+  other three setters skipped, SA returned MP code 2 for `Individual Points`,
+  for `Point Groups` and for `Point Clouds`. Every request that sent `Objects`
+  on that relationship returned MP code 3 after a warning dialog, alone or with
+  other lists, and every request that ran without it returned MP code 2. What
+  the records leave open:
+  - On 2024, the SDK setter refused an empty `Individual Points` list and an
+    empty `Point Groups` list (`ArgumentRejected`) before `ExecuteStep`. The
+    2026 session did not run those cases, and neither session sent an empty
+    `Point Clouds` or `Objects` list. An explicit empty list stays rejected on
+    both targets.
+  - Only 2024 has a record of SA accepting an `Objects` list: an earlier run on
+    a points-to-points relationship, where all four lists returned MP code 2.
+  - No read-back succeeded. Each ended in an output retrieval failure with MP
+    code 2, so the records show neither the lists' contents nor whether a
+    skipped setter keeps or clears what the relationship held. They also do not
+    show why a list getter fails, so a failed getter is not read as an empty
+    list.
 - No licensed observation covers the relationship tolerance and constraint,
   `Initial Value`, `Selected Collections`, or the R1 to R7 fields. Requiring the
   R1 to R7 fields needs none, because rejecting before dispatch sends nothing
@@ -270,6 +305,12 @@ empty strings.
   [briosa-dotnet#44](https://github.com/spatialanalyzer/briosa-dotnet/pull/44)).
   Contract 2.0 rejected that default call; major 3 accepts it and omits the
   setter, so no client signature changes.
+- **Relationship associated-data lists.** Not reviewed against the clients for
+  these rows; the follow-up is tracked on
+  [#556](https://github.com/spatialanalyzer/briosa/issues/556). A request that
+  sets all four lists is unchanged, so a client that requires all four keeps
+  working. To offer the change, a client makes each list optional, leaves the
+  field unset when the caller omits it, and supplies at least one list.
 - **Template chart and profile file.** All six require them today. In major 3
   they become optional with no default value, and the field is left unset when
   omitted. Dotnet and py take the template chart as a positional parameter,

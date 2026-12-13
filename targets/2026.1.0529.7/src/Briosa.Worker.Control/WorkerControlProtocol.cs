@@ -2,12 +2,14 @@ namespace Briosa.Worker.Control;
 
 public static class WorkerControlProtocol
 {
+    // 28 distinguishes a refused reference-list getter from an undecodable list.
+    // A version 27 peer would reject these reasons after the step had run.
     // 27: VerifyExecution carries the exact target version and whether the host
     // holds a matching connected-SA attestation; the worker reads the connected SA
     // version with the readiness probe and arms execution only when the identity
     // rule allows it. 26: the response budget is 1 MiB. A host and worker that
     // disagree on the version fail at Ready, before any command runs.
-    public const int CurrentVersion = 27;
+    public const int CurrentVersion = 28;
 
     /// <summary>
     /// The private request budget: the largest encoded frame the host may send
