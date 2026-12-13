@@ -117,10 +117,13 @@ public partial class MainWindow : Window
         try { await action(_closing.Token); ActionText.Text = "Action completed. Review the current state before continuing."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         {
-            ActionText.Text = DesktopActionFeedback.Unconfirmed(_session.HasServer);
-            if (exception is DesktopActionRejectedException rejection) ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
-            // A server that could not answer releases its selection once its exit is established.
-            else _session.ReconcileExit();
+            if (exception is DesktopActionRejectedException rejection)
+                ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
+            else
+            {
+                _session.ReconcileExit();
+                ActionText.Text = DesktopActionFeedback.Unconfirmed(_session.HasServer);
+            }
         }
         finally { _busy = false; if (!_exiting) Render(_session.State); }
     }

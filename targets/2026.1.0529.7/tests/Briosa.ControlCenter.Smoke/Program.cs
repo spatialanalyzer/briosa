@@ -174,6 +174,40 @@ internal static class Program
             window.Exit();
         }
 
+        // Run the action handlers directly, past the operator confirmation dialog.
+        foreach (var click in new[] { "Stop", "Restart", "Start SDK" })
+        {
+            instance = DesktopProtocol.NewInstance();
+            DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
+            using var session = new DesktopSession(package, instance);
+            var window = new MainWindow(session);
+            var running = Status(instance, SpatialAnalyzerSdkState.Stopped, 0);
+            var poll = Serve(instance, running);
+            Pump(window.ObserveAsync());
+            Pump(poll);
+            if (!session.State.Available || !session.State.CanManage)
+                throw new InvalidOperationException("The poll must establish a managed server.");
+
+            if (click == "Start SDK")
+            {
+                // Return a successful preflight, then close the action pipe without replying.
+                var last = Serve(instance, running, null);
+                Pump(window.RunAsync(token => session.ActAsync(DesktopAction.StartSdk, 0, token)));
+                if (Pump(last)[1].Action != DesktopAction.StartSdk)
+                    throw new InvalidOperationException("The action never reached the server.");
+            }
+            else
+            {
+                DesktopStore.MarkExit(instance, clean: true);
+                Pump(window.RunAsync(click == "Stop" ? session.StopAsync : session.RestartAsync));
+            }
+            if (window.IsBusy || session.HasServer || window.Current.Available || window.Current.CanManage ||
+                ((Button)window.FindName("StopButton")).IsEnabled ||
+                ((TextBlock)window.FindName("ActionText")).Text != DesktopActionFeedback.Unconfirmed(false))
+                throw new InvalidOperationException(click + " kept an exited server actionable or offered Refresh.");
+            window.Exit();
+        }
+
         instance = DesktopProtocol.NewInstance();
         DesktopStore.SaveOwnership(new(instance, DesktopProtocol.NewCredential()));
         using (var session = new DesktopSession(package, instance))
@@ -189,7 +223,7 @@ internal static class Program
             ((Button)window.FindName("StartSdkButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             PumpUntil(() => !window.IsBusy);
             if (session.HasServer || window.Current.Heading != "Server exited" ||
-                !((TextBlock)window.FindName("ActionText")).Text.StartsWith("The action could not be confirmed.", StringComparison.Ordinal))
+                ((TextBlock)window.FindName("ActionText")).Text != DesktopActionFeedback.Unconfirmed(false))
                 throw new InvalidOperationException("A lost server must end the action and release the exited instance.");
             window.Exit();
         }
@@ -208,7 +242,7 @@ internal static class Program
     }
 
     // Answers one request per reply, each on a fresh listener, then closes it.
-    private static Task<DesktopRequest[]> Serve(string instance, params DesktopReply[] replies) => Task.Run(async () =>
+    private static Task<DesktopRequest[]> Serve(string instance, params DesktopReply?[] replies) => Task.Run(async () =>
     {
         var requests = new DesktopRequest[replies.Length];
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -218,7 +252,8 @@ internal static class Program
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await pipe.WaitForConnectionAsync(timeout.Token);
             requests[i] = await DesktopProtocol.ReadAsync<DesktopRequest>(pipe, timeout.Token);
-            await DesktopProtocol.WriteAsync(pipe, replies[i], timeout.Token);
+            if (replies[i] is { } reply) await DesktopProtocol.WriteAsync(pipe, reply, timeout.Token);
+            else DesktopStore.MarkExit(instance, clean: true);
         }
         return requests;
     });

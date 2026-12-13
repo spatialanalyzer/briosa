@@ -138,8 +138,18 @@ public sealed class DesktopSession : IDisposable
             await RefreshAsync(preflight.Token).ConfigureAwait(false);
         }
         if (!State.Available || !State.CanManage) throw new InvalidOperationException("Server management is unavailable.");
-        var reply = await DesktopProtocol.SendAsync(new(Instance, action, _ownership.Credential,
-            reviewedSdkGeneration), cancellationToken).ConfigureAwait(false);
+        DesktopReply reply;
+        try
+        {
+            reply = await DesktopProtocol.SendAsync(new(Instance, action, _ownership.Credential,
+                reviewedSdkGeneration), cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // The last successful observation preceded the failed exchange.
+            State = State.Unavailable();
+            throw;
+        }
         LastReply = reply;
         State = DesktopState.FromReply(reply);
         HistoricalUnknownOutcome |= State.OutcomeUnknown;
@@ -152,7 +162,11 @@ public sealed class DesktopSession : IDisposable
         // The selected instance's own registration names its process, even when another server
         // from the same package registered more recently.
         _ownedProcess ??= DesktopStore.OpenServer(Instance, _packageDirectory);
-        if (_ownedProcess is null) throw new InvalidOperationException("The exact owned process could not be established.");
+        if (_ownedProcess is null)
+        {
+            State = State.Unavailable();
+            throw new InvalidOperationException("The exact owned process could not be established.");
+        }
         await ActAsync(DesktopAction.StopServer, State.Sdk?.SdkGeneration ?? 0, cancellationToken).ConfigureAwait(false);
         // The observation starts after the accepted reply, sized from the host bound it carries.
         await DesktopStopWait.ObserveAsync(_ownedProcess.WaitForExitAsync,
