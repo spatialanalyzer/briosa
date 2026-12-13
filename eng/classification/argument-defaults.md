@@ -290,7 +290,8 @@ same status on both targets.
 
 ## Client impact
 
-The client facts come from the clients' `origin/main` (0.4.0: briosa-dotnet
+Except for the relationship lists below, the client facts come from the
+clients' `origin/main` (0.4.0: briosa-dotnet
 `8f80e50`, briosa-js `3f8c87c` for the F6 rows and `6d861a7` for the R1 to R7
 rows, briosa-py `6289610`). For every
 row, the two packages of each client are identical, and no client pre-validates
@@ -305,12 +306,16 @@ empty strings.
   [briosa-dotnet#44](https://github.com/spatialanalyzer/briosa-dotnet/pull/44)).
   Contract 2.0 rejected that default call; major 3 accepts it and omits the
   setter, so no client signature changes.
-- **Relationship associated-data lists.** Not reviewed against the clients for
-  these rows; the follow-up is tracked on
-  [#556](https://github.com/spatialanalyzer/briosa/issues/556). A request that
-  sets all four lists is unchanged, so a client that requires all four keeps
-  working. To offer the change, a client makes each list optional, leaves the
-  field unset when the caller omits it, and supplies at least one list.
+- **Relationship lists.** The reviewed
+  [.NET](https://github.com/spatialanalyzer/briosa-dotnet/issues/69) (`ae3672ff`),
+  [JavaScript](https://github.com/spatialanalyzer/briosa-js/issues/75) (`621fbf22`)
+  and [Python](https://github.com/spatialanalyzer/briosa-py/issues/79) (`f04b2533`)
+  clients require all four associated-data lists on both targets and the
+  bounding points on SA 2026.1.0529.7. Existing calls that supply these
+  inputs keep working. To support the
+  [new omissions](../../docs/development/argument-defaults-migration.md#relationship-lists),
+  leave each omitted wrapper absent. A caller still supplies at least one
+  associated-data list on an update.
 - **Template chart and profile file.** All six require them today. In major 3
   they become optional with no default value, and the field is left unset when
   omitted. Dotnet and py take the template chart as a positional parameter,

@@ -270,6 +270,21 @@ local argument error. The rule also decides three related cases:
   exactly one of `external_path` and `embedded_file`, and absent options get
   the server's default.
 
+For `SetRelationshipAssociatedData`, the four lists are individually
+optional. The caller supplies at least one of `individual_points`,
+`point_groups`, `point_clouds` and `objects`. A client leaves the wrapper
+absent for each omitted list. A supplied empty list stays present and fails
+validation. The server checks the group as a whole if all four are absent.
+The `ignore_empty_arguments` flag defaults to true and an explicit false
+is preserved. Neither value makes an empty wrapper valid.
+
+On SA 2026.1.0529.7, `ExtractGeometryFromPointClouds` also accepts an
+absent `bounding_points` wrapper. A supplied boundary must be nonempty.
+The relationship and cloud names, `seed_points` and `geometry_type` are
+required. SA 2024.1.0508.5 has no such operation. See the
+[relationship list migration](../development/argument-defaults-migration.md#relationship-lists)
+for server version requirements.
+
 `FilterProximitySettings`, which the three Auto Filter operations take, is a
 named case: every first-party client requires all eleven of its members, with
 no client defaults. The server rejects an absent proximity mode, so the rule
