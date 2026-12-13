@@ -201,16 +201,23 @@ internal static class Program
 
                 foreach (var unavailable in new[]
                 {
+                    DesktopState.FromReply(status with { CanManage = false, HostState = "Starting" }),
+                    DesktopState.FromReply(status with { CanManage = false, HostState = "Stopping" }),
+                    DesktopState.FromReply(status with { CanManage = false, SdkStateJson = """{"sdkState":99}""" }),
                     DesktopState.FromReply(status with { CanManage = true }).Unavailable(),
                     new DesktopState().Unavailable("Server startup failed")
                 })
                 {
                     window.Render(unavailable);
+                    var ownership = ((TextBlock)window.FindName("OwnershipText")).Text;
+                    if (ownership.Contains("until", StringComparison.OrdinalIgnoreCase) ||
+                        setup.Text.Contains("Server status is unavailable", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Transitional or unrecognized status cannot predict management access.");
                     if (controls.Any(control => control.IsEnabled) ||
                         setup.Text.Contains("server owner", StringComparison.OrdinalIgnoreCase) ||
                         setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase) ||
                         !setup.Text.Contains("status", StringComparison.OrdinalIgnoreCase) ||
-                        ((TextBlock)window.FindName("OwnershipText")).Text.Contains("Monitoring only", StringComparison.Ordinal))
+                        ownership.Contains("Monitoring only", StringComparison.Ordinal))
                         throw new InvalidOperationException("Losing status must not turn a managed server into an external one.");
                 }
             }

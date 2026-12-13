@@ -54,8 +54,8 @@ public partial class MainWindow : Window
         IncidentText.Text = _session.HistoricalUnknownOutcome && !state.OutcomeUnknown
             ? "An earlier command outcome remains unknown. Starting a new generation does not resolve it." : "";
         // A failed status check disables controls even for a server we launched.
-        bool statusUnknown = _session.HasServer && !state.Available;
-        OwnershipText.Text = statusUnknown ? "Management is unavailable until the server reports its status."
+        bool noRunningStatus = _session.HasServer && !state.Available;
+        OwnershipText.Text = noRunningStatus ? "Management is unavailable in the current server state."
             : state.CanManage ? "Managed by this Control Center · lifecycle actions affect this server and its clients."
             : _session.HasServer ? "Monitoring only · this server belongs to another launcher, or ownership could not be verified." : "Start a managed server to enable lifecycle controls.";
         HostText.Text = state.Host;
@@ -75,8 +75,8 @@ public partial class MainWindow : Window
         RecoverButton.IsEnabled = !_busy && state.CanRecover;
         IdentityFields.IsEnabled = !_busy && !_session.HasServer;
         bool monitoring = _session.HasServer && state.Available && !state.CanManage;
-        SetupStatus.Text = statusUnknown
-            ? "Server status is unavailable. Connection setup can be edited after the selected server exits."
+        SetupStatus.Text = noRunningStatus
+            ? "Check Overview for server status. You can edit connection setup after the selected server exits."
             : monitoring
             ? "Ask the server owner to change fallback evidence in the launch configuration used by the client or launcher, then restart the server."
             : _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
