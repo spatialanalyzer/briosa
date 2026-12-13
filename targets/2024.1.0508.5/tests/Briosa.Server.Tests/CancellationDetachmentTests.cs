@@ -709,7 +709,7 @@ public sealed class CancellationDetachmentTests
         Assert.Equal(WorkerExecutionDisposition.NotStarted, outcome.ExecutionDisposition);
         Assert.Equal(abandonFirst ? WorkerExecutionStatus.ClientCancelled : WorkerExecutionStatus.Unavailable,
             outcome.Status);
-        Assert.Equal(abandonFirst ? "queued-request-abandoned" : "worker-execution-queue-closed",
+        Assert.Equal(abandonFirst ? "queued-request-abandoned" : "sdk-recovery-required",
             outcome.DiagnosticCode);
         Assert.Equal(abandonFirst ? 1 : 0, snapshot.AbandonedRequests);
         Assert.Equal(2, snapshot.AdmittedRequests);

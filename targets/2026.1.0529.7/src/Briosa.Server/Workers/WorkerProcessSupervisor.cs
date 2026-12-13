@@ -567,8 +567,7 @@ internal sealed partial class WorkerProcessSupervisor :
         if (queue is null || queue.IsClosed || queue.Generation != snapshot.Generation ||
             !snapshot.ReadyForExecution)
         {
-            return Unavailable(snapshot.State == WorkerLifecycleState.Ready
-                ? GetExecutionNotReadyDiagnostic(snapshot) : "worker-not-ready", effectiveCorrelationId);
+            return ExecutionNotReady(snapshot, effectiveCorrelationId);
         }
 
         // A reservation covers both mapping and queue handoff. There are no
@@ -598,9 +597,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 durationClass, executionBudget);
             if (!queue.TryWrite(item))
             {
-                return Unavailable(
-                    "worker-execution-queue-closed",
-                    effectiveCorrelationId);
+                return QueueClosed(queue.Generation, effectiveCorrelationId);
             }
 
             handedOff = true;
@@ -616,8 +613,7 @@ internal sealed partial class WorkerProcessSupervisor :
         }
         catch (OperationCanceledException) when (queue.IsClosed)
         {
-            return Unavailable("worker-execution-queue-closed", effectiveCorrelationId)
-                .WithGeneration(queue.Generation);
+            return QueueClosed(queue.Generation, effectiveCorrelationId);
         }
         finally
         {
@@ -727,8 +723,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 item.ReleasePayload(queue);
                 // Shutdown and abandonment race for a queued item; exactly one resolves it.
                 if (item.TryClaim())
-                    Complete(item, Unavailable("worker-execution-queue-closed", item.CorrelationId)
-                        .WithGeneration(item.Generation));
+                    Complete(item, QueueClosed(item.Generation, item.CorrelationId));
             }
         }
     }
@@ -889,16 +884,12 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 queueActivity?.SetTag("briosa.operation", BriosaTelemetry.OperationId(command.OperationId));
             }
-            var generation = Current.Generation;
+            var snapshot = Current;
+            var generation = snapshot.Generation;
             var worker = Worker;
-            if (Current.State != WorkerLifecycleState.Ready || worker is null || item.Generation != Current.Generation ||
-                !Current.ReadyForExecution)
+            if (worker is null || item.Generation != generation || !snapshot.ReadyForExecution)
             {
-                return Unavailable(
-                    Current.State == WorkerLifecycleState.Ready && worker is not null
-                        ? GetExecutionNotReadyDiagnostic(Current)
-                        : "worker-not-ready",
-                    correlationId);
+                return ExecutionNotReady(snapshot, correlationId, workerMissing: worker is null);
             }
 
             // A cancelled length-prefixed exchange cannot safely share its pipe with Stop.
@@ -2007,6 +1998,32 @@ internal sealed partial class WorkerProcessSupervisor :
         int generation,
         bool matchingAttestationConfigured);
 
+
+    private WorkerExecutionOutcome QueueClosed(int generation, Guid correlationId) =>
+        RefusedBeforeDispatch(Current, generation, correlationId, "worker-execution-queue-closed");
+
+    private static WorkerExecutionOutcome ExecutionNotReady(
+        WorkerLifecycleSnapshot snapshot, Guid correlationId, bool workerMissing = false) =>
+        RefusedBeforeDispatch(snapshot, snapshot.Generation, correlationId,
+            snapshot.State == WorkerLifecycleState.Ready && !workerMissing
+                ? GetExecutionNotReadyDiagnostic(snapshot)
+                : "worker-not-ready");
+
+    private static WorkerExecutionOutcome RefusedBeforeDispatch(
+        WorkerLifecycleSnapshot snapshot, int generation, Guid correlationId, string diagnostic)
+    {
+        // A mapping can outlive its queue. A successor's recovery state says
+        // nothing about the generation that accepted the reservation.
+        if (snapshot.Generation == generation &&
+            SpatialAnalyzerSdkLifecycleStateProjection.ToRecoveryState(snapshot) ==
+                global::Briosa.SpatialAnalyzerSdkRecoveryState.RecoveryAvailable)
+        {
+            diagnostic = "sdk-recovery-required";
+        }
+
+        return new(WorkerExecutionStatus.Unavailable, WorkerExecutionDisposition.NotStarted,
+            null, snapshot.Connection, diagnostic, generation, correlationId);
+    }
 
     private static string GetExecutionNotReadyDiagnostic(
         WorkerLifecycleSnapshot snapshot)
