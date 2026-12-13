@@ -21,12 +21,13 @@ internal static class LicensedProbeProgram
           Optional: --activated-sdk-attestation-reference <id> --harness-revision <sha>
               --step-timeout-seconds <5-600> --operator-timeout-seconds <30-1800>
               --exclude-probe <n> (repeatable; a probe number of the selected phase, e.g. 12)
-              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 55 need it; 50 is not prepared)
+              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 56 need it; 50 is not prepared)
+              Run the associated data check alone with --phase worker --probe 56.
           A licensed run pauses at operator checkpoints; answer each by writing its response file
           in the checkpoints folder of the output directory.
           To stop a licensed run without touching SpatialAnalyzer (a license prompt, a dialog that blocks, a hang),
           create the empty file checkpoints\operator-stop.signal in the output directory. Nothing more is sent,
-          started or terminated, and no step is sent again. In session 6 (probes 51 to 55) no dialog is dismissed
+          started or terminated, and no step is sent again. In session 6 (probes 51 to 56) no dialog is dismissed
           for the harness.
           Licensed session 4 (#402) also has --observe-processes, a read-only process observation; run it with
           no other options for its own usage.

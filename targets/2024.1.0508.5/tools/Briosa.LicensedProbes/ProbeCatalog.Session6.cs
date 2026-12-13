@@ -72,7 +72,7 @@ internal static partial class ProbeCatalog
     public static bool IsSessionSix(ProbeStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
-        return step.Probe is "51" or "52" or "53" or "54" or "55";
+        return step.Probe is "51" or "52" or "53" or "54" or "55" or AssociatedDataReadProbe;
     }
 
     /// <summary>Probe 53: the items a highlight request names, in order; empty for any other request.</summary>

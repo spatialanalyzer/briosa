@@ -702,6 +702,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
         public bool ReferenceGettersReceivedVariantWrapper { get; private set; } = true;
 
+        public Func<object, object?>? ReferenceListReply { get; init; }
+
         public bool ReferenceSettersReceivedVariantWrapper { get; private set; } = true;
 
         public bool ContainerGettersReceivedVariantWrapper { get; private set; } = true;
@@ -1229,6 +1231,12 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         {
             Record($"{method}:{name}");
             ReferenceGettersReceivedVariantWrapper &= values is VariantWrapper;
+            if (ReferenceListReply is { } reply)
+            {
+                values = reply(values)!;
+                return true;
+            }
+
             if (name == MalformedOutputName)
             {
                 values = new object[] { 42 };

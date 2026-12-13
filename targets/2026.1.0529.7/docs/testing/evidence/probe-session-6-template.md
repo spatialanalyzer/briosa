@@ -24,8 +24,8 @@ leave the question open.
 | Field | Value |
 | --- | --- |
 | Date (UTC) and runs | |
-| Authorization | the maintainer's go-ahead for S6-P1, S6-W1 and S6-P2, each as given, or which was not given |
-| Agreed rules | the date the proposed rules and decisions G1 to G9 were agreed on #573, and any that differ from the runbook |
+| Authorization | date and scope of the maintainer's approval, including the targets, runs and operator |
+| Agreed rules | date of agreement on the applicable rules and decisions G1 to G9, including any changes to the proposed procedure |
 | Exclusive-use reservation (session 4's D2) | the date the maintainer confirmed it for this session |
 | Merge SHA and harness revision | |
 | Package and SHA-256 | `briosa-<label>-sa-2026.1.0529.7-win-x64.zip`, with the label agreed in G2 |
@@ -42,13 +42,15 @@ leave the question open.
 | --- | --- | --- | --- |
 | S6-P1 public 52, 54 | | completed / stopped (reason) / not run (reason) | `probe-277-public-api` |
 | S6-W1 worker 51, 53 | | | `probe-277-worker` |
+| S6-W2 worker 56 | | | `probe-277-worker` |
 | S6-P2 public 55 | | | `probe-277-public-api` |
 
 Server settings for S6-P1 and S6-P2: the admission arguments, the `InteractionMode`
 setting and the execution watchdog each ran with.
 
-A run that stopped is over (session 4's F1): list the probes it left not run.
-Nothing from it was run again under the same authorization.
+A stopped run is over (session 4's F1). List the probes left unrun. Before a
+later run, record the maintainer's decision for each shared step with unknown completion.
+The session approval alone never permits a repeat.
 
 Operator stop, per run: whether the stop file was created. If it was: the record's
 stop reason (`operator-stop-signal`), its `superseded_stop_reason` if any, the step
@@ -125,6 +127,18 @@ control to compare with (`no-control`).
 Any value the records give as `withheld` (a code, field name or enum value this
 build does not list or define), with its step:
 
+### Probe 56 on the fresh plane
+
+For `p56-plane` and `p56-read` record the dispositions and MP codes. For `p56-read` copy only the
+getter categories. Leave missing or withheld observations unresolved. Do not
+include a name, value, list size or sample entry. A `value-malformed` result is inconclusive
+about list contents. A `retrieved-empty` result cannot show whether the SDK
+replaced the initial empty array.
+
+| Relationship type | Individual points | Point groups | Point clouds | Objects |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
 ## Answers
 
 One line per probe, in plain words, from the observations above. Say what the
@@ -141,11 +155,12 @@ attributed to it.
 - Probe 53 (objects; relationships; per clearing step its `clear_effect`, and for each `not-evaluated` its reason):
 - Probe 54 (frame layout; other layout; export and import separately, each only from a file its own layout wrote):
 - Probe 55 (frame layouts; other layouts; export and import separately; which layouts have no import because their export wrote no file):
+- Probe 56 (which lists were retrieved with no entries, populated, refused or unreadable after MP code 2, and which remain unresolved. A result of `retrieved-empty` does not establish whether the SDK wrote the list):
 
 ## Postflight and process observations
 
 As in the session 4 template: per run, what postflight stopped (after S6-P1 and
-S6-P2, the server that run started; after S6-W1, nothing), each state check's
+S6-P2, the server that run started; after S6-W1 and S6-W2, no server), each state check's
 lines, the follow-up recording after a failed state check, and the
 `process-observation` record's final snapshot status,
 `spatial_analyzer_listed_in_final_snapshot` and residual. After an operator stop
@@ -175,6 +190,7 @@ table names.
 - #551:
 - #554:
 - #555:
+- #556:
 - #558:
 - #573:
 

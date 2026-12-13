@@ -370,6 +370,12 @@ internal static class ProbeSession
             var dispatched = clock.GetUtcNow();
             var outcome = await ExecuteAsync(transport, step, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
+            if (step.Probe == ProbeCatalog.AssociatedDataReadProbe)
+            {
+                // This run records getter categories without the size of the returned data.
+                outcome = outcome with { Size = null };
+            }
+
             if (step.JsonFile is { } observedFile)
             {
                 outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
