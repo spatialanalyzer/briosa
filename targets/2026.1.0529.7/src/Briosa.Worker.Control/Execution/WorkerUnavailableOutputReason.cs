@@ -13,5 +13,17 @@ public enum WorkerUnavailableOutputReason
     SdkCallFaulted = 1,
 
     /// <summary>The getter delivered a value that the private channel cannot encode.</summary>
-    EncodingRejected = 2
+    EncodingRejected = 2,
+
+    /// <summary>
+    /// A reference-list getter returned false after MP success. It does not say why
+    /// SpatialAnalyzer refused, and it is not evidence that the list has no entries.
+    /// </summary>
+    GetterRefused = 3,
+
+    /// <summary>
+    /// A reference-list getter returned true with a value the worker could not decode
+    /// as that list. A list delivered without entries is retrieved, not malformed.
+    /// </summary>
+    ValueMalformed = 4
 }

@@ -7,7 +7,7 @@ namespace Briosa.Worker.Sdk;
 
 internal static class SdkReferenceListCodec
 {
-    private const string Separator = "::";
+    private const string Separator = WorkerReferenceComponent.Separator;
 
     public static object ToComValue(IEnumerable<string> values)
     {
@@ -130,13 +130,12 @@ internal static class SdkReferenceListCodec
         TryParseList<WorkerVectorNameValue, WorkerVectorNameListValue>(value, TryParseVectorName, values =>
             new WorkerVectorNameListValue(values), out result);
 
-    private static string Join(params string[] components)
+    internal static string Join(params string[] components)
     {
-        if (components.Any(component => component is null ||
-            component.Contains(Separator, StringComparison.Ordinal)))
+        if (components.Any(component => !WorkerReferenceComponent.CanJoin(component)))
         {
             throw new ArgumentException(
-                "SpatialAnalyzer reference components cannot contain the '::' separator.");
+                "Reference components cannot contain '::' or begin or end with ':'.");
         }
 
         return string.Join(Separator, components);

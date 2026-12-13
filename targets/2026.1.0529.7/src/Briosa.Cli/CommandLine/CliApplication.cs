@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using System.Text.Json.Nodes;
 using Briosa.Cli.Engine;
 
@@ -182,7 +183,7 @@ internal static class CliApplication
     {
         code = null;
         var text = command.Option("--query");
-        if (text is { Length: 0 or > 200 })
+        if (text is not null && text.EnumerateRunes().Count() is 0 or > 200)
         {
             code = "usage-invalid-value";
             return null;

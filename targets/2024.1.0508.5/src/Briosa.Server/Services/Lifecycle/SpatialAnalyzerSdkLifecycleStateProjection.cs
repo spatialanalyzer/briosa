@@ -122,7 +122,7 @@ internal sealed class SpatialAnalyzerSdkLifecycleStateProjection(
             _ => global::Briosa.SpatialAnalyzerExecutionReadinessState.Unverified
         };
 
-    private static global::Briosa.SpatialAnalyzerSdkRecoveryState ToRecoveryState(
+    internal static global::Briosa.SpatialAnalyzerSdkRecoveryState ToRecoveryState(
         WorkerLifecycleSnapshot snapshot) => snapshot.State switch
         {
             WorkerLifecycleState.Degraded when snapshot.CleanupStatus is

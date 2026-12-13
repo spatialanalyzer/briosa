@@ -320,7 +320,9 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
     private static WorkerMpOutputValue GetOutputValue(
         ISpatialAnalyzerSdkCalls sdk,
         WorkerMpOutputArgument argument) =>
-        !HasExpectedBinding(argument.SdkBinding, ExpectedGetter(argument.Kind))
+        SdkTypedObjectNameCodec.Selects(argument)
+            ? GetTypedObjectName(sdk, argument)
+            : !HasExpectedBinding(argument.SdkBinding, ExpectedGetter(argument.Kind))
             ? new WorkerUnavailableOutput(argument.Name, argument.Kind)
             : argument.Kind switch
             {
@@ -809,6 +811,24 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
                 : CollectionObjectNameDiagnostic(collectionName, objectName));
     }
 
+    // Reads one object with the getter that answers with the object's own type. A refused or
+    // undecodable answer is final: the two-string getter is not tried in its place.
+    private static WorkerMpOutputValue GetTypedObjectName(
+        ISpatialAnalyzerSdkCalls sdk,
+        WorkerMpOutputArgument argument)
+    {
+        var answer = string.Empty;
+        if (!sdk.GetObjectNameArg(argument.Name, ref answer))
+        {
+            return new WorkerUnavailableOutput(argument.Name, argument.Kind, diagnosticCode: "sdk-output-getter-rejected");
+        }
+
+        var retrieved = SdkTypedObjectNameCodec.TryParse(answer, out var parsed, out var diagnosticCode);
+        return WorkerMpOutputValue.FromRetrieval(
+            argument.Name, argument.Kind, retrieved,
+            retrieved ? parsed : null, diagnosticCode: diagnosticCode);
+    }
+
     private static string CollectionObjectNameDiagnostic(
         string collectionName,
         string objectName) =>
@@ -901,10 +921,20 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
         Func<string, WorkerMpValueKind, T, WorkerMpOutputValue> create)
         where T : class
     {
+        // A getter that returns false and a getter that returns a value the worker cannot
+        // decode are different facts, so the private result keeps them apart (#556). Neither
+        // carries a code of its own: the host reports both as the same retrieval failure.
         var value = SdkReferenceListCodec.ToComValue([]);
-        if (!getter(argument.Name, ref value) || !parser(value, out var parsed) || parsed is null)
+        if (!getter(argument.Name, ref value))
         {
-            return new WorkerUnavailableOutput(argument.Name, argument.Kind);
+            return new WorkerUnavailableOutput(
+                argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.GetterRefused);
+        }
+
+        if (!parser(value, out var parsed) || parsed is null)
+        {
+            return new WorkerUnavailableOutput(
+                argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.ValueMalformed);
         }
 
         return create(argument.Name, argument.Kind, parsed);
@@ -1248,6 +1278,9 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
 
         public bool GetCollectionObjectNameRefListArg(string name, ref object values) =>
             Sdk.GetCollectionObjectNameRefListArg(name, ref values);
+
+        public bool GetObjectNameArg(string name, ref string value) =>
+            Sdk.GetObjectNameArg(name, ref value);
 
         public bool GetCollectionVectorGroupNameRefListArg(string name, ref object values) =>
             Sdk.GetCollectionVectorGroupNameRefListArg(name, ref values);

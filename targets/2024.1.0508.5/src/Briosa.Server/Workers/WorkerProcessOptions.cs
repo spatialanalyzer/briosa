@@ -94,9 +94,13 @@ internal sealed record WorkerProcessOptions(
                 $"must not be shorter than '{ExecutionWatchdogTimeoutKey}'");
         }
 
-        var maxRetainedWorkMiB = configuration.GetValue<int?>(MaxRetainedWorkMiBKey) ?? 32;
-        if (maxRetainedWorkMiB is < 1 or > 1024)
-            throw InvalidConfiguration(MaxRetainedWorkMiBKey, "must be between 1 and 1024 MiB");
+        // Parsed here rather than by the configuration binder, whose error quotes the value.
+        var configuredRetainedWork = configuration[MaxRetainedWorkMiBKey];
+        var maxRetainedWorkMiB = 32;
+        if (!string.IsNullOrEmpty(configuredRetainedWork) &&
+            (!int.TryParse(configuredRetainedWork, NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out maxRetainedWorkMiB) || maxRetainedWorkMiB is < 1 or > 1024))
+            throw InvalidConfiguration(MaxRetainedWorkMiBKey, "must be a whole number of MiB from 1 through 1024");
         return new WorkerProcessOptions(executablePath, watchdogTimeout)
         {
             MaxRetainedWorkMiB = maxRetainedWorkMiB,

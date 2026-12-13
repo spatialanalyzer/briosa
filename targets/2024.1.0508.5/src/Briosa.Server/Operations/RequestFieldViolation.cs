@@ -56,8 +56,8 @@ internal sealed partial class RequestFieldViolation : ArgumentException
         new(fieldPath, Api.RequestFieldConstraint.Range);
 
     /// <summary>
-    /// An enum value or named choice the operation does not support on this target, or a
-    /// Boolean value it cannot carry out there.
+    /// An unsupported enum, named choice or Boolean, or a name that cannot
+    /// be joined with the other components of an SDK reference.
     /// </summary>
     public static RequestFieldViolation SupportedChoice(string fieldPath) =>
         new(fieldPath, Api.RequestFieldConstraint.SupportedChoice);

@@ -36,6 +36,9 @@ public sealed class WorkerProcessRegistrationTests
     [Theory]
     [InlineData("0")]
     [InlineData("1025")]
+    [InlineData("notanumber")]
+    [InlineData("2.5")]
+    [InlineData("0x20")]
     public void InvalidRetainedWorkBudgetFailsStartup(string value)
     {
         var configuration = new ConfigurationBuilder()
@@ -51,6 +54,9 @@ public sealed class WorkerProcessRegistrationTests
 
         Assert.Contains(WorkerProcessOptions.MaxRetainedWorkMiBKey,
             exception.Message, StringComparison.Ordinal);
+        // The key and range, never the configured value.
+        Assert.Contains("from 1 through 1024", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("'" + value + "'", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

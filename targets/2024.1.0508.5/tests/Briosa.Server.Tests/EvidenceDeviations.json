@@ -51,6 +51,14 @@
       "kind": "getter-direction",
       "rationale": "Evidence-less getter: the captured 2024 signature records this name only as an input setter and no output. The operation reads the updated value back by the same name with GetCollectionObjectNameArg, as reviewed for 2026. No licensed 2024 observation; at-risk.",
       "provenance": "evidence/sa/2024.1.0508.5/bindings.json: make_collection_object_name_ensure_unique ordinal 0 (setter only); #227; 2026 EvidenceDeviations.json counterpart (#272); #290 first run."
+    },
+    {
+      "command": "Make a Collection Object Name - Runtime Select",
+      "argument": "Resultant Collection Object Name",
+      "binding": "GetObjectNameArg",
+      "kind": "getter-method",
+      "rationale": "The captured 2024 signature gives this output the kind Collection Object Name, from which the binding facts name GetCollectionObjectNameArg. In the licensed diagnosis recorded in #543 on SA 2024.1.0508.5, one completed selection under the ANY filter was read with both getters: GetCollectionObjectNameArg returned the collection and the object name without the object type, and GetObjectNameArg returned collection, name and type in one comma-separated string. A run with a specific filter failed the same way with the first getter. The committed 2024 interop exposes GetObjectNameArg, and the operation reads the type from its answer instead of assuming the requested filter. Only this output changes getter. The corrected RPC has not been run against SA; at-risk.",
+      "provenance": "evidence/sa/2024.1.0508.5/bindings.json: make_collection_object_name_runtime_select ordinal 2; interop/SpatialAnalyzer/2024.1.0508.5/Briosa.SpatialAnalyzer.Interop.PublicApi.txt: GetObjectNameArg; #543 diagnosis; docs/operations/runtime-selected-object-name.md."
     }
   ]
 }

@@ -1444,9 +1444,14 @@ message SetPointsToPointsRelationshipAssociatedDataResult {
 
 message SetRelationshipAssociatedDataRequest {
   optional CollectionItemName relationship_name = 1;
+  // Optional: omitted when absent. A list that is present needs at least one entry. At
+  // least one of individual_points, point_groups, point_clouds and objects is required.
   optional PointNameList individual_points = 2;
+  // Optional: omitted when absent. A list that is present needs at least one entry.
   optional CollectionObjectNameList point_groups = 3;
+  // Optional: omitted when absent. A list that is present needs at least one entry.
   optional CollectionObjectNameList point_clouds = 4;
+  // Optional: omitted when absent. A list that is present needs at least one entry.
   optional CollectionObjectNameList objects = 5;
   optional bool ignore_empty_arguments = 6;
 }

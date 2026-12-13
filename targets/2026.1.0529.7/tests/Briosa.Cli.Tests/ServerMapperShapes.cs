@@ -55,7 +55,7 @@ internal static class ServerMapperShapes
             ("caller-deadline-claimed", "started_outcome_unknown", 11,
                 Transport("ClientCancelled", "StartedOutcomeUnknown", "client-wait-cancelled", deadline: true)),
             ("watchdog-timeout", "started_outcome_unknown", 11,
-                Transport("WatchdogTimeout", "StartedOutcomeUnknown", "worker-watchdog-timeout")),
+                Transport("WatchdogTimeout", "StartedOutcomeUnknown", "worker-execution-watchdog-timeout")),
             ("watchdog-modal-dialog", "started_outcome_unknown", 11,
                 Transport("WatchdogTimeout", "StartedOutcomeUnknown", "sa-modal-dialog-open")),
             ("worker-failure", "started_outcome_unknown", 11, Transport("WorkerFailure", "StartedOutcomeUnknown", "worker-process-exited")),
