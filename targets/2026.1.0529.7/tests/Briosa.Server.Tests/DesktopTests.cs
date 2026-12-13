@@ -350,6 +350,16 @@ public sealed class DesktopTests
     }
 
     [Fact]
+    public async Task ConnectingToAServerThatExitedEndsWithinTheConnectionBound()
+    {
+        // No listener exists for this instance, as after its server exited. The caller supplies no cancellation.
+        var send = DesktopProtocol.SendAsync(new(DesktopProtocol.NewInstance()), CancellationToken.None);
+        var finished = await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(30)));
+        Assert.Same(send, finished);
+        await Assert.ThrowsAsync<TimeoutException>(() => send);
+    }
+
+    [Fact]
     public void OwnershipRequiresACompletePerLaunchCredential()
     {
         var credential = DesktopProtocol.NewCredential();

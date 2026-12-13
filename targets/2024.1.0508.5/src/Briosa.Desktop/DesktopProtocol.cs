@@ -13,6 +13,12 @@ public static class DesktopProtocol
     public const string ModeVariable = "Briosa__Desktop__Mode";
     public const int MaximumMessageBytes = 64 * 1024;
 
+    /// <summary>
+    /// How long one exchange waits for the server's pipe. A server that exited leaves none; an
+    /// accepted action that follows the connection keeps its own server-side bound.
+    /// </summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
+
     public static string NewInstance() => Guid.NewGuid().ToString("N");
     public static string NewCredential() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     public static bool IsInstance(string? value) => value is { Length: 32 } && Guid.TryParseExact(value, "N", out _);
@@ -55,7 +61,7 @@ public static class DesktopProtocol
         ArgumentNullException.ThrowIfNull(request);
         using var pipe = new NamedPipeClientStream(".", PipeName(request.Instance),
             PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
+        await pipe.ConnectAsync(ConnectTimeout, cancellationToken).ConfigureAwait(false);
         await WriteAsync(pipe, request, cancellationToken).ConfigureAwait(false);
         var reply = await ReadAsync<DesktopReply>(pipe, cancellationToken).ConfigureAwait(false);
         if (reply.SchemaVersion != 1 || reply.Instance != request.Instance || reply.Target != Target)

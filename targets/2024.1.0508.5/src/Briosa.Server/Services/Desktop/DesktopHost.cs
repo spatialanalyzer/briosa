@@ -14,8 +14,16 @@ internal sealed class DesktopHost(
     DesktopHostOptions options, IHostApplicationLifetime lifetime, IConfiguration configuration,
     ServerDiscoveryService discovery, SpatialAnalyzerSdkLifecycleCoordinator sdk,
     ISpatialAnalyzerLifecycleStateProvider application, IEnumerable<ILoggerProvider> providers,
-    BriosaLoggingOptions logging, LifecycleAuditLogger? auditLogger = null) : BackgroundService
+    BriosaLoggingOptions logging, LifecycleAuditLogger? auditLogger = null,
+    TimeProvider? timeProvider = null) : BackgroundService
 {
+    /// <summary>The fixed wait used before lifecycle bounds were published; an action never waits less.</summary>
+    internal static readonly TimeSpan FallbackActionBound = TimeSpan.FromMinutes(2);
+
+    /// <summary>Room for the typed outcome to arrive after the server's own lifecycle bound expires.</summary>
+    internal static readonly TimeSpan ActionReplyMargin = TimeSpan.FromSeconds(10);
+
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _clients = new(4, 4);
     private readonly HashSet<Task> _requests = [];
     private string _state = "Starting";
@@ -75,9 +83,7 @@ internal sealed class DesktopHost(
             try
             {
                 var request = await DesktopProtocol.ReadAsync<DesktopRequest>(pipe, readTimeout.Token).ConfigureAwait(false);
-                using var actionTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                actionTimeout.CancelAfter(TimeSpan.FromMinutes(2));
-                var reply = await DispatchAsync(request, actionTimeout.Token).ConfigureAwait(false);
+                var reply = await DispatchAsync(request, stoppingToken).ConfigureAwait(false);
                 using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 writeTimeout.CancelAfter(TimeSpan.FromSeconds(5));
                 await DesktopProtocol.WriteAsync(pipe, reply, writeTimeout.Token).ConfigureAwait(false);
@@ -100,28 +106,34 @@ internal sealed class DesktopHost(
             accepted = false;
             diagnostic = "desktop-host-not-running";
         }
-        if (accepted)
+        if (accepted && request.Action is not (DesktopAction.Status or DesktopAction.StopServer))
         {
-            var started = BestEffortDiagnostics.Timestamp(TimeProvider.System);
+            var started = BestEffortDiagnostics.Timestamp(_clock);
+            // The wait follows the server's own published bound for the action. When it ends, the
+            // coordinator reports whether the action was withdrawn or is still finishing, and that
+            // typed outcome is written as the reply. Nothing is retried.
+            using var bound = new CancellationTokenSource(
+                ActionBound(request.Action, discovery.CreateServerInfo().LifecycleBounds), _clock);
+            using var action = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, bound.Token);
             try
             {
                 switch (request.Action)
                 {
                     case DesktopAction.StartSdk:
-                        await sdk.StartAsync(cancellationToken).ConfigureAwait(false);
+                        await sdk.StartAsync(action.Token).ConfigureAwait(false);
                         break;
                     case DesktopAction.Connect:
-                        await sdk.ConnectAsync(request.ExpectedSdkGeneration, false, cancellationToken).ConfigureAwait(false);
+                        await sdk.ConnectAsync(request.ExpectedSdkGeneration, false, action.Token).ConfigureAwait(false);
                         break;
                     case DesktopAction.Reconnect:
-                        await sdk.ConnectAsync(request.ExpectedSdkGeneration, true, cancellationToken).ConfigureAwait(false);
+                        await sdk.ConnectAsync(request.ExpectedSdkGeneration, true, action.Token).ConfigureAwait(false);
                         break;
                     case DesktopAction.StopSdk:
-                        await sdk.StopAsync(request.ExpectedSdkGeneration, cancellationToken).ConfigureAwait(false);
+                        await sdk.StopAsync(request.ExpectedSdkGeneration, action.Token).ConfigureAwait(false);
                         break;
                     case DesktopAction.RecoverSdk:
                         await sdk.RecoverAsync(request.ExpectedSdkGeneration,
-                            SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay, cancellationToken).ConfigureAwait(false);
+                            SpatialAnalyzerSdkRecoveryMode.ReplaceWithoutReplay, action.Token).ConfigureAwait(false);
                         break;
                 }
             }
@@ -130,12 +142,13 @@ internal sealed class DesktopHost(
                 accepted = false;
                 diagnostic = exception.Detail.DiagnosticCode;
                 auditLogger?.Rejected("Desktop" + request.Action, exception.StatusCode, diagnostic,
-                    TimeProvider.System, started);
+                    _clock, started);
             }
         }
         var endpoint = PublicEndpointConfiguration.Resolve(configuration);
         var address = new UriBuilder("http", endpoint.Address.ToString(), endpoint.Port).Uri;
         var log = providers.OfType<BriosaLogProvider>().SingleOrDefault();
+        // The reply uses the caller's token, never the action bound that may already have expired.
         var applicationState = await application.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         return new DesktopReply
         {
@@ -145,6 +158,27 @@ internal sealed class DesktopHost(
             ServerInfoJson = JsonFormatter.Default.Format(discovery.CreateServerInfo()),
             SdkStateJson = JsonFormatter.Default.Format(sdk.Current), ApplicationStateJson = JsonFormatter.Default.Format(applicationState)
         };
+    }
+
+    /// <summary>
+    /// How long the private channel waits for an accepted lifecycle action: the server's published
+    /// bound for it (Connect and Reconnect may first wait behind an application launch or close) plus
+    /// a reply margin, never less than the earlier fixed wait, and never beyond what a timer can arm.
+    /// </summary>
+    internal static TimeSpan ActionBound(DesktopAction action, LifecycleBounds? bounds)
+    {
+        var milliseconds = action switch
+        {
+            DesktopAction.StartSdk => bounds?.StartSdkMilliseconds ?? 0,
+            DesktopAction.Connect or DesktopAction.Reconnect => (ulong)(bounds?.ConnectSpatialAnalyzerMilliseconds ?? 0) +
+                Math.Max(bounds?.LaunchSpatialAnalyzerMilliseconds ?? 0, bounds?.CloseOwnedSpatialAnalyzerMilliseconds ?? 0),
+            DesktopAction.RecoverSdk => bounds?.RecoverSdkMilliseconds ?? 0,
+            DesktopAction.StopSdk => bounds?.StopSdkMilliseconds ?? 0,
+            _ => 0UL
+        };
+        var published = TimeSpan.FromMilliseconds(checked((long)milliseconds)) + ActionReplyMargin;
+        var bound = published > FallbackActionBound ? published : FallbackActionBound;
+        return bound < ServerLifecycleDiscovery.MaximumArmableTimeout ? bound : ServerLifecycleDiscovery.MaximumArmableTimeout;
     }
 
     public override void Dispose()

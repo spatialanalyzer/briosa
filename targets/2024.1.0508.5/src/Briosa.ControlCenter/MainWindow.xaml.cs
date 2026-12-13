@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly ActivityReader _activity = new();
     private readonly CancellationTokenSource _closing = new();
     private bool _busy;
+    private int _renderedSdkGeneration;
     private bool _initialized;
     private bool _exiting;
     public event EventHandler? ServerStateChanged;
@@ -49,6 +50,8 @@ public partial class MainWindow : Window
     public void Render(DesktopState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        // SDK actions carry the generation shown when the operator chooses them.
+        _renderedSdkGeneration = state.Sdk?.SdkGeneration ?? 0;
         HeadingText.Text = state.Heading;
         GuidanceText.Text = state.Guidance;
         IncidentText.Text = _session.HistoricalUnknownOutcome && !state.OutcomeUnknown
@@ -123,10 +126,21 @@ public partial class MainWindow : Window
         try { await action(_closing.Token); ActionText.Text = "Action completed. Review the current state before continuing."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         {
-            ActionText.Text = DesktopActionFeedback.Unconfirmed(_session.HasServer);
-            if (exception is DesktopActionRejectedException rejection) ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
+            if (exception is DesktopActionRejectedException rejection)
+                ActionText.Text = DesktopActionFeedback.Rejected(rejection.Diagnostic);
+            else
+            {
+                _session.ReconcileExit();
+                ActionText.Text = DesktopActionFeedback.Unconfirmed(_session.HasServer);
+            }
         }
         finally { _busy = false; if (!_exiting) Render(_session.State); }
+    }
+
+    private Task SdkActionAsync(DesktopAction action)
+    {
+        var generation = _renderedSdkGeneration;
+        return RunAsync(token => _session.ActAsync(action, generation, token));
     }
 
     private void NavigationChanged(object sender, SelectionChangedEventArgs e)
@@ -146,9 +160,13 @@ public partial class MainWindow : Window
         ? RunAsync(_session.StopAsync) : Task.CompletedTask;
     public Task RestartServerAsync() => Confirm("Restart this Briosa server? Clients must establish a new runtime generation. Commands will not be replayed, and the replacement SDK stays stopped until explicitly started.")
         ? RunAsync(_session.RestartAsync) : Task.CompletedTask;
-    public Task ReconnectAsync() => RunAsync(token => _session.ActAsync(DesktopAction.Reconnect, token));
-    public Task RecoverAsync() => Confirm("Recover this SDK generation without replaying commands? Ensure competing SDK clients have been closed and the SpatialAnalyzer environment is ready. Any earlier unknown outcome remains unknown.")
-        ? RunAsync(token => _session.ActAsync(DesktopAction.RecoverSdk, token)) : Task.CompletedTask;
+    public Task ReconnectAsync() => SdkActionAsync(DesktopAction.Reconnect);
+    public Task RecoverAsync()
+    {
+        var generation = _renderedSdkGeneration;
+        return Confirm("Recover this SDK generation without replaying commands? Ensure competing SDK clients have been closed and the SpatialAnalyzer environment is ready. Any earlier unknown outcome remains unknown.")
+            ? RunAsync(token => _session.ActAsync(DesktopAction.RecoverSdk, generation, token)) : Task.CompletedTask;
+    }
 
     private async Task ReadActivityAsync()
     {
@@ -209,14 +227,15 @@ public partial class MainWindow : Window
     private async void StartClicked(object sender, RoutedEventArgs e) => await StartServerAsync();
     private async void StopClicked(object sender, RoutedEventArgs e) => await StopServerAsync();
     private async void RestartClicked(object sender, RoutedEventArgs e) => await RestartServerAsync();
-    private async void StartSdkClicked(object sender, RoutedEventArgs e) => await RunAsync(token => _session.ActAsync(DesktopAction.StartSdk, token));
-    private async void ConnectClicked(object sender, RoutedEventArgs e) => await RunAsync(token => _session.ActAsync(DesktopAction.Connect, token));
+    private async void StartSdkClicked(object sender, RoutedEventArgs e) => await SdkActionAsync(DesktopAction.StartSdk);
+    private async void ConnectClicked(object sender, RoutedEventArgs e) => await SdkActionAsync(DesktopAction.Connect);
     private async void ReconnectClicked(object sender, RoutedEventArgs e) => await ReconnectAsync();
     private async void RecoverClicked(object sender, RoutedEventArgs e) => await RecoverAsync();
     private async void StopSdkClicked(object sender, RoutedEventArgs e)
     {
+        var generation = _renderedSdkGeneration;
         if (Confirm("Stop the SDK? Commands will become unavailable and an in-flight command may have an unknown outcome. SpatialAnalyzer stays open."))
-            await RunAsync(token => _session.ActAsync(DesktopAction.StopSdk, token));
+            await RunAsync(token => _session.ActAsync(DesktopAction.StopSdk, generation, token));
     }
     private void CopyEndpointClicked(object sender, RoutedEventArgs e) => CopyEndpoint();
     private void SetupClicked(object sender, RoutedEventArgs e) => Navigation.SelectedIndex = 3;

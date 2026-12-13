@@ -10,5 +10,6 @@
   <ItemGroup>
     <!-- Tests keep the private desktop store and owned launches inside directories of their own. -->
     <InternalsVisibleTo Include="Briosa.Server.Tests" />
+    <InternalsVisibleTo Include="Briosa.ControlCenter.Smoke" />
   </ItemGroup>
 </Project>
