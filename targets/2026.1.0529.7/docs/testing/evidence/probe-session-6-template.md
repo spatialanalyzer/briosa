@@ -86,7 +86,7 @@ never sent.
 | 51 | `p51-radial-signed-z`, `c51-radial-signed-z` | | as above |
 | 51 | `p51-radial-unsigned-z`, `c51-radial-unsigned-z` | | as above |
 | 52 | `p52-zxz-first` | | `angles_readable`, `rotation_discriminates`, `convention`, `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `shipped_outputs_rebuild_input`, `translation_zero`, `second_rz_retrieval`, `matrix_candidate`, `matrix_second_matches_sent` |
-| 52 | `p52-zxz-first-inverse` | | `angles_readable`, `translation_zero`, `rz_outputs_equal`, `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix` |
+| 52 | `p52-zxz-first-inverse` | | `angles_readable`, `translation_zero`, `rz_outputs_equal`, `shipped_outputs_rebuild_input`, `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix` |
 | 52 | `p52-zxz-second`, `p52-zxz-second-inverse` | | as for the `first` rotation |
 | 52 | `p52-zyz-first`, `p52-zyz-first-inverse` | | as above |
 | 52 | `p52-zyz-second`, `p52-zyz-second-inverse` | | as above |

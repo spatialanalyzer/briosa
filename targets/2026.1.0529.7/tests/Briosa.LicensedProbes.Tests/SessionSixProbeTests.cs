@@ -1487,9 +1487,9 @@ public sealed class SessionSixProbeTests
                     Assert.Equal(2, step.Command.OutputArguments.Count(static output => output.Name == "Euler Rz"));
                 });
                 Assert.Equal([forward.Id], inverse.Prerequisites);
-                Assert.Equal(["second_rz_retrieval", "matrix_candidate", "matrix_second_matches_sent"],
+                Assert.Equal(["second_rz_retrieval", "shipped_outputs_rebuild_input", "matrix_candidate", "matrix_second_matches_sent"],
                     forward.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
-                Assert.Equal(["complement_candidate", "complement_agrees_with_matrix"], inverse.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
+                Assert.Equal(["shipped_outputs_rebuild_input", "complement_candidate", "complement_agrees_with_matrix"], inverse.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
 
                 // Exactly one reading of the first two angles fits each rotation.
                 var rotation = SessionSixGeometry.Rotation(values);
@@ -1505,9 +1505,7 @@ public sealed class SessionSixProbeTests
         }
     }
 
-    // What the record says for each thing the decomposition could return. "repeats-first" is the
-    // answer that the shipped retrieval cannot return the second Z rotation; "inconclusive" and
-    // "no-control" are not answers.
+    // A valid inverse control can coexist with a wrong public third angle.
     [Theory]
     [InlineData("distinct", "as-sent", "distinct", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("repeats-first", "as-sent", "repeats-first", "verified", "true", "verified", "supplement-of-first", "true")]
@@ -1537,14 +1535,16 @@ public sealed class SessionSixProbeTests
                 Assert.Equal((complement, rule, agrees),
                     (Observed(record, inverse, "complement_candidate"), Observed(record, inverse, "complement_rule"),
                         Observed(record, inverse, "complement_agrees_with_matrix")));
-                Assert.Equal([retrieval == "distinct", matrix == "verified", matchesSent == "true"], Matched(record, forward));
-                Assert.Equal([complement == "verified", agrees == "true"], Matched(record, inverse));
+                var reconstructs = behaviour == "distinct";
+                Assert.Equal([retrieval == "distinct", reconstructs, matrix == "verified", matchesSent == "true"], Matched(record, forward));
+                Assert.Equal([reconstructs, complement == "verified", agrees == "true"], Matched(record, inverse));
                 if (behaviour is "distinct" or "repeats-first")
                 {
                     Assert.Equal(("true", "true", behaviour == "distinct" ? "as-sent" : "no", "true"),
                         (Observed(record, forward, "first_rz_matches"), Observed(record, forward, "middle_matches"),
                             Observed(record, forward, "shipped_outputs_rebuild_input"), Observed(record, forward, "translation_zero")));
-                    Assert.Equal(behaviour == "distinct" ? "false" : "true", Observed(record, forward, "rz_outputs_equal"));
+                    Assert.Equal(reconstructs ? "false" : "true", Observed(record, forward, "rz_outputs_equal"));
+                    Assert.Equal(reconstructs ? "as-sent" : "no", Observed(record, inverse, "shipped_outputs_rebuild_input"));
                 }
             }
         }

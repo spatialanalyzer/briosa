@@ -370,12 +370,14 @@ internal static partial class ProbeCatalog
                 var forward = $"p52-{sequence}-{name}";
                 ProbeHypothesis[] forwardHypotheses =
                 [
-                    new("the shipped retrieval returns the second Z rotation", "second_rz_retrieval", "distinct"),
+                    new("the public result returns the second Z rotation", "second_rz_retrieval", "distinct"),
+                    new("the three public angles rebuild the input in degrees", "shipped_outputs_rebuild_input", "as-sent"),
                     new("the second Z rotation left in the input rebuilds it", "matrix_candidate", "verified"),
                     new("that rotation is the one the harness sent", "matrix_second_matches_sent", "true")
                 ];
                 ProbeHypothesis[] inverseHypotheses =
                 [
+                    new("the three public angles rebuild the inverse in degrees", "shipped_outputs_rebuild_input", "as-sent"),
                     new("the inverse's first Z rotation gives a second Z rotation that rebuilds the input", "complement_candidate", "verified"),
                     new("it is the same angle as the one left in the input", "complement_agrees_with_matrix", "true")
                 ];

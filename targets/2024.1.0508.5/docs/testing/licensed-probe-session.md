@@ -2029,7 +2029,7 @@ a file name, file content or a hash.
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
 | 51 | For X, Y and Z: does the left-handed frame copy work with the signed axis name, and with the unsigned name of the same axis? The same for the radial projection: does it work, and where does it put the point? One of the two names is the one the build ships and the other is the variation; see below. | worker | `p51-frame`, `c51-frame`; for `<a>` = `x`, `y`, `z`: `p51-copy-signed-<a>`, `c51-copy-signed-<a>`, `p51-copy-unsigned-<a>`, `c51-copy-unsigned-<a>`; the setup steps `s-plane-PS51` and `s-surface-S51`; `p51-active-collection`, `p51-parallel-y`, `c51-parallel-y`; for each `<a>`: `p51-radial-signed-<a>`, `c51-radial-signed-<a>`, `p51-radial-unsigned-<a>`, `c51-radial-unsigned-<a>`. In each pair the step that sends the shipped name runs first | none | which step of each pair is the shipped sequence (`variant.kind`); outcome kind and MP code of every copy and projection; `reversed_axis` and `origin_unchanged`; `projection` |
-| 52 | Does the shipped retrieval return the second Z rotation of a known rotation? Do two other ways give it: the angle computed from the request's own matrix, and the first Rz of the inverse rotation's decomposition? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
+| 52 | Do the public angles rebuild the known rotation and its inverse? Do the matrix check and the first Z angle from the inverse agree? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
 | 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 54 | Do frame-set export and import work with a frame layout, and with one layout that is not a frame layout, each reading only a file written in its own layout? | public; the operator answers | `p54-import-harness-frames`, `c54-harness-frames`, `c54-harness-frame-<i>` (`<i>` = `1`, `2`), `p54-export-frame-layout`, `p54-export-other-layout`, `p54-reimport-frame-layout`, `c54-reimport-frame-layout`, `c54-reimport-frame-layout-frame-<i>`, `p54-import-harness-other`, `c54-import-harness-other`, `c54-import-harness-other-frame-<i>`, `p54-reimport-other-layout`, `c54-reimport-other-layout`, `c54-reimport-other-layout-frame-<i>` | none | MP codes; `frame_count`; per file `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`; per export `data_file_written_by_step`, `data_file_fields`, `data_file_positions`, `data_file_frame_names` and, for the other layout's export, `data_file_equals_control`; per frame read `frame_reading`, `frame_is`, `frame_position_known`, `frame_position`, `frame_rotation`, `frame_data` |
 | 55 | Which of the 44 layouts export the frame set to a file, and which read their own export back as the same three frames? | public; its own run | `p55-import-harness-frames`, `c55-harness-frames`, `c55-harness-frame-<i>`; for each layout `<nn>` (`36` to `43`, then `01` to `35` and `44`): `p55-export-<nn>`, `p55-import-<nn>`, `c55-count-<nn>`, `c55-frame-<i>-<nn>` | none | as probe 54, per layout; `data_file_fields` only for layouts `36` and `01` |
@@ -2167,6 +2167,13 @@ handle until the call ends. Do not retry the step.
     returned angles; `matrix_second_matches_sent` then says whether that angle is
     the one the reading expects for the rotation that was sent.
 
+  On both forward and inverse steps, `shipped_outputs_rebuild_input`
+  compares all three **public** angles with that step's own input. For the
+  [corrected public result](../operations/transform-utilities.md#licensed-reconstruction-check)
+  require `as-sent` in both directions. On older builds the inverse step
+  did not record this check. A distinct public angle does not identify
+  which angle the SDK getter supplied.
+
   The inverse step sends the inverse of the same rotation. Its own first two
   returned angles must rebuild that inverse under the forward step's reading
   (`inverse_angles_rebuild_inverse`): a first angle next to a middle angle that is
@@ -2181,10 +2188,10 @@ handle until the call ends. Do not retry the step.
   rotation's inverse, `invalid-comparison`.
   The exact-target evidence gives both outputs the label `Euler Rz` and a getter
   that takes the label only, so the shipped sequence has no second way to ask.
-  Read the answers this way: `repeats-first` on a forward step says the shipped
-  retrieval cannot return that rotation's second Z angle (unsupported as shipped);
+  A forward result of `repeats-first` failed to return that rotation's second
+  Z angle.
   `inconclusive`, `other-value`, a `convention` of `none` or `ambiguous`,
-  `no-control` and `invalid-comparison` are not answers. A hypothesis printed as
+  `no-control` and `invalid-comparison` leave the comparison open. A hypothesis printed as
   not matched next to one of those is not an answer either. The matrix candidate is
   computed from the request, so it checks the arithmetic against the convention SA
   returned and is not a second SA output. The complement candidate comes from a

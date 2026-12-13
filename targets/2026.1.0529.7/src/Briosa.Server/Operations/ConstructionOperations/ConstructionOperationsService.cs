@@ -745,7 +745,7 @@ internal sealed class ConstructionOperationsService(OperationExecutor operationE
     public override Task<Api.DecomposeTransformIntoDoublesEulerZxzResult> DecomposeTransformIntoDoublesEulerZxz(Api.DecomposeTransformIntoDoublesEulerZxzRequest request, ServerCallContext context) =>
         _operationExecutor.ExecuteAsync(request, context, DecomposeTransformIntoDoublesEulerZxzOperation.Descriptor,
             DecomposeTransformIntoDoublesEulerZxzOperation.CreateCommand, DecomposeTransformIntoDoublesEulerZxzOperation.OutputContracts,
-            DecomposeTransformIntoDoublesEulerZxzOperation.CreateResult);
+            completed => DecomposeTransformIntoDoublesEulerZxzOperation.CreateResult(request, completed));
 
     [OperationImplementation("construction_operations.decompose_transform_into_doubles_euler_zyx")]
     public override Task<Api.DecomposeTransformIntoDoublesEulerZyxResult> DecomposeTransformIntoDoublesEulerZyx(Api.DecomposeTransformIntoDoublesEulerZyxRequest request, ServerCallContext context) =>
@@ -757,7 +757,7 @@ internal sealed class ConstructionOperationsService(OperationExecutor operationE
     public override Task<Api.DecomposeTransformIntoDoublesEulerZyzResult> DecomposeTransformIntoDoublesEulerZyz(Api.DecomposeTransformIntoDoublesEulerZyzRequest request, ServerCallContext context) =>
         _operationExecutor.ExecuteAsync(request, context, DecomposeTransformIntoDoublesEulerZyzOperation.Descriptor,
             DecomposeTransformIntoDoublesEulerZyzOperation.CreateCommand, DecomposeTransformIntoDoublesEulerZyzOperation.OutputContracts,
-            DecomposeTransformIntoDoublesEulerZyzOperation.CreateResult);
+            completed => DecomposeTransformIntoDoublesEulerZyzOperation.CreateResult(request, completed));
 
     [OperationImplementation("construction_operations.decompose_transform_into_doubles_fixed_xyz")]
     public override Task<Api.DecomposeTransformIntoDoublesFixedXyzResult> DecomposeTransformIntoDoublesFixedXyz(Api.DecomposeTransformIntoDoublesFixedXyzRequest request, ServerCallContext context) =>
