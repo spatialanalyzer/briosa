@@ -38,6 +38,15 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
         [("instrument_operations.add_new_instrument", "instrument_type.value")] = "API Radian"
     };
 
+    // The Boolean fields an operation accepts with one value only, because the target cannot
+    // carry out the other, by operation and field path. Like the named choices, the set is
+    // written by hand: a mapping that rejects a Boolean the set does not list fails the
+    // sweep, and so does an entry no mapping enforces.
+    private static readonly HashSet<(string OperationId, string FieldPath)> BooleanChoices =
+    [
+        ("cloud_and_mesh_operations.generate_general_mesh", "json_file.embedded_file")
+    ];
+
     [Fact]
     public void EveryRegisteredOperationHasOneRequestMapping()
     {
@@ -107,6 +116,16 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
             problem => problem.Contains("is not a named choice", StringComparison.Ordinal));
         Assert.Empty(Problems(notes, RequestFieldViolation.SupportedChoice("collection.name"), blankName,
             new HashSet<string>(StringComparer.Ordinal) { "collection.name" }));
+
+        // So is a Boolean the operation accepts with one value only, and the server publishes it.
+        var mesh = Api.GenerateGeneralMeshRequest.Descriptor;
+        var embedded = Change(mesh, "json_file.embedded_file", "true");
+        Assert.Empty(Problems(mesh, RequestFieldViolation.SupportedChoice("json_file.embedded_file"), embedded,
+            new HashSet<string>(StringComparer.Ordinal) { "json_file.embedded_file" }));
+        Assert.Contains(Problems(mesh, RequestFieldViolation.SupportedChoice("json_file.embedded_file"), embedded),
+            problem => problem.Contains("is not a named choice", StringComparison.Ordinal));
+        Assert.Contains(Problems(mesh, RequestFieldViolation.SupportedChoice("clouds_to_mesh"), null),
+            problem => problem.Contains("has no public detail", StringComparison.Ordinal));
     }
 
     // The one deliberately generic argument failure: a null request names no field.
@@ -134,8 +153,9 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
         foreach (var operation in ImplementedOperations())
         {
             var id = operation.Descriptor.OperationId;
-            // The string fields this operation accepts only from the target's list of names.
-            var choicePaths = TextChoices.Keys
+            // The string fields this operation accepts only from the target's list of names,
+            // and the Boolean fields it accepts with one value only.
+            var choicePaths = TextChoices.Keys.Concat(BooleanChoices)
                 .Where(key => key.OperationId == id)
                 .Select(key => key.FieldPath)
                 .ToHashSet(StringComparer.Ordinal);
@@ -211,8 +231,8 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
         Assert.True(unexpected.Count == 0,
             "A request mapping threw something other than a typed violation:\n" + string.Join('\n', unexpected.Take(50)));
         Assert.True(problems.Count == 0, string.Join('\n', problems.Take(80)));
-        // Every hand-written named choice is one its mapping really enforces.
-        foreach (var (operationId, fieldPath) in TextChoices.Keys)
+        // Every hand-written named or Boolean choice is one its mapping really enforces.
+        foreach (var (operationId, fieldPath) in TextChoices.Keys.Concat(BooleanChoices))
         {
             Assert.Contains(
                 $"{operationId} {fieldPath} {Api.RequestFieldConstraint.SupportedChoice}", reported);
@@ -241,8 +261,8 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
             yield return $"'{path}' {violation.Constraint}: {misfit}";
         }
 
-        if (violation.Constraint == Api.RequestFieldConstraint.SupportedChoice && field.FieldType == FieldType.String &&
-            choicePaths?.Contains(path) != true)
+        if (violation.Constraint == Api.RequestFieldConstraint.SupportedChoice &&
+            field.FieldType is FieldType.String or FieldType.Bool && choicePaths?.Contains(path) != true)
         {
             yield return $"'{path}' is not a named choice of this operation";
         }
@@ -335,7 +355,8 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
             FieldType.Fixed32 or FieldType.Fixed64 or FieldType.SFixed32 or FieldType.SFixed64 or FieldType.Double or
             FieldType.Float) => "the field is not a number",
         Api.RequestFieldConstraint.SupportedChoice when field.IsRepeated ||
-            field.FieldType is not (FieldType.Enum or FieldType.String) => "the field is not an enum or a named choice",
+            field.FieldType is not (FieldType.Enum or FieldType.String or FieldType.Bool) =>
+            "the field is not an enum, a named choice or a Boolean",
         Api.RequestFieldConstraint.OneofRequired when field.IsRepeated || field.FieldType != FieldType.Message ||
             field.MessageType.Oneofs.All(oneof => oneof.IsSynthetic) => "the field does not hold a oneof",
         Api.RequestFieldConstraint.Unspecified => "the constraint is unspecified",
@@ -659,7 +680,7 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
     // Each mutation lists the constraints it can cause on the field it changes: an absent
     // field can be required, or read as a blank string or an unspecified choice; a blank
     // string can be blank or not a named choice; a number can be out of range; an enum
-    // value can be unsupported; a list can be empty or have the wrong length.
+    // value or a Boolean can be unsupported; a list can be empty or have the wrong length.
     internal static IEnumerable<Mutation> Mutations(FieldDescriptor field)
     {
         if (field.IsRepeated)
@@ -719,8 +740,7 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
         Api.RequestFieldConstraint[] valueCauses = field.FieldType switch
         {
             FieldType.String => [Api.RequestFieldConstraint.NotBlank, Api.RequestFieldConstraint.SupportedChoice],
-            FieldType.Bool => [],
-            FieldType.Enum => [Api.RequestFieldConstraint.SupportedChoice],
+            FieldType.Bool or FieldType.Enum => [Api.RequestFieldConstraint.SupportedChoice],
             _ => [Api.RequestFieldConstraint.Range]
         };
         foreach (var (name, value) in values)
