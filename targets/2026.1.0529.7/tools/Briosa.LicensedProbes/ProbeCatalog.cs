@@ -52,19 +52,20 @@ internal static partial class ProbeCatalog
     public static TimeSpan WorkerStallClientTimeout { get; } = TimeSpan.FromSeconds(60);
 
     public static IReadOnlyList<string> ProbeNumbers { get; } =
-        [.. Enumerable.Range(1, 56).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
+        [.. Enumerable.Range(1, 57).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
 
     // Run only when --probe names them. Probes 26 to 28 each end their run with a planned
     // stall, and probe 29 needs another server setting, so none can join the default plan.
     // Probes 34 to 37 prepare licensed session 4 (#402); they need optional manual fixtures
     // and create thousands of points, so they run only when selected too. Probes 38 to 50
-    // prepare licensed session 5 (#546) and are opt-in for the same reasons. Probes 51 to 56
-    // prepare licensed session 6 (#573). They need an operator's answers, write files or
-    // require a separate scratch job for the associated data check.
+    // prepare licensed session 5 (#546) and are opt-in for the same reasons. Probes 51 to 57
+    // prepare licensed session 6 (#573). They need an operator's answers or selections, write
+    // files or require a separate scratch job (the associated data check and the single-object
+    // runtime select).
     public static IReadOnlyList<string> OptInProbeNumbers { get; } =
     [
         "26", "27", "28", "29", "34", "35", "36", "37",
-        .. Enumerable.Range(38, 19).Select(static number => number.ToString(CultureInfo.InvariantCulture))
+        .. Enumerable.Range(38, 20).Select(static number => number.ToString(CultureInfo.InvariantCulture))
     ];
 
     // Probe 34: the point counts of the harness's result-size ladder, ascending, so that a
@@ -337,6 +338,7 @@ internal static partial class ProbeCatalog
 
         // Licensed session 6 (#573).
         AddSessionSixPublicProbes(steps);
+        AddSingleObjectSelectProbe(steps);
     }
 
     // Probe 34 (#402, #399, #245): the size of representative list results, as the response

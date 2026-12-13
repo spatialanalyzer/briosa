@@ -6,7 +6,7 @@ using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes.Tests;
 
-// Licensed session 6 (#573): probes 51 to 56 are opt-in, need no manual fixture, and make every
+// Licensed session 6 (#573): probes 51 to 57 are opt-in, need no manual fixture, and make every
 // object and file they use. The tests answer the plan's real sequences with a pretend
 // SpatialAnalyzer, so each record here is made as a licensed run would make it; nothing in this
 // file is an observation of SpatialAnalyzer. This file is identical on both targets.
@@ -14,7 +14,7 @@ public sealed class SessionSixProbeTests
 {
     private static readonly FixedClock Clock = new();
 
-    private static readonly int[] SessionSixProbes = [51, 52, 53, 54, 55, 56];
+    private static readonly int[] SessionSixProbes = [51, 52, 53, 54, 55, 56, 57];
 
     private static readonly string[] Axes = ["x", "y", "z"];
 
@@ -60,7 +60,7 @@ public sealed class SessionSixProbeTests
     };
 
     private static bool IsSessionSix(ProbeStep step) =>
-        int.TryParse(step.Probe, NumberStyles.None, CultureInfo.InvariantCulture, out var probe) && probe is >= 51 and <= 56;
+        int.TryParse(step.Probe, NumberStyles.None, CultureInfo.InvariantCulture, out var probe) && probe is >= 51 and <= 57;
 
     private static IEnumerable<string> FileAreas(ProbePlan plan) =>
         plan.CatalogSteps.Select(static step => step.DataFile?.Area.DirectoryPath).OfType<string>().Distinct(StringComparer.Ordinal);
@@ -640,7 +640,7 @@ public sealed class SessionSixProbeTests
         var numbers = SessionSixProbes.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)).ToList();
         Assert.Equal(numbers, ProbeCatalog.OptInProbeNumbers.Intersect(numbers));
         Assert.Equal(numbers, ProbeCatalog.ProbeNumbers.Intersect(numbers));
-        Assert.DoesNotContain("57", ProbeCatalog.ProbeNumbers);
+        Assert.DoesNotContain("58", ProbeCatalog.ProbeNumbers);
         foreach (var phase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
         {
             var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest());
@@ -2727,7 +2727,7 @@ public sealed class SessionSixProbeTests
         Assert.DoesNotContain(TestSupport.Sentinel, workerJson + workerMarkdown + publicJson + ProbeRecorder.ToMarkdown(publicRecord), StringComparison.Ordinal);
     }
 
-    // What the dry run, the console and the record print for probes 51 to 56 names no harness
+    // What the dry run, the console and the record print for probes 51 to 57 names no harness
     // object and no request value; the runbook holds those.
     [Fact]
     public void NoSessionSixTextNamesAHarnessObjectOrARequestValue()
@@ -2773,7 +2773,8 @@ public sealed class SessionSixProbeTests
     private static readonly (string Name, ProbePhase Phase, int[] Probes)[] RunbookRuns =
     [
         ("S6-P1", ProbePhase.PublicApi, [52, 54]), ("S6-W1", ProbePhase.Worker, [51, 53]),
-        ("S6-W2", ProbePhase.Worker, [56]), ("S6-P2", ProbePhase.PublicApi, [55])
+        ("S6-W2", ProbePhase.Worker, [56]), ("S6-P2", ProbePhase.PublicApi, [55]),
+        ("S6-P3", ProbePhase.PublicApi, [57])
     ];
 
     [Fact]
@@ -2791,7 +2792,7 @@ public sealed class SessionSixProbeTests
         static string Selection(int[] probes) => string.Join(' ', probes);
         static string PhaseName(ProbePhase phase) => phase == ProbePhase.PublicApi ? "public-api" : "worker";
 
-        // The dry runs to check before the session are exactly the four selections the runs use.
+        // The dry runs to check before the session are exactly the five selections the runs use.
         var dryRuns = lines.Where(static line => line.TrimStart().StartsWith("& $probe", StringComparison.Ordinal) && line.Contains("--dry-run", StringComparison.Ordinal))
             .Select(ParseRunbookCommand).ToList();
         Assert.Equal(RunbookRuns.Select(static run => (run.Phase, true, Selection(run.Probes))),
@@ -2819,6 +2820,22 @@ public sealed class SessionSixProbeTests
             // The server arguments in the table are the ones the public dry runs print.
             Assert.Equal(TimeSpan.FromSeconds(150), options.StepTimeout);
             Assert.Null(options.RestoreSaInteractionMode);
+            if (name == "S6-P3")
+            {
+                // This isolated run admits just its selector beyond the standard profile.
+                Assert.Equal(
+                    ["--Briosa:Security:Operations:Profile=standard",
+                     "--Briosa:Security:Operations:Overrides:construction_operations:make_collection_object_name_runtime_select=allow"],
+                    plan.ServerAdmissionArguments);
+                Assert.Equal(firstPublic.ServerSettingArguments, plan.ServerSettingArguments);
+                Assert.All(plan.ServerAdmissionArguments.Concat(plan.ServerSettingArguments),
+                    argument => Assert.Contains("`" + argument + "`", row, StringComparison.Ordinal));
+                Assert.Equal(1, row.Split(":Overrides:").Length - 1);
+                Assert.All(RunbookRuns.Where(static run => run.Name != "S6-P3"), run => Assert.DoesNotContain(":Overrides:",
+                    Assert.Single(lines, line => line.StartsWith("| " + run.Name + " |", StringComparison.Ordinal)), StringComparison.Ordinal));
+                continue;
+            }
+
             Assert.Equal(firstPublic.ServerAdmissionArguments.Concat(firstPublic.ServerSettingArguments),
                 plan.ServerAdmissionArguments.Concat(plan.ServerSettingArguments));
             if (name == "S6-P1")
@@ -2863,6 +2880,7 @@ public sealed class SessionSixProbeTests
         ("<new folder for S6-W1>", @"C:\briosa-573\w1"),
         ("<new folder for S6-W2>", @"C:\briosa-573\w2"),
         ("<new folder for S6-P2>", @"C:\briosa-573\p2"),
+        ("<new folder for S6-P3>", @"C:\briosa-573\p3"),
         (@"<extracted package>\Briosa.Worker.exe", @"C:\briosa-573\package\Briosa.Worker.exe"),
         ("<sha>", new string('b', 40))
     ];
@@ -2909,7 +2927,7 @@ public sealed class SessionSixProbeTests
             : id;
     }
 
-    private static readonly string[] UnansweredRows = ["| 51 |", "| 52 |", "| 53 |", "| 54, 55 |", "| 55 |", "| 56 |"];
+    private static readonly string[] UnansweredRows = ["| 51 |", "| 52 |", "| 53 |", "| 54, 55 |", "| 55 |", "| 56 |", "| 57 |"];
 
     private static readonly string[] WordsThatAreNotAnswers =
     [
@@ -2958,13 +2976,14 @@ public sealed class SessionSixProbeTests
         var worker = Select(ProbePhase.Worker, 51, 53);
         var publicPlan = Select(ProbePhase.PublicApi, 52, 54, 55);
         var readBack = Select(ProbePhase.Worker, 56);
-        var steps = worker.Steps.Concat(publicPlan.Steps).Concat(readBack.Steps)
+        var singleSelect = Select(ProbePhase.PublicApi, 57);
+        var steps = worker.Steps.Concat(publicPlan.Steps).Concat(readBack.Steps).Concat(singleSelect.Steps)
             .Where(static step => IsSessionSix(step) || step.PreparesProbes.Contains("51")).ToList();
 
         // Every planned step is in the probe table, and every pattern there is a planned step.
-        Assert.Equal(31 + 15 + 8 + 18 + 224 + 2, steps.Count);
+        Assert.Equal(31 + 15 + 8 + 18 + 224 + 2 + 2, steps.Count);
         var forms = steps.Select(static step => RunbookForm(step.Id)).Distinct(StringComparer.Ordinal).ToList();
-        Assert.Equal(15 + 8 + 2 + 14 + 7 + 2, forms.Count);
+        Assert.Equal(15 + 8 + 2 + 14 + 7 + 2 + 2, forms.Count);
         Assert.All(forms, form => Assert.Contains("`" + form + "`", section, StringComparison.Ordinal));
         Assert.Equal("p51-copy-unsigned-<a>", RunbookForm("p51-copy-unsigned-z"));
         Assert.Equal("p52-<s>-<r>-inverse", RunbookForm("p52-zyz-second-inverse"));
@@ -2981,7 +3000,17 @@ public sealed class SessionSixProbeTests
         Assert.Contains("every probe 53 highlight step", checkpoints, StringComparison.Ordinal);
         Assert.All(steps.Where(static step => step.Probe == "54" && step.Checkpoints != OperatorCheckpoint.None),
             step => Assert.Contains("`" + step.Id + "`", checkpoints, StringComparison.Ordinal));
-        Assert.All(steps.Where(static step => step.Checkpoints != OperatorCheckpoint.None), static step => Assert.True(step.Probe is "53" or "54"));
+        Assert.All(steps.Where(static step => step.Checkpoints != OperatorCheckpoint.None), static step => Assert.True(step.Probe is "53" or "54" or "57"));
+
+        // Probe 57's two selections have a checkpoint before and after, in a row of their own.
+        var selections = Assert.Single(runbook.Split('\n'), static line => line.Contains("| before and after | #543:", StringComparison.Ordinal));
+        Assert.Equal(2, steps.Count(static step => step.Probe == "57"));
+        Assert.All(steps.Where(static step => step.Probe == "57"), step =>
+        {
+            Assert.Equal(OperatorCheckpoint.Before | OperatorCheckpoint.After, step.Checkpoints);
+            Assert.Contains("`" + step.Id + "`", selections, StringComparison.Ordinal);
+            Assert.DoesNotContain("`" + step.Id + "`", checkpoints, StringComparison.Ordinal);
+        });
         Assert.All(OperatorObservationText.HighlightCounts, word => Assert.Contains("`" + word + "`", section, StringComparison.Ordinal));
         Assert.Contains("`" + ProbeSession.OperatorDetailStop + "`", section, StringComparison.Ordinal);
         Assert.Contains("`" + ProbeSession.DataFileStop + "`", section, StringComparison.Ordinal);
@@ -3038,7 +3067,7 @@ public sealed class SessionSixProbeTests
         Assert.Contains("**This is a template, not evidence.**", template, StringComparison.Ordinal);
         Assert.All(RunbookRuns, run => Assert.Contains("| " + run.Name + " ", template, StringComparison.Ordinal));
         Assert.All(SessionSixProbes, probe => Assert.Contains($"- Probe {probe}", template, StringComparison.Ordinal));
-        Assert.All(steps.Where(static step => step.Probe is "51" or "52" or "54" or "56").Select(static step => step.Id),
+        Assert.All(steps.Where(static step => step.Probe is "51" or "52" or "54" or "56" or "57").Select(static step => step.Id),
             id => Assert.Contains("`" + id + "`", template, StringComparison.Ordinal));
     }
 }

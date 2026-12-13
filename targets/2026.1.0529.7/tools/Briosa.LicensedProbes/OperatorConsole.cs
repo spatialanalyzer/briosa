@@ -23,7 +23,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
     public const string LicenseAbortFileName = "license-prompt-abort.signal";
 
     // Created by the operator at any time, in the checkpoint directory, when SpatialAnalyzer
-    // shows a license prompt or a dialog that blocks, or a step hangs (session 6, #573). Only
+    // shows another unexpected prompt or dialog, or a step hangs (session 6, #573). Only
     // its existence is read, never its content.
     public const string OperatorStopFileName = "operator-stop.signal";
 
@@ -58,7 +58,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         var pendingWait = timeout < OperatorStopSignal.MaximumPendingWait ? timeout : OperatorStopSignal.MaximumPendingWait;
         OperatorStop = OperatorStopSignal.ForFile(Path.Combine(_directory, OperatorStopFileName), _pollInterval, pendingWait);
         Write(string.Create(CultureInfo.InvariantCulture,
-            $"OPERATOR STOP: if SpatialAnalyzer shows a license prompt or a dialog that blocks, or a step hangs, do not click, type or " +
+            $"OPERATOR STOP: for other unexpected prompts, dialogs or hangs, do not click, type or " +
             $"dismiss anything and copy no text: create {DirectoryName}\\{OperatorStopFileName} inside the --output-directory folder. " +
             $"The harness looks for it while it starts, before each step is sent, while a step is pending, while a checkpoint waits and during shutdown. From then on " +
             $"nothing more is sent, started or terminated. A step in flight is waited for at most {pendingWait.TotalSeconds:0.###} s: " +
@@ -184,12 +184,30 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         // blocks is signalled, and the run stops with SpatialAnalyzer left as it is.
         if (ProbeCatalog.IsSessionSix(step))
         {
-            text.Append(timing == OperatorCheckpoint.Before ? "Before this step is sent: " : "This step has returned. ")
-                .Append("Answer none when SpatialAnalyzer shows no dialog and no prompt and responds.\n");
+            var beforeSelection = step.Probe == ProbeCatalog.SingleObjectSelectProbe && timing == OperatorCheckpoint.Before;
+            if (beforeSelection)
+            {
+                text.Append(CultureInfo.InvariantCulture,
+                    $"Check the correct scratch job is open and plane {FixtureNames.Collection}::{FixtureNames.PlaneA} is visible. " +
+                    $"If you cannot see the plane, create {OperatorStopFileName} instead of answering.\n");
+                text.Append("Answer none only when SpatialAnalyzer responds, no dialog or prompt is open and you are ready to select that plane. ")
+                    .Append("While you answer this checkpoint, no selection prompt should be open.\n");
+            }
+            else
+            {
+                text.Append(timing == OperatorCheckpoint.Before ? "Before this step is sent: " : "This step has returned. ")
+                    .Append("Answer none when SpatialAnalyzer shows no dialog and no prompt and responds.\n");
+            }
+
             text.Append(CultureInfo.InvariantCulture,
-                $"If it shows a license prompt or any dialog, or does not respond: do not click, type or dismiss anything, copy no text, " +
-                $"and create the empty file {OperatorStopFileName} in this folder instead of answering. Nothing more is sent then. " +
-                $"A license prompt may also be answered with license-prompt-abort.\n");
+                $"At this checkpoint, if any prompt or dialog is open or SpatialAnalyzer does not respond, do not click, type or dismiss anything. Copy no text.\n" +
+                $"For a license prompt, use {LicenseAbortFileName} or write license-prompt-abort in the checkpoint response file. Do not combine either with {OperatorStopFileName}.\n" +
+                $"For other stops, create the empty file {OperatorStopFileName} in this folder instead of answering. Nothing more is sent then.\n");
+            if (beforeSelection)
+            {
+                text.Append("Only after you answer none, expect one selection prompt. Select only that plane. Stop for any other prompt.\n");
+            }
+
             text.Append(CultureInfo.InvariantCulture, $"Write one line to the matching {ResponseSuffix} file. {OperatorObservationText.RuleFor(step)}\n");
             return text.ToString();
         }
@@ -317,8 +335,8 @@ internal sealed class LicenseAbortSignal
 }
 
 /// <summary>
-/// The operator's stop signal (session 6, #573): SpatialAnalyzer shows a license prompt or a
-/// dialog that blocks, or a step hangs, and the operator touches nothing and creates the signal
+/// The operator's stop signal (session 6, #573) covers unexpected non-license prompts,
+/// dialogs and hangs. The operator touches nothing in SpatialAnalyzer and creates the signal
 /// file. Once seen it stays raised for the rest of the run. The session looks for it before the
 /// transport starts, every <see cref="PollInterval"/> while the transport starts, before each
 /// step, immediately before each dispatch, every <see cref="PollInterval"/> while a step is

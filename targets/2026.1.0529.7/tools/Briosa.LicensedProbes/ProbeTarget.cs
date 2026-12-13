@@ -19,7 +19,7 @@ internal static class ProbeTarget
     // Licensed session 5: probes 38 to 50.
     public const string Session5Issue = "spatialanalyzer/briosa#546";
 
-    // Licensed session 6: probes 51 to 56.
+    // Licensed session 6: probes 51 to 57.
     public const string Session6Issue = "spatialanalyzer/briosa#573";
 
     // Session 5 (#546) probe numbers this target refuses, with the reason --probe prints. The
