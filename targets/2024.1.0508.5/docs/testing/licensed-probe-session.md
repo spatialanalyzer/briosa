@@ -100,7 +100,7 @@ never values.
 | 35 | Do the five corrected callout text setters work ([#220](https://github.com/spatialanalyzer/briosa/issues/220))? | public; opt-in; needs `callout_view` | `p35-*`, `c35-*` |
 | 36 | Does the corrected TCP uncertainty notes getter work (#220)? | public; opt-in; needs `tcp_fixture` | `p36-notes` |
 | 37 | Does the corrected robot `Machine ID` reach Get Robot/Machine Parameter (#220)? | public; opt-in; needs `robot_machine` | `p37-parameter` |
-| 38 | Do the signed axis choices (`+Y Axis`) work on Construct Frame - Copy And Make Left Handed and on a projection parallel to a WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and when `projection_surface` has `construct` true the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
+| 38 | Does the copy reverse the chosen frame axis, and does the parallel projection move along the requested WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and when `projection_surface` has `construct` true the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
 | 39 | Does Generate General Mesh work with both sizes absent, and with 0.05 and 0.25? | public; opt-in | `p39-*`, `c39-*` |
 | 40 | Does Generate General Mesh read or write its JSON file? | public; opt-in | `p40-*`, `c40-*` |
 | 41 | Do the ZXZ and ZYZ decompositions return two different Rz angles? | public; opt-in | `p41-zxz`, `p41-zyz` |
@@ -1554,7 +1554,7 @@ or count. It never records a value, a name from the job, or a path.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
-| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point`, preceded by the setup steps `s-plane-PS38` and `s-surface-S38` when the harness makes the surface | `projection_surface`, which names an existing surface, or with `construct` true the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
+| 38 | Does the left-handed copy reverse Y with `Y Axis`? Does the parallel projection move along Y with `+Y Axis`? | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point`, preceded by the setup steps `s-plane-PS38` and `s-surface-S38` when the harness makes the surface | `projection_surface`, which names an existing surface, or with `construct` true the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
 | 39 | Does Generate General Mesh work with the sizes omitted and with explicit 0.05 and 0.25? Both requests now send those defaults. Server 0.13.0 sent zeros for omitted sizes. A new zero comparison requires explicit zeros. | public | `p39-grid`, `p39-cloud`, `c39-cloud`, `p39-sizes-absent`, `c39-sizes-absent`, `p39-sizes-given`, `c39-sizes-given` | none | MP code per step; the mesh count (`match_count`) |
 | 40 | Does Generate General Mesh read or write the JSON file it names? | public | `p40-grid`, `p40-cloud`, `c40-cloud`, `p40-file-absent`, `p40-file-existing` | none | MP code; `json_file_exists_after` and `json_file_created_or_changed` |
 | 41 | The ZXZ and ZYZ decompositions read both Rz angles through one getter label. Do the two outputs differ? | public | `p41-zxz`, `p41-zyz` | none | per decomposition: `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
@@ -1569,7 +1569,8 @@ or count. It never records a value, a name from the job, or a path.
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared | none | none | none |
 
 - **Probe 38.** The harness frame `F38` has the identity transform. `p38-copy-y`
-  sends the Y choice, which the shipped mapping sends as `+Y Axis`. `c38-frame` and
+  now sends `Y Axis`. Session 5 used `+Y Axis` for the copy and the projection.
+  The parallel projection still sends `+Y Axis`. The checks `c38-frame` and
   `c38-copy` read both working transforms, and the harness names the axis the copy
   reverses. It tries both layouts of the 16 values; if the two readings name
   different axes, it records `ambiguous` and does not choose. The projection request
@@ -1580,8 +1581,8 @@ or count. It never records a value, a name from the job, or a path.
   active collection, so it runs before this step. `p38-project-y` projects `G1::P5` (50, 50, 20)
   along Y onto the projection surface into group `P38PROJ`. `c38-project-point` reads
   `P38PROJ::P5`, which assumes that SA keeps the source point's name;
-  `c38-project-names` records whether it did. Only the parallel projection is sent;
-  the radial one asks the same question.
+  `c38-project-names` records whether it did. This probe runs only the parallel
+  projection. The radial operation needs separate evidence.
 - **The projection surface (probes 38 and 46).** When the manifest's
   `projection_surface` has `construct` true, the harness makes the surface; nobody
   prepares it by hand. `s-plane-PS38` constructs a plane centered at (50, 200, 0)

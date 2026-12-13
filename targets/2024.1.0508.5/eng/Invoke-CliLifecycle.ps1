@@ -109,7 +109,7 @@ function Get-CliLifecycleDiagnostic($Value) {
         'spatial-analyzer-launch-failed', 'spatial-analyzer-not-owned', 'spatial-analyzer-shutdown-timeout',
         'spatial-analyzer-startup-timeout', 'worker-startup-failed', 'worker-startup-timeout',
         'worker-stop-ack-timeout', 'worker-stop-exit-timeout', 'worker-termination-unconfirmed',
-        'worker-watchdog-timeout')
+        'worker-execution-watchdog-timeout')
 }
 
 function Get-CliLifecycleIdentity($Identity) {
