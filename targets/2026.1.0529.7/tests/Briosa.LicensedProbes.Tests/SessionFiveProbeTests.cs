@@ -793,7 +793,7 @@ public sealed class SessionFiveProbeTests
         var variant = steps["p49-relationship"].GetProperty("variant");
 
         Assert.True(record.Completed);
-        Assert.Equal(7, ProbeRecorder.SchemaVersion);
+        Assert.Equal(8, ProbeRecorder.SchemaVersion);
         Assert.Equal(("replace-list-entry-item-type", ProbeCatalog.SummaryListLabel, 0, "Relationship"),
             (variant.GetProperty("kind").GetString(), variant.GetProperty("argument").GetString(),
                 variant.GetProperty("entry_index").GetInt32(), variant.GetProperty("item_type").GetString()));
@@ -1576,7 +1576,7 @@ public sealed class SessionFiveProbeTests
     public void TheRunbooksSessionFiveCommandsAreAcceptedWithExactlyTheirProbes()
     {
         var runbook = File.ReadAllText(Path.Combine(TestSupport.TargetRoot(), "docs", "testing", "licensed-probe-session.md"));
-        var section = runbook[runbook.IndexOf("## Licensed session 5 (#546)", StringComparison.Ordinal)..runbook.IndexOf("## Recording\n", StringComparison.Ordinal)];
+        var section = runbook[runbook.IndexOf("## Licensed session 5 (#546)", StringComparison.Ordinal)..runbook.IndexOf("## Licensed session 6 (#573)", StringComparison.Ordinal)];
         ProbeOptions Command(string after)
         {
             var start = section.IndexOf("```powershell\n", section.IndexOf(after, StringComparison.Ordinal), StringComparison.Ordinal) + "```powershell\n".Length;

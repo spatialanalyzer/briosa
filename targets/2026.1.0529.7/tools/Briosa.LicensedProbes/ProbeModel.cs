@@ -217,6 +217,21 @@ internal sealed record ProbeStep(
     // the step and adds two flags about it to the step's observations; never its path.
     public ProbeJsonFile? JsonFile { get; init; }
 
+    // Probes 54 and 55: the frame-set text file this step's request names, in the harness's own
+    // directory. The session prepares it right before the step and adds flags and a line count
+    // about it to the step's observations; never its path or content.
+    public ProbeDataFile? DataFile { get; init; }
+
+    // Session 6: steps this step is sent only after, each with a Succeeded outcome in this run.
+    // When one of them did not succeed, or was not sent, this step is recorded as
+    // prerequisite-not-met and never sent, and the run goes on. Each is also a prerequisite.
+    public IReadOnlyList<string> OnlyAfterSuccessOf { get; init; } = [];
+
+    // Probe 53: the detail word the operator's answer after this step must hold for the run to
+    // go on (the highlights a control step must have made visible). Any other answer stops the
+    // run, so no later step is sent on a state the operator did not see.
+    public string? RequiredOperatorDetail { get; init; }
+
     // Steps that must run earlier in the same session for this step's result to
     // mean what the plan says (for example a control or a before-count). An
     // operator exclusion that would remove one of them is refused.

@@ -107,7 +107,11 @@ internal enum StepClassification
 
     // Its manual fixture is missing from the manifest (#402); never sent. It is not
     // run, and never a pass.
-    FixtureMissing
+    FixtureMissing,
+
+    // Session 6 (#573): a step it is sent only after did not succeed or was not sent, or the
+    // file an earlier step was to produce is absent; never sent. It is not run, and never a pass.
+    PrerequisiteNotMet
 }
 
 internal sealed record HypothesisResult(string Label, string ObservationKey, string ExpectedValue, bool Matched);
@@ -159,11 +163,11 @@ internal sealed record ProbeSessionRecord(
 
     /// <summary>
     /// Every step that could be sent was observed as planned. Excluded and fixture-missing
-    /// steps were never sent; the record lists them.
+    /// steps, and steps whose prerequisite was not met, were never sent; the record lists them.
     /// </summary>
     public bool Completed => StopReason is null && !DryRun &&
         Steps.All(static step => step.Classification is StepClassification.Observed or StepClassification.Excluded or
-            StepClassification.FixtureMissing);
+            StepClassification.FixtureMissing or StepClassification.PrerequisiteNotMet);
 
     /// <summary>The manifest keys whose absence kept steps from running, in step order.</summary>
     public IReadOnlyList<string> MissingFixtures =>
@@ -172,7 +176,8 @@ internal sealed record ProbeSessionRecord(
 
     /// <summary>The run ended, as planned, in its stall step's stall: that step's completion is unknown.</summary>
     public bool EndedInPlannedStall => Steps.LastOrDefault(static step =>
-        step.Classification is not (StepClassification.Excluded or StepClassification.FixtureMissing)) is
+        step.Classification is not (StepClassification.Excluded or StepClassification.FixtureMissing or
+            StepClassification.PrerequisiteNotMet)) is
     {
         Classification: StepClassification.Observed, Step.ExpectedStall: not null
     };
@@ -198,6 +203,14 @@ internal static class ProbeSession
 
     // Probe 40: the harness could not prepare the JSON file a step names, so the step was not sent.
     public const string JsonFileStop = "json-file-not-prepared";
+
+    // Probes 54 and 55: the harness could not prepare the frame-set file a step names, so the
+    // step was not sent.
+    public const string DataFileStop = "data-file-not-prepared";
+
+    // Probe 53: the operator's answer after a control step did not hold the detail the step
+    // requires (the highlights it must have made visible), so nothing later is sent.
+    public const string OperatorDetailStop = "operator-observation-not-as-required";
 
     /// <summary>Records the plan without starting any transport.</summary>
     public static ProbeSessionRecord DryRun(ProbePlan plan, TimeProvider clock)
@@ -291,6 +304,14 @@ internal static class ProbeSession
                 continue;
             }
 
+            // Session 6: a step sent only after other steps succeeded. When one of them did not
+            // succeed in this run, or was not sent, this step is never sent and the run goes on.
+            if (step.OnlyAfterSuccessOf.Any(id => !history.TryGetValue(id, out var earlier) || earlier.Kind != ProbeOutcomeKind.Succeeded))
+            {
+                records.Add(PrerequisiteNotMet(step));
+                continue;
+            }
+
             ordinal++;
 
             // Defence in depth: the plan already proves this, and the session
@@ -350,6 +371,30 @@ internal static class ProbeSession
                 continue;
             }
 
+            // Probes 54 and 55: the frame-set file is prepared right before the step. A file an
+            // earlier step was to produce and did not is a prerequisite that was not met: the step
+            // is never sent and the run goes on. A file the harness cannot prepare stops the run.
+            if (step.DataFile is { } dataFile)
+            {
+                var preparation = dataFile.Prepare();
+                if (preparation == ProbeDataFilePreparation.NotProduced)
+                {
+                    ordinal--;
+                    records.Add(PrerequisiteNotMet(step) with { OperatorObservations = operatorObservations });
+                    continue;
+                }
+
+                if (preparation != ProbeDataFilePreparation.Ready)
+                {
+                    records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(DataFileStop), StepClassification.Refused, [], null)
+                    {
+                        OperatorObservations = operatorObservations
+                    });
+                    (stoppedAt, stopReason) = (step.Id, DataFileStop);
+                    continue;
+                }
+            }
+
             console.Dispatching(step, ordinal, plan.Steps.Count);
             var dispatched = clock.GetUtcNow();
             var outcome = await transport.ExecuteAsync(step, cancellationToken).ConfigureAwait(false);
@@ -358,6 +403,12 @@ internal static class ProbeSession
             {
                 outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
             }
+
+            if (step.DataFile is { } observedDataFile)
+            {
+                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedDataFile.Observe()) };
+            }
+
             console.Completed(step, ordinal, plan.Steps.Count, outcome, elapsed);
             history[step.Id] = outcome;
 
@@ -366,17 +417,13 @@ internal static class ProbeSession
             var stalled = step.ExpectedStall?.Matches(outcome) == true;
             var accepted = stalled || step.Acceptable.Accepts(outcome);
             bool? requirement = step.Requirement is null || !accepted ? null : step.Requirement.IsSatisfied(history, outcome);
-            // An inconclusive comparison with the fixture evaluates none of the step's hypotheses.
-            List<HypothesisResult> hypotheses = Observations.IsInconclusive(outcome.Observations) ? [] : step.Hypotheses
-                .Select(hypothesis => new HypothesisResult(hypothesis.Label, hypothesis.ObservationKey, hypothesis.ExpectedValue,
-                    string.Equals(outcome.Fact(hypothesis.ObservationKey), hypothesis.ExpectedValue, StringComparison.Ordinal)))
-                .ToList();
 
             // Whatever the outcome, the operator records and dismisses any dialog
             // before anything else is sent.
             // A license prompt signalled while the step ran: its own result stands, and no
             // checkpoint or later step follows.
             var unanswered = false;
+            var detailMissing = false;
             var licensePrompt = licenseAbort.Raised;
             if (!licensePrompt && step.Checkpoints.HasFlag(OperatorCheckpoint.After))
             {
@@ -389,6 +436,22 @@ internal static class ProbeSession
                 {
                     operatorObservations.Add(new OperatorObservation(OperatorCheckpoint.After, after));
                     licensePrompt = OperatorObservationText.IsLicensePromptAbort(after);
+
+                    // Probe 53: a control step whose visible effect the operator did not report.
+                    detailMissing = !licensePrompt && step.RequiredOperatorDetail is { } detail &&
+                        !OperatorObservationText.HasDetail(after, detail);
+
+                    // Probe 53: no getter reads highlight state, so the count the operator reports
+                    // joins the step's observations, where the step's hypotheses can name it.
+                    if (!licensePrompt && ProbeCatalog.AsksHighlightCount(step) &&
+                        OperatorObservationText.HighlightCountOf(after) is { } shown)
+                    {
+                        outcome = outcome with
+                        {
+                            Observations = WithFileFlags(outcome.Observations, Observations.Of((OperatorObservationText.HighlightCountKey, shown)))
+                        };
+                        history[step.Id] = outcome;
+                    }
                 }
 
                 if (licensePrompt)
@@ -396,6 +459,12 @@ internal static class ProbeSession
                     licenseAbort.Raise();
                 }
             }
+
+            // An inconclusive comparison with the fixture evaluates none of the step's hypotheses.
+            List<HypothesisResult> hypotheses = Observations.IsInconclusive(outcome.Observations) ? [] : step.Hypotheses
+                .Select(hypothesis => new HypothesisResult(hypothesis.Label, hypothesis.ObservationKey, hypothesis.ExpectedValue,
+                    string.Equals(outcome.Fact(hypothesis.ObservationKey), hypothesis.ExpectedValue, StringComparison.Ordinal)))
+                .ToList();
 
             if (accepted && requirement != false)
             {
@@ -419,6 +488,10 @@ internal static class ProbeSession
                 else if (stalled)
                 {
                     stalledAt = step.Id;
+                }
+                else if (detailMissing)
+                {
+                    (stoppedAt, stopReason) = (step.Id, OperatorDetailStop);
                 }
 
                 if (licensePrompt && stopReason is null)
@@ -495,6 +568,8 @@ internal static class ProbeSession
     private static ProbeStepRecord Excluded(ProbeStep step) => new(step, null, StepClassification.Excluded, [], null);
 
     private static ProbeStepRecord FixtureMissing(ProbeStep step) => new(step, null, StepClassification.FixtureMissing, [], null);
+
+    private static ProbeStepRecord PrerequisiteNotMet(ProbeStep step) => new(step, null, StepClassification.PrerequisiteNotMet, [], null);
 
     // A step that is never sent by design, or else not run yet.
     private static ProbeStepRecord Unsent(ProbePlan plan, ProbeStep step) =>

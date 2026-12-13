@@ -19,6 +19,9 @@ internal static class ProbeTarget
     // Licensed session 5: probes 38 to 50.
     public const string Session5Issue = "spatialanalyzer/briosa#546";
 
+    // Licensed session 6: probes 51 to 55.
+    public const string Session6Issue = "spatialanalyzer/briosa#573";
+
     // Session 5 (#546) probe numbers this target refuses, with the reason --probe prints. The
     // 2026 target has every prepared session 5 probe.
     public static IReadOnlyDictionary<string, string> UnavailableProbes { get; } =

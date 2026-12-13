@@ -26,7 +26,11 @@ internal static class ProbeRecorder
     // 6 adds the connected SpatialAnalyzer runtime version and identity evidence source.
     // 7 (#546) adds the "replace-list-entry-item-type" variant with its "entry_index" and
     // "item_type", and per step "json_file" (whether the harness wrote the file before the step).
-    public const int SchemaVersion = 7;
+    // 8 (#573) adds the "unsigned-axis-name" and "signed-axis-name" variants (the one a step has
+    // is the family the shipped sequence does not send), the "prerequisite-not-met"
+    // classification, and per step "data_file" (the frame-set file's role),
+    // "only_after_success_of" and "required_operator_detail".
+    public const int SchemaVersion = 8;
 
     public static string FileStem(ProbeSessionRecord record)
     {
@@ -247,6 +251,27 @@ internal static class ProbeRecorder
         {
             json.WriteNull("json_file");
         }
+
+        if (step.DataFile is { } dataFile)
+        {
+            json.WriteStartObject("data_file");
+            json.WriteString("role", DataFileRoleName(dataFile.Role));
+            json.WriteBoolean("compares_with_control", dataFile.ComparesWithControl);
+            json.WriteEndObject();
+        }
+        else
+        {
+            json.WriteNull("data_file");
+        }
+
+        json.WriteStartArray("only_after_success_of");
+        foreach (var id in step.OnlyAfterSuccessOf)
+        {
+            json.WriteStringValue(id);
+        }
+
+        json.WriteEndArray();
+        WriteNullable(json, "required_operator_detail", step.RequiredOperatorDetail);
 
         if (step.MeasuresResponseSize && record.Outcome is not null)
         {
@@ -499,6 +524,14 @@ internal static class ProbeRecorder
             text.Append(CultureInfo.InvariantCulture, $"\nNot run: {string.Join(", ", notRun.Select(static id => $"`{id}`"))}.\n");
         }
 
+        var notMet = record.Steps.Where(static step => step.Classification == StepClassification.PrerequisiteNotMet).Select(static step => step.Step.Id).ToList();
+        if (notMet.Count > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                    $"\nNever sent, because a step they are sent only after did not succeed or the file an earlier step was to produce is absent: {string.Join(", ", notMet.Select(static id => $"`{id}`"))}. ")
+                .Append("That is not a pass, and it is not an answer to the step's own question.\n");
+        }
+
         text.Append("\nThese are observations of one bounded session, not vendor guarantees. ")
             .Append("Maintainer follow-up tasks are recorded below before this draft is committed.\n\n## Follow-up\n\n- (maintainer)\n");
         return text.ToString();
@@ -637,6 +670,8 @@ internal static class ProbeRecorder
             VariantKind.RecaseArgumentLabel => $"label `{step.Variant.Replacement}` (exact `{step.Variant.ArgumentLabel}`)",
             VariantKind.ReplaceListEntryItemType => string.Create(CultureInfo.InvariantCulture,
                 $"`{step.Variant.ArgumentLabel}` entry {step.Variant.EntryIndex + 1} typed {step.Variant.Replacement}"),
+            VariantKind.UnsignedAxisName => $"`{step.Variant.ArgumentLabel}` unsigned axis name",
+            VariantKind.SignedAxisName => $"`{step.Variant.ArgumentLabel}` signed axis name",
             VariantKind.ReplaceStepText => string.Equals(step.Command.StepName, step.ShippedCommand.StepName, StringComparison.Ordinal)
                 ? "step text (shipped by this target)"
                 : "step text (not shipped by this target)",
@@ -655,6 +690,11 @@ internal static class ProbeRecorder
         if (record.Classification == StepClassification.FixtureMissing)
         {
             return $"Not run: the manifest has no `{record.Step.RequiredFixture}`; not sent and not a pass.";
+        }
+
+        if (record.Classification == StepClassification.PrerequisiteNotMet)
+        {
+            return "Not run: a step it is sent only after did not succeed, or the file an earlier step was to produce is absent; not sent and not a pass.";
         }
 
         var outcome = record.Outcome;
@@ -760,6 +800,8 @@ internal static class ProbeRecorder
         VariantKind.RecaseArgumentLabel => "recase-argument-label",
         VariantKind.ReplaceStepText => "replace-step-text",
         VariantKind.ReplaceListEntryItemType => "replace-list-entry-item-type",
+        VariantKind.UnsignedAxisName => "unsigned-axis-name",
+        VariantKind.SignedAxisName => "signed-axis-name",
         _ => "shipped"
     };
 
@@ -770,7 +812,15 @@ internal static class ProbeRecorder
         StepClassification.Refused => "refused",
         StepClassification.Excluded => "excluded",
         StepClassification.FixtureMissing => "fixture-missing",
+        StepClassification.PrerequisiteNotMet => "prerequisite-not-met",
         _ => "not-run"
+    };
+
+    public static string DataFileRoleName(ProbeDataFileRole role) => role switch
+    {
+        ProbeDataFileRole.AbsentBefore => "absent-before",
+        ProbeDataFileRole.HarnessWritten => "harness-written",
+        _ => "produced-earlier"
     };
 
     private static string Cell(string value) => value.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);

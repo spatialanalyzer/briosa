@@ -299,20 +299,27 @@ internal static class OperatorObservationText
     public const string HighlightShown = "highlight-shown";
     public const string HighlightNotShown = "highlight-not-shown";
 
+    // Probe 53: how many of the step's two named harness objects, or relationships, show a
+    // highlight in SpatialAnalyzer after the step.
+    public static IReadOnlyList<string> HighlightCounts { get; } = ["highlights-0", "highlights-1", "highlights-2"];
+
+    public static string HighlightCount(int shown) => HighlightCounts[shown];
+
     public static IReadOnlyList<string> Answers { get; } = [None, DialogSeen, DialogDismissed, LicensePromptAbort];
 
-    // The callout lines of probe 35, the InteractionMode registry digit of probe 25, and the
-    // highlight state of probe 44.
+    // The callout lines of probe 35, the InteractionMode registry digit of probe 25, the
+    // highlight state of probe 44, and the highlight count of probe 53.
     public static IReadOnlyList<string> Details { get; } =
     [
         LinesShown, LinesNotShown, HighlightShown, HighlightNotShown,
-        .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture))
+        .. Enumerable.Range(0, 10).Select(static digit => "registry-" + digit.ToString(CultureInfo.InvariantCulture)),
+        .. HighlightCounts
     ];
 
     public const string Rule =
         "Write one of none, dialog-seen, dialog-dismissed or license-prompt-abort, optionally followed by one or two of " +
-        "lines-shown, lines-not-shown, highlight-shown, highlight-not-shown or registry-<digit>, separated by single spaces. " +
-        "Nothing else is accepted.";
+        "lines-shown, lines-not-shown, highlight-shown, highlight-not-shown, registry-<digit> or highlights-<0, 1 or 2>, " +
+        "separated by single spaces. Nothing else is accepted.";
 
     public static bool TryNormalize(string raw, out string observation)
     {
@@ -343,7 +350,9 @@ internal static class OperatorObservationText
     /// <summary>
     /// <see cref="TryNormalize(string, out string)"/> for one checkpoint. A probe 44 after-checkpoint
     /// is the only measurement of highlight state, so unless it is license-prompt-abort the answer
-    /// names exactly one of highlight-shown and highlight-not-shown.
+    /// names exactly one of highlight-shown and highlight-not-shown. A probe 53 after-checkpoint
+    /// of a step that asks for the highlight count names exactly one of highlights-0,
+    /// highlights-1 and highlights-2 in the same way.
     /// </summary>
     public static bool TryNormalize(string raw, ProbeStep step, OperatorCheckpoint timing, out string observation)
     {
@@ -353,20 +362,54 @@ internal static class OperatorObservationText
             return false;
         }
 
-        if (timing != OperatorCheckpoint.After || !string.Equals(step.Probe, ProbeCatalog.HighlightProbe, StringComparison.Ordinal) ||
-            IsLicensePromptAbort(observation))
-        {
-            return true;
-        }
-
+        // A highlight count belongs only to the after-checkpoint of a step that asks for it, so
+        // every other checkpoint accepts exactly what it accepted before probe 53.
         var words = observation.Split(' ');
-        if (words.Count(static word => word is HighlightShown or HighlightNotShown) == 1)
+        if ((timing != OperatorCheckpoint.After || !ProbeCatalog.AsksHighlightCount(step)) &&
+            words.Any(static word => HighlightCounts.Contains(word, StringComparer.Ordinal)))
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        if (timing != OperatorCheckpoint.After || IsLicensePromptAbort(observation))
         {
             return true;
         }
 
-        observation = string.Empty;
-        return false;
+        if (string.Equals(step.Probe, ProbeCatalog.HighlightProbe, StringComparison.Ordinal) &&
+            words.Count(static word => word is HighlightShown or HighlightNotShown) != 1)
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        if (ProbeCatalog.AsksHighlightCount(step) && words.Count(static word => HighlightCounts.Contains(word, StringComparer.Ordinal)) != 1)
+        {
+            observation = string.Empty;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether a normalized answer holds one detail word.</summary>
+    public static bool HasDetail(string observation, string detail)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(detail);
+        return observation.Split(' ').Skip(1).Contains(detail, StringComparer.Ordinal);
+    }
+
+    // Probe 53: the observation key under which a step records the count the operator reported.
+    public const string HighlightCountKey = "operator_highlights_shown";
+
+    /// <summary>The count a normalized answer reports ("0", "1" or "2"), or null when it reports none.</summary>
+    public static string? HighlightCountOf(string observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        var word = observation.Split(' ').Skip(1).FirstOrDefault(static word => HighlightCounts.Contains(word, StringComparer.Ordinal));
+        return word?[^1..];
     }
 
     /// <summary>The operator reported a license prompt: nothing more may be sent.</summary>

@@ -502,6 +502,8 @@ internal sealed class ProbePlan
         var byId = steps.ToDictionary(static step => step.Id, StringComparer.Ordinal);
         var silent = setting == Api.SaInteractionMode.Silent;
         var jsonFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dataFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var exportedFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var prefixSet = false;
         var activeCollectionChanged = false;
         foreach (var step in steps)
@@ -618,6 +620,83 @@ internal sealed class ProbePlan
                 Require(jsonFiles.Add(jsonFile.Path), $"Step '{step.Id}' names a JSON file another step names.");
             }
 
+            // Probe 51: the same axis named in the other family (unsigned where the shipped
+            // sequence sends the signed name, signed where it sends the unsigned one), only on the
+            // two reviewed operations and labels, and only after the shipped sequence of the same
+            // operation, with the same axis, ran in the same plan as its control. Applying the
+            // variant above already refused a shipped axis that is not of the other family.
+            if (step.Variant.SentAxisNameFamily is { } sentFamily)
+            {
+                Require(AxisNameVariationApproved(command.OperationId, step.Variant),
+                    $"Step '{step.Id}' sends another axis name outside the reviewed operations and labels.");
+                var shippedAxis = CommandVariant.AxisNameOf(step.ShippedCommand, step.Variant.ArgumentLabel!);
+                Require(shippedAxis is { } shipped && shipped.Family != sentFamily &&
+                    step.Prerequisites.Any(prerequisite => byId[prerequisite].Variant.Kind == VariantKind.Shipped &&
+                        string.Equals(byId[prerequisite].ShippedCommand.OperationId, command.OperationId, StringComparison.Ordinal) &&
+                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis),
+                    $"Step '{step.Id}' sends another axis name without the shipped sequence of the same operation and axis as an earlier control.");
+            }
+
+            // Probe 53: a varied highlight sequence has no getter to read its effect. The operator
+            // answers after it, and an earlier control must have made highlights the operator saw.
+            if (step.Variant.Kind != VariantKind.Shipped && HighlightOperations.Contains(command.OperationId))
+            {
+                Require(step.Checkpoints.HasFlag(OperatorCheckpoint.After) &&
+                    step.Prerequisites.Any(prerequisite => byId[prerequisite].RequiredOperatorDetail is not null),
+                    $"Step '{step.Id}' varies a highlight sequence without an operator answer after it and an earlier control whose highlights the operator confirmed.");
+            }
+
+            // Probe 53: the operator's count is the only measurement of a highlight step's effect,
+            // so every such step has a checkpoint after it.
+            Require(!ProbeCatalog.AsksHighlightCount(step) || step.Checkpoints.HasFlag(OperatorCheckpoint.After),
+                $"Step '{step.Id}' changes highlights that only the operator can report, and has no checkpoint after it.");
+
+            // Probe 53: a required operator answer belongs to a shipped control with a checkpoint
+            // after it, and is a word of the closed vocabulary.
+            if (step.RequiredOperatorDetail is { } requiredDetail)
+            {
+                Require(step.Checkpoints.HasFlag(OperatorCheckpoint.After) && step.Variant.Kind == VariantKind.Shipped &&
+                    step.Acceptable == ProbeOutcomes.Succeeded && step.Kind == ProbeStepKind.Probe &&
+                    OperatorObservationText.Details.Contains(requiredDetail, StringComparer.Ordinal),
+                    $"Step '{step.Id}' requires an operator answer but is not a shipped control with a checkpoint after it, or the answer is not in the vocabulary.");
+            }
+
+            // Session 6: a step sent only after other steps succeeded names them as prerequisites too.
+            Require(step.OnlyAfterSuccessOf.All(id => step.Prerequisites.Contains(id, StringComparer.Ordinal)) &&
+                (step.OnlyAfterSuccessOf.Count == 0 || IsProbeOrCheck(step)),
+                $"Step '{step.Id}' is sent only after a step that is not one of its prerequisites, or is a guard or setup step.");
+
+            // Probes 54 and 55: a frame-set file in the harness's own directory, named by the step's
+            // export or import request. An export names a file that does not exist; an import names
+            // a file the harness writes, or the file an earlier export step of the plan names.
+            var frameSetFile = FrameSetFilePath(step.Request);
+            Require((frameSetFile is null) == (step.DataFile is null),
+                $"Step '{step.Id}' exports or imports a frame set without a harness file, or has a harness file its request cannot name.");
+            if (step.DataFile is { } dataFile)
+            {
+                Require(phase == ProbePhase.PublicApi && step.Kind == ProbeStepKind.Probe &&
+                    string.Equals(frameSetFile, dataFile.Path, StringComparison.Ordinal) &&
+                    string.Equals(Path.GetDirectoryName(dataFile.Path), dataFile.Area.DirectoryPath, StringComparison.Ordinal),
+                    $"Step '{step.Id}' has a frame-set file its public request does not name, or one outside the harness's directory.");
+                var export = step.Request is Api.ExportAsciiFrameSetRequest;
+                Require(export == (dataFile.Role == ProbeDataFileRole.AbsentBefore),
+                    $"Step '{step.Id}' exports to a file that may exist, or imports a file that does not.");
+                if (dataFile.Role == ProbeDataFileRole.ProducedEarlier)
+                {
+                    Require(exportedFiles.TryGetValue(dataFile.Path, out var exporter) &&
+                        step.OnlyAfterSuccessOf.Contains(exporter, StringComparer.Ordinal),
+                        $"Step '{step.Id}' imports a file that no earlier export step names, or is not held back until that export succeeded.");
+                }
+                else
+                {
+                    Require(dataFiles.Add(dataFile.Path), $"Step '{step.Id}' names a frame-set file another step writes.");
+                    if (export)
+                    {
+                        exportedFiles[dataFile.Path] = step.Id;
+                    }
+                }
+            }
+
             // Probe 45 reads SpatialAnalyzer's own auto-vectors prefix: nothing before it may set one.
             if (string.Equals(command.OperationId, AutoVectorsPrefixOperation, StringComparison.Ordinal))
             {
@@ -703,6 +782,32 @@ internal sealed class ProbePlan
     private static bool SeveralOmittedApproved(string operationId, CommandVariant variant) =>
         string.Equals(operationId, AssociatedDataOperation, StringComparison.Ordinal) &&
         variant.OmittedLabels.All(label => ProbeCatalog.AssociatedDataLists.Any(list => string.Equals(list.Label, label, StringComparison.Ordinal)));
+
+    // Probe 51: the two operations whose shipped axis choice a step may send as the name of the
+    // same axis in the other family, each with its axis label.
+    internal const string FrameCopyOperation = "construction_operations.construct_frame_copy_and_make_left_handed";
+
+    internal const string RadialProjectionOperation = "construction_operations.construct_points_at_projection_on_surfaces_radial_from_wcf_axis";
+
+    private static bool AxisNameVariationApproved(string operationId, CommandVariant variant) =>
+        (string.Equals(operationId, FrameCopyOperation, StringComparison.Ordinal) &&
+            string.Equals(variant.ArgumentLabel, ProbeCatalog.FrameCopyAxisLabel, StringComparison.Ordinal)) ||
+        (string.Equals(operationId, RadialProjectionOperation, StringComparison.Ordinal) &&
+            string.Equals(variant.ArgumentLabel, ProbeCatalog.RadialProjectionAxisLabel, StringComparison.Ordinal));
+
+    // Probe 53: the two list highlight operations. No shipped getter reads what they change.
+    private static readonly HashSet<string> HighlightOperations = new(StringComparer.Ordinal)
+    {
+        "view_control.highlight_objects", "view_control.highlight_relationships"
+    };
+
+    // Probes 54 and 55: the path a frame-set export or import request names; null for any other request.
+    private static string? FrameSetFilePath(IMessage request) => request switch
+    {
+        Api.ExportAsciiFrameSetRequest export => export.AsciiFilePath is { EmbeddedFile: false } file ? file.Path : string.Empty,
+        Api.ImportAsciiPredefinedFrameSetFormatsRequest import => import.AsciiFilePath is { EmbeddedFile: false } file ? file.Path : string.Empty,
+        _ => null
+    };
 
     /// <summary>The statement every output carries when manual fixtures are missing (#402).</summary>
     public static string FixtureMissingStatement(IReadOnlyList<string> missingFixtures)
@@ -895,6 +1000,31 @@ internal sealed class ProbePlan
                     .Append("records whether it exists afterwards and whether it was created or changed, never the path or content\n");
             }
 
+            if (step.DataFile is { } dataFile)
+            {
+                text.Append(dataFile.Role switch
+                    {
+                        ProbeDataFileRole.AbsentBefore => "      FRAME-SET FILE: the file does not exist; its directory is one the harness creates for this run; ",
+                        ProbeDataFileRole.HarnessWritten => "      FRAME-SET FILE: the harness writes the file, right before the step, in a directory it creates for this run; ",
+                        _ => "      FRAME-SET FILE: the file an earlier export step of this run names; when it is absent or empty the step is never sent; "
+                    })
+                    .Append("records whether it exists afterwards, whether it was created or changed, and its count of lines with content")
+                    .Append(dataFile.ComparesWithControl ? ", and whether it equals the control export" : string.Empty)
+                    .Append(", never the path or content\n");
+            }
+
+            if (step.OnlyAfterSuccessOf.Count > 0)
+            {
+                text.Append(CultureInfo.InvariantCulture,
+                    $"      sent only after success of: {string.Join(", ", step.OnlyAfterSuccessOf)}; otherwise never sent and recorded as prerequisite-not-met\n");
+            }
+
+            if (step.RequiredOperatorDetail is { } requiredDetail)
+            {
+                text.Append(CultureInfo.InvariantCulture,
+                    $"      OPERATOR ANSWER REQUIRED after the result: {requiredDetail}; any other answer stops the run\n");
+            }
+
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
                 text.Append("      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
@@ -951,6 +1081,8 @@ internal sealed class ProbePlan
                 "recased" => $"{Binding(argument)} \"{step.Variant.Replacement}\" = value (recased from \"{argument.Name}\")",
                 "retyped" => string.Create(CultureInfo.InvariantCulture,
                     $"{Binding(argument)} \"{argument.Name}\" = value, entry {step.Variant.EntryIndex + 1} typed {step.Variant.Replacement} (shipped: Any)"),
+                "unsigned" => $"{Binding(argument)} \"{argument.Name}\" = value, unsigned axis name (shipped: the same axis with a plus sign)",
+                "signed" => $"{Binding(argument)} \"{argument.Name}\" = value, signed axis name with a plus sign (shipped: the unsigned name of the same axis)",
                 _ => $"{Binding(argument)} \"{argument.Name}\" = value"
             });
         }
