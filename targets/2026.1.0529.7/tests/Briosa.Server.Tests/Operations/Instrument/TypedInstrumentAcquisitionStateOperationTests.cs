@@ -40,7 +40,7 @@ public sealed class TypedInstrumentAcquisitionStateOperationTests
         Assert.Equal(
             ["GetBoolArg", "GetCollectionObjectNameArg", "GetColInstIdArg"],
             status.OutputArguments.Select(argument => argument.SdkBinding));
-        Assert.Equal(["status", "status", "status"],
+        Assert.Equal(["status.active", "status.focused_item", "status.instrument"],
             GetCurrentTrappingStatusOperation.OutputContracts.Select(output => output.FieldName));
 
         var setProfile = SetInstrumentMeasurementModeProfileOperation.CreateCommand(new() { Instrument = instrument });

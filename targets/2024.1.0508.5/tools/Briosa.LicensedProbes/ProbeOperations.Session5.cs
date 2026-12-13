@@ -267,7 +267,8 @@ internal static partial class ProbeOperations
             Ops.RelationshipOperations.GetRelationshipAssociatedDataOperation.CreateCommand,
             static (invoker, request, options) => Relationship(invoker).GetRelationshipAssociatedDataAsync(request, options),
             static result => result.Execution,
-            observeWorker: (_, outputs) => AssociatedDataComparison.Observe(control, outputs, applied.Succeeded));
+            observeWorker: (_, outputs) => AssociatedDataComparison.Observe(control, outputs, applied.Succeeded),
+            observeUnretrievedWorker: (_, outputs) => AssociatedDataComparison.ObserveUnretrieved(control, outputs, applied.Succeeded));
     }
 
     // Probe 49 (worker): a non-destructive item-list operation whose shipped mapping sends Any.
@@ -461,6 +462,63 @@ internal static class AssociatedDataComparison
             ("objects_match_control", Observations.Flag(Same(objects, Expected(control.Objects)))),
             ("variation_succeeded", Observations.Flag(variationSucceeded)));
     }
+
+    /// <summary>
+    /// The same read-back when the MP succeeded but at least one getter delivered no usable
+    /// value. A list that was retrieved keeps its count and its comparison. Every other output
+    /// records only why it is unavailable, as one word from a closed list, so a getter that
+    /// returned false can be told from one whose value the worker could not decode.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ObserveUnretrieved(
+        Api.SetRelationshipAssociatedDataRequest control, IReadOnlyList<WorkerMpOutputValue> outputs, bool variationSucceeded)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        ArgumentNullException.ThrowIfNull(outputs);
+        if (outputs.Count != 5)
+        {
+            throw new ArgumentException("The read-back does not have the shipped five outputs.", nameof(outputs));
+        }
+
+        var entries = new List<(string Key, string Value)> { ("variation_succeeded", Observations.Flag(variationSucceeded)) };
+        if (!outputs[0].Retrieved)
+        {
+            entries.Add(("relationship_type_unavailable_reason", UnavailableReason(outputs[0])));
+        }
+
+        void Add(string key, WorkerMpOutputValue output, Func<WorkerMpOutputValue, List<string>> read, IEnumerable<string> sent)
+        {
+            if (!output.Retrieved)
+            {
+                entries.Add(($"{key}_unavailable_reason", UnavailableReason(output)));
+                return;
+            }
+
+            var returned = read(output);
+            entries.Add(($"{key}_count", Observations.Count(returned.Count)));
+            entries.Add(($"{key}_match_control", Observations.Flag(Same(returned, sent))));
+        }
+
+        Add("individual_points", outputs[1],
+            static output => [.. output.RequireValue<WorkerPointNameListValue>().Values
+                .Select(static point => $"{point.CollectionName}::{point.GroupName}::{point.TargetName}")],
+            control.IndividualPoints?.Values.Select(static point => $"{point.CollectionName}::{point.GroupName}::{point.TargetName}") ?? []);
+        Add("point_groups", outputs[2], Names, Expected(control.PointGroups));
+        Add("point_clouds", outputs[3], Names, Expected(control.PointClouds));
+        Add("objects", outputs[4], Names, Expected(control.Objects));
+        return Observations.Of([.. entries]);
+    }
+
+    // Why an output is unavailable, from the worker's private result. The words are fixed here;
+    // no text from the worker or from SpatialAnalyzer reaches a record.
+    internal static string UnavailableReason(WorkerMpOutputValue output) =>
+        (output as WorkerUnavailableOutput)?.Reason switch
+        {
+            WorkerUnavailableOutputReason.GetterRefused => "getter-refused",
+            WorkerUnavailableOutputReason.ValueMalformed => "value-malformed",
+            WorkerUnavailableOutputReason.SdkCallFaulted => "sdk-call-faulted",
+            WorkerUnavailableOutputReason.EncodingRejected => "encoding-rejected",
+            _ => "unspecified"
+        };
 
     // Compared by collection and name; the returned object type is not compared.
     private static List<string> Names(WorkerMpOutputValue output) =>

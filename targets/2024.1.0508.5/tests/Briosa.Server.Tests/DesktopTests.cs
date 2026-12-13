@@ -28,6 +28,35 @@ public sealed class DesktopTests
     }
 
     [Theory]
+    [InlineData(".")]
+    [InlineData("1..2")]
+    [InlineData("2024.1.0508.")]
+    [InlineData(".1.2.3")]
+    [InlineData("2024")]
+    [InlineData("2024.1")]
+    [InlineData("2024.1.0508")]
+    [InlineData("2024.1.0508.5.0")]
+    [InlineData("2024.1.0508.５")]
+    public void ConnectionSetupRejectsIncompleteOrNonNumericVersions(string version)
+    {
+        Assert.Throws<ArgumentException>(() => new DesktopIdentitySettings(version, "record").Validate());
+        Assert.Throws<ArgumentException>(() => new DesktopIdentitySettings(
+            ApplicationVersion: version, ApplicationReference: "record").Validate());
+    }
+
+    [Theory]
+    [InlineData("2024.1.0508.5")]
+    [InlineData("2026.1.0529.7")]
+    public void ConnectionSetupPassesBothExactVersionStringsToTheChild(string version)
+    {
+        var settings = new DesktopIdentitySettings(version, "sdk-record", version, "application-record");
+        var start = new System.Diagnostics.ProcessStartInfo();
+        settings.ApplyTo(start);
+        Assert.Equal(version, start.Environment["Briosa__SpatialAnalyzer__Identity__ActivatedSdk__OperatorAttestation__Version"]);
+        Assert.Equal(version, start.Environment["Briosa__SpatialAnalyzer__Identity__ConnectedSpatialAnalyzer__OperatorAttestation__Version"]);
+    }
+
+    [Theory]
     [InlineData(RuntimeIdentityEvidenceSource.RuntimeVerification, "register the matching SDK")]
     [InlineData(RuntimeIdentityEvidenceSource.OperatorAttestation, "Clear or correct the activated SDK fallback")]
     public void MismatchedSdkCannotConnectAndShowsRecoveryForItsEvidence(

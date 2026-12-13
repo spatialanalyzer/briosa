@@ -1664,6 +1664,9 @@ function Assert-FakeLifecycleTimingHandoffs($Scenario, $Rows, $Replies, $FreshOb
 function Invoke-LicensedLifecycleFakeScenario([string]$Run, [switch]$ConnectFailure) {
     . (Join-Path $PSScriptRoot 'Invoke-CliSmoke.ps1')
     . (Join-Path $PSScriptRoot 'Invoke-CliLifecycle.ps1')
+    Assert-Condition ((Get-CliLifecycleDiagnostic 'worker-execution-watchdog-timeout') -ceq 'worker-execution-watchdog-timeout' -and
+        $null -eq (Get-CliLifecycleDiagnostic 'worker-watchdog-timeout') -and
+        $null -eq (Get-CliLifecycleDiagnostic 'unknown-server-code')) "Lifecycle evidence must preserve only reviewed diagnostics."
     $wire = @{
         run = $Run; endpoint = $endpoint; exe = $cliExecutable
         local_app_data = Join-Path $defaultProfile 'AppData\Local'
@@ -1810,7 +1813,8 @@ function Invoke-SdkLifecycleCli {
 
     $call = Invoke-Cli "call-after-lifecycle-connect" @("call", $readOperation, "--json", "{}", "--endpoint", $endpoint)
     if ($Case -ceq "watchdog") {
-        $fault = Read-Envelope $call "call" "started_outcome_unknown" 11 $readMethod "UNAVAILABLE" -StandardErrorCode "server-diagnostic"
+        $fault = Read-Envelope $call "call" "started_outcome_unknown" 11 $readMethod "UNAVAILABLE"
+        Assert-Condition ($fault.failure.diagnostic_code -ceq "worker-execution-watchdog-timeout") "The watchdog diagnostic was lost."
         Assert-Condition ($fault.failure.kind -ceq "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT") "The watchdog did not terminate dispatch."
         $recover = Invoke-CliLifecycleChange "recover-spatial-analyzer-sdk" "RecoverSpatialAnalyzerSdk" -Generation $generation -Outcome "rejected_locally" -ExitCode 3 -Diagnostic "lifecycle-operator-action-required"
         Assert-Condition ($recover.data.sdk_state.last_incident.termination_kind -ceq

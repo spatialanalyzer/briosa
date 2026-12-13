@@ -901,10 +901,20 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
         Func<string, WorkerMpValueKind, T, WorkerMpOutputValue> create)
         where T : class
     {
+        // A getter that returns false and a getter that returns a value the worker cannot
+        // decode are different facts, so the private result keeps them apart (#556). Neither
+        // carries a code of its own: the host reports both as the same retrieval failure.
         var value = SdkReferenceListCodec.ToComValue([]);
-        if (!getter(argument.Name, ref value) || !parser(value, out var parsed) || parsed is null)
+        if (!getter(argument.Name, ref value))
         {
-            return new WorkerUnavailableOutput(argument.Name, argument.Kind);
+            return new WorkerUnavailableOutput(
+                argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.GetterRefused);
+        }
+
+        if (!parser(value, out var parsed) || parsed is null)
+        {
+            return new WorkerUnavailableOutput(
+                argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.ValueMalformed);
         }
 
         return create(argument.Name, argument.Kind, parsed);

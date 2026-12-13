@@ -110,6 +110,7 @@ internal static class Program
         window.Render(state.Unavailable());
         if (stop.IsEnabled) throw new InvalidOperationException("Stale status enabled management.");
         Save(window, Path.Combine(output, "stale-150-percent.png"), 800, 680, 1.5);
+        CheckMonitoringSetup(output, reply);
         ((ListBox)window.FindName("Navigation")).SelectedIndex = 1;
         ((DataGrid)window.FindName("ActivityGrid")).ItemsSource = new[]
         {
@@ -142,6 +143,86 @@ internal static class Program
         app.Shutdown();
         Console.WriteLine("WPF layout, state gating, and automation labels passed. No server or SDK was started.");
         return 0;
+    }
+
+    private static void CheckMonitoringSetup(string output, DesktopReply reply)
+    {
+        using var session = new DesktopSession(Path.Combine(output, "inert-package"), reply.Instance);
+        var window = new MainWindow(session);
+        try
+        {
+            var setup = (TextBlock)window.FindName("SetupStatus");
+            var guidance = (TextBlock)window.FindName("GuidanceText");
+            var version = (TextBox)window.FindName("VersionText");
+            var managedSetupNotes = (TextBlock)window.FindName("SetupNotes");
+            string[] controlNames = ["StartButton", "StopButton", "RestartButton", "StartSdkButton", "ConnectButton",
+                "ReconnectButton", "StopSdkButton", "RecoverButton", "IdentityFields", "SaveSetupButton"];
+            var controls = controlNames.Select(name => (FrameworkElement)window.FindName(name)).ToArray();
+            var sdk = new SpatialAnalyzerSdkLifecycleState { SdkState = SpatialAnalyzerSdkState.Running,
+                ConnectionState = SpatialAnalyzerConnectionState.Connected, SdkGeneration = 1 };
+            var exact = new RuntimeIdentityEvidence { Version = DesktopProtocol.Target,
+                Source = RuntimeIdentityEvidenceSource.RuntimeVerification, MatchState = RuntimeIdentityMatchState.ExactMatch };
+            RuntimeIdentityEvidenceSource[] sources = [RuntimeIdentityEvidenceSource.Unavailable,
+                RuntimeIdentityEvidenceSource.OperatorAttestation, RuntimeIdentityEvidenceSource.RuntimeVerification];
+            foreach (var activatedSdk in new[] { true, false })
+            foreach (var source in sources)
+            {
+                var evidence = source == RuntimeIdentityEvidenceSource.Unavailable
+                    ? new RuntimeIdentityEvidence { Source = source, MatchState = RuntimeIdentityMatchState.Unavailable }
+                    : new RuntimeIdentityEvidence { Version = "2000.1.0001.1", Source = source, MatchState = RuntimeIdentityMatchState.Mismatch };
+                var info = new GetServerInfoResponse
+                {
+                    ActivatedSdkIdentity = activatedSdk ? evidence : exact,
+                    ConnectedSpatialAnalyzerIdentity = activatedSdk ? exact : evidence
+                };
+                var status = reply with { ServerInfoJson = JsonFormatter.Default.Format(info), SdkStateJson = JsonFormatter.Default.Format(sdk) };
+                window.Render(DesktopState.FromReply(status with { CanManage = false }));
+                var identity = activatedSdk ? "activated SDK" : "connected SA";
+                bool fallback = source != RuntimeIdentityEvidenceSource.RuntimeVerification;
+                var remedy = fallback ? "launch configuration" : activatedSdk ? "register the matching SDK" : "first eligible instance";
+                if (controls.Any(control => control.IsEnabled) ||
+                    !version.IsReadOnly || !version.Text.Contains("SA target: " + DesktopProtocol.Target, StringComparison.Ordinal) ||
+                    managedSetupNotes.Visibility != Visibility.Collapsed ||
+                    !guidance.Text.Contains("server owner", StringComparison.OrdinalIgnoreCase) ||
+                    !guidance.Text.Contains(remedy, StringComparison.OrdinalIgnoreCase) ||
+                    (fallback && !guidance.Text.Contains(identity, StringComparison.OrdinalIgnoreCase)) ||
+                    guidance.Text.Contains("Connection setup", StringComparison.OrdinalIgnoreCase) ||
+                    !setup.Text.Contains("server owner", StringComparison.OrdinalIgnoreCase) ||
+                    !setup.Text.Contains("launch configuration", StringComparison.OrdinalIgnoreCase) ||
+                    setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Monitoring {identity} ({evidence.MatchState}) must direct the operator to the server owner and its launch configuration. Overview: {guidance.Text} Setup: {setup.Text}");
+
+                window.Render(DesktopState.FromReply(status with { CanManage = true }));
+                if (!((Button)window.FindName("StopButton")).IsEnabled ||
+                    !guidance.Text.Contains(fallback ? "Connection setup" : remedy, StringComparison.OrdinalIgnoreCase) ||
+                    managedSetupNotes.Visibility != Visibility.Visible ||
+                    !setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Managed identity recovery must retain the enabled Stop server action and local setup guidance.");
+
+                foreach (var unavailable in new[]
+                {
+                    DesktopState.FromReply(status with { CanManage = false, HostState = "Starting" }),
+                    DesktopState.FromReply(status with { CanManage = false, HostState = "Stopping" }),
+                    DesktopState.FromReply(status with { CanManage = false, SdkStateJson = """{"sdkState":99}""" }),
+                    DesktopState.FromReply(status with { CanManage = true }).Unavailable(),
+                    new DesktopState().Unavailable("Server startup failed")
+                })
+                {
+                    window.Render(unavailable);
+                    var ownership = ((TextBlock)window.FindName("OwnershipText")).Text;
+                    if (ownership.Contains("until", StringComparison.OrdinalIgnoreCase) ||
+                        setup.Text.Contains("Server status is unavailable", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Transitional or unrecognized status cannot predict management access.");
+                    if (controls.Any(control => control.IsEnabled) ||
+                        setup.Text.Contains("server owner", StringComparison.OrdinalIgnoreCase) ||
+                        setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase) ||
+                        !setup.Text.Contains("status", StringComparison.OrdinalIgnoreCase) ||
+                        ownership.Contains("Monitoring only", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Losing status must not turn a managed server into an external one.");
+                }
+            }
+        }
+        finally { window.Exit(); }
     }
 
     // Brand v2 tokens apply unchanged (light accents use link blue because the light jaw is

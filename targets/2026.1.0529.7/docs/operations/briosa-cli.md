@@ -111,7 +111,7 @@ Every command except `version` and `help` accepts `--endpoint URL`.
 
 | Option | Meaning |
 | --- | --- |
-| `--query TEXT` | Case-insensitive substring of the operation ID, MP step, RPC, or gRPC service, 1 to 200 characters. |
+| `--query TEXT` | Case-insensitive substring of the operation ID, MP step, RPC, or gRPC service, 1 to 200 Unicode code points. |
 | `--category NAME` | The category, which is the operation ID's first part, for example `file_operations`. |
 | `--effect read_only\|mutating\|unknown` | The reviewed effect. |
 | `--risk-flag FLAG` | Repeatable. Every named flag must be on the operation's row, for example `filesystem_read`. |

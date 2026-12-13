@@ -15,10 +15,10 @@ internal static class GetInstrumentTargetStatusOperation
         "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe, []);
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("status", "Is Locked?", WorkerMpValueKind.Logical),
-        new("status", "Name", WorkerMpValueKind.Text),
-        new("status", "Number of Faces", WorkerMpValueKind.WholeNumber),
-        new("status", "Locked Face", WorkerMpValueKind.WholeNumber)
+        new("status.is_locked", "Is Locked?", WorkerMpValueKind.Logical),
+        new("status.name", "Name", WorkerMpValueKind.Text),
+        new("status.number_of_faces", "Number of Faces", WorkerMpValueKind.WholeNumber),
+        new("status.locked_face", "Locked Face", WorkerMpValueKind.WholeNumber)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.GetInstrumentTargetStatusRequest request)

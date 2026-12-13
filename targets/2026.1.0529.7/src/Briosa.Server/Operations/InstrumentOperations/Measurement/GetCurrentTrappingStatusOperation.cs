@@ -15,9 +15,9 @@ internal static class GetCurrentTrappingStatusOperation
         "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe, []);
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("status", "Trapping Active?", WorkerMpValueKind.Logical),
-        new("status", "Relationship / Feature Check Name", WorkerMpValueKind.CollectionItemName),
-        new("status", "Instrument ID", WorkerMpValueKind.CollectionInstrumentId)
+        new("status.active", "Trapping Active?", WorkerMpValueKind.Logical),
+        new("status.focused_item", "Relationship / Feature Check Name", WorkerMpValueKind.CollectionItemName),
+        new("status.instrument", "Instrument ID", WorkerMpValueKind.CollectionInstrumentId)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.GetCurrentTrappingStatusRequest request)
