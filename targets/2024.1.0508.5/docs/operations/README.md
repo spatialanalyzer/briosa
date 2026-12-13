@@ -28,6 +28,10 @@
 - [Utility display and log commands](utility-display-and-log-commands.md)
 - [Reporting frame validation](reporting-frame-validation.md)
 
+## View
+
+- [Highlighting objects and relationships](view-highlighting.md)
+
 ## Legacy instruments
 
 - [Instrument operations](legacy-instruments.md)

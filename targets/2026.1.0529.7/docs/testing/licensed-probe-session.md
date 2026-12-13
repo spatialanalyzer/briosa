@@ -1676,7 +1676,12 @@ or count. It never records a value, a name from the job, or a path.
   Relationships. For example: `none highlight-shown`. An answer with neither word or
   both is refused like any other refused answer, and the harness keeps waiting;
   `license-prompt-abort` alone stays valid. Highlight Point takes no list and is not
-  part of the probe.
+  part of the probe. The two clear steps send the request that clears all
+  highlights: an empty list with the flag false. In session 5 that request called
+  the list setter with no items, and both clear steps were rejected before they
+  started ([record](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md)). Since
+  [#555](https://github.com/spatialanalyzer/briosa/issues/555) the request skips the
+  list setter, so the two clear steps send the flag alone.
 - **Probe 45.** `p45-relationship` relates `G1` to `G3` in `R45` with its
   auto-vectors group updated, so SA creates the group and names it. It must succeed
   with MP code 2; anything else stops the run, so the prefix is classified only
@@ -2042,7 +2047,7 @@ a file name, file content or a hash.
 | --- | --- | --- | --- | --- | --- |
 | 51 | For X, Y and Z: does the left-handed frame copy work with the signed axis name, and with the unsigned name of the same axis? The same for the radial projection: does it work, and where does it put the point? One of the two names is the one the build ships and the other is the variation; see below. | worker | `p51-frame`, `c51-frame`; for `<a>` = `x`, `y`, `z`: `p51-copy-signed-<a>`, `c51-copy-signed-<a>`, `p51-copy-unsigned-<a>`, `c51-copy-unsigned-<a>`; the setup steps `s-plane-PS51` and `s-surface-S51`; `p51-active-collection`, `p51-parallel-y`, `c51-parallel-y`; for each `<a>`: `p51-radial-signed-<a>`, `c51-radial-signed-<a>`, `p51-radial-unsigned-<a>`, `c51-radial-unsigned-<a>`. In each pair the step that sends the shipped name runs first | none | which step of each pair is the shipped sequence (`variant.kind`); outcome kind and MP code of every copy and projection; `reversed_axis` and `origin_unchanged`; `projection` |
 | 52 | Does the shipped retrieval return the second Z rotation of a known rotation? Do two other ways give it: the angle computed from the request's own matrix, and the first Rz of the inverse rotation's decomposition? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
-| 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
+| 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | which of the two clears without names is the shipped sequence (`variant.kind`); outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 54 | Do frame-set export and import work with a frame layout, and with one layout that is not a frame layout, each reading only a file written in its own layout? | public; the operator answers | `p54-import-harness-frames`, `c54-harness-frames`, `c54-harness-frame-<i>` (`<i>` = `1`, `2`), `p54-export-frame-layout`, `p54-export-other-layout`, `p54-reimport-frame-layout`, `c54-reimport-frame-layout`, `c54-reimport-frame-layout-frame-<i>`, `p54-import-harness-other`, `c54-import-harness-other`, `c54-import-harness-other-frame-<i>`, `p54-reimport-other-layout`, `c54-reimport-other-layout`, `c54-reimport-other-layout-frame-<i>` | none | MP codes; `frame_count`; per file `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`; per export `data_file_written_by_step`, `data_file_fields`, `data_file_positions`, `data_file_frame_names` and, for the other layout's export, `data_file_equals_control`; per frame read `frame_reading`, `frame_is`, `frame_position_known`, `frame_position`, `frame_rotation`, `frame_data` |
 | 55 | Which of the 44 layouts export the frame set to a file, and which read their own export back as the same three frames? | public; its own run | `p55-import-harness-frames`, `c55-harness-frames`, `c55-harness-frame-<i>`; for each layout `<nn>` (`36` to `43`, then `01` to `35` and `44`): `p55-export-<nn>`, `p55-import-<nn>`, `c55-count-<nn>`, `c55-frame-<i>-<nn>` | none | as probe 54, per layout; `data_file_fields` only for layouts `36` and `01` |
 | 56 | What does each getter report on the first read of a new plane fit? | worker, alone | `p56-plane`, `p56-read` | none | MP codes and one category per getter |
@@ -2211,19 +2216,30 @@ handle until the call ends. Do not retry the step.
   | --- | --- | --- |
   | `p53-<k>-highlight-first` | shipped: the first item alone, flag true | must be `highlights-1-first`, or the run stops |
   | `p53-<k>-highlight-second` | shipped: the second item alone, flag true | must be `highlights-2`, or the run stops |
-  | `p53-<k>-omit-clear` | the varied step: the list setter is not called, flag false | what is shown |
+  | `p53-<k>-omit-clear` | shipped: the request that clears all highlights; the list setter is not called, flag false | what is shown |
   | `p53-<k>-rehighlight` | shipped: both items, flag true | must be `highlights-2`, or the run stops |
   | `p53-<k>-named-clear-one` | shipped: the first item, flag false | what is shown |
-  | `p53-<k>-empty-clear` | shipped: an empty list, flag false (the request session 5 saw rejected) | what is shown |
+  | `p53-<k>-empty-clear` | the varied step: the list setter is called with no items, flag false (the sequence session 5 saw rejected) | what is shown |
   | `p53-<k>-named-clear-all` | shipped: both items, flag false | what is shown |
 
-  The two highlights before the varied step are made by two calls that each name
-  one item, so the last list any call named holds the second item only. That lets
-  the varied step tell three behaviours apart: a skipped setter that clears every
+  Which of the two clears without names is the shipped sequence depends on the
+  build. Before [#555](https://github.com/spatialanalyzer/briosa/issues/555) the
+  request that clears all highlights called the list setter with no items: that
+  was `p53-<k>-empty-clear`, and `p53-<k>-omit-clear` was the varied step
+  (`variant.kind` `omit-argument`). Since #555 that request skips the list setter:
+  it is `p53-<k>-omit-clear`, and `p53-<k>-empty-clear` is the varied step
+  (`variant.kind` `empty-list-argument`), the named clear of both items with its
+  list emptied. Each step sends the same setter calls with either build, so compare
+  records by what each step sent. The dry run prints `= EMPTY LIST` for the list
+  of the varied step and no list line for `p53-<k>-omit-clear`.
+
+  The two highlights before `p53-<k>-omit-clear` are made by two calls that each
+  name one item, so the last list any call named holds the second item only. That
+  lets this step tell three behaviours apart: a skipped setter that clears every
   highlight (`highlights-0`), one that acts on the last list again and clears only
   the second item (`highlights-1-first`), and one that changes nothing
   (`highlights-2`). A control whose required report is not given stops the run with
-  `operator-observation-not-as-required`, so the varied step is never sent on
+  `operator-observation-not-as-required`, so this step is never sent on
   highlights nobody saw.
 
   A count alone is never a hypothesis. Every step after the first of its kind
@@ -2448,7 +2464,8 @@ that the run completed, not that the check passed.
 | 52 | Rotations with equal Z angles, or a middle angle of 0° or 180° | They cannot tell a repeated angle from a right one, so none is sent. |
 | 53 | Highlight state apart from the operator's report | No shipped getter reads it. A state nobody could see is not recorded; see [Reporting highlights](#reporting-highlights-probe-53). |
 | 53 | What a clearing step did when it failed, was rejected, or began with nothing shown | Its `clear_effect` is `not-evaluated`. Nothing shown afterwards is attributed to a step that did not succeed, and nothing can be seen to clear when nothing was shown. |
-| 53 | Whether a skipped setter uses a list older than the last one, or the list of the other kind | The last list before the varied step names the second item of the same kind only. Any other memory shows as `other` or `no-change`, which names no cause. |
+| 53 | Whether a skipped setter uses a list older than the last one, or the list of the other kind | The last list before `p53-<k>-omit-clear` names the second item of the same kind only. Any other memory shows as `other` or `no-change`, which names no cause. |
+| 53 | A list with no items and the flag true | No step sends it, and the plan refuses a step that would. The one variation sends no items with the flag false. |
 | 53 | Highlight Point | It takes no list. |
 | 54, 55 | Anything, if the harness's own frame-set file is not imported with 3 frames | The run stops there. A failed import leaves the format inconclusive because the importer may require exclusive access. Record the observed result and stop without retrying. |
 | 54, 55 | What a layout does with a file written in another layout | No such import is sent. A frame layout's file is not a file of another layout, and nothing known says what reading it as one should give. |

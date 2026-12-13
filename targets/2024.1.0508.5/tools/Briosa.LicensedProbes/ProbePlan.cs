@@ -626,6 +626,16 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' empties a point name list other than the Individual Points of Set Relationship Associated Data.");
             }
 
+            // Probe 53: an item name list with no items, only as the list of Highlight Relationships.
+            if (step.Variant.Kind == VariantKind.EmptyListArgument &&
+                step.ShippedCommand.InputArguments.Any(argument => argument.Kind == WorkerMpValueKind.CollectionItemNameList &&
+                    string.Equals(argument.Name, step.Variant.ArgumentLabel, StringComparison.Ordinal)))
+            {
+                Require(string.Equals(command.OperationId, HighlightRelationshipsOperation, StringComparison.Ordinal) &&
+                    string.Equals(step.Variant.ArgumentLabel, ProbeCatalog.HighlightRelationshipsListLabel, StringComparison.Ordinal),
+                    $"Step '{step.Id}' empties an item name list other than the list of Highlight Relationships.");
+            }
+
             // Probe 40: a JSON file in the harness's own directory, named by the step's mesh request.
             if (step.JsonFile is { } jsonFile)
             {
@@ -654,15 +664,35 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' sends another axis name without the shipped sequence of the same operation and axis as an earlier control.");
             }
 
-            // Probe 53: a varied highlight sequence has no getter to read its effect. The operator
-            // answers after it. Before it, two shipped controls of the same operation each named
-            // one item in a call of its own: after the first the operator must report exactly that
-            // item, after the second both. The second is the last call of the operation before the
-            // varied step, so the last list any call named holds one item only, and a skipped list
-            // setter that reuses that list is told from one that clears everything.
-            if (HighlightOperations.Contains(command.OperationId))
+            // Probe 53: no getter reads what a highlight step changed. The operator answers after it.
+            if (HighlightListLabels.TryGetValue(command.OperationId, out var highlightList))
             {
+                var sentList = command.InputArguments.FirstOrDefault(argument => string.Equals(argument.Name, highlightList, StringComparison.Ordinal));
+                var sendsNoItems = sentList?.Value is WorkerCollectionObjectNameListValue { Values.Count: 0 } or WorkerCollectionItemNameListValue { Values.Count: 0 };
+
+                // No step sends a list of no items with the flag true, as a variation or as the
+                // shipped sequence of a request: no licensed session has seen that sequence.
+                Require(!sendsNoItems || command.InputArguments.Count(static argument => argument.Value is WorkerBooleanValue { Value: false }) == 1,
+                    $"Step '{step.Id}' sends a highlight list with no items and the flag true, a sequence no licensed session has seen.");
+
+                // The one reviewed variation is the list setter called with no items (and so the
+                // flag false): the sequence the request that clears all highlights sent before #555.
                 if (step.Variant.Kind != VariantKind.Shipped)
+                {
+                    Require(step.Variant.Kind == VariantKind.EmptyListArgument &&
+                        string.Equals(step.Variant.ArgumentLabel, highlightList, StringComparison.Ordinal) &&
+                        step.Checkpoints.HasFlag(OperatorCheckpoint.After),
+                        $"Step '{step.Id}' varies a highlight sequence other than by calling its list setter with no items, or has no operator answer after it.");
+                }
+
+                // The probe 53 step that skips the list setter, the shipped sequence of the request
+                // that clears all highlights since #555. Before it, two shipped controls of the
+                // same operation each named one item in a call of its own: after the first the
+                // operator must report exactly that item, after the second both. The second is the
+                // last call of the operation before this step, so the last list any call named
+                // holds one item only, and a skipped list setter that reuses that list is told
+                // from one that clears everything.
+                if (ProbeCatalog.AsksHighlightCount(step) && sentList is null)
                 {
                     var second = lastHighlight.GetValueOrDefault(command.OperationId);
                     var first = second?.Prerequisites.Select(prerequisite => byId[prerequisite]).FirstOrDefault(control =>
@@ -673,7 +703,7 @@ internal sealed class ProbePlan
                         string.Equals(second.RequiredOperatorDetail, OperatorObservationText.HighlightsBoth, StringComparison.Ordinal) &&
                         ProbeCatalog.HighlightedNames(second.Request).Count == 1 && ProbeCatalog.HighlightedNames(first.Request).Count == 1 &&
                         !string.Equals(ProbeCatalog.HighlightedNames(second.Request)[0], ProbeCatalog.HighlightedNames(first.Request)[0], StringComparison.Ordinal),
-                        $"Step '{step.Id}' varies a highlight sequence without an operator answer after it, or the two highlights before it were not made by two calls that each named one item and that the operator confirmed, the last of them right before it.");
+                        $"Step '{step.Id}' skips a highlight list setter without an operator answer after it, or the two highlights before it were not made by two calls that each named one item and that the operator confirmed, the last of them right before it.");
                 }
 
                 lastHighlight[command.OperationId] = step;
@@ -849,10 +879,16 @@ internal sealed class ProbePlan
         (string.Equals(operationId, RadialProjectionOperation, StringComparison.Ordinal) &&
             string.Equals(variant.ArgumentLabel, ProbeCatalog.RadialProjectionAxisLabel, StringComparison.Ordinal));
 
-    // Probe 53: the two list highlight operations. No shipped getter reads what they change.
-    private static readonly HashSet<string> HighlightOperations = new(StringComparer.Ordinal)
+    // Probe 53: the two list highlight operations, each with its list label. No shipped getter
+    // reads what they change.
+    internal const string HighlightObjectsOperation = "view_control.highlight_objects";
+
+    internal const string HighlightRelationshipsOperation = "view_control.highlight_relationships";
+
+    private static readonly Dictionary<string, string> HighlightListLabels = new(StringComparer.Ordinal)
     {
-        "view_control.highlight_objects", "view_control.highlight_relationships"
+        [HighlightObjectsOperation] = ProbeCatalog.HighlightObjectsListLabel,
+        [HighlightRelationshipsOperation] = ProbeCatalog.HighlightRelationshipsListLabel
     };
 
     // Probes 54 and 55: the path a frame-set export or import request names; null for any other request.

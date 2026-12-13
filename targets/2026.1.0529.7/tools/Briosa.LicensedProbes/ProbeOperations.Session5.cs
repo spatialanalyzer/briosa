@@ -166,7 +166,7 @@ internal static partial class ProbeOperations
                 fixtureCollections.All(name => string.Equals(name, result.CurrentlyActiveCollectionName, StringComparison.Ordinal))))));
     }
 
-    // Probe 44: the two list highlight operations whose empty list means "clear all".
+    // Probe 44: the two list highlight operations whose empty list, with the flag false, means "clear all".
     public static ProbeOperation HighlightObjects { get; } = Op<Api.HighlightObjectsRequest, Api.HighlightObjectsResult>(
         Ops.ViewControl.HighlightObjectsOperation.Descriptor,
         Ops.ViewControl.HighlightObjectsOperation.CreateCommand,
