@@ -15,6 +15,11 @@ internal static class MakeCollectionObjectNameRuntimeSelectOperation
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
         [new("resultant_collection_object_name", "Resultant Collection Object Name", WorkerMpValueKind.CollectionObjectName)];
 
+    // The selected object is read with GetObjectNameArg, which answers with the object's own
+    // type. In a licensed run on SpatialAnalyzer 2024.1.0508.5, GetCollectionObjectNameArg
+    // returned this output without a type, also under the ANY filter. The two getters have not
+    // been compared on another release. The requested filter is not a substitute for the type,
+    // so this output carries no type to assume.
     public static WorkerMpCommand CreateCommand(Api.MakeCollectionObjectNameRuntimeSelectRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -22,7 +27,7 @@ internal static class MakeCollectionObjectNameRuntimeSelectOperation
         [
             new("User Prompt", WorkerMpValueKind.Text, new WorkerTextValue(request.UserPrompt), "SetStringArg"),
             new("Object Type", WorkerMpValueKind.ObjectType, ObjectTypeMapper.RequiredChoice(request.ObjectType, "object_type"), "SetObjectTypeArg")
-        ], [new("Resultant Collection Object Name", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+        ], [new("Resultant Collection Object Name", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")]);
     }
 
     public static Api.MakeCollectionObjectNameRuntimeSelectResult CreateResult(SuccessfulOperationExecution completed) =>

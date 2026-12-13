@@ -10,6 +10,7 @@
 ## Construction
 
 - [Reference and name utilities](construction-reference-and-name-utilities.md)
+- [Runtime-selected object name](runtime-selected-object-name.md)
 - [Frames](frame-construction.md)
 - [Surfaces](construction-surfaces.md)
 - [Surface primitives](construction-surface-primitives.md)

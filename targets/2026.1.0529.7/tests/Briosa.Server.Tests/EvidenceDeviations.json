@@ -73,6 +73,14 @@
       "kind": "getter-direction",
       "rationale": "Evidence-less getter: exact-target evidence records this name only as an input setter and no output. The operation reads the updated value back by the same name with GetCollectionObjectNameArg. No licensed observation; at-risk.",
       "provenance": "inventory/sa/2026.1.0529.7/inventory.json: Make a Collection Object Name - Ensure Unique sdk_order 0 (setter only, getter not_observed); #227; #272 seed."
+    },
+    {
+      "command": "Make a Collection Object Name - Runtime Select",
+      "argument": "Resultant Collection Object Name",
+      "binding": "GetObjectNameArg",
+      "kind": "getter-method",
+      "rationale": "The inventory names GetCollectionObjectNameArg for this output. No licensed 2026 run has read this output with either getter. On SA 2024.1.0508.5 the same output came back from GetCollectionObjectNameArg without its object type and from GetObjectNameArg with it (#543). The committed 2026 interop exposes GetObjectNameArg with the same signature, and the operation uses it so that the type is read from the SDK and never assumed from the requested filter. An answer in any other shape fails after the completed step. Only this output changes getter. No licensed 2026 observation; at-risk.",
+      "provenance": "inventory/sa/2026.1.0529.7/inventory.json: Make a Collection Object Name - Runtime Select sdk_order 2; bindings/sa/2026.1.0529.7/registry.json: GetObjectNameArg (interop_only); interop/SpatialAnalyzer/2026.1.0529.7/Briosa.SpatialAnalyzer.Interop.PublicApi.txt: GetObjectNameArg; #543; 2024 EvidenceDeviations.json counterpart; docs/operations/runtime-selected-object-name.md."
     }
   ]
 }

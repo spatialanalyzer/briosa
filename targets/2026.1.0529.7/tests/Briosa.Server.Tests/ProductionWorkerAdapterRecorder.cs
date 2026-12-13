@@ -44,7 +44,9 @@ internal static class ProductionWorkerAdapterRecorder
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(script);
         var unscripted = command.OutputArguments.Select(static output => output.Name)
-            .Where(name => !script.Getters.ContainsKey(name)).ToList();
+            .Where(name => !script.Getters.ContainsKey(name) &&
+                script.MethodGetters.Keys.All(key => !string.Equals(key.Label, name, StringComparison.Ordinal)))
+            .ToList();
         if (unscripted.Count > 0)
         {
             throw new InvalidOperationException($"No getter script for: {string.Join(", ", unscripted)}.");
@@ -126,6 +128,13 @@ internal sealed class SdkScript
 
     /// <summary>The answer of each output getter, by the exact MP argument label it is asked for.</summary>
     public Dictionary<string, SdkGetter> Getters { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The answer of one exact SDK getter method for one label. An entry here wins over
+    /// <see cref="Getters"/>, so two getters can answer differently for the same output.
+    /// A label scripted only here faults every getter method it does not name.
+    /// </summary>
+    public Dictionary<(string Method, string Label), SdkGetter> MethodGetters { get; } = [];
 }
 
 /// <summary>One output getter's answer.</summary>
@@ -139,7 +148,8 @@ internal sealed record SdkGetter
 
     public bool ReplacesBuffer { get; private init; }
 
-    public object? Value { get; private init; }
+    /// <summary>What the getter puts in the caller's buffers, in the order they follow the label.</summary>
+    public IReadOnlyList<object?> Buffers { get; private init; } = [];
 
     public Exception? Fault { get; private init; }
 
@@ -150,7 +160,11 @@ internal sealed record SdkGetter
     public static SdkGetter LeavesBuffer { get; } = new() { Returns = true };
 
     /// <summary>The getter returns true and puts <paramref name="value"/> in the caller's buffer.</summary>
-    public static SdkGetter Delivers(object? value) => new() { Returns = true, ReplacesBuffer = true, Value = value };
+    public static SdkGetter Delivers(object? value) => DeliversBuffers(value);
+
+    /// <summary>The getter returns true and fills each of the caller's buffers, in order.</summary>
+    public static SdkGetter DeliversBuffers(params object?[] values) =>
+        new() { Returns = true, ReplacesBuffer = true, Buffers = values };
 
     /// <summary>The getter returns true with a list of these strings, as a COM array of variants.</summary>
     public static SdkGetter DeliversList(params string[] entries) => Delivers(entries.Cast<object>().ToArray());
@@ -193,7 +207,7 @@ public class ScriptedSdkCalls : DispatchProxy
             // Only the label is recorded: the other arguments are the caller's buffers.
             var label = (string)args[0]!;
             _calls.Add($"{name}(\"{label}\")");
-            var getter = Script.Getters[label];
+            var getter = Script.MethodGetters.TryGetValue((name, label), out var exact) ? exact : Script.Getters[label];
             if (getter.Fault is { } fault)
             {
                 throw fault;
@@ -201,7 +215,10 @@ public class ScriptedSdkCalls : DispatchProxy
 
             if (getter.ReplacesBuffer)
             {
-                args[1] = getter.Value;
+                for (var index = 0; index < getter.Buffers.Count; index++)
+                {
+                    args[index + 1] = getter.Buffers[index];
+                }
             }
 
             return getter.Returns;
