@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Briosa.Worker.Control;
 using Api = global::Briosa;
 
@@ -7,14 +6,8 @@ namespace Briosa.Server.Operations.Values;
 internal static class RelationshipOperationValueMapper
 {
     public static WorkerCollectionItemNameListValue RequiredRelationships(
-        IReadOnlyList<Api.CollectionItemName> values, string field)
-    {
-        if (values.Count == 0)
-            throw RequestFieldViolation.NotEmpty(field);
-
-        return new(values.Select(value => CollectionItemNameMapper.Required(
-            value, field, WorkerItemTypeValue.Relationship)).ToImmutableArray());
-    }
+        IReadOnlyList<Api.CollectionItemName> values, string field) =>
+        CollectionItemNameMapper.RequiredList(values, field, WorkerItemTypeValue.Relationship, itemNameRequired: true);
 
     public static WorkerAutoFilterProximitySettingsValue RequiredProximity(
         Api.FilterProximitySettings? value, string field)

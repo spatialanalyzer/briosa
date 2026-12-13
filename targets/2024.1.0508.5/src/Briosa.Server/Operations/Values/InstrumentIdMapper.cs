@@ -23,7 +23,8 @@ internal static class InstrumentIdMapper
             throw RequestFieldViolation.NotEmpty(fieldName);
 
         return new(values.Select(value => new WorkerCollectionInstrumentIdValue(
-            value.CollectionName, value.InstrumentId)).ToArray());
+            JoinedReference.Component(value.CollectionName, fieldName, "collection_name"),
+            value.InstrumentId)).ToArray());
     }
 
     public static Api.CollectionInstrumentId ToProtocol(WorkerCollectionInstrumentIdValue value) => new()

@@ -168,7 +168,20 @@ public sealed class DesktopHostTests
         var rejected = await DesktopProtocol.SendAsync(new(instance, DesktopAction.Reconnect, credential, generation), timeout.Token);
         Assert.False(rejected.Accepted);
         Assert.Equal("runtime-identity-not-ready", rejected.Diagnostic);
+        var monitor = await DesktopProtocol.SendAsync(new(instance), timeout.Token);
         await host.StopAsync(timeout.Token);
+
+        Assert.True(attached.CanManage);
+        Assert.Contains("Connection setup", state.Guidance, StringComparison.Ordinal);
+        Assert.False(monitor.CanManage);
+        var monitoredState = DesktopState.FromReply(monitor);
+        Assert.Equal(state.Heading, monitoredState.Heading);
+        Assert.Equal(state.Sdk.ConnectionState, monitoredState.Sdk!.ConnectionState);
+        Assert.Equal(state.Info.ConnectedSpatialAnalyzerIdentity, monitoredState.Info!.ConnectedSpatialAnalyzerIdentity);
+        Assert.False(monitoredState.CanStopSdk);
+        Assert.Contains("server owner", monitoredState.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("launch configuration", monitoredState.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Connection setup", monitoredState.Guidance, StringComparison.OrdinalIgnoreCase);
     }
 
     private static WorkerProcessLaunch FakeWorker(string scenario) => new(Path.Combine(AppContext.BaseDirectory,

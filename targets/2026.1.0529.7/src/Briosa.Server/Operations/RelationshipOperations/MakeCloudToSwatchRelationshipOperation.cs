@@ -26,7 +26,7 @@ internal static class MakeCloudToSwatchRelationshipOperation
                 new("Input Cloud Name", WorkerMpValueKind.CollectionObjectName,
                     CollectionObjectNameMapper.Required(request.InputCloudName, "input_cloud_name", WorkerObjectTypeValue.Cloud), "SetCollectionObjectNameArg2"),
                 new("Surface Face List", WorkerMpValueKind.Text,
-                    new WorkerTextValue(request.HasSurfaceFaceList ? request.SurfaceFaceList : "Empty"), "SetStringArg"),
+                    new WorkerTextValue(request.HasSurfaceFaceList ? request.SurfaceFaceList : string.Empty), "SetStringArg"),
                 new("Reference Point", WorkerMpValueKind.PointName,
                     PointNameMapper.Required(request.ReferencePoint, "reference_point"), "SetPointNameArg"),
                 new("Maximum Radial Offset", WorkerMpValueKind.FloatingPoint,

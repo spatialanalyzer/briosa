@@ -24,7 +24,7 @@ public sealed class TypedCreatePointsToObjectsMapTests
         Assert.Equal(new WorkerCollectionObjectNameValue("Parts", "Sphere 1", WorkerObjectTypeValue.Any),
             Assert.Single(command.InputArguments[2].RequireValue<WorkerCollectionObjectNameListValue>().Values));
         Assert.Equal(0.0, command.InputArguments[3].RequireValue<WorkerDoubleValue>().Value);
-        Assert.Equal("Empty", command.InputArguments[4].RequireValue<WorkerTextValue>().Value);
+        Assert.Equal(string.Empty, command.InputArguments[4].RequireValue<WorkerTextValue>().Value);
 
         var missingPoints = Request();
         missingPoints.Points = null;

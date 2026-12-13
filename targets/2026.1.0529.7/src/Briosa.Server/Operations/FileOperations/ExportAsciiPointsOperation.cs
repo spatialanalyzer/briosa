@@ -23,7 +23,12 @@ internal static class ExportAsciiPointsOperation
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
             new("ASCII File Path", WorkerMpValueKind.FileReference, FileReferenceMapper.Required(request.AsciiFilePath, "ascii_file_path"), "SetFilePathArg"),
-            new("Group Names to export", WorkerMpValueKind.CollectionGroupNameList, new WorkerCollectionGroupNameListValue(request.GroupNamesToExport.Select(value => new WorkerCollectionGroupNameValue(value.CollectionName, value.GroupName)).ToImmutableArray()), "SetCollectionGroupNameRefListArg"),
+            new("Group Names to export", WorkerMpValueKind.CollectionGroupNameList,
+                new WorkerCollectionGroupNameListValue(request.GroupNamesToExport.Select(value =>
+                    new WorkerCollectionGroupNameValue(
+                        JoinedReference.Component(value.CollectionName, "group_names_to_export", "collection_name"),
+                        JoinedReference.Component(value.GroupName, "group_names_to_export", "group_name"))).ToImmutableArray()),
+                "SetCollectionGroupNameRefListArg"),
             new("Data Delimiter", WorkerMpValueKind.ExportDataDelimiterType, AsciiFileOperationValueMapper.RequiredDelimiter(request.HasDataDelimiter ? request.DataDelimiter : null, "data_delimiter"), "SetExportDataDelimeterTypeArg"),
             new("Target Name Format", WorkerMpValueKind.ExportTargetNameFormat, AsciiFileOperationValueMapper.RequiredTargetNameFormat(request.HasTargetNameFormat ? request.TargetNameFormat : null, "target_name_format"), "SetExportTargetNameFormatArg"),
             new("Desired Coordinate System", WorkerMpValueKind.CoordinateSystemType, new WorkerChoiceValue<WorkerCoordinateSystemTypeValue>(CoordinateSystemTypeMapper.OrDefault(request.HasDesiredCoordinateSystem ? request.DesiredCoordinateSystem : null, Api.CoordinateSystemType.Unspecified, "desired_coordinate_system")), "SetCoordinateSystemTypeArg"),

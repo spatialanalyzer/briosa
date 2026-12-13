@@ -13,17 +13,17 @@ internal static class LrSelfTestFlipTestOperation
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("result", "Front Measurement - Range (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front Measurement - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front Measurement - Elevation (Degs)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front Measurement - Quality", WorkerMpValueKind.FloatingPoint),
-        new("result", "Back Measurement - Range (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Back Measurement - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Back Measurement - Elevation (Degs)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Back Measurement - Quality", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front/Back Difference - Range (Inches)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front/Back Difference - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
-        new("result", "Front/Back Difference - Elevation (Degs)", WorkerMpValueKind.FloatingPoint)
+        new("result.front_range", "Front Measurement - Range (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.front_azimuth", "Front Measurement - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
+        new("result.front_elevation", "Front Measurement - Elevation (Degs)", WorkerMpValueKind.FloatingPoint),
+        new("result.front_quality", "Front Measurement - Quality", WorkerMpValueKind.FloatingPoint),
+        new("result.back_range", "Back Measurement - Range (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.back_azimuth", "Back Measurement - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
+        new("result.back_elevation", "Back Measurement - Elevation (Degs)", WorkerMpValueKind.FloatingPoint),
+        new("result.back_quality", "Back Measurement - Quality", WorkerMpValueKind.FloatingPoint),
+        new("result.front_back_difference_range", "Front/Back Difference - Range (Inches)", WorkerMpValueKind.FloatingPoint),
+        new("result.front_back_difference_azimuth", "Front/Back Difference - Azimuth (Degs)", WorkerMpValueKind.FloatingPoint),
+        new("result.front_back_difference_elevation", "Front/Back Difference - Elevation (Degs)", WorkerMpValueKind.FloatingPoint)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.LrSelfTestFlipTestRequest request)

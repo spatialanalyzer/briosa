@@ -30,9 +30,9 @@ internal static class RelationshipWatchWindowTemplateOperation
                 new("Angular Precision", WorkerMpValueKind.WholeNumber,
                     new WorkerIntegerValue(request.HasAngularPrecision ? request.AngularPrecision : 3), "SetIntegerArg"),
                 new("Font", WorkerMpValueKind.Font, FontMapper.WithDefaults(request.Font, "font"), "SetFontTypeArg"),
-                new("Text Color", WorkerMpValueKind.RgbColor, ToColor(request.TextColor, "text_color"), "SetColorArg"),
-                new("Background Color", WorkerMpValueKind.RgbColor, ToColor(request.BackgroundColor, "background_color"), "SetColorArg"),
-                new("Highlight Color", WorkerMpValueKind.RgbColor, ToColor(request.HighlightColor, "highlight_color"), "SetColorArg"),
+                new("Text Color", WorkerMpValueKind.RgbColor, ToColor(request.TextColor, "text_color", new(0, 0, 255)), "SetColorArg"),
+                new("Background Color", WorkerMpValueKind.RgbColor, ToColor(request.BackgroundColor, "background_color", new(255, 255, 255)), "SetColorArg"),
+                new("Highlight Color", WorkerMpValueKind.RgbColor, ToColor(request.HighlightColor, "highlight_color", new(255, 0, 0)), "SetColorArg"),
                 new("Show Deviation X (Rx)?", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(!request.HasShowDeviationX || request.ShowDeviationX), "SetBoolArg"),
                 new("Show Deviation Y (Ry)?", WorkerMpValueKind.Logical,
@@ -55,10 +55,10 @@ internal static class RelationshipWatchWindowTemplateOperation
     public static Api.RelationshipWatchWindowTemplateResult CreateResult(SuccessfulOperationExecution completed) =>
         new() { Execution = completed.Details };
 
-    private static WorkerRgbColorValue ToColor(Api.Color? value, string fieldName)
+    private static WorkerRgbColorValue ToColor(Api.Color? value, string fieldName, WorkerRgbColorValue defaultColor)
     {
         if (value is null)
-            return new(255, 0, 0);
+            return defaultColor;
         ColorChannelRange.Require(value, fieldName);
         return new((byte)value.Red, (byte)value.Green, (byte)value.Blue);
     }

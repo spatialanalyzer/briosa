@@ -13,7 +13,10 @@ internal static class VectorNameMapper
             throw RequestFieldViolation.NotEmpty(fieldName);
         }
 
-        return new(values.Select(value => new WorkerVectorNameValue(value.CollectionName, value.GroupName, value.Name)).ToImmutableArray());
+        return new(values.Select(value => new WorkerVectorNameValue(
+            JoinedReference.Component(value.CollectionName, fieldName, "collection_name"),
+            JoinedReference.Component(value.GroupName, fieldName, "group_name"),
+            JoinedReference.Component(value.Name, fieldName, "name"))).ToImmutableArray());
     }
 
     public static Api.VectorName ToProtocol(WorkerVectorNameValue value) => new()
