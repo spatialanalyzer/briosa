@@ -4,22 +4,35 @@
 
 This guide describes a proposed Server 0.14.0 change to the read. Server 0.13.x still returns `DataLoss` if any of the list getters refuses the read. For `SetRelationshipAssociatedData`, see the [argument defaults migration](../../../../docs/development/argument-defaults-migration.md#relationship-lists).
 
+## Opting in for one read
+
+By default, the read requires all five outputs. Omitting `allow_partial_results` and setting it to `false` have the same effect. If the three object list getters refuse the read described below, the strict call returns `DataLoss` with `OutputRetrievalFailure`, `Completed`, `DoNotReplay` and no result. The error and each failed row carry `sdk-output-retrieval-failed`.
+
+Set `allow_partial_results` to `true` only when you can use the type and points without knowing the other three lists. This optional Boolean is a Briosa result handling option for one call. It changes no MP argument, SDK call or admission rule. For example, the following JSON is the request for CLI `call relationship_operations.get_relationship_associated_data` or the value of `request` in MCP `briosa_query` for that operation.
+
+```json
+{
+  "relationship_name": { "collection_name": "Relationships", "item_name": "R1" },
+  "allow_partial_results": true
+}
+```
+
 ## How the result is read
 
 When the MP step returns code 2 (success) or 4 (partial success), Briosa calls the five output getters once each, in MP order. `execution.output_retrievals` has one row per output: `relationship_type`, `individual_points`, `point_groups`, `point_clouds` and `objects`.
 
-When all five getters return a value, the call returns `OK` and every row is `RETRIEVED`. A list that SpatialAnalyzer returns without entries is an empty list, and its row is `RETRIEVED`.
+When all five getters return a value, the call returns `OK` and every row is `RETRIEVED` without a diagnostic, with or without opt-in. A list that SpatialAnalyzer returns without entries is an empty list, and its row is `RETRIEVED`.
 
 A getter can also return false. That says that the SDK did not deliver the output. It does not say why, so it does not show that the relationship has no such entries.
 
 ## Individual points with three lists not delivered
 
-The proposed change returns a result for one pattern in which three getters returned false. It is the pattern [observed](#what-has-been-observed) for a new plane fit. All of these must hold:
+Only an opted-in read can return an incomplete result. It must match the pattern [observed](#what-has-been-observed) for a new plane fit.
 
-- the MP step returned code 2;
-- `relationship_type` was retrieved and is not blank;
-- `individual_points` was retrieved with at least one point, and every point has a target name; and
-- the getters of `point_groups`, `point_clouds` and `objects` each returned false.
+- The MP step returned code 2.
+- The SDK returned a nonblank `relationship_type`.
+- It returned at least one `individual_points` entry and every point has a nonblank target name.
+- The getters of `point_groups`, `point_clouds` and `objects` each returned false.
 
 The call then returns `OK`:
 
@@ -35,7 +48,7 @@ The result message has no field that separates an empty list from a list that wa
 
 Briosa does not call a getter again and does not run the step again. A new call is a new read, and nothing shows that it delivers the three lists.
 
-A request that returns this result now produces audit event `2004` (completed, Information). The earlier failure produced event `2005` (failed, Warning). The audit entry still records output retrieval as `failed`. The separate worker execution log still reports a warning.
+The opted-in incomplete result produces audit event `2004` (completed, Information). The strict failure produces event `2005` (failed, Warning). Both audit entries record output retrieval as `failed`. The separate worker execution log still reports a warning.
 
 ## What still fails
 
@@ -61,9 +74,9 @@ Other relationship shapes are open. Earlier licensed reads of relationships that
 
 ## Older CLI and MCP builds
 
-The CLI and MCP server shipped with Server 0.13.x and earlier accept an `OK` result only when every row is `RETRIEVED`. Against a server with this change, they report this result as `completion_evidence_unavailable` (CLI exit code 10) with the diagnostic code `result-execution-contract-violation`, and do not treat it as evidence that the read completed. Against an earlier server, the same relationship gave `outputs_incomplete` (CLI exit code 9).
+Earlier CLI, MCP and thin clients omit the option, so a server with this change still returns the strict output failure. CLI and MCP report `outputs_incomplete` (CLI exit 9). An older server can ignore the new field and return the same failure even for an opted-in client. Never retry to recover the lists.
 
-Use the CLI and MCP server from the same package as the server. They report the result as `succeeded` with the warning `output-getters-refused`, and the MCP notice names the three lists that were not delivered. MCP sets `do_not_retry` to `true` for this completed read. Check the warning before using the lists. An exit code of 0 alone does not establish that every getter succeeded.
+With the proposed CLI and MCP changes, only an opted-in request can accept the incomplete result. They report `succeeded` (CLI exit 0) with `output-getters-refused`. MCP names the three undelivered lists and sets `do_not_retry` to `true`. Check the warning and rows even when the result goes to a file. An unexpected incomplete `OK` for a strict request conflicts with the call and gives `completion_evidence_unavailable` (CLI exit 10) with `result-execution-contract-violation`.
 
 ## Opt-in licensed scenario (not run)
 
@@ -71,8 +84,8 @@ This check requires an authorized operator, a licensed SpatialAnalyzer 2026.1.05
 
 1. Start a single server for 2026.1.0529.7 with the standard profile and any admission that the creation steps below need. Verify that the activated SDK and the connected SpatialAnalyzer both match 2026.1.0529.7.
 2. In the scratch job, create one point group. With `MakeGeometryFitOnlyRelationship`, create a relationship that fits a plane to that point group only. Confirm that the fit returns MP code 2.
-3. Read the relationship once with `GetRelationshipAssociatedData` through a generated client.
-4. Read it once with the CLI `call` command and once with the MCP `briosa_query` tool.
+3. Read the relationship once with `GetRelationshipAssociatedData` through a generated client with `allow_partial_results` set to `true`.
+4. Read it once with the CLI `call` command and once with the MCP `briosa_query` tool. Opt in explicitly on each request.
 
 Before each call, check that the scratch job is open. After each call, check that SpatialAnalyzer responds with no prompt or dialog open. Stop on a license prompt, an unexpected dialog, a hang or an unknown outcome. Do not repeat a read to change its result.
 

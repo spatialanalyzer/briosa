@@ -233,33 +233,39 @@ never collapsed into one state.
 The language contracts own concrete domain-model, enum, named-result, optional,
 integer, iterable, and collection types.
 
-### A success with outputs that were not delivered
+### Opting in to incomplete relationship data
 
-The Server 0.14.0 proposal allows one result to return `OK` although three of
-its output getters returned false. It is `GetRelationshipAssociatedData`, when
-the type and at least one individual point were retrieved and the SDK refused
-the getters of `point_groups`, `point_clouds` and `objects` (see
-[execution outcomes](execution-outcomes-and-recovery.md#refused-list-getters-on-one-reviewed-read)).
-The three lists are empty on the wire. Only their `Failed` output rows, with the
-diagnostic code `sdk-output-getter-refused`, say that they were not delivered.
+The proposed Server 0.14.0 contract keeps `GetRelationshipAssociatedData`
+strict by default. The .NET, JavaScript and Python 0.5.x results and completion
+observers cannot distinguish three refused getters from three retrieved empty
+lists. Existing calls keep their signatures, result types and failure behavior.
+Omitting `allow_partial_results` or sending `false` leaves the reviewed refusal
+case a typed `OutputRetrievalFailure` with no result. A strict call must treat
+an unexpected `OK` with failed rows as a protocol-contract failure.
 
-A first-party client must not present those lists as known to be empty:
-present-but-empty and absent are never collapsed into one state. How a client
-expresses this is **not decided**. Candidates are a result type on which each
-list can be unavailable, and a typed failure that carries the retrieved values.
-The choice needs an accepted change to this document before any client
-implements it.
+These rules apply to first-party clients offering incomplete reads.
 
-Until then:
-
-- The .NET, JavaScript and Python 0.5.x clients check the `execution` state
-  and MP code. Their typed results and completion observers cannot distinguish
-  this reply from three retrieved lists without entries. Server 0.13.x
-  reports `OutputRetrievalFailure` when a getter refuses the read.
-- A caller that needs the three lists must not rely on a client that has this
-  gap. The Briosa CLI and MCP server shipped with the server report the result
-  with a warning that names the lists.
-- No client retries the call, or replays it to recover the lists.
+- Expose a distinct, explicit per-call opt-in. Only that call sends
+  `allow_partial_results = true`. This is a Briosa result handling option.
+  It changes no MP input and has no effect on MP code 4 or its observer.
+- Validate the five ordered output rows and the values against the
+  [reviewed pattern](execution-outcomes-and-recovery.md#refused-list-getters-on-one-reviewed-read).
+  An ordinary success has five `Retrieved` rows without diagnostics. The only
+  accepted incomplete result has MP code 2 and two `Retrieved` rows without
+  diagnostics for the nonblank type and a nonempty list of individual points.
+  Every point has a nonblank target name. The last three wire lists must be
+  empty with `Failed` rows carrying `sdk-output-getter-refused`. Reject
+  inconsistent evidence.
+- Return the retrieved values and expose each output's name, state and
+  diagnostic alongside them. Represent undelivered `point_groups`,
+  `point_clouds` and `objects` as unavailable in the opted-in result. Preserve
+  a retrieved list with no entries as a real empty collection. For example,
+  Python can use `None` and `()` respectively, and .NET and JavaScript can use
+  `null` and an empty collection. The CLI and MCP retain the wire result,
+  the rows and a warning naming the undelivered lists.
+- An older server can ignore the field and return its normal typed failure.
+  Propagate that failure. Never retry, issue a fallback read or infer empty
+  lists from a refusal.
 
 ## Reviewed fixed defaults
 

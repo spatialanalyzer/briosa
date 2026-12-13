@@ -3,7 +3,7 @@ using Briosa.Worker.Control;
 namespace Briosa.Server.Services;
 
 /// <summary>
-/// The one reviewed case in which a call returns its result although the SDK refused
+/// The one reviewed case in which an opted-in call returns its result although the SDK refused
 /// some output getters (#556). Get Relationship Associated Data, after MP code 2, with a
 /// relationship type and at least one individual point retrieved, when the getters of
 /// Point Groups, Point Clouds and Objects each returned false: that is what licensed

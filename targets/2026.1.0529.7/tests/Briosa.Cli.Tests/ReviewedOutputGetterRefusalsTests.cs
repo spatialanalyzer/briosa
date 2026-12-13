@@ -20,8 +20,14 @@ public sealed class ReviewedOutputGetterRefusalsTests
 {
     internal const string Operation = "relationship_operations.get_relationship_associated_data";
     internal const string Method = "/briosa.RelationshipOperations/GetRelationshipAssociatedData";
-    internal const string Request = """{"relationship_name":{"collection_name":"A","item_name":"R1"}}""";
-    internal const string QueryArguments = """{"operation_id":"relationship_operations.get_relationship_associated_data","request":""" + Request + "}";
+    private const string Relationship = """{"relationship_name":{"collection_name":"A","item_name":"R1"}""";
+    private const string Omitted = Relationship + "}";
+    private const string ExplicitFalse = Relationship + ""","allow_partial_results":false}""";
+    private const string Request = Relationship + ""","allow_partial_results":true}""";
+    internal static string QueryArguments => Query(Request);
+    private static string Query(string request) =>
+        """{"operation_id":"relationship_operations.get_relationship_associated_data","request":""" + request + "}";
+    private static MpCallContext OptedIn => Reviewed.Context with { AllowPartialResults = true };
 
     internal const string RefusedCode = "sdk-output-getter-refused";
     internal const string WarningCode = "output-getters-refused";
@@ -48,6 +54,99 @@ public sealed class ReviewedOutputGetterRefusalsTests
         ("point_clouds", "OUTPUT_RETRIEVAL_STATE_FAILED", RefusedCode),
         ("objects", "OUTPUT_RETRIEVAL_STATE_FAILED", RefusedCode)
     ];
+
+    [Fact]
+    public async Task BothDescriptionsIdentifyTheOptionalResultHandlingField()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        await using var mcp = McpRun.Start(server.Endpoint);
+        await mcp.InitializeAsync();
+
+        var cli = await CliRun.RunAsync(["ops", "describe", Operation, "--endpoint", server.Endpoint]);
+        var tool = await mcp.ToolAsync(10, "briosa_describe_operation",
+            """{"operation_id":"relationship_operations.get_relationship_associated_data"}""");
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal("succeeded", tool.Outcome);
+        var schema = cli.Data["request_schema"]!;
+        Assert.True(JsonNode.DeepEquals(schema, tool.Data["request_schema"]));
+        var properties = schema["$defs"]!["briosa.GetRelationshipAssociatedDataRequest"]!["properties"]!;
+        Assert.Equal(["relationship_name", "allow_partial_results"], properties.AsObject().Select(pair => pair.Key));
+        var option = properties["allow_partial_results"]!;
+        Assert.Equal("boolean", option["type"]!.GetValue<string>());
+        Assert.Contains("Omit or set false to require every output", option["description"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.DoesNotContain("allow_partial_results", cli.Data["request_options"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Empty(server.MpCalls);
+    }
+
+    [Theory]
+    [InlineData(Omitted)]
+    [InlineData(ExplicitFalse)]
+    [InlineData(Request)] // An older server may ignore the field.
+    public async Task StrictOutputFailuresStayTypedAndAreNeverRetried(string request)
+    {
+        var failure = GenuineResponses.Map(Reviewed,
+            new WorkerMpResultAvailable(2, 1, ReviewedOutputs(), "sdk-output-retrieval-failed")).Error;
+        Assert.NotNull(failure);
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.FromRpcException(failure);
+        await using var mcp = McpRun.Start(server.Endpoint);
+        await mcp.InitializeAsync();
+
+        var run = await CliRun.RunAsync(CallArguments(server, request));
+        var result = await mcp.ToolAsync(11, "briosa_query", Query(request));
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.Equal((9, "outputs_incomplete"), (run.ExitCode, run.Outcome));
+        McpQueryOutcomeTests.AssertResult(result, "outputs_incomplete", isError: false, doNotRetry: true);
+        Assert.Equal("sdk-output-retrieval-failed", run.DiagnosticCode);
+        Assert.Equal(run.DiagnosticCode, result.DiagnosticCode);
+        Assert.Equal("EXECUTION_DISPOSITION_COMPLETED", run.Execution["disposition"]!.GetValue<string>());
+        Assert.Equal(ReviewedRows.Select(row => (row.Field, row.State, row.Code is null ? null : "sdk-output-retrieval-failed")),
+            Rows(run.Execution));
+        Assert.Equal(Rows(run.Execution), Rows(result.Execution));
+        Assert.Null(run.Data["result"]);
+        Assert.Null(result.Data["result"]);
+        Assert.DoesNotContain(WarningCode, CallOutcomeTests.Warnings(run));
+        Assert.DoesNotContain(WarningCode, result.Warnings);
+        Assert.Equal(2, server.MpCalls.Count);
+    }
+
+    [Theory]
+    [InlineData(Omitted)]
+    [InlineData(ExplicitFalse)]
+    public async Task AStrictRequestRejectsAnUnsolicitedPartialReplyEvenAfterAnOptIn(string request)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var reply = Genuine();
+        server.Reply = _ => FakeReply.Ok(reply);
+        await using var mcp = McpRun.Start(server.Endpoint);
+        await mcp.InitializeAsync();
+
+        var optedIn = await mcp.ToolAsync(12, "briosa_query", QueryArguments);
+        var strict = await mcp.ToolAsync(13, "briosa_query", Query(request));
+        var cli = await CliRun.RunAsync(CallArguments(server, request));
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        McpQueryOutcomeTests.AssertResult(optedIn, "succeeded", isError: false, doNotRetry: true);
+        Assert.Contains(WarningCode, optedIn.Warnings);
+        McpQueryOutcomeTests.AssertResult(strict, "completion_evidence_unavailable", isError: false, doNotRetry: true);
+        Assert.Equal((10, "completion_evidence_unavailable"), (cli.ExitCode, cli.Outcome));
+        Assert.Equal("result-execution-contract-violation", cli.DiagnosticCode);
+        Assert.Equal(cli.DiagnosticCode, strict.DiagnosticCode);
+        Assert.Null(cli.Execution["disposition"]);
+        Assert.Null(strict.Execution["disposition"]);
+        Assert.DoesNotContain(WarningCode, CallOutcomeTests.Warnings(cli));
+        Assert.DoesNotContain(WarningCode, strict.Warnings);
+        Assert.Equal(3, server.MpCalls.Count);
+        Assert.All(server.MpCalls.Skip(1), call =>
+        {
+            var sent = GetRelationshipAssociatedDataRequest.Parser.ParseFrom(call.Payload);
+            Assert.Equal(request == ExplicitFalse, sent.HasAllowPartialResults);
+            Assert.False(sent.AllowPartialResults);
+        });
+    }
 
     [Fact]
     public async Task TheServersReviewedReplyIsACompletedCallThatKeepsItsRefusalsAndSaysWhatWasNotDelivered()
@@ -119,16 +218,47 @@ public sealed class ReviewedOutputGetterRefusalsTests
         AssertOneRestrictedCall(server);
     }
 
-    [Fact]
-    public async Task TheQueryToolKeepsTheNoticeWhenTheResultStaysInAFile()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheCliKeepsTheWarningAndRowsForRequestedAndSpilledFiles(bool explicitFile)
     {
         using var environment = TestEnvironment.Create();
         await using var server = await FakeBriosaServer.StartAsync();
-        server.Reply = _ => FakeReply.Ok(Genuine());
-        await using var mcp = McpRun.Start(server.Endpoint, environment.Environment);
+        var reply = Genuine();
+        server.Reply = _ => FakeReply.Ok(reply);
+        var input = Path.Combine(environment.Root, "request.json");
+        await File.WriteAllTextAsync(input, Request);
+        string[] options = explicitFile
+            ? ["--output", Path.Combine(environment.Root, "result.json")]
+            : ["--max-inline-bytes", "0"];
+
+        var run = await CliRun.RunAsync(["call", Operation, "--input", input, "--endpoint", server.Endpoint, .. options],
+            environment.Environment);
+
+        Assert.Equal((0, "succeeded"), (run.ExitCode, run.Outcome));
+        Assert.Contains(WarningCode, CallOutcomeTests.Warnings(run));
+        Assert.Equal(ReviewedRows, Rows(run.Execution));
+        Assert.Null(run.Data["result"]);
+        var path = run.Data["result_file"]!["path"]!.GetValue<string>();
+        CallOutcomeTests.AssertResultFile(reply, await File.ReadAllBytesAsync(path));
+        AssertOneRestrictedCall(server);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheQueryToolKeepsTheNoticeWhenTheResultStaysInAFile(bool keepLocal)
+    {
+        using var environment = TestEnvironment.Create();
+        await using var server = await FakeBriosaServer.StartAsync();
+        var reply = Genuine();
+        server.Reply = _ => FakeReply.Ok(reply);
+        await using var mcp = McpRun.Start(server.Endpoint, environment.Environment, maximumInlineBytes: keepLocal ? null : 0);
         await mcp.InitializeAsync();
 
-        var result = await mcp.ToolAsync(21, "briosa_query", QueryArguments[..^1] + ""","keep_result_local":true}""");
+        var arguments = keepLocal ? QueryArguments[..^1] + ""","keep_result_local":true}""" : QueryArguments;
+        var result = await mcp.ToolAsync(21, "briosa_query", arguments);
 
         Assert.Equal(0, await mcp.CloseAsync());
         McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: true);
@@ -137,26 +267,44 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Contains(WarningCode, result.Warnings);
         Assert.Equal(ReviewedRows, Rows(result.Execution));
         Assert.Null(result.Data["result"]);
-        Assert.NotNull(result.Data["result_file"]);
+        var bytes = await File.ReadAllBytesAsync(result.Data["result_file"]!["path"]!.GetValue<string>());
+        var stored = JsonNode.Parse(bytes)!;
+        Assert.Equal(reply.ToByteString(), Parse(keepLocal ? stored["result"]! : stored).ToByteString());
+        AssertOneRestrictedCall(server);
     }
 
-    [Fact]
-    public async Task AReplyWithEveryOutputRetrievedStaysAPlainSuccess()
+    [Theory]
+    [InlineData(Omitted, false)]
+    [InlineData(Omitted, true)]
+    [InlineData(ExplicitFalse, true)]
+    [InlineData(Request, true)]
+    [InlineData(Request, false)]
+    public async Task AReplyWithEveryOutputRetrievedStaysAPlainSuccess(string request, bool empty)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var complete = Assert.IsType<GetRelationshipAssociatedDataResult>(GenuineResponses.Complete(Reviewed, 2).Result);
+        if (empty)
+        {
+            complete.AssociatedData.PointGroups.Clear();
+            complete.AssociatedData.PointClouds.Clear();
+            complete.AssociatedData.Objects.Clear();
+        }
+
         server.Reply = _ => FakeReply.Ok(complete);
         await using var mcp = McpRun.Start(server.Endpoint);
         await mcp.InitializeAsync();
 
-        var run = await CliRun.RunAsync(CallArguments(server));
-        var result = await mcp.ToolAsync(22, "briosa_query", QueryArguments);
+        var run = await CliRun.RunAsync(CallArguments(server, request));
+        var result = await mcp.ToolAsync(22, "briosa_query", Query(request));
 
         Assert.Equal(0, await mcp.CloseAsync());
         Assert.Equal((0, "succeeded"), (run.ExitCode, run.Outcome));
         Assert.Empty(CallOutcomeTests.Warnings(run));
         Assert.All(Rows(run.Execution), row => Assert.Equal(("OUTPUT_RETRIEVAL_STATE_RETRIEVED", null), (row.State, row.Code)));
-        Assert.NotEmpty(Parse(run.Data["result"]!).AssociatedData.Objects);
+        Assert.Equal(complete, Parse(run.Data["result"]!));
+        Assert.Equal(complete, Parse(result.Data["result"]!));
+        Assert.Equal(5, Rows(run.Execution).Length);
+        Assert.Equal(Rows(run.Execution), Rows(result.Execution));
         McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: false);
         Assert.Equal(McpQueryOutcomeTests.QueryNotices["succeeded"] + " " + McpWire.DataStatement, result.Notice);
         Assert.Empty(result.Warnings);
@@ -271,7 +419,10 @@ public sealed class ReviewedOutputGetterRefusalsTests
                 throw new ArgumentOutOfRangeException(nameof(difference));
         }
 
-        AssertConflict(GenuineResponses.Classify(Reviewed, new GenuineReply(reply, null)),
+        var envelope = new BridgeEnvelope("call", BridgeOutcome.Succeeded);
+        envelope.Outcome = MpOutcome.Classify(
+            new MpCallObservation(reply, StatusCode.OK, new Metadata(), false, false), OptedIn, envelope);
+        AssertConflict(envelope,
             difference == "rows-absent" ? "result-output-missing" : "result-execution-contract-violation",
             // The rows are shown only when they are what made the reply unusable.
             rowsShown: difference != "rows-absent");
@@ -285,9 +436,9 @@ public sealed class ReviewedOutputGetterRefusalsTests
     {
         var context = difference switch
         {
-            "another-operation" => Reviewed.Context with { OperationId = "relationship_operations.get_relationship_status" },
-            "another-method" => Reviewed.Context with { FullyQualifiedMethod = "/briosa.RelationshipOperations/GetRelationshipStatus" },
-            _ => Reviewed.Context with { ResultDescriptor = GetIthPointFromGroupResult.Descriptor }
+            "another-operation" => OptedIn with { OperationId = "relationship_operations.get_relationship_status" },
+            "another-method" => OptedIn with { FullyQualifiedMethod = "/briosa.RelationshipOperations/GetRelationshipStatus" },
+            _ => OptedIn with { ResultDescriptor = GetIthPointFromGroupResult.Descriptor }
         };
         var envelope = new BridgeEnvelope("call", BridgeOutcome.Succeeded);
 
@@ -320,7 +471,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         var trailers = new Metadata { { Wire.OperationErrorTrailer, new OperationError { OperationId = Operation }.ToByteArray() } };
 
         envelope.Outcome = MpOutcome.Classify(
-            new MpCallObservation(Genuine(), StatusCode.OK, trailers, false, false), Reviewed.Context, envelope);
+            new MpCallObservation(Genuine(), StatusCode.OK, trailers, false, false), OptedIn, envelope);
 
         AssertConflict(envelope, "ok-with-operation-error", rowsShown: false);
     }
@@ -410,7 +561,8 @@ public sealed class ReviewedOutputGetterRefusalsTests
         }
 
         var failure = GenuineResponses.Map(Reviewed,
-            new WorkerMpResultAvailable(pattern == "mp-code-4" ? 4 : 2, 1, outputs, "sdk-output-retrieval-failed")).Error;
+            new WorkerMpResultAvailable(pattern == "mp-code-4" ? 4 : 2, 1, outputs, "sdk-output-retrieval-failed"),
+            allowPartialResults: true).Error;
         Assert.NotNull(failure);
         await using var server = await FakeBriosaServer.StartAsync();
         server.Reply = _ => FakeReply.FromRpcException(failure!);
@@ -441,7 +593,8 @@ public sealed class ReviewedOutputGetterRefusalsTests
     /// <summary>The server's own reply for the reviewed pattern, from its mapper and its result mapping.</summary>
     internal static GetRelationshipAssociatedDataResult Genuine()
     {
-        var reply = GenuineResponses.Map(Reviewed, new WorkerMpResultAvailable(2, 1, ReviewedOutputs(), "sdk-output-retrieval-failed"));
+        var reply = GenuineResponses.Map(Reviewed,
+            new WorkerMpResultAvailable(2, 1, ReviewedOutputs(), "sdk-output-retrieval-failed"), allowPartialResults: true);
         Assert.Null(reply.Error);
         return (GetRelationshipAssociatedDataResult)Assert.IsType<GetRelationshipAssociatedDataResult>(reply.Result).Clone();
     }
@@ -460,8 +613,8 @@ public sealed class ReviewedOutputGetterRefusalsTests
     private static OutputRetrievalDetails Refused(string fieldName) =>
         new() { FieldName = fieldName, State = OutputRetrievalState.Failed, DiagnosticCode = RefusedCode };
 
-    internal static string[] CallArguments(FakeBriosaServer server) =>
-        ["call", Operation, "--json", Request, "--endpoint", server.Endpoint];
+    internal static string[] CallArguments(FakeBriosaServer server, string request = Request) =>
+        ["call", Operation, "--json", request, "--endpoint", server.Endpoint];
 
     private static (string Field, string State, string? Code)[] Rows(JsonObject execution) =>
         execution["mp_execution"]!["output_retrievals"]!.AsArray().Select(row => (
@@ -490,7 +643,10 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Equal(Method, call.Path);
         Assert.Equal([Wire.ReadOnlyRestriction], call.RestrictionValues);
         Assert.False(call.BinaryRestrictionPresent);
-        Assert.Equal(StrictJsonInput.Parse(System.Text.Encoding.UTF8.GetBytes(Request), GetRelationshipAssociatedDataRequest.Descriptor)
-            .Message!.ToByteArray(), call.Payload);
+        Assert.Equal(new GetRelationshipAssociatedDataRequest
+        {
+            RelationshipName = new() { CollectionName = "A", ItemName = "R1" },
+            AllowPartialResults = true
+        }.ToByteArray(), call.Payload);
     }
 }

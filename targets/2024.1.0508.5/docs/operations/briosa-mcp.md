@@ -415,6 +415,20 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
+The proposed Server 0.14.0 change keeps relationship reads strict by default.
+Only for `relationship_operations.get_relationship_associated_data`, a caller
+can set `allow_partial_results` to `true` **inside the query's `request`**.
+See the [example request](relationship-associated-data.md#opting-in-for-one-read).
+The [CLI's evidence checks](briosa-cli.md#ok-results) apply to each query.
+Omitting the field or sending `false` keeps `outputs_incomplete` for three
+refused getters. An older server can return that failure even with opt-in.
+An unsolicited incomplete success gives `completion_evidence_unavailable`.
+
+An accepted incomplete read keeps all five output rows, the warning naming
+the three undelivered lists and `mcp.do_not_retry=true`, including when
+`keep_result_local` is set or the inline limit sends the result to a file.
+Treat those three lists as unknown. A retrieved empty list has a `RETRIEVED` row.
+
 The following table and notice rules cover the five original tools. Lifecycle
 outcomes and notices are described under [SDK lifecycle grant](#sdk-lifecycle-grant)
 and [application lifecycle grant](#application-lifecycle-grant).

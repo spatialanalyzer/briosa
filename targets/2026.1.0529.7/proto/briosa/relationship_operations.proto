@@ -1052,6 +1052,10 @@ message GetPointToPointRelationshipStatisticsResult {
 
 message GetRelationshipAssociatedDataRequest {
   optional CollectionItemName relationship_name = 1;
+  // Briosa result handling only. Omit or set false to require every output.
+  // True permits MP code 2 with type and individual points but three refused
+  // list getters. Check execution.output_retrievals before using empty lists.
+  optional bool allow_partial_results = 2;
 }
 
 message GetRelationshipAssociatedDataResult {

@@ -343,4 +343,5 @@ internal sealed record MpCallContext(
     string CallerRestriction,
     MessageDescriptor ResultDescriptor,
     ReplaySafety ReplaySafety,
-    bool CodeFourMayBeFailure);
+    bool CodeFourMayBeFailure,
+    bool AllowPartialResults = false);

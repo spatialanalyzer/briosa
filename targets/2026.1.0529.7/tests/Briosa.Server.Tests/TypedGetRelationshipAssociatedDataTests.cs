@@ -13,6 +13,29 @@ namespace Briosa.Server.Tests;
 public sealed class TypedGetRelationshipAssociatedDataTests
 {
     [Fact]
+    public void PartialResultsIsAnOptionalBriosaFieldOnly()
+    {
+        var request = Request();
+        var field = Api.GetRelationshipAssociatedDataRequest.Descriptor.FindFieldByNumber(2);
+        Assert.Equal("allow_partial_results", field.Name);
+        Assert.Equal(Google.Protobuf.Reflection.FieldType.Bool, field.FieldType);
+        Assert.True(field.HasPresence);
+        Assert.False(request.HasAllowPartialResults);
+        Assert.False(request.AllowPartialResults);
+        var strict = GetRelationshipAssociatedDataOperation.CreateCommand(request);
+        Assert.Single(strict.InputArguments);
+
+        foreach (var value in new[] { false, true })
+        {
+            request.AllowPartialResults = value;
+            Assert.True(request.HasAllowPartialResults);
+            var command = GetRelationshipAssociatedDataOperation.CreateCommand(request);
+            Assert.Equal(strict.InputArguments, command.InputArguments);
+            Assert.Equal(strict.OutputArguments, command.OutputArguments);
+        }
+    }
+
+    [Fact]
     public void CreateCommandUsesRelationshipItemAndExactOutputBindings()
     {
         var command = GetRelationshipAssociatedDataOperation.CreateCommand(Request());

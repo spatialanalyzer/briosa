@@ -91,11 +91,9 @@ restriction header. The CLI never sends a call to a server that would ignore its
 restriction; it fails closed with exit code 5 instead. The envelope carries a
 warning naming what an older server does not report.
 
-A CLI from an earlier package that still passes the version checks of Server
-0.14.0 or later does not accept that server's one
-[reviewed result](#ok-results) with rows that are not `RETRIEVED`. It exits with
-code 10 and `result-execution-contract-violation`. Use the CLI from the server's
-own package; see
+Earlier CLI builds omit the proposed `allow_partial_results` field and keep
+strict behavior. An older server can ignore the field and return its ordinary
+output failure even when the caller opted in. See
 [older CLI and MCP builds](relationship-associated-data.md#older-cli-and-mcp-builds).
 
 ## Commands
@@ -624,32 +622,38 @@ and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-mi
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
 
-Starting with Server 0.14.0, the server answers OK with rows that are not
-`RETRIEVED` for one reviewed result, and the CLI shipped with it accepts exactly
-that result. It is the reply of
-`relationship_operations.get_relationship_associated_data` in which the SDK
-refused the getters of three lists; see
-[relationship associated data](relationship-associated-data.md). The CLI accepts
-it only when all of this holds:
+The proposed Server 0.14.0 change lets a caller accept one incomplete result
+from `relationship_operations.get_relationship_associated_data`. Omit
+`allow_partial_results` or set it to `false` to require every output. Three
+refused list getters then yield `outputs_incomplete` (exit 9) with no result.
+An unsolicited incomplete OK reply is conflicting evidence
+(`result-execution-contract-violation`, exit 10).
 
-- the call is that operation and its method;
-- `execution` is `SUCCEEDED` with code 2;
-- the rows are exactly `relationship_type`, `individual_points`, `point_groups`,
-  `point_clouds` and `objects`, in that order;
-- the first two rows are `RETRIEVED` without a diagnostic code, and the result
-  holds a relationship type that is not blank and at least one individual point,
-  each with a target name; and
-- the last three rows are `FAILED` with the diagnostic code
+To opt in for one read, use the
+[example request](relationship-associated-data.md#opting-in-for-one-read)
+with `--json` or `--input`. The CLI accepts an incomplete reply only under
+these conditions.
+
+- The parsed request for that operation and method sets `allow_partial_results` to `true`.
+- `execution` is `SUCCEEDED` with code 2.
+- The rows are exactly `relationship_type`, `individual_points`, `point_groups`,
+  `point_clouds` and `objects`, in that order.
+- The first two rows are `RETRIEVED` without a diagnostic code. The result
+  holds a nonblank relationship type and at least one individual point.
+  Every point has a nonblank target name.
+- The last three rows are `FAILED` with the diagnostic code
   `sdk-output-getter-refused`, and those three lists are empty in the result.
 
 For an ordinary success on this read, the CLI also requires these exact five rows
 in order, all `RETRIEVED` without a diagnostic. An omitted list row or a
 retrieved row carrying a refusal code cannot establish complete retrieval.
 
-For the reviewed result with three refusals, the outcome is `succeeded`, exit code 0, with the `COMPLETED` disposition
-from `grpc_ok`. `execution.mp_execution` keeps the five rows. The warning
+For the opted-in result with three refusals, the outcome is `succeeded`, exit
+code 0, with the `COMPLETED` disposition from `grpc_ok`.
+`execution.mp_execution` keeps the five rows. The warning
 `output-getters-refused` says that the three lists are empty because they were
 not delivered, which does not show that the relationship has no such entries.
+The rows and warning stay in the envelope with `--output` and automatic file delivery.
 Check for that warning, or for `FAILED` rows, before you read an empty list from
 this operation as "none". Calling the operation again is a new call and is not
 known to deliver the lists. Any other OK result with a row that is not

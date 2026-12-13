@@ -4,6 +4,7 @@ using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
+using Microsoft.Extensions.Logging.Abstractions;
 using Api = global::Briosa;
 
 namespace Briosa.Server.Tests;
@@ -19,7 +20,7 @@ namespace Briosa.Server.Tests;
 /// <item>Get tells a list getter that returned false from one that returned a value the
 /// worker could not decode, in the private worker result only. Both still fail the public
 /// call: neither is reported as an empty list.</item>
-/// <item>One reviewed pattern returns a result instead. After MP code 2, with a relationship
+/// <item>One reviewed pattern can return a result on explicit opt-in. After MP code 2, with a relationship
 /// type and at least one individual point, the three object list getters each returned false.
 /// The result holds the type and the points, leaves the three lists empty and reports each
 /// of them as failed, with its own code. Every other pattern fails as before.</item>
@@ -294,14 +295,55 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal([null, ValueMalformed, ValueMalformed, ValueMalformed, ValueMalformed], Reasons(malformedWorker));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task GetWithoutOptInKeepsTheOutputFailureForThreeRefusedGetters(bool? allowPartialResults)
+    {
+        var (worker, exception) = await GetFailsAsync(ReviewedScript(), allowPartialResults).ConfigureAwait(true);
+
+        AssertOutputRetrievalFailure(exception, [true, true, false, false, false]);
+        Assert.Equal(Api.ReplayGuidance.DoNotReplay, ErrorOf(exception).ReplayGuidance);
+        Assert.Equal([null, null, GetterRefused, GetterRefused, GetterRefused], Reasons(worker));
+        AssertEveryGetterWasCalledOnce(worker);
+    }
+
     [Fact]
-    public async Task GetWithIndividualPointsAndThreeRefusedObjectListGettersReturnsThePointsAndReportsTheRefusals()
+    public async Task OverlappingCallsBindTheirOwnChoiceBeforeDispatch()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new AdapterWorker(ReviewedScript(), release.Task);
+        var service = new RelationshipOperationsService(new OperationExecutor(worker,
+            new OperationAuditLogger(NullLogger<OperationAuditLogger>.Instance), TimeProvider.System));
+        var strict = GetRequest();
+        var optedIn = GetRequest(true);
+        Task<Api.GetRelationshipAssociatedDataResult> Read(Api.GetRelationshipAssociatedDataRequest request) =>
+            service.GetRelationshipAssociatedData(request, new InMemoryServerCallContext(
+                GetRelationshipAssociatedDataOperation.Descriptor.FullyQualifiedMethod, Deadline, CancellationToken.None));
+
+        // Hold both replies until the original requests say the opposite of what was sent.
+        var first = Read(strict);
+        var second = Read(optedIn);
+        Assert.Equal(2, worker.Commands.Count);
+        strict.AllowPartialResults = true;
+        optedIn.ClearAllowPartialResults();
+        release.SetResult();
+
+        var failure = await Assert.ThrowsAsync<RpcException>(() => first).ConfigureAwait(true);
+        AssertOutputRetrievalFailure(failure, [true, true, false, false, false]);
+        var result = await second.ConfigureAwait(true);
+        Assert.Equal(3, result.Execution.OutputRetrievals.Count(row => row.DiagnosticCode == RefusedCode));
+        Assert.Equal(worker.SdkCalls[0], worker.SdkCalls[1]);
+    }
+
+    [Fact]
+    public async Task GetWithOptInReturnsThePointsAndReportsTheThreeRefusedGetters()
     {
         var worker = new AdapterWorker(ReviewedScript());
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
 
-        var result = await Client(host).GetRelationshipAssociatedDataAsync(GetRequest(), deadline: Deadline);
+        var result = await Client(host).GetRelationshipAssociatedDataAsync(GetRequest(true), deadline: Deadline);
 
         // What was retrieved is returned as it was.
         Assert.Equal("Geometry Fit", result.AssociatedData.RelationshipType);
@@ -399,23 +441,28 @@ public sealed class RelationshipAssociatedDataGrpcTests
                 break;
         }
 
-        var (worker, exception) = await GetFailsAsync(script).ConfigureAwait(true);
+        foreach (var allowPartialResults in new bool?[] { null, true })
+        {
+            var (worker, exception) = await GetFailsAsync(script, allowPartialResults).ConfigureAwait(true);
 
-        // The failure is the one this pattern had before: no row carries the reviewed result's code.
-        AssertOutputRetrievalFailure(exception, retrieved, pattern == "mp-code-4" ? 4 : 2);
-        Assert.Equal("SpatialAnalyzer did not return every requested output.", exception.Status.Detail);
-        Assert.Equal(Api.ReplayGuidance.DoNotReplay, ErrorOf(exception).ReplayGuidance);
-        Assert.Equal(reasons, Reasons(worker));
-        AssertEveryGetterWasCalledOnce(worker);
+            // No row carries the reviewed result's code, even with opt-in.
+            AssertOutputRetrievalFailure(exception, retrieved, pattern == "mp-code-4" ? 4 : 2);
+            Assert.Equal("SpatialAnalyzer did not return every requested output.", exception.Status.Detail);
+            Assert.Equal(Api.ReplayGuidance.DoNotReplay, ErrorOf(exception).ReplayGuidance);
+            Assert.Equal(reasons, Reasons(worker));
+            AssertEveryGetterWasCalledOnce(worker);
+        }
     }
 
-    [Fact]
-    public async Task GetWithAFaultedObjectListGetterBesideTwoRefusedStaysAnSdkCallFault()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task GetWithAFaultedObjectListGetterBesideTwoRefusedStaysAnSdkCallFault(bool? allowPartialResults)
     {
         var script = ReviewedScript();
         script.Getters["Objects"] = SdkGetter.Throws(ComFault());
 
-        var (worker, exception) = await GetFailsAsync(script).ConfigureAwait(true);
+        var (worker, exception) = await GetFailsAsync(script, allowPartialResults).ConfigureAwait(true);
 
         Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
         var error = ErrorOf(exception);
@@ -599,6 +646,37 @@ public sealed class RelationshipAssociatedDataGrpcTests
     }
 
     [Theory]
+    [InlineData(null, 2)]
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    [InlineData(true, 4)]
+    public async Task RetrievedEmptyObjectListsKeepFiveCleanRows(bool? allowPartialResults, int code)
+    {
+        var script = GetScript(code);
+        foreach (var label in ListLabels[1..])
+        {
+            script.Getters[label] = SdkGetter.DeliversList();
+        }
+
+        var worker = new AdapterWorker(script);
+        var host = await StartAsync(worker).ConfigureAwait(true);
+        await using var running = host.ConfigureAwait(true);
+
+        var result = await Client(host).GetRelationshipAssociatedDataAsync(GetRequest(allowPartialResults), deadline: Deadline);
+
+        Assert.NotEmpty(result.AssociatedData.IndividualPoints);
+        Assert.Empty(result.AssociatedData.PointGroups);
+        Assert.Empty(result.AssociatedData.PointClouds);
+        Assert.Empty(result.AssociatedData.Objects);
+        Assert.Equal(code, result.Execution.MpResultCode);
+        Assert.Equal(code == 4 ? Api.MpExecutionState.PartialSuccess : Api.MpExecutionState.Succeeded, result.Execution.State);
+        Assert.Equal(["relationship_type", .. ListFields], result.Execution.OutputRetrievals.Select(row => row.FieldName));
+        Assert.All(result.Execution.OutputRetrievals, row =>
+            Assert.Equal((Api.OutputRetrievalState.Retrieved, false), (row.State, row.HasDiagnosticCode)));
+        AssertEveryGetterWasCalledOnce(worker);
+    }
+
+    [Theory]
     [InlineData("empty-array")]
     [InlineData("untouched-buffer")]
     public async Task GetReturnsListsThatWereRetrievedWithoutEntriesAsEmptyLists(string emptyForm)
@@ -733,13 +811,15 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal([null, malformed ? ValueMalformed : GetterRefused], Reasons(worker));
     }
 
-    private static async Task<(AdapterWorker Worker, RpcException Exception)> GetFailsAsync(SdkScript script)
+    private static async Task<(AdapterWorker Worker, RpcException Exception)> GetFailsAsync(
+        SdkScript script, bool? allowPartialResults = null)
     {
         var worker = new AdapterWorker(script);
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
         var exception = await Assert.ThrowsAsync<RpcException>(
-            () => Client(host).GetRelationshipAssociatedDataAsync(GetRequest(), deadline: Deadline).ResponseAsync).ConfigureAwait(true);
+            () => Client(host).GetRelationshipAssociatedDataAsync(GetRequest(allowPartialResults), deadline: Deadline)
+                .ResponseAsync).ConfigureAwait(true);
         Assert.Equal(GetRelationshipAssociatedDataOperation.Descriptor.OperationId, Assert.Single(worker.Commands).OperationId);
         return (worker, exception);
     }
@@ -857,12 +937,21 @@ public sealed class RelationshipAssociatedDataGrpcTests
                 new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
                     null, 0, 1, "test", DateTimeOffset.UnixEpoch),
                 responseCode), 1, Guid.NewGuid()),
-            operationId, Api.ReplaySafety.Safe, contracts, callerDeadlineExceeded: false);
+            operationId, Api.ReplaySafety.Safe, contracts, callerDeadlineExceeded: false, allowPartialResults: true);
 
-    private static Api.GetRelationshipAssociatedDataRequest GetRequest() => new()
+    private static Api.GetRelationshipAssociatedDataRequest GetRequest(bool? allowPartialResults = null)
     {
-        RelationshipName = new() { CollectionName = "Relationships", ItemName = "R1" }
-    };
+        var request = new Api.GetRelationshipAssociatedDataRequest
+        {
+            RelationshipName = new() { CollectionName = "Relationships", ItemName = "R1" }
+        };
+        if (allowPartialResults is { } value)
+        {
+            request.AllowPartialResults = value;
+        }
+
+        return request;
+    }
 
     // Bit 0 holds Individual Points, bit 1 Point Groups, bit 2 Point Clouds, bit 3 Objects.
     private static Api.SetRelationshipAssociatedDataRequest SetRequest(int mask, bool? ignoreEmpty = null)
@@ -920,7 +1009,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
     /// worker adapter against the scripted SDK, and returns the adapter's result across the same
     /// frame, as the supervisor receives it.
     /// </summary>
-    private sealed class AdapterWorker(SdkScript script) : IWorkerCommandExecutor
+    private sealed class AdapterWorker(SdkScript script, Task? beforeReply = null) : IWorkerCommandExecutor
     {
         public List<WorkerMpCommand> Commands { get; } = [];
 
@@ -929,7 +1018,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
         // Each execution result as it arrived on the host's side of the control frame.
         public List<WorkerMpExecutionResult> Results { get; } = [];
 
-        public Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command, CancellationToken cancellationToken = default)
+        public async Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command, CancellationToken cancellationToken = default)
         {
             var correlationId = Guid.NewGuid();
             var received = RoundTrip(WorkerControlMessage.Execute(correlationId, command)).Command
@@ -946,7 +1035,12 @@ public sealed class RelationshipAssociatedDataGrpcTests
                 result.DiagnosticCode))).ExecutionResponse
                 ?? throw new InvalidOperationException("The frame carried no execution response.");
             Results.Add(response.Execution ?? throw new InvalidOperationException("The response carried no execution."));
-            return Task.FromResult(WorkerExecutionOutcome.FromWorkerResponse(response, 1, correlationId));
+            if (beforeReply is not null)
+            {
+                await beforeReply.ConfigureAwait(true);
+            }
+
+            return WorkerExecutionOutcome.FromWorkerResponse(response, 1, correlationId);
         }
 
         private static WorkerControlMessage RoundTrip(WorkerControlMessage message)

@@ -6,7 +6,7 @@ namespace Briosa.Cli.Engine;
 /// The one OK reply the CLI accepts although some of its output rows are FAILED: the
 /// server's reviewed Get Relationship Associated Data reply for a relationship whose
 /// three object list getters the SDK refused (#556). It is accepted only as a whole.
-/// The call is that operation, MP code 2 is in its own state, the five rows are the
+/// The call opted in on that operation, MP code 2 is in its own state, the five rows are the
 /// operation's own in order, the type and the individual points are RETRIEVED and
 /// present in the result, and the three object lists are FAILED with the server's
 /// code for a refused getter and empty in the result. Any other reply with a row that
@@ -52,7 +52,8 @@ internal static class ReviewedOutputGetterRefusals
         ArgumentNullException.ThrowIfNull(response);
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(call);
-        if (!string.Equals(call.OperationId, OperationId, StringComparison.Ordinal) ||
+        if (!call.AllowPartialResults ||
+            !string.Equals(call.OperationId, OperationId, StringComparison.Ordinal) ||
             !string.Equals(call.FullyQualifiedMethod, Method, StringComparison.Ordinal) ||
             !ReferenceEquals(call.ResultDescriptor, GetRelationshipAssociatedDataResult.Descriptor) ||
             details is not { State: MpExecutionState.Succeeded, HasMpResultCode: true, MpResultCode: 2 } ||
