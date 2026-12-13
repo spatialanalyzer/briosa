@@ -117,6 +117,45 @@ public sealed class RunbookPowerShellTests
         }
     }
 
+    // Session 6 (#573): the operator's stop command exactly as the runbook gives it. The file it
+    // makes is the one the harness looks for, it is empty, and nothing it prints holds a path.
+    [Fact]
+    public async Task TheOperatorStopCommandCreatesTheEmptyStopFileTheHarnessLooksFor()
+    {
+        var root = TestSupport.TargetRoot();
+        var command = Block(Session4Section(root), "### Stopping a run without touching SpatialAnalyzer");
+        var folder = Directory.CreateTempSubdirectory("briosa-signal-");
+        try
+        {
+            var output = Directory.CreateDirectory(Path.Combine(folder.FullName, "run", FileOperatorConsole.DirectoryName)).Parent!.FullName;
+            var missing = Path.Combine(folder.FullName, "missing");
+            var marker = new FileInfo(Path.Combine(output, FileOperatorConsole.DirectoryName, FileOperatorConsole.OperatorStopFileName));
+            var before = OperatorStopSignal.ForFile(marker.FullName, TimeSpan.FromSeconds(1), TimeSpan.Zero).Raised;
+            var create = Save(folder, "create.ps1", command.Replace("<output-directory>", output, StringComparison.Ordinal));
+            var refuse = Save(folder, "refuse.ps1", command.Replace("<output-directory>", missing, StringComparison.Ordinal));
+
+            var created = await PowerShellAsync(root, create);
+            var again = await PowerShellAsync(root, create);
+            var refused = await PowerShellAsync(root, refuse);
+            marker.Refresh();
+
+            Assert.False(before);
+            Assert.Equal(["Operator stop: signalled."], created.Lines);
+            Assert.Equal(["Operator stop: signalled."], again.Lines);
+            Assert.Equal(["Operator stop: not confirmed."], refused.Lines);
+            Assert.True(marker.Exists);
+            Assert.Equal(0, marker.Length);
+            Assert.True(OperatorStopSignal.ForFile(marker.FullName, TimeSpan.FromSeconds(1), TimeSpan.Zero).Raised);
+            Assert.False(Directory.Exists(missing));
+            Assert.DoesNotContain("briosa-signal-", created.Output + created.Error + again.Output + again.Error + refused.Output + refused.Error,
+                StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     private static string Report(string phase, bool success, int sdk, string codes) =>
         $"{{\"phase\":\"{phase}\",\"success\":{(success ? "true" : "false")},\"exact_sa_instance_count\":1," +
         $"\"briosa_process_count\":0,\"sdk_process_count\":{sdk},\"issue_codes\":[{codes}]}}";

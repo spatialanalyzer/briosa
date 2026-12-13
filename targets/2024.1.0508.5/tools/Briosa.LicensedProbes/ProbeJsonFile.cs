@@ -19,9 +19,19 @@ internal sealed class ProbeFileArea
 
     public string DirectoryPath { get; }
 
+    /// <summary>True once this run created the directory; a run that sent no file step made none.</summary>
+    public bool Created => _created;
+
     /// <summary>A new area under the operator's temporary folder, with a name no earlier run used.</summary>
     public static ProbeFileArea Create() =>
         new(Path.Combine(Path.GetTempPath(), DirectoryPrefix + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)));
+
+    // Probes 54 and 55 (session 6): the frame-set text files have a directory of their own.
+    public const string FrameSetDirectoryPrefix = "briosa-probe-54-";
+
+    /// <summary>A new area for the frame-set files of probes 54 and 55, with a name no earlier run used.</summary>
+    public static ProbeFileArea CreateForFrameSets() =>
+        new(Path.Combine(Path.GetTempPath(), FrameSetDirectoryPrefix + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)));
 
     /// <summary>An area in a directory the caller chose (portable tests only).</summary>
     internal static ProbeFileArea At(string directory)

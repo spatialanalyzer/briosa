@@ -13,6 +13,10 @@ namespace Briosa.LicensedProbes;
 /// </summary>
 internal static class ProbeRecorder
 {
+    internal const string StoppedStallGuidance =
+        "Leave SpatialAnalyzer, the server, the worker and any open dialog untouched for the maintainer. " +
+        "Follow the license instructions first if a license prompt appeared.";
+
     // 2 adds the "exclusions" object and the "excluded" step classification.
     // 3 adds "interaction_mode", and per step the planned operator checkpoints, the
     // operator's observations, the client deadline, and the elapsed time.
@@ -26,7 +30,12 @@ internal static class ProbeRecorder
     // 6 adds the connected SpatialAnalyzer runtime version and identity evidence source.
     // 7 (#546) adds the "replace-list-entry-item-type" variant with its "entry_index" and
     // "item_type", and per step "json_file" (whether the harness wrote the file before the step).
-    public const int SchemaVersion = 7;
+    // 8 (#573) adds the "unsigned-axis-name" and "signed-axis-name" variants (the one a step has
+    // is the family the shipped sequence does not send), the "prerequisite-not-met"
+    // classification, and per step "data_file" (the frame-set file's role),
+    // "only_after_success_of", "only_after_observation" and "required_operator_detail"; the stop
+    // reasons "operator-stop-signal" and "data-file-changed-since-produced"; and "derives_flags".
+    public const int SchemaVersion = 8;
 
     public static string FileStem(ProbeSessionRecord record)
     {
@@ -247,6 +256,40 @@ internal static class ProbeRecorder
         {
             json.WriteNull("json_file");
         }
+
+        if (step.DataFile is { } dataFile)
+        {
+            json.WriteStartObject("data_file");
+            json.WriteString("role", DataFileRoleName(dataFile.Role));
+            json.WriteBoolean("compares_with_control", dataFile.ComparesWithControl);
+            json.WriteBoolean("checks_fields", dataFile.ChecksFields);
+            json.WriteEndObject();
+        }
+        else
+        {
+            json.WriteNull("data_file");
+        }
+
+        json.WriteStartArray("only_after_success_of");
+        foreach (var id in step.OnlyAfterSuccessOf)
+        {
+            json.WriteStringValue(id);
+        }
+
+        json.WriteEndArray();
+        json.WriteStartArray("only_after_observation");
+        foreach (var needed in step.OnlyAfterObservation)
+        {
+            json.WriteStartObject();
+            json.WriteString("step", needed.StepId);
+            json.WriteString("key", needed.Key);
+            json.WriteString("value", needed.Value);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
+        json.WriteBoolean("derives_flags", step.Derives is not null);
+        WriteNullable(json, "required_operator_detail", step.RequiredOperatorDetail);
 
         if (step.MeasuresResponseSize && record.Outcome is not null)
         {
@@ -474,29 +517,56 @@ internal static class ProbeRecorder
 
         if (record.StopReason is not null)
         {
-            text.Append(CultureInfo.InvariantCulture, $"\nThe session stopped{(record.StoppedAt is null ? " before any step" : $" at `{record.StoppedAt}`")} (`{record.StopReason}`). ");
+            var where = record.StoppedAt is { } id ? $" at `{id}`"
+                : record.Steps.Any(static step => step.ElapsedMilliseconds.HasValue) ? " during shutdown" : " before any step";
+            text.Append(CultureInfo.InvariantCulture, $"\nThe session stopped{where} (`{record.StopReason}`). ");
             if (record.SupersededStopReason is { } superseded)
             {
+                var signal = record.StopReason == ProbeSession.LicensePromptStop
+                    ? "A license prompt was signalled" : "The operator signalled a stop";
                 text.Append(CultureInfo.InvariantCulture,
-                    $"A license prompt was signalled while `{superseded}` was being handled, and takes precedence: from the harness's next check of the signal it sent, started and terminated nothing more; an action already sent was not recalled. ");
+                    $"{signal} while `{superseded}` was being handled. The signal takes precedence. ")
+                    .Append("Once the harness saw it, it sent, started and terminated nothing more. An action already sent was not recalled. ");
             }
-
-            text.Append(string.Equals(record.StopReason, ProbeSession.UnknownOutcomeStop, StringComparison.Ordinal)
-                ? "Completion of that step is unknown. It was not replayed and later steps were not run; follow the runbook's recovery before any further SDK use.\n"
-                : "Later steps were not run and nothing was replayed.\n");
         }
-        else if (record.EndedInPlannedStall)
+
+        if (record.EndedInPlannedStall)
         {
             var stall = record.Steps.Last(static step => step.Classification != StepClassification.Excluded).Step.Id;
-            text.Append(CultureInfo.InvariantCulture, $"\nThe run ended as planned in the stall of its last step, `{stall}`. ")
-                .Append("Completion of that step is unknown. It was not replayed and nothing was sent after it; ")
-                .Append("follow the runbook's stall recovery before any further SDK use.\n");
+            if (record.StopReason is null)
+            {
+                text.Append('\n');
+            }
+
+            text.Append(CultureInfo.InvariantCulture, $"The run ended as planned in the stall of its last step, `{stall}`. ")
+                .Append("Completion of that step is unknown. It was not replayed and nothing was sent after it. ")
+                .Append(record.StopReason is null
+                    ? "Follow the runbook's stall recovery before any further SDK use."
+                    : StoppedStallGuidance)
+                .Append('\n');
+        }
+        else if (record.StopReason is not null)
+        {
+            var unknown = record.StopReason == ProbeSession.UnknownOutcomeStop ||
+                record.SupersededStopReason == ProbeSession.UnknownOutcomeStop ||
+                record.Steps.Any(static step => step.Outcome?.CompletionUnknown == true);
+            text.Append(unknown
+                ? "Completion of that step is unknown. It was not replayed. Follow the runbook's recovery before any further SDK use.\n"
+                : "Nothing was replayed.\n");
         }
 
         var notRun = record.Steps.Where(static step => step.Classification == StepClassification.NotRun).Select(static step => step.Step.Id).ToList();
         if (!record.DryRun && notRun.Count > 0)
         {
             text.Append(CultureInfo.InvariantCulture, $"\nNot run: {string.Join(", ", notRun.Select(static id => $"`{id}`"))}.\n");
+        }
+
+        var notMet = record.Steps.Where(static step => step.Classification == StepClassification.PrerequisiteNotMet).Select(static step => step.Step.Id).ToList();
+        if (notMet.Count > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                    $"\nNever sent, because a step they are sent only after did not succeed or did not record what they wait for, or the file an earlier step was to produce was not seen written: {string.Join(", ", notMet.Select(static id => $"`{id}`"))}. ")
+                .Append("That is not a pass, and it is not an answer to the step's own question.\n");
         }
 
         text.Append("\nThese are observations of one bounded session, not vendor guarantees. ")
@@ -637,6 +707,8 @@ internal static class ProbeRecorder
             VariantKind.RecaseArgumentLabel => $"label `{step.Variant.Replacement}` (exact `{step.Variant.ArgumentLabel}`)",
             VariantKind.ReplaceListEntryItemType => string.Create(CultureInfo.InvariantCulture,
                 $"`{step.Variant.ArgumentLabel}` entry {step.Variant.EntryIndex + 1} typed {step.Variant.Replacement}"),
+            VariantKind.UnsignedAxisName => $"`{step.Variant.ArgumentLabel}` unsigned axis name",
+            VariantKind.SignedAxisName => $"`{step.Variant.ArgumentLabel}` signed axis name",
             VariantKind.ReplaceStepText => string.Equals(step.Command.StepName, step.ShippedCommand.StepName, StringComparison.Ordinal)
                 ? "step text (shipped by this target)"
                 : "step text (not shipped by this target)",
@@ -655,6 +727,11 @@ internal static class ProbeRecorder
         if (record.Classification == StepClassification.FixtureMissing)
         {
             return $"Not run: the manifest has no `{record.Step.RequiredFixture}`; not sent and not a pass.";
+        }
+
+        if (record.Classification == StepClassification.PrerequisiteNotMet)
+        {
+            return "Not run: a step it is sent only after did not succeed or did not record what it waits for, or the file an earlier step was to produce was not seen written; not sent and not a pass.";
         }
 
         var outcome = record.Outcome;
@@ -760,6 +837,8 @@ internal static class ProbeRecorder
         VariantKind.RecaseArgumentLabel => "recase-argument-label",
         VariantKind.ReplaceStepText => "replace-step-text",
         VariantKind.ReplaceListEntryItemType => "replace-list-entry-item-type",
+        VariantKind.UnsignedAxisName => "unsigned-axis-name",
+        VariantKind.SignedAxisName => "signed-axis-name",
         _ => "shipped"
     };
 
@@ -770,7 +849,15 @@ internal static class ProbeRecorder
         StepClassification.Refused => "refused",
         StepClassification.Excluded => "excluded",
         StepClassification.FixtureMissing => "fixture-missing",
+        StepClassification.PrerequisiteNotMet => "prerequisite-not-met",
         _ => "not-run"
+    };
+
+    public static string DataFileRoleName(ProbeDataFileRole role) => role switch
+    {
+        ProbeDataFileRole.AbsentBefore => "absent-before",
+        ProbeDataFileRole.HarnessWritten => "harness-written",
+        _ => "produced-earlier"
     };
 
     private static string Cell(string value) => value.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);

@@ -121,6 +121,31 @@ public sealed class LicensedProbeProgramTests : IDisposable
     }
 
     [Fact]
+    public async Task OperatorStopDuringTransportDisposalIsRecordedAndNeverReportedAsCompletion()
+    {
+        var folder = Path.Combine(_root, "operator-stop");
+        var signal = Path.Combine(folder, FileOperatorConsole.DirectoryName, FileOperatorConsole.OperatorStopFileName);
+        using var output = new StringWriter();
+        var exit = await LicensedProbeProgram.RunAsync(
+            ["--phase", "public-api", "--probe", "52", ProbeTarget.ConfirmFlag, "--fixtures", Manifest(),
+                "--output-directory", folder, ProbeOptions.RestoreModeOption, "manual"],
+            output, new StringWriter(),
+            options => new FakeTransport(options.Phase, TestSupport.Succeeding) { OnDispose = () => File.WriteAllText(signal, "") },
+            LicensedProbeProgram.CreateOperatorConsole, new FixedClock(), CancellationToken.None);
+
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(Directory.EnumerateFiles(folder, "*.json").Single()));
+        Assert.Equal(ProbeSession.OperatorStopSignalStop, record.RootElement.GetProperty("stop_reason").GetString());
+        Assert.False(record.RootElement.GetProperty("completed").GetBoolean());
+        Assert.Equal(1, exit);
+        Assert.Contains("stop_reason=" + ProbeSession.OperatorStopSignalStop, output.ToString(), StringComparison.Ordinal);
+        var draft = await File.ReadAllTextAsync(Directory.EnumerateFiles(folder, "*.md").Single());
+        Assert.Contains("during shutdown", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("Later steps were not run", draft, StringComparison.Ordinal);
+        Assert.Contains("Nothing was replayed", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("A license prompt was signalled", draft, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ALicensePromptRaisedWhileTheTransportIsDisposedTakesPrecedenceInTheRecord()
     {
         // The session stops with an unknown outcome; while its transport is being disposed the

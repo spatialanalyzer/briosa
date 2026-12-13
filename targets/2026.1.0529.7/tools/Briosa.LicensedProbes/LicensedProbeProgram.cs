@@ -21,9 +21,17 @@ internal static class LicensedProbeProgram
           Optional: --activated-sdk-attestation-reference <id> --harness-revision <sha>
               --step-timeout-seconds <5-600> --operator-timeout-seconds <30-1800>
               --exclude-probe <n> (repeatable; a probe number of the selected phase, e.g. 12)
-              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 49 need it; 50 is not prepared)
+              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 57 need it; 50 is not prepared)
+              Run the associated data check alone with --phase worker --probe 56.
+              Run the single-object runtime select check alone with --phase public-api --probe 57.
           A licensed run pauses at operator checkpoints; answer each by writing its response file
           in the checkpoints folder of the output directory.
+          To stop a licensed run, leave SpatialAnalyzer untouched and use one method only.
+          Create signal files in the output directory and leave them empty.
+          For a license prompt, create checkpoints\license-prompt-abort.signal or answer license-prompt-abort at a checkpoint.
+          For other unexpected prompts, dialogs or hangs, create checkpoints\operator-stop.signal.
+          Once detected, nothing more is sent, started or terminated. No step is sent again.
+          In session 6 (probes 51 to 57) no dialog is dismissed for the harness.
           Licensed session 4 (#402) also has --observe-processes, a read-only process observation; run it with
           no other options for its own usage.
         """;
@@ -157,7 +165,8 @@ internal static class LicensedProbeProgram
             record = await ProbeSession.RunAsync(plan, transport, clock, operatorIdentity, console, cancellationToken).ConfigureAwait(false);
         }
 
-        // A license prompt signalled while the transport was being disposed still takes precedence.
+        // The operator can signal a stop during graceful shutdown. A license prompt still takes precedence.
+        record = ProbeSession.WithOperatorStop(record, console.OperatorStop, transport: null);
         record = ProbeSession.WithLicensePrecedence(record, console.LicenseAbort, transport: null);
         if (!TryWrite(record, options.OutputDirectory!, out var written))
         {
@@ -185,7 +194,9 @@ internal static class LicensedProbeProgram
         {
             await output.WriteLineAsync(
                 "The last step stalled as planned: its completion is unknown and nothing was sent after it. " +
-                "Dismiss the dialog if it is still open, then follow the runbook's stall recovery before any further SDK use.").ConfigureAwait(false);
+                (record.StopReason is null
+                    ? "Dismiss the dialog if it is still open, then follow the runbook's stall recovery before any further SDK use."
+                    : ProbeRecorder.StoppedStallGuidance)).ConfigureAwait(false);
         }
 
         if (plan.ServerSetsSilent && !record.Completed)
@@ -199,6 +210,15 @@ internal static class LicensedProbeProgram
             await output.WriteLineAsync(
                 "If probe 25 set Silent before the stop, SA is still in Silent: after recovery, run this phase again with " +
                 $"{ProbeOptions.RestoreOnlyFlag} on a clean SA.").ConfigureAwait(false);
+        }
+
+        // Probes 54 and 55: the one folder this run made for its frame-set files, by its exact
+        // name and never its path. Nothing else is the run's to clean.
+        foreach (var area in plan.CatalogSteps.Select(static step => step.DataFile?.Area).OfType<ProbeFileArea>().Distinct().Where(static area => area.Created))
+        {
+            await output.WriteLineAsync(
+                $"Frame-set files: this run made the folder {Path.GetFileName(area.DirectoryPath)} under the temporary folder. " +
+                "Delete exactly that folder once SpatialAnalyzer is closed, never by a wildcard, and keep its name out of the evidence.").ConfigureAwait(false);
         }
 
         await output.WriteLineAsync($"Records: {Path.GetFileName(written.JsonPath)}, {Path.GetFileName(written.MarkdownPath)}").ConfigureAwait(false);
