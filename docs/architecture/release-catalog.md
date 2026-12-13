@@ -22,10 +22,18 @@ UI/administration instructions belong in `briosa-installer`.
 
 ## Metadata
 
-The root contains `schemaVersion: 1` and `packages`. Each package has an opaque
+The root contains `schemaVersion: 1` and `packages`. Each package has an
 `id`, `component` (server or installer), semantic `version`, `runtimeIdentifier`,
 and `artifact`. Servers require an exact `spatialAnalyzerTarget` and `provenance`.
-Installers must not carry an SA target; their versions remain independent.
+Installer packages have independent versions and must omit the SA target.
+
+Catalog browsing treats IDs as opaque. To install a managed server, the
+catalog `id` must exactly match the computed artifact name
+`briosa-<version>-sa-<spatialAnalyzerTarget>-<runtimeIdentifier>`. The ZIP root,
+manifest `artifactName`, receipt ID and installed directory name must agree.
+The installer rejects a different server ID before extraction. Publishers of
+private catalogs using custom server IDs must update and re-sign the catalog.
+Installer package IDs remain opaque.
 
 Artifact/provenance references contain relative `path`, integer byte `size`, and
 lowercase `sha256`. Installer provenance is optional in the catalog schema; current

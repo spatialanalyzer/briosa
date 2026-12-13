@@ -31,6 +31,13 @@ internal abstract class ProbeOperation
     public abstract Task<ProbeOutcome> InvokePublicAsync(CallInvoker invoker, IMessage request, CallOptions options);
 
     public abstract IReadOnlyDictionary<string, string> ObserveWorker(IMessage request, IReadOnlyList<WorkerMpOutputValue> outputs);
+
+    /// <summary>
+    /// The value-free observations of a worker result whose MP succeeded while at least one
+    /// output was not retrieved. Empty unless the operation asks for them.
+    /// </summary>
+    public virtual IReadOnlyDictionary<string, string> ObserveUnretrievedWorker(IMessage request, IReadOnlyList<WorkerMpOutputValue> outputs) =>
+        ProbeOutcome.EmptyObservations;
 }
 
 internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
@@ -46,6 +53,7 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
     private readonly Func<TResult, MpExecutionDetails?> _execution;
     private readonly Func<TRequest, TResult, IReadOnlyDictionary<string, string>>? _observePublic;
     private readonly Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? _observeWorker;
+    private readonly Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? _observeUnretrievedWorker;
 
     public ProbeOperation(
         string fullyQualifiedMethod,
@@ -54,7 +62,8 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
         Func<CallInvoker, TRequest, CallOptions, AsyncUnaryCall<TResult>> call,
         Func<TResult, MpExecutionDetails?> execution,
         Func<TRequest, TResult, IReadOnlyDictionary<string, string>>? observePublic = null,
-        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeWorker = null)
+        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeWorker = null,
+        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeUnretrievedWorker = null)
         : base(fullyQualifiedMethod, isDestructive)
     {
         _build = build ?? throw new ArgumentNullException(nameof(build));
@@ -62,6 +71,7 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
         _execution = execution ?? throw new ArgumentNullException(nameof(execution));
         _observePublic = observePublic;
         _observeWorker = observeWorker;
+        _observeUnretrievedWorker = observeUnretrievedWorker;
     }
 
     public override WorkerMpCommand Build(IMessage request) => _build(Typed(request));
@@ -92,6 +102,9 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
 
     public override IReadOnlyDictionary<string, string> ObserveWorker(IMessage request, IReadOnlyList<WorkerMpOutputValue> outputs) =>
         Observe(() => _observeWorker?.Invoke(Typed(request), outputs));
+
+    public override IReadOnlyDictionary<string, string> ObserveUnretrievedWorker(IMessage request, IReadOnlyList<WorkerMpOutputValue> outputs) =>
+        Observe(() => _observeUnretrievedWorker?.Invoke(Typed(request), outputs));
 
     private static TRequest Typed(IMessage request) =>
         request as TRequest ?? throw new ArgumentException("The request does not match the probe operation.", nameof(request));
@@ -332,11 +345,21 @@ internal static class PublicOutcomes
 /// </summary>
 internal static class WorkerOutcomes
 {
+    /// <summary>The outcome of one plan step's worker response, observed by the step's operation.</summary>
+    public static ProbeOutcome FromStep(WorkerExecutionResponse response, ProbeStep step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return FromResponse(response, outputs => step.Operation.ObserveWorker(step.Request, outputs),
+            step.Command.OperationId, [.. step.Command.OutputArguments.Select(static output => output.Name)],
+            outputs => step.Operation.ObserveUnretrievedWorker(step.Request, outputs));
+    }
+
     public static ProbeOutcome FromResponse(
         WorkerExecutionResponse response,
         Func<IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>> observe,
         string operationId,
-        IReadOnlyCollection<string>? expectedOutputs = null)
+        IReadOnlyCollection<string>? expectedOutputs = null,
+        Func<IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeUnretrieved = null)
     {
         ArgumentNullException.ThrowIfNull(response);
         ArgumentNullException.ThrowIfNull(observe);
@@ -369,9 +392,15 @@ internal static class WorkerOutcomes
             WorkerMpResultAvailable => ProbeOutcomeKind.Succeeded,
             _ => ProbeOutcomeKind.Indeterminate
         };
-        var observations = kind == ProbeOutcomeKind.Succeeded
-            ? observe(execution.OutputValues)
-            : ProbeOutcome.EmptyObservations;
+        // A result whose outputs were not all retrieved is observed only for an operation that
+        // asks for it, and only when the worker delivered its per-output states.
+        var observations = kind switch
+        {
+            ProbeOutcomeKind.Succeeded => observe(execution.OutputValues),
+            ProbeOutcomeKind.OutputRetrievalFailed when observeUnretrieved is not null && execution.OutputValues.Count > 0 =>
+                observeUnretrieved(execution.OutputValues),
+            _ => ProbeOutcome.EmptyObservations
+        };
         return new ProbeOutcome(
             kind,
             "worker:completed",

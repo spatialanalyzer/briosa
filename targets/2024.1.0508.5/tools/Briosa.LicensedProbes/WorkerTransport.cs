@@ -248,8 +248,7 @@ internal sealed class WorkerTransport : IProbeTransport
                 WorkerControlMessageKind.ExecutionResult, step.ClientTimeout ?? _stepTimeout, cancellationToken).ConfigureAwait(false);
             var frameBytes = FrameBytes(before, _counter.BytesRead);
             var outcome = response.ExecutionResponse is { } execution
-                ? WorkerOutcomes.FromResponse(execution, outputs => step.Operation.ObserveWorker(step.Request, outputs),
-                    step.Command.OperationId, [.. step.Command.OutputArguments.Select(static output => output.Name)]) with
+                ? WorkerOutcomes.FromStep(execution, step) with
                 {
                     Size = ResponseSize.FromWorkerResponse(frameBytes, execution)
                 }

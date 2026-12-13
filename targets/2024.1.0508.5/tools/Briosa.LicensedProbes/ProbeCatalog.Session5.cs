@@ -104,7 +104,7 @@ internal static partial class ProbeCatalog
         AddTargetSessionFiveWorkerProbes(steps, manifest);
     }
 
-    // Probe 38: SA's reaction to the signed axis choices the shipped mappings send. A harness
+    // Probe 38: frame reversal sends Y Axis and parallel projection sends +Y Axis. A harness
     // frame with the identity transform is copied left-handed with the Y choice; both working
     // transforms are read and compared in memory. Then, with the surface the harness makes,
     // G1::P5 is projected along the Y choice and the new point's coordinates are compared with

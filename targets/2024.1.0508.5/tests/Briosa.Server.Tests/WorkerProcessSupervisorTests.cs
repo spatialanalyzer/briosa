@@ -12,7 +12,7 @@ using ServerIdentitySource = Briosa.Server.Workers.RuntimeIdentityEvidenceSource
 namespace Briosa.Server.Tests;
 
 [Collection("Worker process lifecycle")]
-public sealed class WorkerProcessSupervisorTests
+public sealed partial class WorkerProcessSupervisorTests
 {
     [Fact]
     public async Task NormalLifecycleReportsStatesAndReleasesStaOnOwningThread()
@@ -257,6 +257,8 @@ public sealed class WorkerProcessSupervisorTests
         Assert.Equal(
             WorkerExecutionReadinessState.OperatorRecoveryRequired,
             supervisor.Current.Connection!.ExecutionReadinessState);
+        await AssertMpRefusalAsync(supervisor, SpatialAnalyzerSdkRecoveryState.OperatorActionRequired,
+            "worker-not-ready", OperationFailureKind.SpatialAnalyzerUnavailable, RecoveryGuidance.OperatorInterventionRequired);
         Assert.Contains(
             supervisor.History,
             snapshot => snapshot.Connection?.ExecutionReadinessState ==
@@ -650,6 +652,7 @@ public sealed class WorkerProcessSupervisorTests
         Assert.Contains(failures, outcome =>
             outcome.Status == WorkerExecutionStatus.Unavailable &&
             outcome.ExecutionDisposition == WorkerExecutionDisposition.NotStarted);
+        await AssertRecoverableRefusalAsync(supervisor, failures[1]);
         Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
         Assert.Equal(1, supervisor.Current.Generation);
         Assert.NotNull(supervisor.Current.LastIncident);
@@ -697,6 +700,7 @@ public sealed class WorkerProcessSupervisorTests
         Assert.Contains(failures, outcome =>
             outcome.Status == WorkerExecutionStatus.Unavailable &&
             outcome.ExecutionDisposition == WorkerExecutionDisposition.NotStarted);
+        await AssertRecoverableRefusalAsync(supervisor, failures[1]);
         Assert.Equal(WorkerLifecycleState.Degraded, supervisor.Current.State);
         Assert.Equal(1, supervisor.Current.Generation);
 
@@ -1234,7 +1238,7 @@ public sealed class WorkerProcessSupervisorTests
             CreateCommand("sdk-unavailable"));
         Assert.Equal(WorkerExecutionStatus.Unavailable, unavailable.Status);
         Assert.Null(unavailable.Execution);
-        Assert.Equal("worker-not-ready", unavailable.DiagnosticCode);
+        Assert.Equal("sdk-recovery-required", unavailable.DiagnosticCode);
         Assert.Equal(WorkerConnectionState.Faulted, unavailable.Connection!.State);
 
         await supervisor.StopAsync();
@@ -1290,6 +1294,9 @@ public sealed class WorkerProcessSupervisorTests
         Assert.NotNull(factory.Child);
         Assert.True(factory.Child.ExitConfirmedBeforeDisposal);
         Assert.False(supervisor.Current.ReadyForExecution);
+        Assert.Null(supervisor.Current.Connection);
+        await AssertMpRefusalAsync(supervisor, SpatialAnalyzerSdkRecoveryState.RecoveryAvailable,
+            "sdk-recovery-required", OperationFailureKind.WorkerUnavailable, RecoveryGuidance.WaitForReadiness);
     }
 
     // Completes when the supervisor logs a dispatch, which follows the consumer's claim.
