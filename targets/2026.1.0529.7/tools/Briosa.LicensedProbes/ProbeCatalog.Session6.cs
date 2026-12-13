@@ -354,7 +354,7 @@ internal static partial class ProbeCatalog
     }
 
     // Probe 52: for ZXZ and ZYZ, each of two known rotations is decomposed, then its inverse.
-    // The forward step records what the shipped retrieval returned for the second Z rotation
+    // The forward step records the public result for the second Z rotation
     // and whether the matrix candidate rebuilds the input; the inverse step records whether the
     // complement candidate does. No step changes the job.
     private static void AddSecondRotationProbe(StepList steps)

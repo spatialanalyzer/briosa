@@ -13,6 +13,11 @@ A transform contains exactly 16 values. The world-transform operator requires it
 
 The read/calculation commands are registered as read-only. The decomposition commands retain the exact-target MP state-mutation classification, so treat them as unsafe to replay. All commands require an MP-ready, single-tenant server. Portable fake-worker and generated-client tests cover typed bindings and result mapping. Deadline or cancellation after enqueue can leave completion unknown. Inspect the execution disposition before considering replay.
 
+[Session 5](../testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md)
+ran the working-transform read (`c38-frame`) and the ZXZ and ZYZ
+decompositions (probe 41). The other commands listed here still lack
+licensed validation on this release.
+
 ## Second Z angle in ZXZ and ZYZ
 
 `DecomposeTransformIntoDoublesEulerZxz` and
@@ -43,8 +48,14 @@ The angles are in degrees and the rotation order is
   getter calls, even when Briosa calculated the public second angle.
   The step completed. Do not replay it.
 
-This check covers the rotation only. Briosa does not send another MP step
-to decompose the inverse. The other Euler operations are unchanged.
+Keep full precision when supplying the rotation. Rounding the matrix to
+four decimal places can put an entry outside the `1e-5` tolerance.
+If the rotation cannot be verified, the call returns no result, including
+no translation or partial set of angles. The execution details still
+describe the completed step.
+
+Briosa checks only the rotation and sends no extra MP step to decompose
+the inverse. The other Euler operations are unchanged.
 
 ### Licensed reconstruction check
 

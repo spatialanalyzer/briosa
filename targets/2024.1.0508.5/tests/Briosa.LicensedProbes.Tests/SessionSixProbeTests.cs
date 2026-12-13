@@ -135,6 +135,7 @@ public sealed class SessionSixProbeTests
 
         // Probe 52: what the decomposition returns for its three angles.
         public string Euler { get; init; } = "distinct";
+        public double InverseTranslation { get; init; }
 
         // Probe 53: "clears-all", "last-list", "no-change" or "mp-failed" for a clear with the list
         // setter skipped. "last-list" acts on the items the last call with a list named.
@@ -374,7 +375,8 @@ public sealed class SessionSixProbeTests
             {
                 Observations = operation.ObservePublic(request, new Api.DecomposeTransformIntoDoublesEulerZxzResult
                 {
-                    X = 0, Y = 0, Z = 0, FirstRz = angles[0], Rx = angles[1], SecondRz = angles[2]
+                    X = step.Id.EndsWith("-inverse", StringComparison.Ordinal) ? InverseTranslation : 0,
+                    Y = 0, Z = 0, FirstRz = angles[0], Rx = angles[1], SecondRz = angles[2]
                 })
             };
         }
@@ -387,7 +389,8 @@ public sealed class SessionSixProbeTests
             {
                 Observations = operation.ObservePublic(request, new Api.DecomposeTransformIntoDoublesEulerZyzResult
                 {
-                    X = 0, Y = 0, Z = 0, FirstRz = angles[0], Ry = angles[1], SecondRz = angles[2]
+                    X = step.Id.EndsWith("-inverse", StringComparison.Ordinal) ? InverseTranslation : 0,
+                    Y = 0, Z = 0, FirstRz = angles[0], Ry = angles[1], SecondRz = angles[2]
                 })
             };
         }
@@ -1545,7 +1548,24 @@ public sealed class SessionSixProbeTests
                             Observed(record, forward, "shipped_outputs_rebuild_input"), Observed(record, forward, "translation_zero")));
                     Assert.Equal(reconstructs ? "false" : "true", Observed(record, forward, "rz_outputs_equal"));
                     Assert.Equal(reconstructs ? "as-sent" : "no", Observed(record, inverse, "shipped_outputs_rebuild_input"));
+                    Assert.Equal("true", Observed(record, inverse, "translation_zero"));
                 }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task InverseTranslationsAreMeasuredIndependentlyOfTheForwardRotation()
+    {
+        var (record, _, _) = await Run(Select(ProbePhase.PublicApi, 52), new World { InverseTranslation = 1 });
+        Assert.True(record.Completed);
+        foreach (var sequence in Sequences)
+        {
+            foreach (var name in Rotations)
+            {
+                var forward = $"p52-{sequence}-{name}";
+                Assert.Equal("true", Observed(record, forward, "translation_zero"));
+                Assert.Equal("false", Observed(record, forward + "-inverse", "translation_zero"));
             }
         }
     }
