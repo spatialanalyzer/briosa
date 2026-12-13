@@ -3,8 +3,9 @@
 [Session 6 procedure](../licensed-probe-session.md#licensed-session-6-573) · [Tracking issue](https://github.com/spatialanalyzer/briosa/issues/573)
 
 The single-object selector returned the same plane and its type under both
-filters. Omitting the list setter cleared the visible object and relationship
-highlights. Four forward Euler decompositions repeated the first Z angle.
+filters. In the worker check, omitting the list setter cleared the visible
+object and relationship highlights. Four forward Euler decompositions
+repeated the first Z angle.
 The relationship read returned individual points. Three other getters refused.
 Frame handedness, radial projections and the proposed frame-file restrictions
 remain unresolved.
@@ -30,10 +31,14 @@ target's own public and worker records, checkpoints and process observations.
 ## Runs
 
 The table gives harness times. Public runs use the `probe-277-public-api`
-record and worker runs use `probe-277-worker`. The selection check ran
-first. The run labels below include the separately approved subsets of the
-original plans. A new job replaced each stopped job. No call with unknown
-completion was repeated.
+record and worker runs use `probe-277-worker`. The stopped selection
+attempt opened the session. The completed selection closed it. The table includes
+separately approved subsets of the original plans. Each stopped job was
+discarded. No call with unknown completion was repeated.
+
+The monitor was a local check of process and window state for this
+session. It could raise the operator stop file. A monitor stop alone
+does not identify a dialog or establish the outcome of an MP step.
 
 | Run | Phase and probes | Start–end | Outcome |
 | --- | --- | --- | --- |
@@ -65,9 +70,9 @@ There was no superseded reason.
 
 When an MP code appears below, both `ExecuteStep` and result retrieval
 returned true. Worker successes have disposition `Completed`. Successful
-public replies have gRPC OK and no disposition field. The 37 setup steps in every public run and the 26 setup steps in every
-worker run succeeded with MP 2. No diagnostic,
-field or enum value was recorded as `withheld`.
+public replies have gRPC OK and no disposition field. All 37 setup steps
+in each public run and all 26 in each worker run succeeded with MP 2.
+No diagnostic, field or enum value was recorded as `withheld`.
 
 ## Single-object selection (57)
 
@@ -91,8 +96,8 @@ another type or the list selector.
 ## Euler rotations (52)
 
 Each of the eight public calls succeeded with MP 2 and all six outputs
-retrieved. The following rows report the shipped mapping at the tested
-revision, before a correction to the second Z angle.
+retrieved. The tested revision returned the SDK's second Z reading
+directly. The matrix and inverse columns describe checks by the harness.
 
 | Forward and inverse step pair | Convention | Second Z retrieval | Shipped angles rebuild input | Matrix candidate | Inverse complement candidate |
 | --- | --- | --- | --- | --- | --- |
@@ -112,8 +117,9 @@ For each inverse, `angles_readable`, `translation_zero`, `rz_outputs_equal`,
 true. The complement rule was `supplement-of-first`. This revision checked
 the inverse first and middle angles with a calculated final angle. It did
 not record a check of the three returned inverse angles together. The
-calculation agreed with the inverse controls. The corrected public mapping
-still needs its own licensed check.
+calculation agreed with the inverse controls. Returning a calculated
+second Z angle from the public operations remains a candidate fix.
+This session did not test that mapping.
 
 There was no positional lookup or search for another SDK getter. Equal Z
 angles and middle angles of 0° or 180° were outside this experiment.
@@ -137,8 +143,10 @@ requested single-axis reversal in the working transform. `other` and
 reads marked `prerequisite-not-met` was sent.
 
 The plane, surface and active-collection steps and `p51-parallel-y`
-succeeded with MP 2. The monitor raised the stop file at the parallel call.
-Its completed result was retained. The record has `operator-stop-signal`
+succeeded with MP 2. While the parallel call was pending, the monitor
+raised the stop file for a window condition recorded as
+`attention-required`. The precise trigger was not recorded. The harness
+kept the completed result. The record has `operator-stop-signal`
 with no superseded reason. The following 28 steps were not run.
 
 - `c51-parallel-y` was never sent, so the control point was not verified.
@@ -153,7 +161,8 @@ failed step left behind or answer for negative axes or different builds.
 
 ## Highlight controls (53)
 
-S6-W3 ran probe 53 alone. On the new job `p53-relationship` succeeded
+S6-W3 ran `--phase worker --probe 53` alone. On the new job
+`p53-relationship` succeeded
 with MP 2. Each row gives the recorded visual checkpoint and the flags
 for the indicated step. `Succeeded` means MP 2 and `Completed`.
 `ArgumentRejected` means `sdk-argument-rejected` at the list setter,
@@ -187,7 +196,8 @@ There is no independent highlight getter. These comparisons do not
 establish what clears when nothing is visible, whether an older or
 different list is retained, or what happens with the flag true and no
 list. They do not cover Highlight Point. The omitted-setter sequence
-was a worker variation. The corresponding public correction was not run.
+was a worker variation. This session did not test a public operation
+that omits the list setter.
 
 ## Relationship read on a fresh fit (56)
 
@@ -201,20 +211,23 @@ with MP 2. It recorded `OutputRetrievalFailed`, `Completed` and
 
 There was no empty or malformed reply in this read. The three refusals
 leave the corresponding contents unknown. Even an empty decoded list
-would not establish that the SDK replaced its initial buffer. No setter
-ran. The probe cannot establish behavior after an update or when another
-list is populated. No revised read mapping was tested.
+would not establish that the SDK replaced its initial buffer. The read
+set the relationship name. No association update ran. The probe cannot
+establish behavior after an update or when another list is populated.
+No revised read mapping was tested.
 
 ## Frame files (54 and 55)
 
 S6-P1 was not run. The maintainer excluded the import after a control
-in the earlier session on another release stopped with unknown completion.
-That event supplies no result on this target. Probe 52 ran alone as S6-P4.
+on 2026.1.0529.7 earlier that day stopped with unknown completion.
+That event supplies no result on this target. S6-P4 ran
+`--phase public-api --probe 52` alone.
 No step of probe 54 was sent here.
 
 No control established a frame count or a pair of ordered transforms.
 There was no export or reimport of either the frame or comparison layout.
-S6-P2 was not run. For all layouts 01–44, export, import, counts and both
+S6-P2 was not run because S6-P1 was excluded (decision G3).
+For all layouts 01–44, export, import, counts and both
 frame reads in that sweep are untested. There is no basis here to narrow
 the layout domain in either direction.
 
@@ -261,7 +274,7 @@ found no SpatialAnalyzer, Briosa or SDK process.
 - [Single-object selection](https://github.com/spatialanalyzer/briosa/issues/543) passed for the plane with both filters.
 - [Axis mapping](https://github.com/spatialanalyzer/briosa/issues/551) has MP evidence for the unsigned copies. Keep the parallel and radial bindings unchanged. Handedness and the radial comparison remain open.
 - [Euler angles](https://github.com/spatialanalyzer/briosa/issues/554) have a reconstruction candidate for ZXZ and ZYZ. Require the returned angles to rebuild the input.
-- [Highlight clearing](https://github.com/spatialanalyzer/briosa/issues/555) supports omission only for the tested clear-all path.
+- [Highlight clearing](https://github.com/spatialanalyzer/briosa/issues/555) supports omitting the list setter only on the worker path tested here.
 - [Relationship data](https://github.com/spatialanalyzer/briosa/issues/556) needs separate treatment of populated and refused outputs. Preserve the refusals.
 - [Frame layouts](https://github.com/spatialanalyzer/briosa/issues/558) remain unrestricted by this experiment.
 - [Session 6](https://github.com/spatialanalyzer/briosa/issues/573) ended with the gaps above. The records confer no authority to repeat a stopped call.

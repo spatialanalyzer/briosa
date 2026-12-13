@@ -866,7 +866,7 @@ public sealed class SingleObjectSelectProbeTests
         Assert.All(new[] { Identity, ReturnedType }, key => Assert.Contains("`" + key + "`", section, StringComparison.Ordinal));
         Assert.Contains("`" + plan.Steps.Single(static step => step.Id == Concrete).Command.StepName + "` sequence, never the list operation", section,
             StringComparison.Ordinal);
-        Assert.Contains("The authorized operator makes exactly two selections, one per step", section, StringComparison.Ordinal);
+        Assert.Contains("The maintainer makes exactly two selections, one per step", section, StringComparison.Ordinal);
         Assert.Contains("1. Checkpoint before:", section, StringComparison.Ordinal);
         Assert.Contains("3. Checkpoint after:", section, StringComparison.Ordinal);
         Assert.Contains("At either checkpoint, stop for any open prompt or dialog.", section, StringComparison.Ordinal);

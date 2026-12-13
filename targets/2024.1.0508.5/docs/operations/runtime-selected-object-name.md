@@ -29,7 +29,7 @@ Before this correction the output was read with `GetCollectionObjectNameArg`. Th
 
 That diagnosis used a diagnostic build. The later check used the public server.
 
-On SpatialAnalyzer 2024.1.0508.5, [session 6](../testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#single-object-selection-57) verified the corrected public call with a plane. In the completed run, both `OBJECT_TYPE_PLANE` and `OBJECT_TYPE_ANY` returned the selected plane with its actual type and MP code 2. All four operator checkpoints were clear. The record keeps match flags only.
+On SpatialAnalyzer 2024.1.0508.5, [session 6](../testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#single-object-selection-57) verified the corrected public call with a plane on build `0.13.0-probe-s6`. In the completed run, both `OBJECT_TYPE_PLANE` and `OBJECT_TYPE_ANY` returned the selected plane with its actual type and MP code 2. All four operator checkpoints were clear. The record keeps match flags only.
 
 Other object types, names containing commas and partial success remain unverified on this release. Portable tests exercise the mapping and failures through the production worker adapter with a managed SDK fake.
 

@@ -1999,9 +1999,9 @@ recorded on this target:
 | 57 | [#543](https://github.com/spatialanalyzer/briosa/issues/543): whether the single-object runtime select returns the selected object with its own type, under a concrete filter and under the any-type filter | not probed. #543 records the failure on this target outside the sessions: MP code 2, then `sdk-output-collection-object-type-omitted` |
 
 The [13 December 2026 record](evidence/probe-session-6-2024.1.0508.5-2026-12-13.md) lists completed
-checks, stops and approved changes to the plan. It distinguishes the
-observations on that build from changes made since. The procedures below
-describe how to run the checks. Only the maintainer can authorize a licensed
+checks, stops and approved changes to the plan on the tested build.
+The procedures below describe how to run the checks.
+Only the maintainer can authorize a licensed
 session (AGENTS.md validation level 5). Record the date and scope of that
 approval and the agreed rules in the evidence template. Items marked
 **Proposed** apply only as agreed for this session. Before each run, check
@@ -2376,7 +2376,7 @@ so S6-P3 is not run on it.
 S6-P3 is a public run of its own on a fresh scratch job: the shared setup steps,
 then `p57-select-concrete` (the filter is the plane type) and `p57-select-any`
 (the any-type filter). Both send the shipped `Make a Collection Object Name -
-Runtime Select` sequence, never the list operation. The authorized operator makes exactly
+Runtime Select` sequence, never the list operation. The maintainer makes exactly
 two selections, one per step, each of the harness plane `PA` in `B277`, which
 `s-plane-PA` made in the same run. The run uses no frame-set file, so its
 harness names no folder to delete.
@@ -2390,7 +2390,8 @@ For each of the two steps:
    plane. Select only `B277::PA` and complete the selection promptly. The
    harness allows `--operator-timeout-seconds` (default 300) for each selection.
    The default interactive watchdog is 30 minutes. Stop immediately if SA is
-   blocked. Use the selection method for the current release.
+   blocked. In the [completed run](evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#single-object-selection-57),
+   the operator double-clicked the plane in the tree.
 3. Checkpoint after: answer `none` only if SA responds and no prompt or dialog is open.
 
 At either checkpoint, stop for any open prompt or dialog.
@@ -2493,7 +2494,7 @@ folder was used, never where it is.
 ### Stopping a run without touching SpatialAnalyzer
 
 **Proposed.** Only the two requested plane selections in S6-P3 are allowed,
-each while its own call is pending. The authorized operator selects the plane after
+each while its own call is pending. The maintainer selects the plane after
 the before-checkpoint and before the call returns. At a checkpoint no prompt
 is expected. Nobody dismisses a dialog for the harness.
 
