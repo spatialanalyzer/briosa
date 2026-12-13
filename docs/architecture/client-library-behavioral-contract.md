@@ -259,10 +259,11 @@ These rules apply to first-party clients offering incomplete reads.
 - Return the retrieved values and expose each output's name, state and
   diagnostic alongside them. Represent undelivered `point_groups`,
   `point_clouds` and `objects` as unavailable in the opted-in result. Preserve
-  a retrieved list with no entries as a real empty collection. For example,
-  Python can use `None` and `()` respectively, and .NET and JavaScript can use
-  `null` and an empty collection. The CLI and MCP retain the wire result,
-  the rows and a warning naming the undelivered lists.
+  a retrieved list with no entries as an empty collection. Python uses
+  `None` for an unavailable list and `()` for an empty one. JavaScript uses
+  `undefined` and `[]` respectively. .NET uses `null` and an empty collection.
+  The CLI and MCP retain the wire result, the output rows and a warning
+  naming the undelivered lists.
 - An older server can ignore the field and return its normal typed failure.
   Propagate that failure. Never retry, issue a fallback read or infer empty
   lists from a refusal.
