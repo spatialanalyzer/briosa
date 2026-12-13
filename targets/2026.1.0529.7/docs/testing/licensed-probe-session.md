@@ -1665,17 +1665,21 @@ or count. It never records a value, a name from the job, or a path.
   `C47`, the cloud the cases name. Both must succeed with MP code 2; anything else
   stops the run before any case names an object that was not made. `c47-initial`
   reads `R47`'s associations before anything is set. Each case then sends one Set
-  step, `p47-<case>`, and reads the associations back with `c47-<case>`. Only a
-  read-back that succeeds records list counts and comparison flags, never the lists themselves: it compares every list in memory with the list the
-  shipped request names (the `<list>_match_control` flags keep their earlier name)
-  and records `variation_succeeded`, where false means the case's Set step did not
-  succeed. When `c47-initial` records it, it is false, because no Set step precedes
-  it. The counts and flags describe the state observed after the attempt; the outcome alone does not
-  show whether anything was rolled back. A read-back that ends in `MpFailed` or
-  `OutputRetrievalFailed` is recorded and the run goes on. An `MpFailed` read-back records neither counts nor flags: read its outcome, and read whether the Set succeeded from the preceding `p47-<case>` step's outcome (`c47-initial` has no preceding Set step). An `OutputRetrievalFailed` read-back records `variation_succeeded`, the count and comparison flag of each list that was retrieved, and why each other output is unavailable (see the reasons below). Any
-  other read-back outcome, such as a rejected `Relationship Name` setter or an
-  unknown completion, stops the run. No case is a control that must succeed: whether SA accepts the shipped
-  sequence on a geometry relationship is itself one of the cases. The cases share
+  step, `p47-<case>`, and reads the associations back with `c47-<case>`. For each
+  retrieved list, the harness records its count and whether it matches the list
+  in the shipped request (`<list>_match_control`). It compares the entries in
+  memory and never records them. The `variation_succeeded` flag describes the
+  preceding Set step. It is false for `c47-initial`, which has no preceding Set.
+  The observed state alone cannot establish whether a change was rolled back.
+  The run continues after a read-back ends in `MpFailed` or
+  `OutputRetrievalFailed`. An `MpFailed` read-back has no counts or flags.
+  Check the preceding Set step's own outcome. If an `OutputRetrievalFailed`
+  read-back includes all five output states, it records `variation_succeeded`,
+  the counts and comparisons for the lists retrieved and a reason for each
+  unavailable output (see below). Any other read-back outcome, such as a rejected
+  `Relationship Name` setter or unknown completion, stops the run. Whether SA
+  accepts the shipped sequence on a geometry relationship is itself one of
+  the questions. No case is a control that must succeed. The cases share
   `R47`, so each starts from what the cases before it left. They run in this order:
   - `shipped`: all four lists, the shipped sequence, with the ignore-empty flag true;
   - `omit-individual-points-ignore`, `empty-individual-points-ignore`,
@@ -1692,25 +1696,29 @@ or count. It never records a value, a name from the job, or a path.
   The `only-*` cases and the empty `Individual Points` are probe 47's own
   variations; see the variation rules under [Design](#design).
 
-  **Why a list was not retrieved.** A public Get reports every output that was not
-  retrieved with the same code, `sdk-output-retrieval-failed`. The worker's private
-  result keeps the cause, and an `OutputRetrievalFailed` read-back records it as
+  **Why a list was not retrieved.** A public Get reports a refused list getter
+  and an undecodable list as `sdk-output-retrieval-failed`. A getter that throws
+  produces `sdk-output-getter-faulted`. Read the MP result code separately.
+  Codes 2 and 4 both allow output retrieval. The worker's private result
+  distinguishes the causes. An `OutputRetrievalFailed` read-back records each as
   `<output>_unavailable_reason`, where `<output>` is `relationship_type`,
   `individual_points`, `point_groups`, `point_clouds` or `objects`. The value is one
   of five fixed words, never text from SA:
 
   | Reason | Meaning |
   |---|---|
-  | `getter-refused` | The list getter returned false after MP code 2. |
+  | `getter-refused` | The list getter returned false. |
   | `value-malformed` | The list getter returned true with a value the worker could not decode as that list. |
   | `sdk-call-faulted` | The getter threw. |
   | `encoding-rejected` | The worker read a value it could not send to the harness. |
   | `unspecified` | No more specific cause. A refused `Relationship Type` records this, because only list getters separate the first two causes. |
 
-  A list that is retrieved without entries records `<list>_count` = `0`; it is not
-  unavailable. Nothing is recorded when the worker withholds the output states.
-  Use the worker built from the same revision as the harness: an older worker
-  reports no cause, and every reason is then `unspecified`.
+  A retrieved list without entries records `<list>_count` = `0`. When the
+  worker withholds the output states the record has no counts or reasons.
+  Use the worker built from the same revision as the harness. Worker protocol
+  version 27 distinguished getter faults and encoding failures but could not
+  distinguish a refused list getter from an undecodable list. Version 28
+  rejects a version 27 peer before any step runs.
 
   These reasons have not been observed in a licensed session. This target's
   session 5 record was made before them and holds only per-output retrieval

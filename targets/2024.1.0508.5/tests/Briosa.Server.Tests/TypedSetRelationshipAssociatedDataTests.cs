@@ -44,7 +44,7 @@ public sealed class TypedSetRelationshipAssociatedDataTests
         emptyPointGroups.PointGroups = new();
         Assert.Throws<RequestFieldViolation>(() => SetRelationshipAssociatedDataOperation.CreateCommand(emptyPointGroups));
         var noLists = new Api.SetRelationshipAssociatedDataRequest { RelationshipName = Request().RelationshipName };
-        Assert.Throws<RequestFieldViolation>(() => SetRelationshipAssociatedDataOperation.CreateCommand(noLists));
+        Assert.Throws<ArgumentException>("request", () => SetRelationshipAssociatedDataOperation.CreateCommand(noLists));
     }
 
     [Fact]

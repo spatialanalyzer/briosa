@@ -121,12 +121,11 @@ public sealed class WorkerControlExecutionVerificationTests
     }
 
     [Fact]
-    public void ProtocolIs27AndAPeerOnTheOtherVersionIsRejected()
+    public void ReadyRejectsPeersThatDoNotShareListGetterFailureReasons()
     {
-        // 27 adds the readiness request and the connected-SA rule; a host or worker on
-        // 26 (or 28) is refused at the first frame, before any command runs.
-        Assert.Equal(27, WorkerControlProtocol.CurrentVersion);
-        foreach (var version in new[] { 26, 28 })
+        // Version 27 cannot read the new list getter reasons after a completed step.
+        // Refuse a mismatched peer before any command runs.
+        foreach (var version in new[] { 26, 27, 29 })
         {
             using var stream = new MemoryStream(Frame(Rewrite(
                 WorkerControlMessage.Ready(12, Connection(WorkerExecutionReadinessState.Unverified, Unavailable)),
@@ -134,6 +133,8 @@ public sealed class WorkerControlExecutionVerificationTests
             using var channel = new WorkerControlChannel(stream);
             Assert.Throws<InvalidDataException>(() => channel.Receive());
         }
+
+        Assert.Equal(28, WorkerControlProtocol.CurrentVersion);
     }
 
     [Theory]

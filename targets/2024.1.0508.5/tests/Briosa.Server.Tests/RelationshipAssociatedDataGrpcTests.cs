@@ -156,11 +156,10 @@ public sealed class RelationshipAssociatedDataGrpcTests
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
 
-        // The four lists are not a oneof and no constraint says "one of these", so the failure
-        // names the first list, as it did when all four were required.
+        // Any one list suffices. This constraint belongs to the whole request.
         await AssertRejectedBeforeDispatchAsync(worker,
-            () => Client(host).SetRelationshipAssociatedDataAsync(SetRequest(0, ignoreEmpty), deadline: Deadline).ResponseAsync,
-            "individual_points", Api.RequestFieldConstraint.Required).ConfigureAwait(true);
+            () => Client(host).SetRelationshipAssociatedDataAsync(SetRequest(0, ignoreEmpty), deadline: Deadline).ResponseAsync)
+            .ConfigureAwait(true);
     }
 
     [Theory]
@@ -529,7 +528,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
             Assert.Single(worker.SdkCalls));
 
     private static async Task AssertRejectedBeforeDispatchAsync(
-        AdapterWorker worker, Func<Task> call, string fieldPath, Api.RequestFieldConstraint constraint)
+        AdapterWorker worker, Func<Task> call, string? fieldPath = null, Api.RequestFieldConstraint constraint = default)
     {
         var exception = await Assert.ThrowsAsync<RpcException>(call).ConfigureAwait(true);
 
@@ -538,7 +537,10 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal(
             (Api.OperationFailureKind.Validation, "request-validation-failed", Api.ExecutionDisposition.NotStarted),
             (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
-        Assert.Equal(new Api.RequestValidationDetails { FieldPath = fieldPath, Constraint = constraint }, error.RequestValidation);
+        if (fieldPath is null)
+            Assert.Null(error.RequestValidation);
+        else
+            Assert.Equal(new Api.RequestValidationDetails { FieldPath = fieldPath, Constraint = constraint }, error.RequestValidation);
         Assert.Empty(worker.Commands);
         Assert.Empty(worker.SdkCalls);
     }

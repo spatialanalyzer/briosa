@@ -1537,17 +1537,23 @@ public sealed class SessionFiveProbeTests
     // Three refused getters and three undecodable lists are the same public failure; only these
     // observations tell them apart.
     [Theory]
-    [InlineData(WorkerUnavailableOutputReason.GetterRefused, "getter-refused")]
-    [InlineData(WorkerUnavailableOutputReason.ValueMalformed, "value-malformed")]
-    public void ThreeRefusedGettersAndThreeUndecodableListsAreToldApart(WorkerUnavailableOutputReason reason, string word)
+    [InlineData(2, WorkerUnavailableOutputReason.GetterRefused, "getter-refused")]
+    [InlineData(4, WorkerUnavailableOutputReason.GetterRefused, "getter-refused")]
+    [InlineData(2, WorkerUnavailableOutputReason.ValueMalformed, "value-malformed")]
+    [InlineData(4, WorkerUnavailableOutputReason.ValueMalformed, "value-malformed")]
+    public void ThreeRefusedGettersAndThreeUndecodableListsAreToldApart(
+        int mpCode, WorkerUnavailableOutputReason reason, string word)
     {
         var plan = Select(ProbePhase.Worker, FullManifest(), 47);
         var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
         var check = Step(plan, "c47-initial");
-        var execution = new WorkerMpResultAvailable(2, 1, ReadBackOutputs(control,
+        var execution = new WorkerMpResultAvailable(mpCode, 1, ReadBackOutputs(control,
             ("Point Groups", reason), ("Point Clouds", reason), ("Objects", reason)), "sdk-output-retrieval-failed");
 
-        var observations = WorkerOutcomes.FromStep(Completed(execution), check).Observations;
+        var outcome = WorkerOutcomes.FromStep(Completed(execution), check);
+        Assert.Equal(ProbeOutcomeKind.OutputRetrievalFailed, outcome.Kind);
+        Assert.Equal(mpCode, outcome.MpResultCode);
+        var observations = outcome.Observations;
 
         Assert.Equal((word, word, word),
             (observations["point_groups_unavailable_reason"], observations["point_clouds_unavailable_reason"], observations["objects_unavailable_reason"]));

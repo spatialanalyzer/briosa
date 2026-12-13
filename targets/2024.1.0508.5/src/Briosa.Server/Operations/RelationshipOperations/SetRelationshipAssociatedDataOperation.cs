@@ -27,12 +27,11 @@ internal static class SetRelationshipAssociatedDataOperation
                 "SetCollectionObjectNameArg2")
         };
 
-        // #556: at least one list is needed. The four lists are not a oneof, so the
-        // violation names the first of them, as it did when all four were required.
+        // Any one of the four lists suffices. No individual field is required.
         if (request.IndividualPoints is null && request.PointGroups is null &&
             request.PointClouds is null && request.Objects is null)
         {
-            throw RequestFieldViolation.Required("individual_points");
+            throw new ArgumentException("At least one associated data list is required.", nameof(request));
         }
 
         // #556: an absent list skips its setter. Probe 47 (licensed session 5, both targets)
