@@ -18,9 +18,7 @@ internal static class MakeSurfaceFaceListFromSurfaceOperation
     public static WorkerMpCommand CreateCommand(Api.MakeSurfaceFaceListFromSurfaceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var surface = CollectionObjectNameMapper.Required(request.Surface, "surface");
-        if (surface.ObjectType == WorkerObjectTypeValue.Any)
-            surface = surface with { ObjectType = WorkerObjectTypeValue.Surface };
+        var surface = CollectionObjectNameMapper.Required(request.Surface, "surface", WorkerObjectTypeValue.Surface);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Surface Name", WorkerMpValueKind.CollectionObjectName,
                 surface, "SetCollectionObjectNameArg2")],

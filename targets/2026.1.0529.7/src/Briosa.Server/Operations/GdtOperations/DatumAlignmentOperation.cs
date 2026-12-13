@@ -19,9 +19,7 @@ internal static class DatumAlignmentOperation
     public static WorkerMpCommand CreateCommand(Api.DatumAlignmentRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check");
-        if (featureCheck.ItemType == WorkerItemTypeValue.Any)
-            featureCheck = featureCheck with { ItemType = WorkerItemTypeValue.FeatureCheck };
+        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check", WorkerItemTypeValue.FeatureCheck);
         if (request.InstrumentsToMove.Count == 0)
             throw RequestFieldViolation.NotEmpty("instruments_to_move");
 

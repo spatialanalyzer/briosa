@@ -21,7 +21,7 @@ public sealed class TypedRelationshipFitMigrationTests
         var summary = new Api.GenerateGeometryRelationshipSummaryRequest();
         summary.RelationshipRefList.Add(Item());
         var command = GenerateGeometryRelationshipSummaryOperation.CreateCommand(summary);
-        Assert.Equal(WorkerMpValueKind.CollectionObjectNameList, command.InputArguments[0].Kind);
+        Assert.Equal(WorkerMpValueKind.CollectionItemNameList, command.InputArguments[0].Kind);
         Assert.Equal("Geometry Relationship Summary", command.InputArguments[1].RequireValue<WorkerTextValue>().Value);
         Assert.Throws<RequestFieldViolation>(() => GenerateGeometryRelationshipSummaryOperation.CreateCommand(new()));
     }

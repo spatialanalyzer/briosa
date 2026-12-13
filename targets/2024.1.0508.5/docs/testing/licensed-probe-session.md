@@ -1692,7 +1692,9 @@ or count. It never records a value, a name from the job, or a path.
   else stops the run before a summary names it. `p49-shipped` and
   `p49-relationship` name `R49`; the feature check steps do not depend on it. This
   probe uses the one new variation kind: one list entry gets an
-  item type in place of the shipped `Any`. The plan accepts it only on Generate
+  item type in place of the shipped `Any`. Each step names its entry with no item
+  type, which the shipped sequence sends as `Any`; a request that names the type
+  sends that type instead. The plan accepts it only on Generate
   Geometry Relationship Summary's `Relationship Ref List`, for one entry, with the
   type Relationship or Feature Check. It is the step's one variation, and the dry run
   prints it as `entry 1 typed Relationship (shipped: Any)`. Each step writes its own

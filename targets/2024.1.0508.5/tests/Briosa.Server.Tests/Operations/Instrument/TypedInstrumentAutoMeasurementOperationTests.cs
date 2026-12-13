@@ -37,9 +37,9 @@ public sealed class TypedInstrumentAutoMeasurementOperationTests
             Instrument = instrument,
             Features = { new Api.CollectionItemName { CollectionName = "Features", ItemName = "Circle" } }
         });
-        var feature = Assert.Single(batch.InputArguments[1].RequireValue<WorkerCollectionObjectNameListValue>().Values);
-        Assert.Equal("Circle", feature.ObjectName);
-        Assert.Equal(WorkerObjectTypeValue.Any, feature.ObjectType);
+        var feature = Assert.Single(batch.InputArguments[1].RequireValue<WorkerCollectionItemNameListValue>().Values);
+        Assert.Equal("Circle", feature.ItemName);
+        Assert.Equal(WorkerItemTypeValue.Any, feature.ItemType);
         Assert.True(batch.InputArguments[2].RequireValue<WorkerBooleanValue>().Value);
         Assert.Throws<RequestFieldViolation>(() => AutoMeasureBatchOfFeaturesOperation.CreateCommand(new()
         {

@@ -19,9 +19,7 @@ internal static class MakeGdtDatumAnnotationOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         var auxiliaryRelationship = CollectionItemNameMapper.Required(
-            request.AuxiliaryGeometryRelationship, "auxiliary_geometry_relationship");
-        if (auxiliaryRelationship.ItemType == WorkerItemTypeValue.Any)
-            auxiliaryRelationship = auxiliaryRelationship with { ItemType = WorkerItemTypeValue.Relationship };
+            request.AuxiliaryGeometryRelationship, "auxiliary_geometry_relationship", WorkerItemTypeValue.Relationship);
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
