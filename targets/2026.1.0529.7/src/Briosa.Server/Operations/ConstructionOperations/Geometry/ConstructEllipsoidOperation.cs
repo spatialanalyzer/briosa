@@ -38,7 +38,7 @@ internal static class ConstructEllipsoidOperation
             new("Transform in Working Coordinates", WorkerMpValueKind.Transform,
                 TransformMapper.Required(request.TransformInWorkingCoordinates, "transform_in_working_coordinates"), "SetTransformArg"),
             new("Ellipse Color", WorkerMpValueKind.RgbColor,
-                color is null ? new WorkerRgbColorValue(255, 0, 0) : new WorkerRgbColorValue((byte)color.Red, (byte)color.Green, (byte)color.Blue), "SetColorArg")
+                color is null ? new WorkerRgbColorValue(255, 0, 255) : new WorkerRgbColorValue((byte)color.Red, (byte)color.Green, (byte)color.Blue), "SetColorArg")
         ], []);
     }
 

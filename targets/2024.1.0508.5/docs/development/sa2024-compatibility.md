@@ -91,6 +91,11 @@ The port does not carry the 2026 default-evidence files as 2024 observations.
 - Both QDAS operations require the caller's `K0004: Date Time Stamp`; captured
   timestamps are not defaults.
 - All seven surface-construction selectors require explicit presence.
+- Briosa uses blue text (0, 0, 255), a white background (255, 255, 255) and
+  red highlighting (255, 0, 0) for omitted Relationship Watch Window Template
+  colors. Construct Ellipsoid uses magenta (255, 0, 255) for an omitted ellipse
+  color. Briosa chose these defaults for both targets. The corresponding
+  SpatialAnalyzer 2024 runtime defaults have not been measured.
 - `Get Working Frame Properties` retains its operation-specific `Frame` fallback
   when a returned object-type literal is absent. The fallback has portable
   coverage. The full operation passed local 2024 smoke checks, which did not
