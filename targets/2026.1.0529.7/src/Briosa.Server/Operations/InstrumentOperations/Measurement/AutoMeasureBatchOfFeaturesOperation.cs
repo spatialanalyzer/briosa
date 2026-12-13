@@ -2,7 +2,6 @@ using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
-using Google.Protobuf.Collections;
 using Api = global::Briosa;
 
 namespace Briosa.Server.Operations.InstrumentOperations;
@@ -23,29 +22,12 @@ internal static class AutoMeasureBatchOfFeaturesOperation
         [
             new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
                 InstrumentIdMapper.Required(request.Instrument, "instrument"), "SetColInstIdArg"),
-            new("Feature List", WorkerMpValueKind.CollectionObjectNameList,
-                FeaturesAsObjectNames(request.Features), "SetCollectionObjectNameRefListArg"),
+            new("Feature List", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredListWithUnspecifiedAsAny(request.Features, "features", itemNameRequired: false),
+                "SetCollectionObjectNameRefListArg"),
             new("Wait for Complete", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(request.HasWaitForComplete ? request.WaitForComplete : true), "SetBoolArg")
         ], []);
-    }
-
-    private static WorkerCollectionObjectNameListValue FeaturesAsObjectNames(
-        RepeatedField<Api.CollectionItemName> features)
-    {
-        if (features.Count == 0)
-            throw RequestFieldViolation.NotEmpty("features");
-
-        var values = features.Select(feature =>
-        {
-            if (feature.HasItemType && !Enum.IsDefined(feature.ItemType))
-                throw RequestFieldViolation.SupportedChoice("features.item_type");
-
-            // The MP binding is SetCollectionObjectNameRefListArg, so the legacy contract maps item names to Any objects.
-            return new WorkerCollectionObjectNameValue(
-                feature.CollectionName, feature.ItemName, WorkerObjectTypeValue.Any);
-        }).ToArray();
-        return new(values);
     }
 
     public static Api.AutoMeasureBatchOfFeaturesResult CreateResult(SuccessfulOperationExecution completed) =>

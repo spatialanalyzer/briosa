@@ -17,9 +17,7 @@ internal static class SetFeatureCheckCylinderEvalOptionsOperation
     public static WorkerMpCommand CreateCommand(Api.SetFeatureCheckCylinderEvalOptionsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check");
-        if (featureCheck.ItemType == WorkerItemTypeValue.Any)
-            featureCheck = featureCheck with { ItemType = WorkerItemTypeValue.FeatureCheck };
+        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check", WorkerItemTypeValue.FeatureCheck);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Feature Check", WorkerMpValueKind.CollectionItemName, featureCheck, "SetCollectionObjectNameArg2"),

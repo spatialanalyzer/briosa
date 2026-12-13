@@ -17,12 +17,8 @@ internal static class SetFeatureCheckReportingFrameOperation
     public static WorkerMpCommand CreateCommand(Api.SetFeatureCheckReportingFrameRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check");
-        if (featureCheck.ItemType == WorkerItemTypeValue.Any)
-            featureCheck = featureCheck with { ItemType = WorkerItemTypeValue.FeatureCheck };
-        var frame = CollectionObjectNameMapper.Required(request.ReportingFrame, "reporting_frame");
-        if (frame.ObjectType == WorkerObjectTypeValue.Any)
-            frame = frame with { ObjectType = WorkerObjectTypeValue.Frame };
+        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check", WorkerItemTypeValue.FeatureCheck);
+        var frame = CollectionObjectNameMapper.Required(request.ReportingFrame, "reporting_frame", WorkerObjectTypeValue.Frame);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Feature Check", WorkerMpValueKind.CollectionItemName, featureCheck,

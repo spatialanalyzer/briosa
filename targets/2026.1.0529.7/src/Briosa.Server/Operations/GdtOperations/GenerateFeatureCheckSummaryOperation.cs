@@ -20,8 +20,8 @@ internal static class GenerateFeatureCheckSummaryOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Feature Check List", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.FeatureCheckList, "feature_check_list"),
+            new("Feature Check List", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredListWithUnspecifiedAsAny(request.FeatureCheckList, "feature_check_list", itemNameRequired: true),
                 "SetCollectionObjectNameRefListArg"),
             new("Summary Table Name", WorkerMpValueKind.Text,
                 new WorkerTextValue(request.HasSummaryTableName

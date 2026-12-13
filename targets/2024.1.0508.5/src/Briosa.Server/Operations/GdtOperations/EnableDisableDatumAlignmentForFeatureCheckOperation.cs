@@ -20,12 +20,8 @@ internal static class EnableDisableDatumAlignmentForFeatureCheckOperation
     public static WorkerMpCommand CreateCommand(Api.EnableDisableDatumAlignmentForFeatureCheckRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check");
-        if (featureCheck.ItemType == WorkerItemTypeValue.Any)
-            featureCheck = featureCheck with { ItemType = WorkerItemTypeValue.FeatureCheck };
-        var alignment = CollectionItemNameMapper.Required(request.Alignment, "alignment");
-        if (alignment.ItemType == WorkerItemTypeValue.Any)
-            alignment = alignment with { ItemType = WorkerItemTypeValue.Alignment };
+        var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check", WorkerItemTypeValue.FeatureCheck);
+        var alignment = CollectionItemNameMapper.Required(request.Alignment, "alignment", WorkerItemTypeValue.Alignment);
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [

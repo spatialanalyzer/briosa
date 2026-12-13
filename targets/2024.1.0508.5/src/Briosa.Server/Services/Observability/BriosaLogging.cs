@@ -21,22 +21,24 @@ internal static class BriosaLogging
         // The host binds these settings before our filter rules replace the
         // defaults. Reject malformed values before that binder can echo them.
         _ = settings.GetValue<bool?>("CaptureScopes");
-        foreach (var provider in settings.GetChildren())
+        var levels = new Dictionary<string, LogLevel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var section in settings.GetChildren())
         {
-            if (provider.Key.Equals("LogLevel", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var level in provider.GetSection("LogLevel").GetChildren())
+            // The host reads nested category paths for both global and provider filters.
+            var global = section.Key.Equals("LogLevel", StringComparison.OrdinalIgnoreCase);
+            var filters = global ? section : section.GetSection("LogLevel");
+            // Restore GetChildren's key order. The last matching rule wins equal-length ties.
+            foreach (var (category, value) in filters.AsEnumerable(makePathsRelative: true)
+                         .OrderBy(pair => pair.Key, ConfigurationKeyComparer.Instance))
             {
-                if (!string.IsNullOrEmpty(level.Value) &&
-                    (level.Value.Contains(',', StringComparison.Ordinal) || !Enum.TryParse<LogLevel>(level.Value, true, out _)))
-                    throw new InvalidOperationException("Invalid provider logging level.");
+                // The host ignores empty provider levels. Global levels still require a name.
+                if (value is null || (!global && value.Length == 0)) continue;
+                if (category.Count(character => character == '*') > 1)
+                    throw new InvalidOperationException("A logging category can contain at most one wildcard.");
+                var level = BriosaLoggingOptions.ParseLevel(value);
+                if (global) levels.Add(category, level);
             }
         }
-        var levels = settings.GetSection("LogLevel").GetChildren()
-            .ToDictionary(section => section.Key, section => BriosaLoggingOptions.ParseLevel(section.Value),
-                StringComparer.OrdinalIgnoreCase);
-        // LoggerRuleSelector otherwise fails only when the host creates a logger.
-        if (levels.Keys.Any(category => category.Count(character => character == '*') > 1))
-            throw new InvalidOperationException("A logging category can contain at most one wildcard.");
         // Capture startup filtering; logging policy is not reloaded.
         logging.Services.PostConfigure<LoggerFilterOptions>(filters =>
         {

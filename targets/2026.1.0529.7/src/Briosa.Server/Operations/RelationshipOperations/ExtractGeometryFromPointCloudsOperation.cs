@@ -21,8 +21,6 @@ internal static class ExtractGeometryFromPointCloudsOperation
         ArgumentNullException.ThrowIfNull(request);
         if (!request.HasGeometryType)
             throw RequestFieldViolation.Required("geometry_type");
-        var boundingPoints = request.BoundingPoints?.Values ??
-            throw RequestFieldViolation.Required("bounding_points");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Relationship Name", WorkerMpValueKind.CollectionItemName,
@@ -31,8 +29,10 @@ internal static class ExtractGeometryFromPointCloudsOperation
                     GeometryTypeMapper.Required(request.GeometryType, "geometry_type"), "SetGeometryTypeArg"),
                 new("Cloud Name", WorkerMpValueKind.CollectionObjectName,
                     CollectionObjectNameMapper.Required(request.CloudName, "cloud_name", WorkerObjectTypeValue.Cloud), "SetCollectionObjectNameArg2"),
-                new("Bounding Points", WorkerMpValueKind.PointNameList,
-                    PointNameMapper.RequiredList(boundingPoints, "bounding_points.values"), "SetPointNameRefListArg"),
+                .. (request.BoundingPoints is { } bounds
+                    ? new[] { new WorkerMpInputArgument("Bounding Points", WorkerMpValueKind.PointNameList,
+                        PointNameMapper.RequiredList(bounds.Values, "bounding_points.values"), "SetPointNameRefListArg") }
+                    : []),
                 new("Seed Points", WorkerMpValueKind.PointNameList,
                     PointNameMapper.RequiredList(request.SeedPoints, "seed_points"), "SetPointNameRefListArg"),
                 new("Tolerance", WorkerMpValueKind.FloatingPoint,

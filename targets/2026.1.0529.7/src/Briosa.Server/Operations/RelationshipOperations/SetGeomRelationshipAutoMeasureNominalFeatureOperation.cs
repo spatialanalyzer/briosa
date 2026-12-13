@@ -33,7 +33,7 @@ internal static class SetGeomRelationshipAutoMeasureNominalFeatureOperation
                 new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
                     new WorkerCollectionInstrumentIdValue(instrument.CollectionName, instrument.InstrumentId), "SetColInstIdArg"),
                 new("Measurement Mode", WorkerMpValueKind.Text,
-                    new WorkerTextValue(request.HasMeasurementMode ? request.MeasurementMode : "Empty"), "SetStringArg")
+                    new WorkerTextValue(request.HasMeasurementMode ? request.MeasurementMode : string.Empty), "SetStringArg")
             ], []);
     }
 

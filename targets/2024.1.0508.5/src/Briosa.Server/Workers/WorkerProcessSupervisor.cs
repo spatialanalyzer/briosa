@@ -567,8 +567,7 @@ internal sealed partial class WorkerProcessSupervisor :
         if (queue is null || queue.IsClosed || queue.Generation != snapshot.Generation ||
             !snapshot.ReadyForExecution)
         {
-            return Unavailable(snapshot.State == WorkerLifecycleState.Ready
-                ? GetExecutionNotReadyDiagnostic(snapshot) : "worker-not-ready", effectiveCorrelationId);
+            return ExecutionNotReady(snapshot, effectiveCorrelationId);
         }
 
         // A reservation covers both mapping and queue handoff. There are no
@@ -598,9 +597,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 durationClass, executionBudget);
             if (!queue.TryWrite(item))
             {
-                return Unavailable(
-                    "worker-execution-queue-closed",
-                    effectiveCorrelationId);
+                return QueueClosed(queue.Generation, effectiveCorrelationId);
             }
 
             handedOff = true;
@@ -616,8 +613,7 @@ internal sealed partial class WorkerProcessSupervisor :
         }
         catch (OperationCanceledException) when (queue.IsClosed)
         {
-            return Unavailable("worker-execution-queue-closed", effectiveCorrelationId)
-                .WithGeneration(queue.Generation);
+            return QueueClosed(queue.Generation, effectiveCorrelationId);
         }
         finally
         {
@@ -637,6 +633,15 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 // Abandonment won before the consumer claimed the item, so it is
                 // never sent to the worker. Only this caller can prove NotStarted.
+                // Dequeue owns the slot if it won removal. The command and its
+                // bytes can still be released while the consumer waits for the gate.
+                if (queue.TryRemove(item))
+                {
+                    Interlocked.Decrement(ref _queuedRequestCount);
+                    queue.ReleaseCountReservation();
+                }
+                item.ReleasePayload(queue);
+
                 Interlocked.Increment(ref _abandonedRequestCount);
                 var abandoned = new WorkerExecutionOutcome(
                     WorkerExecutionStatus.ClientCancelled,
@@ -663,15 +668,15 @@ internal sealed partial class WorkerProcessSupervisor :
         var cancellationToken = queue.CancellationToken;
         try
         {
-            await foreach (var item in queue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var item in queue.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 await item.WaitUntilAdmitted().ConfigureAwait(false);
                 Interlocked.Decrement(ref _queuedRequestCount);
                 queue.ReleaseCountReservation();
                 if (item.IsAbandoned)
                 {
-                    // Its caller already resolved it as NotStarted; never dispatch it.
-                    queue.ReleaseBytes(item.RetainedBytes);
+                    // Its caller abandoned it just as this read took it out of the queue;
+                    // that caller resolves it as NotStarted, so never dispatch it.
                     continue;
                 }
 
@@ -699,7 +704,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 }
                 finally
                 {
-                    queue.ReleaseBytes(item.RetainedBytes);
+                    item.ReleasePayload(queue);
                 }
 
             }
@@ -710,15 +715,15 @@ internal sealed partial class WorkerProcessSupervisor :
         finally
         {
             await queue.CloseAsync().ConfigureAwait(false);
-            while (queue.Reader.TryRead(out var item))
+            while (queue.TryRead(out var item))
             {
                 await item.WaitUntilAdmitted().ConfigureAwait(false);
                 Interlocked.Decrement(ref _queuedRequestCount);
-                queue.ReleaseReservation(item.RetainedBytes);
+                queue.ReleaseCountReservation();
+                item.ReleasePayload(queue);
                 // Shutdown and abandonment race for a queued item; exactly one resolves it.
                 if (item.TryClaim())
-                    Complete(item, Unavailable("worker-execution-queue-closed", item.CorrelationId)
-                        .WithGeneration(item.Generation));
+                    Complete(item, QueueClosed(item.Generation, item.CorrelationId));
             }
         }
     }
@@ -734,7 +739,7 @@ internal sealed partial class WorkerProcessSupervisor :
         {
             if (Current.Generation == queue.Generation)
             {
-                await RetireWorkerAsync(diagnostic, operationId: item.Command.OperationId,
+                await RetireWorkerAsync(diagnostic, operationId: item.OperationId,
                     executionDisposition: item.ResolvedOutcome?.ExecutionDisposition ??
                         item.DispatchDisposition).ConfigureAwait(false);
             }
@@ -814,17 +819,17 @@ internal sealed partial class WorkerProcessSupervisor :
         // The queue owns this event even after the RPC caller has stopped waiting.
         // Restore only correlation context, never request objects or ambient scopes.
         using var resolution = BriosaTelemetry.Start("briosa.execution.resolved",
-            item.Command.OperationId, item.ParentContext);
-        _telemetry?.Resolved(item.Command.OperationId, outcome);
-        var summary = OperationAuditSummary.Create(outcome, item.Command.OperationId);
+            item.OperationId, item.ParentContext);
+        _telemetry?.Resolved(item.OperationId, outcome);
+        var summary = OperationAuditSummary.Create(outcome, item.OperationId);
         var level = outcome.Status is WorkerExecutionStatus.WorkerFailure or WorkerExecutionStatus.WatchdogTimeout
             ? LogLevel.Error
             : summary.MpOutcome is "succeeded" or "partial_success" && summary.OutputRetrievalOutcome == "retrieved"
                 ? LogLevel.Information : LogLevel.Warning;
         if (_logger.IsEnabled(level))
         {
-            var replaySafety = BriosaTelemetry.ReplaySafety(item.Command.OperationId);
-            LogExecutionResolved(level, item.CorrelationId, item.Command.OperationId,
+            var replaySafety = BriosaTelemetry.ReplaySafety(item.OperationId);
+            LogExecutionResolved(level, item.CorrelationId, item.OperationId,
             outcome.Generation == 0 ? item.Generation : outcome.Generation, summary.ExecutionDisposition,
             outcome.Execution?.MpResultRetrieved, summary.MpResultCode, summary.MpOutcome,
             summary.OutputRetrievalOutcome, summary.SdkDurationMilliseconds,
@@ -858,7 +863,6 @@ internal sealed partial class WorkerProcessSupervisor :
         ExecutionWorkItem item,
         CancellationToken cancellationToken)
     {
-        var command = item.Command;
         var correlationId = item.CorrelationId;
         var acquired = false;
         var requestMayHaveStarted = false;
@@ -871,6 +875,7 @@ internal sealed partial class WorkerProcessSupervisor :
             // The claim ends the caller's chance to abandon. From here the consumer
             // resolves the item, either before dispatch or by draining its exchange.
             if (!item.TryClaim()) return null;
+            var command = item.Command;
             item.QueueMilliseconds = _timeProvider.GetElapsedTime(item.AdmittedAt).TotalMilliseconds;
             _telemetry?.Queue(command.OperationId, item.QueueMilliseconds);
             using (var queueActivity = BriosaTelemetry.Activities.StartActivity(
@@ -879,16 +884,12 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 queueActivity?.SetTag("briosa.operation", BriosaTelemetry.OperationId(command.OperationId));
             }
-            var generation = Current.Generation;
+            var snapshot = Current;
+            var generation = snapshot.Generation;
             var worker = Worker;
-            if (Current.State != WorkerLifecycleState.Ready || worker is null || item.Generation != Current.Generation ||
-                !Current.ReadyForExecution)
+            if (worker is null || item.Generation != generation || !snapshot.ReadyForExecution)
             {
-                return Unavailable(
-                    Current.State == WorkerLifecycleState.Ready && worker is not null
-                        ? GetExecutionNotReadyDiagnostic(Current)
-                        : "worker-not-ready",
-                    correlationId);
+                return ExecutionNotReady(snapshot, correlationId, workerMissing: worker is null);
             }
 
             // A cancelled length-prefixed exchange cannot safely share its pipe with Stop.
@@ -1003,7 +1004,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 if (exchangeStarted is { } started)
                 {
                     item.ExchangeMilliseconds = _timeProvider.GetElapsedTime(started).TotalMilliseconds;
-                    _telemetry?.Exchange(command.OperationId, item.ExchangeMilliseconds);
+                    _telemetry?.Exchange(item.OperationId, item.ExchangeMilliseconds);
                 }
                 exchange?.Dispose();
             }
@@ -1997,6 +1998,32 @@ internal sealed partial class WorkerProcessSupervisor :
         int generation,
         bool matchingAttestationConfigured);
 
+
+    private WorkerExecutionOutcome QueueClosed(int generation, Guid correlationId) =>
+        RefusedBeforeDispatch(Current, generation, correlationId, "worker-execution-queue-closed");
+
+    private static WorkerExecutionOutcome ExecutionNotReady(
+        WorkerLifecycleSnapshot snapshot, Guid correlationId, bool workerMissing = false) =>
+        RefusedBeforeDispatch(snapshot, snapshot.Generation, correlationId,
+            snapshot.State == WorkerLifecycleState.Ready && !workerMissing
+                ? GetExecutionNotReadyDiagnostic(snapshot)
+                : "worker-not-ready");
+
+    private static WorkerExecutionOutcome RefusedBeforeDispatch(
+        WorkerLifecycleSnapshot snapshot, int generation, Guid correlationId, string diagnostic)
+    {
+        // A mapping can outlive its queue. A successor's recovery state says
+        // nothing about the generation that accepted the reservation.
+        if (snapshot.Generation == generation &&
+            SpatialAnalyzerSdkLifecycleStateProjection.ToRecoveryState(snapshot) ==
+                global::Briosa.SpatialAnalyzerSdkRecoveryState.RecoveryAvailable)
+        {
+            diagnostic = "sdk-recovery-required";
+        }
+
+        return new(WorkerExecutionStatus.Unavailable, WorkerExecutionDisposition.NotStarted,
+            null, snapshot.Connection, diagnostic, generation, correlationId);
+    }
 
     private static string GetExecutionNotReadyDiagnostic(
         WorkerLifecycleSnapshot snapshot)

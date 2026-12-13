@@ -91,11 +91,32 @@ The port does not carry the 2026 default-evidence files as 2024 observations.
 - Both QDAS operations require the caller's `K0004: Date Time Stamp`; captured
   timestamps are not defaults.
 - All seven surface-construction selectors require explicit presence.
+- Briosa uses blue text (0, 0, 255), a white background (255, 255, 255) and
+  red highlighting (255, 0, 0) for omitted Relationship Watch Window Template
+  colors. Construct Ellipsoid uses magenta (255, 0, 255) for an omitted ellipse
+  color. Briosa chose these defaults for both targets. The corresponding
+  SpatialAnalyzer 2024 runtime defaults have not been measured.
 - `Get Working Frame Properties` retains its operation-specific `Frame` fallback
   when a returned object-type literal is absent. The fallback has portable
   coverage. The full operation passed local 2024 smoke checks, which did not
   separately capture the raw type literal. Unknown nonempty literals still fail
   closed.
+- Six item lists bound to the collection object name list setter send each
+  entry's own item type: `DeleteFeatureChecks`, `EvaluateFeatureChecks`,
+  `FeatureInspectionAutoFilter`, `GenerateFeatureCheckSummary`,
+  `GenerateGeometryRelationshipSummary`, and `AutoMeasureBatchOfFeatures`. An
+  entry whose type is omitted or `UNSPECIFIED` is sent as `Any`. The reserved
+  `Enhanced Cloud` numbers fail with `SUPPORTED_CHOICE`. Fifteen GD&T item and
+  object references send an explicit `Any` as `Any`, and only an omitted type
+  takes the input's own type, such as `Feature Check`. On this release, a
+  licensed run saw `GenerateGeometryRelationshipSummary` succeed with MP code
+  `2` for a geometry relationship entry sent as `Any` and as `Relationship`
+  ([session 5 record](../testing/evidence/probe-session-5-2024.1.0508.5-2026-12-11.md)).
+  No typed entry has been run on the other five lists. No `Feature Check` entry
+  or reference, typed or sent as `Any`, has been run on any of these
+  operations. Probe 49's feature check steps need a `feature_check` fixture.
+  They are the opt-in scenario for a `Feature Check` entry in the summary list;
+  see the [probe session guide](../testing/licensed-probe-session.md).
 
 MP result retrieval and the raw result code remain separate from transport
 completion. Only retrieved MP code `2` establishes success. Non-success results

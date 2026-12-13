@@ -27,7 +27,7 @@ internal static class SetRelationshipAutoVectorsGroupDefaultPrefixOperation
                 new("Geom Rel AVF VG Default Prefix", WorkerMpValueKind.Text,
                     new WorkerTextValue(request.HasGeomRelAvfVgDefaultPrefix ? request.GeomRelAvfVgDefaultPrefix : "GR-AVF-"), "SetStringArg"),
                 new("Non-Geom Rel VG Default Prefix", WorkerMpValueKind.Text,
-                    new WorkerTextValue(request.HasNonGeomRelVgDefaultPrefix ? request.NonGeomRelVgDefaultPrefix : "Auto Vectors:"), "SetStringArg")
+                    new WorkerTextValue(request.HasNonGeomRelVgDefaultPrefix ? request.NonGeomRelVgDefaultPrefix : "Auto Vectors: "), "SetStringArg")
             ], []);
     }
 

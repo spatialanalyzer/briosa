@@ -1,7 +1,7 @@
 # First-party client behavioral contract
 
 - Status: Current v1 design contract; client implementations may still be pre-conformance
-- Last reviewed: 2026-11-22
+- Last reviewed: 2026-12-12
 
 ## Purpose and authority
 
@@ -49,6 +49,17 @@ Discovery never downloads a package or replaces runtime identity/readiness check
 The [installed-store contract](installed-package-store.md#client-server-discovery)
 also records the older exact-pinned client behavior for migration.
 
+An executable path pin always has `portable` scope, even inside a store.
+Apply `allowed_scopes` to it. If that excludes `portable`, explain that a
+path requires `portable` and that callers can pin a store installation by ID.
+Only elevated automatic machine-store discovery on Windows guarantees the
+protection check. Neither non-elevated discovery nor a path pin provides it.
+
+Report `server-installation-unprotected` for each path excluded by that check.
+When the check alone excludes every candidate, use the same code for startup.
+Keep `server-distribution-not-found` for an empty search and
+`server-installation-invalid` for a damaged installation.
+
 ### Server logging startup controls
 
 First-party StartOptions expose optional typed server logging overrides: global
@@ -70,6 +81,27 @@ Higher verbosity never unlocks payloads, SDK exceptions, or sensitive values.
 The SpatialAnalyzer MP Set Logging State is independent of server logging.
 The [target guide](../../targets/2026.1.0529.7/docs/operations/server-observability.md)
 owns the server's defaults, metrics, and delivery semantics.
+
+Validate the total against the per-file limit locally when both are supplied.
+For a single override, the server checks the resulting configuration. A client
+must not reject a valid override by assuming stock values for omitted settings.
+
+### Owned server startup failures
+
+If the owned process exits before answering discovery, use its exit status.
+Keep configuration values, paths, ports and stderr out of the diagnostic.
+
+| Exit status | Meaning | Startup diagnostic |
+| --- | --- | --- |
+| 2 | Invalid configuration | `server-configuration-invalid` |
+| 3 | Endpoint or port bind failure | `server-endpoint-bind-failed` |
+| Other or unavailable | Other early exit | `server-process-exited` |
+
+Test these outcomes with a controlled child process or a server implementing
+[the exit conventions](https://github.com/spatialanalyzer/briosa/issues/564).
+Server 0.13.0 uses 2 for invalid logging settings but does not report 3 for
+an occupied port. Check a lone file-size override against a real, inert server
+with both a conflicting and a compatible inherited total limit.
 
 ### Behavioral layers
 
@@ -180,8 +212,11 @@ protocol-contract failure.
 
 When the caller observes the completion, the client calls the observer after
 this check and before it maps the outputs, so the observer reports the
-completion even when output mapping then fails. Adding or removing an observer
-never changes a call's outcome.
+completion even when output mapping then fails. Observation leaves the wire
+request, validation and return value unchanged. If the observer throws, let
+the original exception propagate outside transport error translation. The MP
+command has completed, the client never retries it, and the caller receives
+no mapped outputs.
 
 Public optionality follows the semantic success contract rather than protobuf
 defaults, language truthiness, or zero values. A required-on-success value remains
@@ -234,6 +269,21 @@ local argument error. The rule also decides three related cases:
   requires exactly one. For example, a `ReportOutputOptions` value needs
   exactly one of `external_path` and `embedded_file`, and absent options get
   the server's default.
+
+For `SetRelationshipAssociatedData`, the four lists are individually
+optional. The caller supplies at least one of `individual_points`,
+`point_groups`, `point_clouds` and `objects`. A client leaves the wrapper
+absent for each omitted list. A supplied empty list stays present and fails
+validation. The server checks the group as a whole if all four are absent.
+The `ignore_empty_arguments` flag defaults to true and an explicit false
+is preserved. Neither value makes an empty wrapper valid.
+
+On SA 2026.1.0529.7, `ExtractGeometryFromPointClouds` also accepts an
+absent `bounding_points` wrapper. A supplied boundary must be nonempty.
+The relationship and cloud names, `seed_points` and `geometry_type` are
+required. SA 2024.1.0508.5 has no such operation. See the
+[relationship list migration](../development/argument-defaults-migration.md#relationship-lists)
+for server version requirements.
 
 `FilterProximitySettings`, which the three Auto Filter operations take, is a
 named case: every first-party client requires all eleven of its members, with
@@ -445,6 +495,15 @@ Raw generated and transport error types are not part of the supported shared
 contract. Whether a language retains an underlying diagnostic privately or
 through its conventional cause mechanism is language-specific and must not require
 consumer transport knowledge.
+
+### Application state on SDK lifecycle errors
+
+For SDK lifecycle failure kind `APPLICATION_NOT_FOUND`, report application
+state `NOT_RUNNING`. For `APPLICATION_AMBIGUOUS`, report `AMBIGUOUS`. Both
+states have ownership `NONE` and no application generation. Derive them from
+the failure kind even when a prior snapshot shows a running application.
+The SDK Connect and Reconnect paths in Server 0.13.0 do not produce the
+ambiguous kind, so test that case at the mapping boundary.
 
 ## Completion ambiguity, recovery, and replay
 

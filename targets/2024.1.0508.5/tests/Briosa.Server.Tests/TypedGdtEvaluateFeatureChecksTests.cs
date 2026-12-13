@@ -18,9 +18,9 @@ public sealed class TypedGdtEvaluateFeatureChecksTests
         Assert.Equal(["SetCollectionObjectNameRefListArg", "SetBoolArg", "SetBoolArg"],
             command.InputArguments.Select(x => x.SdkBinding));
         var item = Assert.Single(command.InputArguments[0]
-            .RequireValue<WorkerCollectionObjectNameListValue>().Values);
-        Assert.Equal("FC", item.ObjectName);
-        Assert.Equal(WorkerObjectTypeValue.Any, item.ObjectType);
+            .RequireValue<WorkerCollectionItemNameListValue>().Values);
+        Assert.Equal("FC", item.ItemName);
+        Assert.Equal(WorkerItemTypeValue.Any, item.ItemType);
         Assert.Equal([false, false], command.InputArguments.Skip(1)
             .Select(x => x.RequireValue<WorkerBooleanValue>().Value));
         Assert.Equal(["GetIntegerArg", "GetIntegerArg", "GetIntegerArg"],

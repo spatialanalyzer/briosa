@@ -1,5 +1,6 @@
 using Briosa.Server.Operations;
 using Briosa.Server.Operations.RelationshipOperations;
+using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
@@ -21,7 +22,7 @@ public sealed class TypedRelationshipFitMigrationTests
         var summary = new Api.GenerateGeometryRelationshipSummaryRequest();
         summary.RelationshipRefList.Add(Item());
         var command = GenerateGeometryRelationshipSummaryOperation.CreateCommand(summary);
-        Assert.Equal(WorkerMpValueKind.CollectionObjectNameList, command.InputArguments[0].Kind);
+        Assert.Equal(WorkerMpValueKind.CollectionItemNameList, command.InputArguments[0].Kind);
         Assert.Equal("Geometry Relationship Summary", command.InputArguments[1].RequireValue<WorkerTextValue>().Value);
         Assert.Throws<RequestFieldViolation>(() => GenerateGeometryRelationshipSummaryOperation.CreateCommand(new()));
     }
@@ -57,6 +58,31 @@ public sealed class TypedRelationshipFitMigrationTests
         Assert.Equal("GetIntegerArg", command.OutputArguments[9].SdkBinding);
         Assert.Throws<RequestFieldViolation>(() =>
             FilterGeometryRelationshipOutlierCloudPointsOperation.CreateCommand(new()));
+    }
+
+    [Fact]
+    public async Task OutlierRetrievalsIdentifyTheSameMetricOnSuccessAndFailure()
+    {
+        var worker = new RecordingWorker();
+        var host = await GrpcTestHost.StartAsync<RelationshipOperationsService>(worker).ConfigureAwait(true);
+        await using var hostLifetime = host.ConfigureAwait(true);
+        var client = new Api.RelationshipOperations.RelationshipOperationsClient(host.Channel);
+        var request = new Api.FilterGeometryRelationshipOutlierCloudPointsRequest { RelationshipName = Item() };
+        var result = await client.FilterGeometryRelationshipOutlierCloudPointsAsync(request);
+        Assert.Equal(3d, result.Metrics.FirstPassMinimumError);
+
+        worker.Unavailable = "First Pass Minimum Error";
+        var failure = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.FilterGeometryRelationshipOutlierCloudPointsAsync(request));
+        Assert.Equal(StatusCode.DataLoss, failure.StatusCode);
+        var trailer = Assert.Single(failure.Trailers, entry => entry.Key == GrpcOperationOutcomeMapper.ErrorTrailerName);
+        var error = Api.OperationError.Parser.ParseFrom(trailer.ValueBytes);
+        var rows = error.MpExecution.OutputRetrievals;
+        Assert.Equal(10, rows.Count);
+        Assert.Equal(result.Execution.OutputRetrievals.Select(row => row.FieldName), rows.Select(row => row.FieldName));
+        Assert.Equal("metrics.first_pass_minimum_error",
+            Assert.Single(rows, row => row.State == Api.OutputRetrievalState.Failed).FieldName);
+        Assert.Equal(2, worker.Commands.Count);
     }
 
     [Fact]
@@ -105,12 +131,21 @@ public sealed class TypedRelationshipFitMigrationTests
     private sealed class RecordingWorker : IWorkerCommandExecutor
     {
         public List<WorkerMpCommand> Commands { get; } = [];
+        public string? Unavailable { get; set; }
 
         public Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command,
             CancellationToken cancellationToken = default)
         {
             Commands.Add(command);
-            var execution = WorkerMpExecutionResult.FromEvidence(true, true, true, 2, 1, [], "completed");
+            var outputs = command.OutputArguments.Select<WorkerMpOutputArgument, WorkerMpOutputValue>(
+                (argument, index) => argument.Name == Unavailable
+                    ? new WorkerUnavailableOutput(argument.Name, argument.Kind)
+                    : new WorkerRetrievedOutput(argument.Name, argument.Kind,
+                        argument.Kind == WorkerMpValueKind.WholeNumber
+                            ? new WorkerIntegerValue(index + 1)
+                            : new WorkerDoubleValue(index + 1))).ToArray();
+            var execution = new WorkerMpResultAvailable(2, 1, outputs,
+                Unavailable == null ? null : "sdk-output-retrieval-failed");
             return Task.FromResult(new WorkerExecutionOutcome(WorkerExecutionStatus.Completed,
                 WorkerExecutionDisposition.Completed, execution, null, "completed", 1));
         }

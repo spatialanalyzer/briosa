@@ -26,9 +26,15 @@ internal static class ReportOutputOptionsMapper
             throw RequestFieldViolation.SupportedChoice(RequestFieldViolation.Path(fieldName, "output_type"));
         }
 
-        var embeddedFile = value.DestinationCase == Api.ReportOutputOptions.DestinationOneofCase.EmbeddedFile
-            ? new WorkerEmbeddedReportFileValue(value.EmbeddedFile.CollectionName, value.EmbeddedFile.FileName)
-            : null;
+        WorkerEmbeddedReportFileValue? embeddedFile = null;
+        if (value.EmbeddedFile is { } file)
+        {
+            var parent = RequestFieldViolation.Path(fieldName, "embedded_file");
+            embeddedFile = new(
+                JoinedReference.Component(file.CollectionName, parent, "collection_name"),
+                JoinedReference.Component(file.FileName, parent, "file_name"));
+        }
+
         var externalPath = value.DestinationCase == Api.ReportOutputOptions.DestinationOneofCase.ExternalPath
             ? value.ExternalPath
             : null;

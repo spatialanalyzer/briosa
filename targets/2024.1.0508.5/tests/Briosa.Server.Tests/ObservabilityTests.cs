@@ -48,6 +48,27 @@ public sealed class ObservabilityTests
 
     private const string Sensitive = @"C:\Customers\Secret\geometry.xit";
 
+    [Theory]
+    [InlineData("Information", "None", true)]
+    [InlineData("None", "Information", false)]
+    public void EquallySpecificFiltersKeepTheReleasedCategoryOrder(
+        string prefixLevel, string suffixLevel, bool enabled)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Briosa:Logging:File:Enabled"] = "false",
+                ["Logging:LogLevel:Briosa*"] = prefixLevel,
+                ["Logging:LogLevel:*Logger"] = suffixLevel
+            }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging(builder => builder.AddBriosaLogging(configuration));
+        using var container = services.BuildServiceProvider();
+        var factory = container.GetRequiredService<ILoggerFactory>();
+        Assert.Equal(enabled, factory.CreateLogger("Briosa.Server.Logger").IsEnabled(LogLevel.Information));
+        Assert.Equal(!enabled, factory.CreateLogger("Other.Logger").IsEnabled(LogLevel.Information));
+    }
+
     [Fact]
     public void StartupFiltersAreValidatedAndDoNotReload()
     {

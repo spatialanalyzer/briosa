@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "elevated-all-candidates-unprotected",
+      "elevated": true,
+      "entries": [
+        {
+          "path": "C:/ProgramData/Briosa/Packages/products/briosa-0.13.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe",
+          "scope": "machine",
+          "valid": true,
+          "protected": false
+        },
+        {
+          "path": "C:/ProgramData/Briosa/Packages/products/briosa-0.12.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe",
+          "scope": "machine",
+          "valid": true,
+          "protected": false
+        }
+      ],
+      "diagnostics": [
+        {
+          "path": "C:/ProgramData/Briosa/Packages/products/briosa-0.13.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe",
+          "code": "server-installation-unprotected"
+        },
+        {
+          "path": "C:/ProgramData/Briosa/Packages/products/briosa-0.12.0-sa-2026.1.0529.7-win-x64/payload/Briosa.Server.exe",
+          "code": "server-installation-unprotected"
+        }
+      ],
+      "error": "server-installation-unprotected"
+    }
+  ]
+}

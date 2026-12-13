@@ -14,12 +14,12 @@ internal static class GetLastSolvedTcpFixtureUncertaintyCovarianceMatrixOperatio
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
-        new("covariance_matrix", "Covar Row 1", WorkerMpValueKind.DoubleArray),
-        new("covariance_matrix", "Covar Row 2", WorkerMpValueKind.DoubleArray),
-        new("covariance_matrix", "Covar Row 3", WorkerMpValueKind.DoubleArray),
-        new("covariance_matrix", "Covar Row 4", WorkerMpValueKind.DoubleArray),
-        new("covariance_matrix", "Covar Row 5", WorkerMpValueKind.DoubleArray),
-        new("covariance_matrix", "Covar Row 6", WorkerMpValueKind.DoubleArray)
+        new("covariance_matrix.row_1", "Covar Row 1", WorkerMpValueKind.DoubleArray),
+        new("covariance_matrix.row_2", "Covar Row 2", WorkerMpValueKind.DoubleArray),
+        new("covariance_matrix.row_3", "Covar Row 3", WorkerMpValueKind.DoubleArray),
+        new("covariance_matrix.row_4", "Covar Row 4", WorkerMpValueKind.DoubleArray),
+        new("covariance_matrix.row_5", "Covar Row 5", WorkerMpValueKind.DoubleArray),
+        new("covariance_matrix.row_6", "Covar Row 6", WorkerMpValueKind.DoubleArray)
     ];
 
     public static WorkerMpCommand CreateCommand(Api.GetLastSolvedTcpFixtureUncertaintyCovarianceMatrixRequest request)

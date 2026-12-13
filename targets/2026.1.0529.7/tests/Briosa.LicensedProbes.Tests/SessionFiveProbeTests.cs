@@ -709,8 +709,8 @@ public sealed class SessionFiveProbeTests
         var relationship = Input(Step(plan, "p49-relationship"), ProbeCatalog.SummaryListLabel);
         var feature = Input(Step(plan, "p49-feature-typed"), ProbeCatalog.SummaryListLabel);
 
-        Assert.Equal(WorkerMpValueKind.CollectionObjectNameList, shipped.Kind);
-        Assert.Equal(WorkerObjectTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionObjectNameListValue>(shipped.Value).Values).ObjectType);
+        Assert.Equal(WorkerMpValueKind.CollectionItemNameList, shipped.Kind);
+        Assert.Equal(WorkerItemTypeValue.Any, Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(shipped.Value).Values).ItemType);
         Assert.Equal((WorkerMpValueKind.CollectionItemNameList, shipped.SdkBinding), (relationship.Kind, relationship.SdkBinding));
         var entry = Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(relationship.Value).Values);
         Assert.Equal((FixtureNames.Collection, SessionFiveNames.SummaryRelationship, WorkerItemTypeValue.Relationship), (entry.CollectionName, entry.ItemName, entry.ItemType));
@@ -730,13 +730,13 @@ public sealed class SessionFiveProbeTests
         Assert.DoesNotContain(TestSupport.Sentinel, dryRun, StringComparison.Ordinal);
     }
 
-    private static WorkerMpCommand SummaryCommand(params WorkerObjectTypeValue[] types) => new(
+    private static WorkerMpCommand SummaryCommand(params WorkerItemTypeValue[] types) => new(
         ProbePlan.RetypeOperation,
         "Shipped Step",
         [
-            new WorkerMpInputArgument(ProbeCatalog.SummaryListLabel, WorkerMpValueKind.CollectionObjectNameList,
-                new WorkerCollectionObjectNameListValue([.. types.Select(static (type, index) =>
-                    new WorkerCollectionObjectNameValue("B277", $"R{index + 1}", type))]),
+            new WorkerMpInputArgument(ProbeCatalog.SummaryListLabel, WorkerMpValueKind.CollectionItemNameList,
+                new WorkerCollectionItemNameListValue([.. types.Select(static (type, index) =>
+                    new WorkerCollectionItemNameValue("B277", $"R{index + 1}", type))]),
                 "SetCollectionObjectNameRefListArg"),
             new WorkerMpInputArgument("Summary Table Name", WorkerMpValueKind.Text, new WorkerTextValue("T"), "SetStringArg")
         ],
@@ -746,7 +746,7 @@ public sealed class SessionFiveProbeTests
     public void ARetypeChangesOneEntryAndRefusesASecondVariation()
     {
         var retype = CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 1, WorkerItemTypeValue.Relationship);
-        var once = retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.Any));
+        var once = retype.Apply(SummaryCommand(WorkerItemTypeValue.Any, WorkerItemTypeValue.Any));
         var entries = Assert.IsType<WorkerCollectionItemNameListValue>(once.InputArguments[0].Value).Values;
 
         Assert.Equal([WorkerItemTypeValue.Any, WorkerItemTypeValue.Relationship], entries.Select(static entry => entry.ItemType));
@@ -757,10 +757,10 @@ public sealed class SessionFiveProbeTests
         // A list that a variation already changed, or that is not all Any, or too short: refused.
         Assert.Throws<InvalidOperationException>(() => retype.Apply(once));
         Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.FeatureCheck).Apply(once));
-        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any, WorkerObjectTypeValue.PointGroup)));
-        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerItemTypeValue.Any, WorkerItemTypeValue.Alignment)));
+        Assert.Throws<InvalidOperationException>(() => retype.Apply(SummaryCommand(WorkerItemTypeValue.Any)));
         Assert.Throws<InvalidOperationException>(() => CommandVariant.RetypeListEntry("Summary Table Name", 0, WorkerItemTypeValue.Relationship)
-            .Apply(SummaryCommand(WorkerObjectTypeValue.Any)));
+            .Apply(SummaryCommand(WorkerItemTypeValue.Any)));
         Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Any));
         Assert.Throws<ArgumentException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, 0, WorkerItemTypeValue.Unspecified));
         Assert.Throws<ArgumentOutOfRangeException>(() => CommandVariant.RetypeListEntry(ProbeCatalog.SummaryListLabel, -1, WorkerItemTypeValue.Relationship));
@@ -1466,6 +1466,174 @@ public sealed class SessionFiveProbeTests
         new WorkerConnectionSnapshot(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady, 0, 1, 1,
             "connect-ex-connected", DateTimeOffset.UnixEpoch),
         null);
+
+    // The read-back's five outputs in the shipped order. Each is retrieved with the shipped
+    // request's own entries unless a reason makes it unavailable.
+    private static IReadOnlyList<WorkerMpOutputValue> ReadBackOutputs(
+        Api.SetRelationshipAssociatedDataRequest control, params (string Label, WorkerUnavailableOutputReason Reason)[] unavailable)
+    {
+        static WorkerRetrievedOutput Objects(string name, Api.CollectionObjectNameList list, WorkerObjectTypeValue type) =>
+            new(name, WorkerMpValueKind.CollectionObjectNameList, new WorkerCollectionObjectNameListValue(
+                [.. list.Values.Select(item => new WorkerCollectionObjectNameValue(item.CollectionName, item.ObjectName, type))]));
+        WorkerMpOutputValue[] retrieved =
+        [
+            new WorkerRetrievedOutput("Relationship Type", WorkerMpValueKind.Text, new WorkerTextValue(TestSupport.Sentinel)),
+            new WorkerRetrievedOutput("Individual Points", WorkerMpValueKind.PointNameList, new WorkerPointNameListValue(
+                [.. control.IndividualPoints.Values.Select(static point => new WorkerPointNameValue(point.CollectionName, point.GroupName, point.TargetName))])),
+            Objects("Point Groups", control.PointGroups, WorkerObjectTypeValue.PointGroup),
+            Objects("Point Clouds", control.PointClouds, WorkerObjectTypeValue.Cloud),
+            Objects("Objects", control.Objects, WorkerObjectTypeValue.Plane)
+        ];
+        return [.. retrieved.Select(output => unavailable.Any(state => state.Label == output.Name)
+            ? new WorkerUnavailableOutput(output.Name, output.Kind, reason: unavailable.Single(state => state.Label == output.Name).Reason)
+            : output)];
+    }
+
+    // What probe 47 is for: a read-back whose MP succeeded but whose lists were not all
+    // retrieved records, per list, a count and comparison or the reason it is unavailable.
+    [Fact]
+    public async Task AReadBackWithUnretrievedListsRecordsWhyEachListIsUnavailable()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var check = Step(plan, "c47-only-point-groups");
+        var execution = new WorkerMpResultAvailable(2, 1, ReadBackOutputs(control,
+            ("Individual Points", WorkerUnavailableOutputReason.GetterRefused),
+            ("Point Clouds", WorkerUnavailableOutputReason.ValueMalformed),
+            ("Objects", WorkerUnavailableOutputReason.None)), "sdk-output-retrieval-failed");
+
+        var outcome = WorkerOutcomes.FromStep(Completed(execution), check);
+
+        Assert.Equal((ProbeOutcomeKind.OutputRetrievalFailed, 2, "sdk-output-retrieval-failed"),
+            (outcome.Kind, outcome.MpResultCode, outcome.DiagnosticCode));
+        Assert.Equal(
+            new SortedDictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["individual_points_unavailable_reason"] = "getter-refused",
+                ["objects_unavailable_reason"] = "unspecified",
+                ["point_clouds_unavailable_reason"] = "value-malformed",
+                ["point_groups_count"] = control.PointGroups.Values.Count.ToString(CultureInfo.InvariantCulture),
+                ["point_groups_match_control"] = "true",
+                ["variation_succeeded"] = "false"
+            },
+            outcome.Observations);
+        Assert.Equal([true, false, true, false, false], outcome.Outputs.Select(static output => output.Retrieved));
+
+        // The step stays an accepted answer, the run goes on, and the record carries the reasons
+        // and no value.
+        Assert.True(check.Acceptable.Accepts(outcome));
+        var record = await Run(plan, step => step.Id == check.Id ? outcome : TestSupport.Succeeding(step));
+        using var document = JsonDocument.Parse(ProbeRecorder.ToJson(record));
+        var recorded = document.RootElement.GetProperty("steps").EnumerateArray()
+            .Single(step => step.GetProperty("id").GetString() == check.Id).GetProperty("outcome").GetProperty("observations");
+
+        Assert.True(record.Completed);
+        Assert.Equal(outcome.Observations.Keys, recorded.EnumerateObject().Select(static entry => entry.Name));
+        Assert.Equal("value-malformed", recorded.GetProperty("point_clouds_unavailable_reason").GetString());
+        Assert.Contains("`individual_points_unavailable_reason` = `getter-refused`", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSupport.Sentinel, ProbeRecorder.ToJson(record) + ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+    }
+
+    // Three refused getters and three undecodable lists are the same public failure; only these
+    // observations tell them apart.
+    [Theory]
+    [InlineData(2, WorkerUnavailableOutputReason.GetterRefused, "getter-refused")]
+    [InlineData(4, WorkerUnavailableOutputReason.GetterRefused, "getter-refused")]
+    [InlineData(2, WorkerUnavailableOutputReason.ValueMalformed, "value-malformed")]
+    [InlineData(4, WorkerUnavailableOutputReason.ValueMalformed, "value-malformed")]
+    public void ThreeRefusedGettersAndThreeUndecodableListsAreToldApart(
+        int mpCode, WorkerUnavailableOutputReason reason, string word)
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var check = Step(plan, "c47-initial");
+        var execution = new WorkerMpResultAvailable(mpCode, 1, ReadBackOutputs(control,
+            ("Point Groups", reason), ("Point Clouds", reason), ("Objects", reason)), "sdk-output-retrieval-failed");
+
+        var outcome = WorkerOutcomes.FromStep(Completed(execution), check);
+        Assert.Equal(ProbeOutcomeKind.OutputRetrievalFailed, outcome.Kind);
+        Assert.Equal(mpCode, outcome.MpResultCode);
+        var observations = outcome.Observations;
+
+        Assert.Equal((word, word, word),
+            (observations["point_groups_unavailable_reason"], observations["point_clouds_unavailable_reason"], observations["objects_unavailable_reason"]));
+        Assert.Equal(("1", "true"), (observations["individual_points_count"], observations["individual_points_match_control"]));
+        Assert.DoesNotContain("relationship_type_unavailable_reason", observations.Keys);
+    }
+
+    // A list retrieved without entries is a count of zero, never an unavailable list; a faulted
+    // getter and an unavailable Relationship Type are recorded with their own words.
+    [Fact]
+    public void AnEmptyListAFaultedGetterAndAMissingTypeAreEachRecordedAsWhatTheyAre()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var check = Step(plan, "c47-only-objects");
+        var outputs = ReadBackOutputs(control,
+            ("Relationship Type", WorkerUnavailableOutputReason.None),
+            ("Individual Points", WorkerUnavailableOutputReason.SdkCallFaulted),
+            ("Point Groups", WorkerUnavailableOutputReason.EncodingRejected)).ToArray();
+        outputs[4] = new WorkerRetrievedOutput("Objects", WorkerMpValueKind.CollectionObjectNameList, new WorkerCollectionObjectNameListValue([]));
+        var fault = new WorkerSdkCallFaulted(WorkerSdkCallPhase.OutputGetter, 1, outputs, WorkerSdkFaultDiagnosticCodes.OutputGetter, 2);
+
+        var outcome = WorkerOutcomes.FromStep(Completed(fault), check);
+
+        Assert.Equal(ProbeOutcomeKind.OutputRetrievalFailed, outcome.Kind);
+        Assert.Equal(
+            new SortedDictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["individual_points_unavailable_reason"] = "sdk-call-faulted",
+                ["objects_count"] = "0",
+                ["objects_match_control"] = "false",
+                ["point_clouds_count"] = control.PointClouds.Values.Count.ToString(CultureInfo.InvariantCulture),
+                ["point_clouds_match_control"] = "true",
+                ["point_groups_unavailable_reason"] = "encoding-rejected",
+                ["relationship_type_unavailable_reason"] = "unspecified",
+                ["variation_succeeded"] = "false"
+            },
+            outcome.Observations);
+    }
+
+    // Outputs the worker withheld, or in a shape the read-back does not have, are never guessed.
+    [Fact]
+    public void AReadBackWithoutItsFiveOutputStatesRecordsNoReason()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), 47);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var check = Step(plan, "c47-shipped");
+
+        var withheld = WorkerOutcomes.FromStep(Completed(new WorkerMpOutputsUnavailable(2, 1, "worker-output-encoding-rejected")), check);
+        var short4 = WorkerOutcomes.FromStep(Completed(new WorkerMpResultAvailable(2, 1,
+            [.. ReadBackOutputs(control, ("Objects", WorkerUnavailableOutputReason.GetterRefused)).Skip(1)], "sdk-output-retrieval-failed")), check);
+        var failed = WorkerOutcomes.FromStep(Completed(new WorkerMpResultAvailable(3, 1, [], "mp-command-failed")), check);
+
+        Assert.Equal(ProbeOutcomeKind.OutputRetrievalFailed, withheld.Kind);
+        Assert.Empty(withheld.Observations);
+        Assert.Equal("unreadable-output-shape", Assert.Single(short4.Observations).Value);
+        Assert.Equal(ProbeOutcomeKind.MpFailed, failed.Kind);
+        Assert.Empty(failed.Observations);
+    }
+
+    // Only the probe 47 read-backs ask for these observations: every other session 5 worker
+    // step, the probe 47 Set steps included, records nothing for an unretrieved output.
+    [Fact]
+    public void OnlyTheAssociatedDataReadBacksObserveUnretrievedOutputs()
+    {
+        var plan = Select(ProbePhase.Worker, FullManifest(), WorkerRun);
+        var control = (Api.SetRelationshipAssociatedDataRequest)Step(plan, "p47-shipped").Request;
+        var outputs = ReadBackOutputs(control, ("Objects", WorkerUnavailableOutputReason.GetterRefused));
+
+        var observing = plan.CatalogSteps
+            .Where(step => step.Operation.ObserveUnretrievedWorker(step.Request, outputs).Count > 0)
+            .Select(static step => step.Id)
+            .ToList();
+
+        Assert.NotEmpty(observing);
+        Assert.All(observing, static id => Assert.StartsWith("c47-", id, StringComparison.Ordinal));
+        Assert.Equal(
+            plan.CatalogSteps.Where(static step => step.Id.StartsWith("c47-", StringComparison.Ordinal)).Select(static step => step.Id),
+            observing);
+    }
 
     [Fact]
     public void TheLastInstrumentOutputsAreComparedWithTheFixturesTwoInstruments()

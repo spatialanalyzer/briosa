@@ -56,7 +56,10 @@ public partial class MainWindow : Window
         GuidanceText.Text = state.Guidance;
         IncidentText.Text = _session.HistoricalUnknownOutcome && !state.OutcomeUnknown
             ? "An earlier command outcome remains unknown. Starting a new generation does not resolve it." : "";
-        OwnershipText.Text = state.CanManage ? "Managed by this Control Center · lifecycle actions affect this server and its clients."
+        // A failed status check disables controls even for a server we launched.
+        bool noRunningStatus = _session.HasServer && !state.Available;
+        OwnershipText.Text = noRunningStatus ? "Management is unavailable in the current server state."
+            : state.CanManage ? "Managed by this Control Center · lifecycle actions affect this server and its clients."
             : _session.HasServer ? "Monitoring only · this server belongs to another launcher, or ownership could not be verified." : "Start a managed server to enable lifecycle controls.";
         HostText.Text = state.Host;
         EndpointText.Text = state.Endpoint;
@@ -74,8 +77,14 @@ public partial class MainWindow : Window
         StopSdkButton.IsEnabled = !_busy && state.CanStopSdk;
         RecoverButton.IsEnabled = !_busy && state.CanRecover;
         IdentityFields.IsEnabled = !_busy && !_session.HasServer;
-        SetupStatus.Text = _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
-            : "Save any fallback changes before starting the server.";
+        bool monitoring = _session.HasServer && state.Available && !state.CanManage;
+        SetupStatus.Text = noRunningStatus
+            ? "Check Overview for server status. You can edit connection setup after the selected server exits."
+            : monitoring
+            ? "Ask the server owner to change fallback evidence in the launch configuration used by the client or launcher, then restart the server."
+            : _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
+                : "Save any fallback changes before starting the server.";
+        SetupNotes.Visibility = monitoring ? Visibility.Collapsed : Visibility.Visible;
         ServerStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -239,7 +248,7 @@ public partial class MainWindow : Window
             ActionText.Text = "Connection setup saved. The next server launch from Overview will use these fallback settings.";
         }
         catch (ArgumentException)
-        { ActionText.Text = "For each optional fallback, leave both fields empty or enter a numeric version and a non-sensitive evidence reference."; }
+        { ActionText.Text = $"For each optional fallback, enter a four-part numeric version like {DesktopProtocol.Target} and a non-sensitive evidence reference, or leave both fields empty."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         { ActionText.Text = "Connection setup could not be saved. Stop the server and check access to your Briosa settings."; }
     }
