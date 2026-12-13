@@ -81,10 +81,25 @@ and no effective untrusted write, delete or permission-change grants. Ancestors 
 prevent replacement or permission changes; permission to create unrelated siblings
 (such as the normal ProgramData ACL) does not make a protected child writable.
 Inherit-only rules do not grant access to the current object. These rules match the
-installer's Windows registration policy. Explicit paths are
-deliberate choices but cannot bypass compatibility or exact-target gates. Registry
-claims cannot relax scope policy. Detailed diagnostics expose paths only on explicit
-request; routine logs remain low-sensitivity.
+installer's Windows registration policy. The protection check applies to
+elevated automatic machine-store discovery on Windows. Non-elevated discovery
+and explicit executable paths provide no such guarantee.
+
+Record `server-installation-unprotected` for each path the protection check
+excludes. When that check alone excludes every candidate, report the same
+aggregate startup diagnostic. Use `server-distribution-not-found` for no
+installations and `server-installation-invalid` for a damaged package.
+The [discovery fixture](../../conformance/installation-discovery/v1/cases.json)
+exercises this decision before selection sees any candidates.
+
+Explicit executable paths keep `portable` scope wherever the file lives.
+Apply `allowed_scopes` and the usual compatibility and exact-target checks.
+When `portable` is excluded, report `server-installation-incompatible` and
+explain that path pins require `portable` and store installations can be
+pinned by installation ID. The [selection cases](../../conformance/installation-selection/v1/cases.json)
+cover this refusal. Registry claims cannot relax scope policy. Detailed
+diagnostics expose paths only on explicit request. Keep routine logs
+low-sensitivity.
 
 BRIOSA_SERVER_PATH requires explicit legacy opt-in. Direct selectors take precedence.
 An opted-in environment override is an explicit selection and fails closed. Diagnostics
