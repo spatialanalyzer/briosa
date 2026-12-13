@@ -352,9 +352,21 @@ internal sealed partial class SpatialAnalyzerSdkAdapter
             return null;
         }
 
-        return value.ExternalPath ??
-            SdkReferenceListCodec.Join(value.EmbeddedFile!.CollectionName, value.EmbeddedFile.FileName);
+        if (value.EmbeddedFile is not { } file)
+        {
+            return value.ExternalPath;
+        }
+
+        try
+        {
+            return SdkReferenceListCodec.Join(file.CollectionName, file.FileName);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
+
     private static WorkerMpOutputValue GetFitConstraintScalarOptions(
         ISpatialAnalyzerSdkCalls sdk,
         WorkerMpOutputArgument argument)
