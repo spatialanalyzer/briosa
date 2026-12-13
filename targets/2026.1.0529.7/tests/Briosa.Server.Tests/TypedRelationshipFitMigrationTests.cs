@@ -1,5 +1,6 @@
 using Briosa.Server.Operations;
 using Briosa.Server.Operations.RelationshipOperations;
+using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
@@ -95,6 +96,77 @@ public sealed class TypedRelationshipFitMigrationTests
         request.GeometryType = (Api.GeometryType)999;
         Assert.Throws<RequestFieldViolation>(() =>
             ExtractGeometryFromPointCloudsOperation.CreateCommand(request));
+    }
+
+    [Fact]
+    public async Task GeometryExtractionSkipsOnlyAnOmittedBoundary()
+    {
+        var worker = new RecordingWorker();
+        var host = await GrpcTestHost.StartAsync<RelationshipOperationsService>(worker).ConfigureAwait(true);
+        await using var hostLifetime = host.ConfigureAwait(true);
+        var client = new Api.RelationshipOperations.RelationshipOperationsClient(host.Channel);
+        var request = new Api.ExtractGeometryFromPointCloudsRequest
+        {
+            RelationshipName = Item(),
+            GeometryType = Api.GeometryType.Plane,
+            CloudName = Object("Cloud"),
+            SeedPoints = { new Api.PointName { CollectionName = "Points", GroupName = "Seeds", TargetName = "S" } }
+        };
+
+        var unbounded = await client.ExtractGeometryFromPointCloudsAsync(request);
+        Assert.Equal(Api.MpExecutionState.Succeeded, unbounded.Execution.State);
+        var withoutBoundary = ProductionWorkerAdapterRecorder.Record(Assert.Single(worker.Commands));
+        const string seed = "SetPointNameRefListArg(\"Seed Points\", [\"Points::Seeds::S\"])";
+        Assert.Equal([seed], withoutBoundary.Where(IsPointList));
+
+        request.BoundingPoints = new();
+        request.BoundingPoints.Values.Add(new Api.PointName { CollectionName = "Points", GroupName = "Bounds", TargetName = "B1" });
+        request.BoundingPoints.Values.Add(new Api.PointName { CollectionName = "Points", GroupName = "Bounds", TargetName = "B2" });
+        var bounded = await client.ExtractGeometryFromPointCloudsAsync(request);
+        Assert.Equal(Api.MpExecutionState.Succeeded, bounded.Execution.State);
+        Assert.Equal(2, worker.Commands.Count);
+        var withBoundary = ProductionWorkerAdapterRecorder.Record(worker.Commands[1]);
+        const string bounds = "SetPointNameRefListArg(\"Bounding Points\", [\"Points::Bounds::B1\", \"Points::Bounds::B2\"])";
+        Assert.Equal([bounds, seed], withBoundary.Where(IsPointList));
+        Assert.Equal(withoutBoundary, withBoundary.Where(call => call != bounds));
+
+        static bool IsPointList(string call) => call.StartsWith("SetPointNameRefListArg(", StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("bounding_points.values", Api.RequestFieldConstraint.NotEmpty)]
+    [InlineData("seed_points", Api.RequestFieldConstraint.NotEmpty)]
+    [InlineData("geometry_type", Api.RequestFieldConstraint.Required)]
+    public async Task GeometryExtractionRejectsInvalidInputsBeforeDispatch(
+        string field, Api.RequestFieldConstraint constraint)
+    {
+        var request = new Api.ExtractGeometryFromPointCloudsRequest
+        {
+            RelationshipName = Item(), GeometryType = Api.GeometryType.Plane, CloudName = Object("Cloud")
+        };
+        if (field == "bounding_points.values")
+            request.BoundingPoints = new();
+        if (field != "seed_points")
+            request.SeedPoints.Add(new Api.PointName { CollectionName = "Points", GroupName = "Seeds", TargetName = "S" });
+        if (field == "geometry_type")
+            request.ClearGeometryType();
+
+        var violation = Assert.Throws<RequestFieldViolation>(() =>
+            ExtractGeometryFromPointCloudsOperation.CreateCommand(request));
+        Assert.Equal((field, constraint), (violation.FieldPath, violation.Constraint));
+
+        var worker = new RecordingWorker();
+        var host = await GrpcTestHost.StartAsync<RelationshipOperationsService>(worker).ConfigureAwait(true);
+        await using var hostLifetime = host.ConfigureAwait(true);
+        var client = new Api.RelationshipOperations.RelationshipOperationsClient(host.Channel);
+        var error = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ExtractGeometryFromPointCloudsAsync(request));
+        Assert.Equal(StatusCode.InvalidArgument, error.StatusCode);
+        var detail = Api.OperationError.Parser.ParseFrom(Assert.Single(error.Trailers,
+            entry => entry.Key == GrpcOperationOutcomeMapper.ErrorTrailerName).ValueBytes);
+        Assert.Equal(Api.ExecutionDisposition.NotStarted, detail.ExecutionDisposition);
+        Assert.Equal(new Api.RequestValidationDetails { FieldPath = field, Constraint = constraint }, detail.RequestValidation);
+        Assert.Empty(worker.Commands);
     }
 
     [Fact]

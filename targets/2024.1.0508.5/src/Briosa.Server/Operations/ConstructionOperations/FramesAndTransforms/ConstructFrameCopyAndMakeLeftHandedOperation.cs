@@ -27,7 +27,7 @@ internal static class ConstructFrameCopyAndMakeLeftHandedOperation
         if (request.FrameName is not null)
             inputs.Add(new("Frame Name (Optional)", WorkerMpValueKind.CollectionObjectName,
                 CollectionObjectNameMapper.Required(request.FrameName, "frame_name"), "SetCollectionObjectNameArg2"));
-        inputs.Add(new("Axis to reverse", WorkerMpValueKind.AxisIdentifier,
+        inputs.Add(new("Axis to reverse", WorkerMpValueKind.WcfAxisIdentifier,
             FrameConstructionChoiceMapper.FrameAxis(request.AxisToReverse, "axis_to_reverse"), "SetAxisNameArg"));
         return new(Descriptor.OperationId, Descriptor.MpStep, inputs, []);
     }
