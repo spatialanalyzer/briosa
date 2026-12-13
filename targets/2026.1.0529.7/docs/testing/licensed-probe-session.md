@@ -1647,8 +1647,9 @@ or count. It never records a value, a name from the job, or a path.
   with `Auto Vectors:` in memory. Only a successful list return has a count. On this
   target, a wildcard selection that matched nothing has returned MP code 3 with no
   list, so if SA puts the group in another collection, the record has no count and
-  the spacing question stays undetermined. The shipped
-  Set operation's default for this prefix is `Auto Vectors:` with no trailing space.
+  the spacing question stays undetermined. At the time of session 5, the Set
+  operation defaulted to `"Auto Vectors:"`. It now sends `"Auto Vectors: "` with
+  one trailing space when `non_geom_rel_vg_default_prefix` is omitted.
   The plan refuses any step that sets the prefix before probe 45, and no session 5
   step sets it. An earlier change in the same SA instance would change the answer,
   so P1 starts from a fresh SA, as the clean state requires.
