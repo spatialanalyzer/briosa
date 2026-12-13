@@ -84,6 +84,14 @@ internal static class McpResults
         var isError = IsError(envelope.Outcome);
         var notice = Notice(tool, outcome, violation);
         var root = envelope.ToJson(exitCode: null);
+        if (tool == McpTool.Query && root["failure"]?["input"] is JsonObject input)
+        {
+            // The MCP SDK supplies a parsed object. These coordinates describe its reserialized JSON.
+            input.Remove("byte_offset");
+            input.Remove("line");
+            input.Remove("column");
+        }
+
         root["mcp"] = new JsonObject
         {
             ["tool"] = McpTools.Name(tool),
