@@ -237,7 +237,8 @@ public sealed class TypedCloudProcessingTests
     [Theory]
     [InlineData("mesh.json")]
     [InlineData("")]
-    public async Task GeneralMeshRejectsAnEmbeddedJsonFileBeforeDispatchAndSendsAnExternalOne(string path)
+    [InlineData(null)]
+    public async Task GeneralMeshRejectsAnEmbeddedJsonFileBeforeDispatchAndSendsAnExternalOne(string? path)
     {
         var worker = new CloudProcessingWorker();
         var grpcHost = await GrpcTestHost.StartAsync<CloudAndMeshOperationsService>(worker).ConfigureAwait(true);
@@ -250,8 +251,10 @@ public sealed class TypedCloudProcessingTests
             JsonFile = jsonFile
         };
 
+        var embedded = new Api.FileReference { EmbeddedFile = true };
+        if (path is not null) embedded.Path = path;
         var exception = await Assert.ThrowsAsync<RpcException>(() => client.GenerateGeneralMeshAsync(
-            Mesh(new() { Path = path, EmbeddedFile = true }), options).ResponseAsync);
+            Mesh(embedded), options).ResponseAsync);
 
         Assert.Empty(worker.Commands);
         Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
