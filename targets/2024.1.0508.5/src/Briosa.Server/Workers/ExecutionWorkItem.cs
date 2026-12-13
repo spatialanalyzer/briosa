@@ -19,8 +19,11 @@ internal sealed class ExecutionWorkItem(WorkerMpCommand command, Guid correlatio
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _state;
 
-    // WorkerMpCommand already owns immutable argument collections.
-    public WorkerMpCommand Command { get; } = command;
+    // Audit and completion only need the identifier. A consumer waiting to claim
+    // the item must not keep the arguments alive after the caller abandons it.
+    private WorkerMpCommand? _command = command;
+    public string OperationId { get; } = command.OperationId;
+    public WorkerMpCommand Command => _command ?? throw new InvalidOperationException("The command was released.");
     public int RetainedBytes { get; } = retainedBytes;
     public Guid CorrelationId { get; } = correlationId;
     public int Generation { get; } = generation;
@@ -58,6 +61,14 @@ internal sealed class ExecutionWorkItem(WorkerMpCommand command, Guid correlatio
     /// has not claimed the item, so execution provably did not start.
     /// </summary>
     public bool TryAbandon() => Interlocked.CompareExchange(ref _state, Abandoned, Queued) == Queued;
+
+    // The caller and the consumer can both reach cleanup after dequeue. The
+    // payload and its reservation move together and are released exactly once.
+    public void ReleasePayload(WorkerExecutionQueue queue)
+    {
+        if (Interlocked.Exchange(ref _command, null) is not null)
+            queue.ReleaseBytes(RetainedBytes);
+    }
 
     public void TrySetResult(WorkerExecutionOutcome outcome) =>
         _completion.TrySetResult(outcome);
