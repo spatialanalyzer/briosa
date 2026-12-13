@@ -437,6 +437,71 @@ public sealed class CancellationDetachmentTests
         Assert.Equal(executed, worker.ExecutedOperations);
     }
 
+    // A heartbeat can hold the gate after dequeue but before the consumer claims the
+    // command. A single reservation fills this budget even though the slot is free.
+    [Fact]
+    public async Task AbandonmentAfterDequeueReleasesTheBudgetAndCommandBeforeTheGateOpens()
+    {
+        const int budget = 1024 * 1024;
+        var ping = new Hold();
+        var worker = new ScriptedWorker { PingHold = count => count == 1 ? ping : null };
+        var clock = new HeartbeatTestClock();
+        var supervisor = new WorkerProcessSupervisor(new SequenceFactory([worker]),
+            new WorkerLifecyclePolicy(HeartbeatInterval, HeartbeatTimeout, StartupTimeout, ShutdownTimeout),
+            new WorkerExecutionPolicy(ExecutionBudget, queueCapacity: 1, maxRetainedWorkBytes: budget,
+                durationClassOf: TestDurationClasses.ReviewedOrSyntheticQuick), clock);
+        await using var lifetime = supervisor.ConfigureAwait(false);
+        Assert.True((await supervisor.StartAsync()).Succeeded);
+        await clock.FireNextAsync(HeartbeatInterval);
+        await ping.Entered.WaitAsync(HangGuard);
+        Task<WorkerExecutionOutcome> replacement;
+        try
+        {
+            var command = await AbandonDuringHeartbeatAsync(supervisor, budget);
+            Assert.Equal(0, supervisor.ExecutionSnapshot.ReservedWorkBytes);
+            replacement = supervisor.ExecuteAsync(Plain("fresh"));
+            Assert.Equal(1, supervisor.ExecutionSnapshot.QueuedRequests);
+            Assert.Equal(budget, supervisor.ExecutionSnapshot.ReservedWorkBytes);
+            Assert.Empty(worker.ExecutedOperations);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(command.IsAlive);
+        }
+        finally
+        {
+            ping.Release();
+        }
+        Assert.Equal(WorkerExecutionStatus.Completed, (await replacement.WaitAsync(HangGuard)).Status);
+        await WaitUntil(() => supervisor.ExecutionSnapshot.ReservedWorkBytes == 0);
+        Assert.Equal("fresh", Assert.Single(worker.ExecutedOperations));
+        Assert.Equal(1, supervisor.ExecutionSnapshot.AbandonedRequests);
+        Assert.Equal(2, supervisor.ExecutionSnapshot.TerminalRequests);
+    }
+
+    private static async Task<WeakReference> AbandonDuringHeartbeatAsync(
+        WorkerProcessSupervisor supervisor, int budget)
+    {
+        WeakReference? mapped = null;
+        var submission = new WorkerCommandSubmission("cancelled", () =>
+        {
+            var command = Plain("cancelled");
+            mapped = new WeakReference(command);
+            return command;
+        }, budget);
+        using var caller = new CancellationTokenSource();
+        var waiting = supervisor.ExecuteAsync(submission, Guid.NewGuid(), caller.Token);
+        await WaitUntil(() => supervisor.ExecutionSnapshot.ActiveExecutions == 1);
+        Assert.Equal(0, supervisor.ExecutionSnapshot.QueuedRequests);
+        Assert.Equal(budget, supervisor.ExecutionSnapshot.ReservedWorkBytes);
+        Assert.Equal(WorkerExecutionStatus.Overloaded, (await supervisor.ExecuteAsync(Plain("full"))).Status);
+        await caller.CancelAsync();
+        var result = await waiting.WaitAsync(HangGuard);
+        Assert.Equal(WorkerExecutionDisposition.NotStarted, result.ExecutionDisposition);
+        Assert.Equal("queued-request-abandoned", result.DiagnosticCode);
+        return Assert.IsType<WeakReference>(mapped);
+    }
+
     // F9: abandonment and the consumer's claim race for one queued item. Each order
     // has exactly one outcome: abandoned and never sent, or claimed and drained.
     [Theory]

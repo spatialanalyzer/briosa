@@ -637,15 +637,14 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 // Abandonment won before the consumer claimed the item, so it is
                 // never sent to the worker. Only this caller can prove NotStarted.
-                // While it still waits in the queue, its slot, retained bytes and
-                // request go at once, so a live caller can use that capacity during
-                // the active execution. Once the consumer or the drain has taken it
-                // out, that party releases it instead.
+                // Dequeue owns the slot if it won removal. The command and its
+                // bytes can still be released while the consumer waits for the gate.
                 if (queue.TryRemove(item))
                 {
                     Interlocked.Decrement(ref _queuedRequestCount);
-                    queue.ReleaseReservation(item.RetainedBytes);
+                    queue.ReleaseCountReservation();
                 }
+                item.ReleasePayload(queue);
 
                 Interlocked.Increment(ref _abandonedRequestCount);
                 var abandoned = new WorkerExecutionOutcome(
@@ -682,7 +681,6 @@ internal sealed partial class WorkerProcessSupervisor :
                 {
                     // Its caller abandoned it just as this read took it out of the queue;
                     // that caller resolves it as NotStarted, so never dispatch it.
-                    queue.ReleaseBytes(item.RetainedBytes);
                     continue;
                 }
 
@@ -710,7 +708,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 }
                 finally
                 {
-                    queue.ReleaseBytes(item.RetainedBytes);
+                    item.ReleasePayload(queue);
                 }
 
             }
@@ -725,7 +723,8 @@ internal sealed partial class WorkerProcessSupervisor :
             {
                 await item.WaitUntilAdmitted().ConfigureAwait(false);
                 Interlocked.Decrement(ref _queuedRequestCount);
-                queue.ReleaseReservation(item.RetainedBytes);
+                queue.ReleaseCountReservation();
+                item.ReleasePayload(queue);
                 // Shutdown and abandonment race for a queued item; exactly one resolves it.
                 if (item.TryClaim())
                     Complete(item, Unavailable("worker-execution-queue-closed", item.CorrelationId)
@@ -745,7 +744,7 @@ internal sealed partial class WorkerProcessSupervisor :
         {
             if (Current.Generation == queue.Generation)
             {
-                await RetireWorkerAsync(diagnostic, operationId: item.Command.OperationId,
+                await RetireWorkerAsync(diagnostic, operationId: item.OperationId,
                     executionDisposition: item.ResolvedOutcome?.ExecutionDisposition ??
                         item.DispatchDisposition).ConfigureAwait(false);
             }
@@ -825,17 +824,17 @@ internal sealed partial class WorkerProcessSupervisor :
         // The queue owns this event even after the RPC caller has stopped waiting.
         // Restore only correlation context, never request objects or ambient scopes.
         using var resolution = BriosaTelemetry.Start("briosa.execution.resolved",
-            item.Command.OperationId, item.ParentContext);
-        _telemetry?.Resolved(item.Command.OperationId, outcome);
-        var summary = OperationAuditSummary.Create(outcome, item.Command.OperationId);
+            item.OperationId, item.ParentContext);
+        _telemetry?.Resolved(item.OperationId, outcome);
+        var summary = OperationAuditSummary.Create(outcome, item.OperationId);
         var level = outcome.Status is WorkerExecutionStatus.WorkerFailure or WorkerExecutionStatus.WatchdogTimeout
             ? LogLevel.Error
             : summary.MpOutcome is "succeeded" or "partial_success" && summary.OutputRetrievalOutcome == "retrieved"
                 ? LogLevel.Information : LogLevel.Warning;
         if (_logger.IsEnabled(level))
         {
-            var replaySafety = BriosaTelemetry.ReplaySafety(item.Command.OperationId);
-            LogExecutionResolved(level, item.CorrelationId, item.Command.OperationId,
+            var replaySafety = BriosaTelemetry.ReplaySafety(item.OperationId);
+            LogExecutionResolved(level, item.CorrelationId, item.OperationId,
             outcome.Generation == 0 ? item.Generation : outcome.Generation, summary.ExecutionDisposition,
             outcome.Execution?.MpResultRetrieved, summary.MpResultCode, summary.MpOutcome,
             summary.OutputRetrievalOutcome, summary.SdkDurationMilliseconds,
@@ -869,7 +868,6 @@ internal sealed partial class WorkerProcessSupervisor :
         ExecutionWorkItem item,
         CancellationToken cancellationToken)
     {
-        var command = item.Command;
         var correlationId = item.CorrelationId;
         var acquired = false;
         var requestMayHaveStarted = false;
@@ -882,6 +880,7 @@ internal sealed partial class WorkerProcessSupervisor :
             // The claim ends the caller's chance to abandon. From here the consumer
             // resolves the item, either before dispatch or by draining its exchange.
             if (!item.TryClaim()) return null;
+            var command = item.Command;
             item.QueueMilliseconds = _timeProvider.GetElapsedTime(item.AdmittedAt).TotalMilliseconds;
             _telemetry?.Queue(command.OperationId, item.QueueMilliseconds);
             using (var queueActivity = BriosaTelemetry.Activities.StartActivity(
@@ -1014,7 +1013,7 @@ internal sealed partial class WorkerProcessSupervisor :
                 if (exchangeStarted is { } started)
                 {
                     item.ExchangeMilliseconds = _timeProvider.GetElapsedTime(started).TotalMilliseconds;
-                    _telemetry?.Exchange(command.OperationId, item.ExchangeMilliseconds);
+                    _telemetry?.Exchange(item.OperationId, item.ExchangeMilliseconds);
                 }
                 exchange?.Dispose();
             }

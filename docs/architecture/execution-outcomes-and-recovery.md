@@ -239,10 +239,9 @@ supervisor's single consumer claims it to resolve or dispatch it.
   still queued, the caller wins the transition. Only such a request's RPC fails
   with `NotStarted`: failure kind `CallerCancelled` or `CallerDeadlineExceeded`,
   diagnostic `queued-request-abandoned`, and replay guidance `MayReplay`. The
-  request is never sent to the worker, and its queue reservation is released
-  without a worker exchange. While the request still waits in the queue, its
-  slot and retained bytes are released at once, so another caller can be
-  admitted while the active execution continues.
+  request is never sent to the worker. Abandonment immediately frees its
+  queue slot, if still held, and releases the command and its byte reservation.
+  This also applies after dequeue while the consumer waits to claim the request.
 - **Claimed.** Once the consumer has claimed the request, cancellation only ends
   the caller's wait. The RPC fails with `StartedOutcomeUnknown` and diagnostic
   `client-wait-cancelled`, even if the consumer then resolves the request before
