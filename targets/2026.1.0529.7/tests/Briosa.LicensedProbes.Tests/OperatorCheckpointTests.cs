@@ -491,7 +491,9 @@ public sealed class OperatorCheckpointTests : IDisposable
         // prompt and how to stop the run without touching SpatialAnalyzer.
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.StartsWith("LICENSE PROMPT: ", lines[0], StringComparison.Ordinal);
-        Assert.StartsWith("OPERATOR STOP: ", lines[1], StringComparison.Ordinal);
+        Assert.Contains(FileOperatorConsole.LicenseAbortFileName, lines[0], StringComparison.Ordinal);
+        Assert.StartsWith("OPERATOR STOP: for other unexpected prompts, dialogs or hangs", lines[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("license prompt", lines[1], StringComparison.OrdinalIgnoreCase);
         Assert.Contains("do not click, type or dismiss anything and copy no text: create checkpoints\\operator-stop.signal", lines[1], StringComparison.Ordinal);
         Assert.StartsWith("[040/070] p24-r0 (probe 24): dispatched at ", lines[2], StringComparison.Ordinal);
         Assert.Equal("[040/070] p24-r0: MpFailed, MP code 3, 1234 ms.", lines[3]);

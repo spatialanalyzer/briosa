@@ -65,14 +65,14 @@ internal static partial class ProbeCatalog
     public const string HighlightCountProbe = "53";
 
     /// <summary>
-    /// Session 6 (#573): a step of probes 51 to 55. At its checkpoints the operator is never asked
+    /// Session 6 (#573): a step of probes 51 to 57. At its checkpoints the operator is never asked
     /// to dismiss a dialog, and no answer can say that one was seen or dismissed: anything that
     /// blocks is signalled with the operator's stop file.
     /// </summary>
     public static bool IsSessionSix(ProbeStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
-        return step.Probe is "51" or "52" or "53" or "54" or "55" or AssociatedDataReadProbe;
+        return step.Probe is "51" or "52" or "53" or "54" or "55" or AssociatedDataReadProbe or SingleObjectSelectProbe;
     }
 
     /// <summary>Probe 53: the items a highlight request names, in order; empty for any other request.</summary>

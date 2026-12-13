@@ -69,7 +69,7 @@ internal interface IOperatorConsole
 
     /// <summary>
     /// The operator's stop signal (session 6, #573), raised by its signal file when SpatialAnalyzer
-    /// shows a license prompt or a dialog that blocks, or a step hangs. The session looks for it
+    /// shows an unexpected non-license prompt or dialog, or a step hangs. The session looks for it
     /// before and after each step and while a step is pending; from the check that sees it, nothing
     /// more is sent, started or terminated, and no step is sent again.
     /// </summary>
@@ -370,9 +370,10 @@ internal static class ProbeSession
             var dispatched = clock.GetUtcNow();
             var outcome = await ExecuteAsync(transport, step, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
-            if (step.Probe == ProbeCatalog.AssociatedDataReadProbe)
+            if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe)
             {
-                // This run records getter categories without the size of the returned data.
+                // These runs record getter categories, or the two match flags of a selection,
+                // without the size of the returned data.
                 outcome = outcome with { Size = null };
             }
 

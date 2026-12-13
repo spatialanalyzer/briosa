@@ -313,6 +313,49 @@ public sealed class SessionSixCounterexampleTests
         }
     }
 
+    [Theory]
+    [InlineData("p57-select-concrete", true)]
+    [InlineData("p57-select-any", true)]
+    [InlineData("p57-select-concrete", false)]
+    [InlineData("p57-select-any", false)]
+    public async Task TheSelectionCheckpointConfirmsThePlaneOnlyBeforeDispatch(string id, bool before)
+    {
+        var root = Directory.CreateTempSubdirectory("briosa-select-");
+        try
+        {
+            var step = Select(ProbePhase.PublicApi, 57).Steps.Single(candidate => candidate.Id == id);
+            var console = FileConsole(root, TimeSpan.FromSeconds(30));
+            var pending = console.CheckpointAsync(step, before ? OperatorCheckpoint.Before : OperatorCheckpoint.After, CancellationToken.None);
+            var instruction = await ReadRequest(root);
+            SignalStop(root);
+            Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(30)));
+
+            Assert.DoesNotContain("dialog-dismissed", instruction, StringComparison.Ordinal);
+            Assert.Contains("At this checkpoint, if any prompt or dialog is open", instruction, StringComparison.Ordinal);
+            Assert.Contains($"create the empty file {StopSignalFile}", instruction, StringComparison.Ordinal);
+            Assert.Contains("For a license prompt, use license-prompt-abort.signal or write license-prompt-abort", instruction, StringComparison.Ordinal);
+            Assert.Contains($"Do not combine either with {StopSignalFile}.", instruction, StringComparison.Ordinal);
+            if (!before)
+            {
+                Assert.Contains("This step has returned", instruction, StringComparison.Ordinal);
+                Assert.DoesNotContain("B277::PA", instruction, StringComparison.Ordinal);
+                Assert.DoesNotContain("selection prompt", instruction, StringComparison.Ordinal);
+                return;
+            }
+
+            Assert.Contains("While you answer this checkpoint", instruction, StringComparison.Ordinal);
+            Assert.Contains("B277::PA", instruction, StringComparison.Ordinal);
+            Assert.Contains("correct scratch job", instruction, StringComparison.Ordinal);
+            Assert.Contains("ready to select", instruction, StringComparison.Ordinal);
+            Assert.Contains("one selection prompt", instruction, StringComparison.Ordinal);
+            Assert.Contains($"If you cannot see the plane, create {StopSignalFile}", instruction, StringComparison.Ordinal);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ASessionSixCheckpointNeverAsksTheOperatorToDismissADialog()
     {
@@ -1337,10 +1380,11 @@ public sealed class SessionSixCounterexampleTests
     {
         var runbook = string.Join(' ', Runbook().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-        Assert.Contains("opt-in probes 26 to 29 and 34 to 56 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
+        Assert.Contains("opt-in probes 26 to 29 and 34 to 57 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("--phase worker --probe 56", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("50 is not prepared", LicensedProbeProgram.Usage, StringComparison.Ordinal);
-        Assert.Contains(StopSignalFile, LicensedProbeProgram.Usage, StringComparison.Ordinal);
+        Assert.Contains("For a license prompt, create checkpoints\\" + FileOperatorConsole.LicenseAbortFileName, LicensedProbeProgram.Usage, StringComparison.Ordinal);
+        Assert.Contains("For other unexpected prompts, dialogs or hangs, create checkpoints\\" + StopSignalFile, LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("`s-plane-PS51` and `s-surface-S51`", runbook, StringComparison.Ordinal);
     }
 }

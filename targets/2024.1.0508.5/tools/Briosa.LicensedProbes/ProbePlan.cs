@@ -125,21 +125,24 @@ internal sealed class ProbePlan
         [.. Steps.Select(static step => step.Operation.FullyQualifiedMethod).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The non-default admission profile the public phase needs. The packaged
-    /// <c>standard</c> profile excludes the device and operator-guided probes.
+    /// The usual public plan includes device operations. The isolated
+    /// single-object check needs only the standard profile and one override.
     /// </summary>
     public const string ServerAdmissionProfile = "device";
 
     /// <summary>
     /// The server command-line arguments that admit what the public phase sends:
-    /// <see cref="ServerAdmissionProfile"/> plus one per-operation <c>allow</c>
+    /// the selected profile plus one per-operation <c>allow</c>
     /// override for each probed operation that profile does not admit with the
     /// probe's own request (for example an operator-guided selector, or a request
     /// that opts into a dialog). No setting can admit an exclusive workflow or a
     /// request that leaves device work running, so a plan that needs one is refused.
     /// </summary>
     public IReadOnlyList<string> ServerAdmissionArguments => CreateServerAdmissionArguments(
-        [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))]);
+        [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))],
+        Steps.Any(static step => step.Probe == ProbeCatalog.SingleObjectSelectProbe)
+            ? OperationAdmissionProfile.Standard.Name
+            : ServerAdmissionProfile);
 
     public static ProbePlan Create(ProbePhase phase, FixtureManifest manifest) => Create(phase, manifest, []);
 
@@ -329,6 +332,12 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("Run the associated-data getter check alone (--probe 56) on a fresh fixture.");
         }
 
+        if (probes.Contains(ProbeCatalog.SingleObjectSelectProbe, StringComparer.Ordinal) && probes.Count > 1)
+        {
+            throw new ProbeUsageException(
+                $"Run the single-object runtime select check alone (--probe {ProbeCatalog.SingleObjectSelectProbe}) on a fresh scratch job.");
+        }
+
         if (probes.Contains(ProbeCatalog.RunsAloneProbe, StringComparer.Ordinal) && probes.Count > 1)
         {
             throw new ProbeUsageException(
@@ -416,12 +425,13 @@ internal sealed class ProbePlan
         step.PreparesProbes.Count == 0 || step.PreparesProbes.Any(planned);
 
     internal static IReadOnlyList<string> CreateServerAdmissionArguments(
-        IReadOnlyList<(string Method, IMessage? Request)> requests)
+        IReadOnlyList<(string Method, IMessage? Request)> requests,
+        string profileName = ServerAdmissionProfile)
     {
         ArgumentNullException.ThrowIfNull(requests);
         var operations = SpatialAnalyzerApi.Operations.ToDictionary(
             static operation => operation.FullyQualifiedMethod, StringComparer.Ordinal);
-        var profile = OperationPolicy.Create(PolicyConfiguration([]), SpatialAnalyzerApi.Operations);
+        var profile = OperationPolicy.Create(PolicyConfiguration(profileName, []), SpatialAnalyzerApi.Operations);
         var overrides = new SortedDictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (method, request) in requests)
         {
@@ -438,7 +448,7 @@ internal sealed class ProbePlan
             }
 
             if (decision.DiagnosticCode is not ("operation-policy-denied" or "operation-option-denied") ||
-                !decision.PolicyRule.EndsWith($"profile.{ServerAdmissionProfile}", StringComparison.Ordinal))
+                !decision.PolicyRule.EndsWith($"profile.{profileName}", StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     $"Probe operation '{operation.OperationId}' cannot be admitted ({decision.DiagnosticCode}).");
@@ -449,7 +459,7 @@ internal sealed class ProbePlan
         }
 
         // Prove the arguments admit every probed request before anyone uses them.
-        var admitted = OperationPolicy.Create(PolicyConfiguration(overrides), SpatialAnalyzerApi.Operations);
+        var admitted = OperationPolicy.Create(PolicyConfiguration(profileName, overrides), SpatialAnalyzerApi.Operations);
         if (requests.Any(step => admitted.EvaluateRequest(
                 operations[step.Method].OperationId, step.Request).Kind != OperationPolicyDecisionKind.Allowed))
         {
@@ -458,17 +468,18 @@ internal sealed class ProbePlan
 
         return
         [
-            $"--{OperationPolicy.ProfileKey}={ServerAdmissionProfile}",
+            $"--{OperationPolicy.ProfileKey}={profileName}",
             .. overrides
                 .Select(static setting => $"--{setting.Key}={setting.Value}")
                 .Order(StringComparer.Ordinal)
         ];
     }
 
-    private static IConfiguration PolicyConfiguration(IEnumerable<KeyValuePair<string, string?>> overrides) =>
+    private static IConfiguration PolicyConfiguration(
+        string profileName, IEnumerable<KeyValuePair<string, string?>> overrides) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(
-                overrides.Prepend(new(OperationPolicy.ProfileKey, ServerAdmissionProfile)))
+                overrides.Prepend(new(OperationPolicy.ProfileKey, profileName)))
             .Build();
 
     /// <summary>Enforces the session safety invariants before anything can connect.</summary>
@@ -961,9 +972,10 @@ internal sealed class ProbePlan
         if (Steps.Any(ProbeCatalog.IsSessionSix))
         {
             text.Append(CultureInfo.InvariantCulture,
-                $"Operator stop (session 6): if SpatialAnalyzer shows a license prompt or a dialog that blocks, or a step hangs, touch nothing and create " +
-                $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName} in the output directory. Nothing more is sent, started or terminated; " +
-                $"a step in flight is waited for at most {OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s and never sent again.\n");
+                $"Operator stop (session 6): leave SpatialAnalyzer untouched. For a license prompt, create {FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.LicenseAbortFileName} " +
+                $"or answer license-prompt-abort at a checkpoint. For other unexpected prompts, dialogs or hangs, create {FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName}. " +
+                $"Use one method only. Signal files go in the output directory. Once detected, nothing more is sent, started or terminated. " +
+                $"A step in flight is waited for at most {OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s and never sent again.\n");
         }
 
         if (Steps.Any(static step => step.DataFile is not null))
@@ -1098,7 +1110,9 @@ internal sealed class ProbePlan
 
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
-                text.Append("      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
+                text.Append(step.Probe == ProbeCatalog.SingleObjectSelectProbe
+                    ? "      CHECKPOINT before dispatch: confirm the plane in the correct scratch job is visible, SA is clear and you are ready to select it\n"
+                    : "      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
             }
 
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.After))
@@ -1163,7 +1177,7 @@ internal sealed class ProbePlan
         lines.Add("ExecuteStep; GetMPStepResult (MP code 2 is success)");
         foreach (var output in command.OutputArguments)
         {
-            lines.Add($"{output.SdkBinding ?? "getter"} \"{output.Name}\" (only after MP code 2)");
+            lines.Add($"{output.SdkBinding ?? "getter"} \"{output.Name}\" (after MP code 2 or 4)");
         }
 
         return lines;

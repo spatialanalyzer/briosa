@@ -44,8 +44,9 @@ leave the question open.
 | S6-W1 worker 51, 53 | | | `probe-277-worker` |
 | S6-W2 worker 56 | | | `probe-277-worker` |
 | S6-P2 public 55 | | | `probe-277-public-api` |
+| S6-P3 public 57 | | | `probe-277-public-api` |
 
-Server settings for S6-P1 and S6-P2: the admission arguments, the `InteractionMode`
+Server settings for S6-P1, S6-P2 and S6-P3: the admission arguments, the `InteractionMode`
 setting and the execution watchdog each ran with.
 
 A stopped run is over (session 4's F1). List the probes left unrun. Before a
@@ -139,6 +140,21 @@ replaced the initial empty array.
 | --- | --- | --- | --- | --- |
 | | | | | |
 
+### Probe 57 on the harness plane
+
+First write the getter the S6-P3 dry run printed for `Resultant Collection Object
+Name`. For each step copy the outcome kind, MP code and disposition, the two
+checkpoint answers and the two flags, as the record gives them. gRPC OK supplies no disposition.
+Leave an unreported disposition blank. Do not include the
+selected name, the prompt or anything else of the reply. A step that failed, was
+not sent or did not return has no flags: leave them unresolved, and never answer
+one filter from the other filter's step.
+
+| Step | Before | Outcome, MP code and disposition | After | `selected_identity_matches` | `returned_type_matches` |
+| --- | --- | --- | --- | --- | --- |
+| `p57-select-concrete` | | | | | |
+| `p57-select-any` | | | | | |
+
 ## Answers
 
 One line per probe, in plain words, from the observations above. Say what the
@@ -156,11 +172,12 @@ attributed to it.
 - Probe 54 (frame layout; other layout; export and import separately, each only from a file its own layout wrote):
 - Probe 55 (frame layouts; other layouts; export and import separately; which layouts have no import because their export wrote no file):
 - Probe 56 (which lists were retrieved with no entries, populated, refused or unreadable after MP code 2, and which remain unresolved. A result of `retrieved-empty` does not establish whether the SDK wrote the list):
+- Probe 57 (pass only when the run completed, all four checkpoints recorded `none` and both steps recorded MP code 2 and both flags `true`. On a stop, retain the results for each filter and explain what stays open):
 
 ## Postflight and process observations
 
-As in the session 4 template: per run, what postflight stopped (after S6-P1 and
-S6-P2, the server that run started; after S6-W1 and S6-W2, no server), each state check's
+As in the session 4 template: per run, what postflight stopped (after S6-P1, S6-P2
+and S6-P3, the server that run started; after S6-W1 and S6-W2, no server), each state check's
 lines, the follow-up recording after a failed state check, and the
 `process-observation` record's final snapshot status,
 `spatial_analyzer_listed_in_final_snapshot` and residual. After an operator stop
@@ -169,7 +186,7 @@ or closed, and only read-only observations were taken.
 
 - After each public run: whether the one folder the harness named when it ended
   was deleted, unopened, after SA was closed, and that nothing else was deleted
-  (G6). Never its name:
+  (G6). Never its name. S6-P3 names no folder:
 - Whether a license prompt appeared, in which run and step, and the record's
   `superseded_stop_reason`, if any:
 - Every residual: unresolved, or stopped by the maintainer's decision between runs
@@ -187,6 +204,7 @@ table names.
 
 ## Follow-up
 
+- #543:
 - #551:
 - #554:
 - #555:
