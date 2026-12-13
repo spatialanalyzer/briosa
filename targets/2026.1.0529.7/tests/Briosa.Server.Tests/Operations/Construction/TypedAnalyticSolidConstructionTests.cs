@@ -13,6 +13,24 @@ namespace Briosa.Server.Tests;
 public sealed class TypedAnalyticSolidConstructionTests
 {
     [Fact]
+    public void EllipsoidDefaultsOnlyAnOmittedColor()
+    {
+        var request = new Api.ConstructEllipsoidRequest
+        {
+            EllipseName = Object("Shapes", "Ellipsoid"),
+            TransformInWorkingCoordinates = Transform(Enumerable.Range(0, 16).Select(static value => (double)value))
+        };
+        AssertColor("SetColorArg(\"Ellipse Color\", 255, 0, 255)");
+        request.EllipseColor = new() { Red = 0, Green = 42, Blue = 73 };
+        AssertColor("SetColorArg(\"Ellipse Color\", 0, 42, 73)");
+        request.EllipseColor = new();
+        AssertColor("SetColorArg(\"Ellipse Color\", 0, 0, 0)");
+
+        void AssertColor(string expected) =>
+            Assert.Contains(expected, ProductionWorkerAdapterRecorder.Record(ConstructEllipsoidOperation.CreateCommand(request)));
+    }
+
+    [Fact]
     public async Task GeneratedClientConstructsEllipsoidAndEllipseWithTypedArgumentsAndDefaults()
     {
         var worker = new AnalyticSolidWorker();
@@ -50,7 +68,7 @@ public sealed class TypedAnalyticSolidConstructionTests
         Assert.False(ellipsoidCommand.InputArguments[5].RequireValue<WorkerBooleanValue>().Value);
         Assert.Equal(Enumerable.Range(0, 16).Select(static value => (double)value),
             ellipsoidCommand.InputArguments[6].RequireValue<WorkerTransformValue>().Values);
-        Assert.Equal(new WorkerRgbColorValue(255, 0, 0),
+        Assert.Equal(new WorkerRgbColorValue(255, 0, 255),
             ellipsoidCommand.InputArguments[7].RequireValue<WorkerRgbColorValue>());
 
         var ellipseCommand = worker.Commands[1];
