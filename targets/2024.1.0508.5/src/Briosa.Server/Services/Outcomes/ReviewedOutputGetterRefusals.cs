@@ -19,6 +19,8 @@ internal static class ReviewedOutputGetterRefusals
     /// <summary>The code of each output whose getter returned false in the reviewed case.</summary>
     public const string DiagnosticCode = "sdk-output-getter-refused";
 
+    public const string RetrievalFailure = "sdk-output-retrieval-failed";
+
     private const string OperationId = "relationship_operations.get_relationship_associated_data";
 
     // Compared with the contracts of the call, so a change to the operation's outputs
@@ -43,7 +45,11 @@ internal static class ReviewedOutputGetterRefusals
         // Only a retrieved code 2 with its outputs: not code 4, a faulted getter or
         // withheld outputs.
         if (!string.Equals(operationId, OperationId, StringComparison.Ordinal) ||
-            execution is not WorkerMpResultAvailable { ResultCode: WorkerMpResultCodes.Success } result ||
+            execution is not WorkerMpResultAvailable
+            {
+                ResultCode: WorkerMpResultCodes.Success,
+                DiagnosticCode: RetrievalFailure
+            } result ||
             !contracts.SequenceEqual(Contracts) ||
             result.Outputs.Count != Contracts.Length)
         {

@@ -2,7 +2,7 @@
 
 `RelationshipOperations/GetRelationshipAssociatedData` runs the MP step `Get Relationship Associated Data`. It names one relationship and returns `associated_data`: the relationship type as text, and four lists, `individual_points`, `point_groups`, `point_clouds` and `objects`. Request and result fields are defined in the [relationship protobuf contract](../../proto/briosa/relationship_operations.proto). The operation only reads application state. It is in the read-only tier that the [CLI](briosa-cli.md) and the [MCP server](briosa-mcp.md) serve.
 
-This guide covers the read. For `SetRelationshipAssociatedData`, see the [argument defaults migration](../../../../docs/development/argument-defaults-migration.md#relationship-lists).
+This guide describes a proposed Server 0.14.0 change to the read. Server 0.13.x still returns `DataLoss` if any of the list getters refuses the read. For `SetRelationshipAssociatedData`, see the [argument defaults migration](../../../../docs/development/argument-defaults-migration.md#relationship-lists).
 
 ## How the result is read
 
@@ -14,7 +14,7 @@ A getter can also return false. That says that the SDK did not deliver the outpu
 
 ## Individual points with three lists not delivered
 
-Starting with Server 0.14.0, one pattern returns a result although three getters returned false. It is the pattern [observed](#what-has-been-observed) for a new plane fit. All of these must hold:
+The proposed change returns a result for one pattern in which three getters returned false. It is the pattern [observed](#what-has-been-observed) for a new plane fit. All of these must hold:
 
 - the MP step returned code 2;
 - `relationship_type` was retrieved and is not blank;
@@ -35,7 +35,7 @@ The result message has no field that separates an empty list from a list that wa
 
 Briosa does not call a getter again and does not run the step again. A new call is a new read, and nothing shows that it delivers the three lists.
 
-The server's audit entry and execution log entry for such a call still record output retrieval as `failed`, because three getters failed, and the execution log entry is a warning. Only the public result changed.
+A request that returns this result now produces audit event `2004` (completed, Information). The earlier failure produced event `2005` (failed, Warning). The audit entry still records output retrieval as `failed`. The separate worker execution log still reports a warning.
 
 ## What still fails
 
@@ -57,13 +57,13 @@ The fit named a point group, and the `Point Groups` getter still returned false.
 
 That observation was made with a diagnostic build that reads each getter's answer. The corrected RPC, and the CLI and MCP handling of its result, have **not** been run against a licensed SpatialAnalyzer 2024.1.0508.5 installation. They remain at-risk until the scenario below has been run. Portable tests cover the result from a generated gRPC client through the private worker channel and the production worker adapter to a managed SDK fake, then through the CLI and the MCP server, and cover each neighbouring pattern above as a failure.
 
-Other relationship shapes are open. Earlier licensed reads of relationships that hold point groups, point clouds or objects did not record what each getter answered, so they do not show which getters return false for those shapes. Such reads still fail when a getter returns false.
+Other relationship shapes are open. Earlier licensed reads of relationships that hold point groups, point clouds or objects did not record what each getter answered, so they do not show which getters return false for those shapes. The rule checks the five getter outcomes and the returned values. It does not check how the relationship was created. A different relationship that produces the same pattern qualifies for the same result. A different combination of refused getters still fails.
 
 ## Older CLI and MCP builds
 
 The CLI and MCP server shipped with Server 0.13.x for this target accept an `OK` result only when every row is `RETRIEVED`. Against a server with this change, they report this result as `completion_evidence_unavailable` (CLI exit code 10) with the diagnostic code `result-execution-contract-violation`, and do not treat it as evidence that the read completed. Against an earlier server, the same relationship gave `outputs_incomplete` (CLI exit code 9).
 
-Use the CLI and MCP server from the same package as the server. They report the result as `succeeded` with the warning `output-getters-refused`, and the MCP notice names the three lists that were not delivered. A script that expects exit code 9 for such a relationship needs to change.
+Use the CLI and MCP server from the same package as the server. They report the result as `succeeded` with the warning `output-getters-refused`, and the MCP notice names the three lists that were not delivered. MCP sets `do_not_retry` to `true` for this completed read. Check the warning before using the lists. An exit code of 0 alone does not establish that every getter succeeded.
 
 ## Opt-in licensed scenario (not run)
 
@@ -76,6 +76,6 @@ This check requires an authorized operator, a licensed SpatialAnalyzer 2024.1.05
 
 Before each call, check that the scratch job is open. After each call, check that SpatialAnalyzer responds with no prompt or dialog open. Stop on a license prompt, an unexpected dialog, a hang or an unknown outcome. Do not repeat a read to change its result.
 
-For a pass, each read must return `OK` with MP code 2, a type that is not blank, at least one individual point, three empty lists, and the five rows in the table above. The CLI must exit with code 0 and the warning `output-getters-refused`, and the MCP notice must name the three lists. Record the versions, the outcomes and the row states. Keep the type text, names and counts out of the record. If a getter answers differently, the read fails as described above: record that as the result, and do not change the check to fit it.
+For a pass, each read must return `OK` with MP code 2, a type that is not blank, at least one individual point, three empty lists, and the five rows in the table above. The CLI must exit with code 0 and the warning `output-getters-refused`. MCP must set `do_not_retry` to `true` and name the three lists. Record the versions, the outcomes and the row states. Keep the type text, names and counts out of the record. If the getters answer differently, record what they returned. An ordinary five-getter success does not exercise the refused-getter case. Leave that case open.
 
 This check covers one relationship shape.

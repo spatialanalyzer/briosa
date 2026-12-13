@@ -11,7 +11,7 @@ namespace Briosa.Cli.Engine;
 /// present in the result, and the three object lists are FAILED with the server's
 /// code for a refused getter and empty in the result. Any other reply with a row that
 /// is not RETRIEVED stays conflicting evidence. <see cref="EvidenceConsistency.CheckResult"/>
-/// is not relaxed: this is asked only after it found such a row.
+/// checks the ordinary five-row success separately.
 /// </summary>
 internal static class ReviewedOutputGetterRefusals
 {
@@ -42,6 +42,11 @@ internal static class ReviewedOutputGetterRefusals
         ("objects", true)
     ];
 
+    // All five outputs belong to one top-level result field. The generic field coverage
+    // check alone cannot tell that the three list rows were removed from a partial reply.
+    public static bool HasAllRetrievedRows(MpExecutionDetails details) =>
+        RowsMatch(details, expectRefusals: false);
+
     public static bool Accepts(IMessage response, MpExecutionDetails details, MpCallContext call)
     {
         ArgumentNullException.ThrowIfNull(response);
@@ -51,23 +56,9 @@ internal static class ReviewedOutputGetterRefusals
             !string.Equals(call.FullyQualifiedMethod, Method, StringComparison.Ordinal) ||
             !ReferenceEquals(call.ResultDescriptor, GetRelationshipAssociatedDataResult.Descriptor) ||
             details is not { State: MpExecutionState.Succeeded, HasMpResultCode: true, MpResultCode: 2 } ||
-            details.OutputRetrievals.Count != Rows.Length)
+            !RowsMatch(details, expectRefusals: true))
         {
             return false;
-        }
-
-        for (var index = 0; index < Rows.Length; index++)
-        {
-            var row = details.OutputRetrievals[index];
-            var (fieldName, refused) = Rows[index];
-            var fits = refused
-                ? row.State == OutputRetrievalState.Failed && row.HasDiagnosticCode &&
-                  string.Equals(row.DiagnosticCode, DiagnosticCode, StringComparison.Ordinal)
-                : row.State == OutputRetrievalState.Retrieved && !row.HasDiagnosticCode;
-            if (!fits || !string.Equals(row.FieldName, fieldName, StringComparison.Ordinal))
-            {
-                return false;
-            }
         }
 
         // The rows alone are not enough: the values must be what the rows say.
@@ -78,5 +69,29 @@ internal static class ReviewedOutputGetterRefusals
             data.PointGroups.Count == 0 &&
             data.PointClouds.Count == 0 &&
             data.Objects.Count == 0;
+    }
+
+    private static bool RowsMatch(MpExecutionDetails details, bool expectRefusals)
+    {
+        if (details.OutputRetrievals.Count != Rows.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < Rows.Length; index++)
+        {
+            var row = details.OutputRetrievals[index];
+            var (fieldName, refused) = Rows[index];
+            var fits = expectRefusals && refused
+                ? row.State == OutputRetrievalState.Failed && row.HasDiagnosticCode &&
+                  string.Equals(row.DiagnosticCode, DiagnosticCode, StringComparison.Ordinal)
+                : row.State == OutputRetrievalState.Retrieved && !row.HasDiagnosticCode;
+            if (!fits || !string.Equals(row.FieldName, fieldName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

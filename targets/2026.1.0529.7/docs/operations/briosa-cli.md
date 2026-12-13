@@ -617,7 +617,7 @@ it.
 
 ### OK results
 
-A gRPC OK result is evidence of success only when it carries no
+An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
 `PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
 and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
@@ -642,7 +642,11 @@ it only when all of this holds:
 - the last three rows are `FAILED` with the diagnostic code
   `sdk-output-getter-refused`, and those three lists are empty in the result.
 
-The outcome is then `succeeded`, exit code 0, with the `COMPLETED` disposition
+For an ordinary success on this read, the CLI also requires these exact five rows
+in order, all `RETRIEVED` without a diagnostic. An omitted list row or a
+retrieved row carrying a refusal code cannot establish complete retrieval.
+
+For the reviewed result with three refusals, the outcome is `succeeded`, exit code 0, with the `COMPLETED` disposition
 from `grpc_ok`. `execution.mp_execution` keeps the five rows. The warning
 `output-getters-refused` says that the three lists are empty because they were
 not delivered, which does not show that the relationship has no such entries.
@@ -693,7 +697,7 @@ outputs, or whole result, the server could not deliver, for example
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
 | 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance names the field when the server named one, says that it named none when the path is empty, and otherwise only says to correct the request. When the server rejected the restriction header the CLI sent (`caller-restriction-invalid`), the guidance instead says that this is a defect in the CLI, not in the request, and not to retry. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |
-| 9 | `partial_success` or `outputs_incomplete` | MP code 4, or the server reported that the operation completed but at least one output, or its whole result, was not delivered. Completed; do not replay to change the outcome or to recover an output. |
+| 9 | `partial_success` or `outputs_incomplete` | MP code 4, or a failure after completion left an output or the whole result undelivered. The [reviewed OK result](#ok-results) with three refused getters exits 0. Do not replay a completed operation to change the outcome or recover an output. |
 | 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved, other than in the one [reviewed result](#ok-results)), or a blocked resend. The operation may have run. |
 | 11 | `started_outcome_unknown` | The server reported `STARTED_OUTCOME_UNKNOWN`. The operation may have run. |
 | 12 | `output_write_failed` | The operation completed, as its own evidence established, but its result could not be delivered as requested: the `--output` file failed, even if a spill copy holds the result, or the [delivery state](#delivery-states) is not `inline` or `file`. When completion is not established and the write also fails, the outcome stays `completion_evidence_unavailable` (exit code 10), and `data.result_delivery_error` records the failed write. |

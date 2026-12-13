@@ -235,7 +235,7 @@ integer, iterable, and collection types.
 
 ### A success with outputs that were not delivered
 
-Starting with Server 0.14.0, one reviewed result returns `OK` although three of
+The Server 0.14.0 proposal allows one result to return `OK` although three of
 its output getters returned false. It is `GetRelationshipAssociatedData`, when
 the type and at least one individual point were retrieved and the SDK refused
 the getters of `point_groups`, `point_clouds` and `objects` (see
@@ -252,10 +252,10 @@ implements it.
 
 Until then:
 
-- A client that checks only the `execution` state and code, as this document
-  requires, returns the three lists as empty collections from such a server.
-  That is a known gap, not accepted behavior. Before Server 0.14.0 the same read
-  failed with `OutputRetrievalFailure`.
+- The .NET, JavaScript and Python 0.5.x clients check the `execution` state
+  and MP code. Their typed results and completion observers cannot distinguish
+  this reply from three retrieved lists without entries. Server 0.13.x
+  reports `OutputRetrievalFailure` when a getter refuses the read.
 - A caller that needs the three lists must not rely on a client that has this
   gap. The Briosa CLI and MCP server shipped with the server report the result
   with a warning that names the lists.

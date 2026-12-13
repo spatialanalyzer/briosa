@@ -35,7 +35,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         "to deliver them.";
 
     internal const string Notice =
-        "Completed: the operation returned MP code 2, and the relationship type and the individual points were " +
+        "DO NOT RETRY. The operation completed with MP code 2, and the relationship type and the individual points were " +
         "retrieved. The SDK refused the getters of point_groups, point_clouds, and objects, so those three lists " +
         "are empty in the result because they were not delivered. That does not show that the relationship has no " +
         "such entries. Calling it again is a new call and is not known to deliver them.";
@@ -108,7 +108,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         var result = await mcp.ToolAsync(20, "briosa_query", QueryArguments);
 
         Assert.Equal(0, await mcp.CloseAsync());
-        McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: false);
+        McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: true);
         Assert.Equal(Notice + " " + McpWire.DataStatement, result.Notice);
         Assert.DoesNotContain("every output was retrieved", result.Notice, StringComparison.Ordinal);
         Assert.Equal([WarningCode], result.Warnings);
@@ -131,7 +131,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         var result = await mcp.ToolAsync(21, "briosa_query", QueryArguments[..^1] + ""","keep_result_local":true}""");
 
         Assert.Equal(0, await mcp.CloseAsync());
-        McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: false);
+        McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: true);
         Assert.Equal(Notice + " " + McpWire.DataStatement, result.Notice);
         // The refused getters' code is one of the server's reviewed codes, so it is kept as it is.
         Assert.Contains(WarningCode, result.Warnings);
@@ -157,6 +157,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Empty(CallOutcomeTests.Warnings(run));
         Assert.All(Rows(run.Execution), row => Assert.Equal(("OUTPUT_RETRIEVAL_STATE_RETRIEVED", null), (row.State, row.Code)));
         Assert.NotEmpty(Parse(run.Data["result"]!).AssociatedData.Objects);
+        McpQueryOutcomeTests.AssertResult(result, "succeeded", isError: false, doNotRetry: false);
         Assert.Equal(McpQueryOutcomeTests.QueryNotices["succeeded"] + " " + McpWire.DataStatement, result.Notice);
         Assert.Empty(result.Warnings);
     }
@@ -327,17 +328,45 @@ public sealed class ReviewedOutputGetterRefusalsTests
     [Theory]
     [InlineData("point-groups-not-empty")]
     [InlineData("refused-code-general")]
+    [InlineData("lists-without-rows")]
+    [InlineData("retrieved-with-refusal-code")]
+    [InlineData("retrieved-with-duplicate-row")]
     public async Task AConflictingReplyIsNotReportedAsCompletedByTheCliOrTheQueryTool(string difference)
     {
         await using var server = await FakeBriosaServer.StartAsync();
         var reply = Genuine();
-        if (difference == "point-groups-not-empty")
+        var rows = reply.Execution.OutputRetrievals;
+        switch (difference)
         {
-            reply.AssociatedData.PointGroups.Add(new CollectionObjectName { CollectionName = "A", ObjectName = "G1" });
-        }
-        else
-        {
-            reply.Execution.OutputRetrievals[2].DiagnosticCode = "sdk-output-retrieval-failed";
+            case "point-groups-not-empty":
+                reply.AssociatedData.PointGroups.Add(new CollectionObjectName { CollectionName = "A", ObjectName = "G1" });
+                break;
+            case "refused-code-general":
+                rows[2].DiagnosticCode = "sdk-output-retrieval-failed";
+                break;
+            case "lists-without-rows":
+                rows.RemoveAt(4);
+                rows.RemoveAt(3);
+                rows.RemoveAt(2);
+                break;
+            case "retrieved-with-refusal-code":
+            case "retrieved-with-duplicate-row":
+                foreach (var row in rows.Skip(2))
+                {
+                    row.State = OutputRetrievalState.Retrieved;
+                    row.ClearDiagnosticCode();
+                }
+
+                if (difference == "retrieved-with-refusal-code")
+                {
+                    rows[4].DiagnosticCode = RefusedCode;
+                }
+                else
+                {
+                    rows[4].FieldName = rows[3].FieldName;
+                }
+
+                break;
         }
 
         server.Reply = _ => FakeReply.Ok(reply);

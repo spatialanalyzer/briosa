@@ -207,7 +207,15 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        return OutputsCovered(details, result) ? null : ResultOutputMissing;
+        if (!OutputsCovered(details, result))
+        {
+            return ResultOutputMissing;
+        }
+
+        return ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+            !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
+            ? ResultExecutionContractViolation
+            : null;
     }
 
     // A denial's detail carries exactly the fields its rule names, as the server's

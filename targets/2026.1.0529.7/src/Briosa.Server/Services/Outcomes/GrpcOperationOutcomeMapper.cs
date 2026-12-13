@@ -178,7 +178,8 @@ internal static class GrpcOperationOutcomeMapper
         {
             // One reviewed read returns what was retrieved. The refused getters stay
             // reported as failed, under their own code (#556).
-            if (ReviewedOutputGetterRefusals.Accepts(operationId, outputs, execution))
+            if (outcome.DiagnosticCode == ReviewedOutputGetterRefusals.RetrievalFailure &&
+                ReviewedOutputGetterRefusals.Accepts(operationId, outputs, execution))
             {
                 foreach (var refused in successfulDetails.OutputRetrievals.Where(detail =>
                     detail.State == OutputRetrievalState.Failed))

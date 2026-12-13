@@ -111,9 +111,8 @@ own state.
 
 ### Refused list getters on one reviewed read
 
-A getter that returns false does not say why. Briosa reports it as a failed
-output and never as an empty value. For one reviewed pattern the RPC still
-returns `OK`, starting with Server 0.14.0
+A getter that returns false does not say why. Briosa records a failed output.
+The Server 0.14.0 proposal permits an `OK` reply in one case
 ([#556](https://github.com/spatialanalyzer/briosa/issues/556)):
 
 - The operation is `GetRelationshipAssociatedData`, on either target. The MP
@@ -130,14 +129,15 @@ returns `OK`, starting with Server 0.14.0
 - `execution.state` is `Succeeded` with code `2`, and the disposition is
   `Completed`. Briosa calls no getter twice and does not run the step again. A
   caller must not replay the call to recover the lists.
-- The audit summary and the execution log entry still record output retrieval
-  as `failed`.
+- The completed request produces audit event 2004 (Information) in place of
+  event 2005 (Warning). The audit summary and the execution log still record
+  output retrieval as `failed`. The execution log remains a warning.
 
-Every other pattern keeps `DataLoss`/`OutputRetrievalFailure` with
-`sdk-output-retrieval-failed`: code `4`, no individual points, a missing or
-blank type, a list that was retrieved beside a refused one, a value the worker
-could not decode, and every other operation. A getter that throws stays
-`SdkCallFaulted`. The worker's private result tells a getter that returned false
+If a getter refuses this read, code `4`, no individual points, a missing or
+blank type, or a different combination of refusals still leads to
+`DataLoss`/`OutputRetrievalFailure`. A malformed list still fails the read.
+Every other operation keeps its own failure diagnostics. A getter that throws
+stays `SdkCallFaulted`. The worker's private result tells a getter that returned false
 from a value it could not decode. The public rows of a failure do not, so the
 reviewed result is the only place where a caller sees that a getter was refused.
 

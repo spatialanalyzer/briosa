@@ -245,7 +245,7 @@ internal static class GenuineResponses
             try
             {
                 return Activator.CreateInstance(Outcome, Enum.Parse(Status, "Completed"), Enum.Parse(Disposition, name),
-                    execution, null, "completed", 3, Guid.Empty, null)!;
+                    execution, null, execution.DiagnosticCode ?? "completed", 3, Guid.Empty, null)!;
             }
             catch (TargetInvocationException exception) when (exception.InnerException is ArgumentException)
             {

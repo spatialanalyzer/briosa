@@ -466,6 +466,26 @@ public sealed class RelationshipAssociatedDataGrpcTests
     }
 
     [Theory]
+    [InlineData("sdk-output-getter-faulted", null)]
+    [InlineData("worker-output-encoding-rejected", null)]
+    [InlineData("sdk-output-retrieval-failed", "worker-output-encoding-rejected")]
+    [InlineData("sdk-output-getter-faulted", "sdk-output-retrieval-failed")]
+    public void TheThreeRefusalsCannotMaskAContradictoryDiagnostic(string executionCode, string? responseCode)
+    {
+        var execution = new WorkerMpResultAvailable(2, 1, ReviewedOutputs(), executionCode);
+        var exception = Assert.Throws<RpcException>(() => Map(
+            GetRelationshipAssociatedDataOperation.Descriptor.OperationId,
+            GetRelationshipAssociatedDataOperation.OutputContracts, execution, responseCode));
+
+        Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
+        var error = ErrorOf(exception);
+        Assert.Equal(
+            (Api.OperationFailureKind.OutputRetrievalFailure, executionCode, Api.ExecutionDisposition.Completed),
+            (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
+        Assert.DoesNotContain(error.MpExecution.OutputRetrievals, static row => row.DiagnosticCode == RefusedCode);
+    }
+
+    [Theory]
     [MemberData(nameof(ResultsBesideTheReviewedOne))]
     public void TheMapperKeepsTheFailureOfEveryResultBesideTheReviewedOne(string difference)
     {
@@ -829,13 +849,14 @@ public sealed class RelationshipAssociatedDataGrpcTests
         new(2, 1, outputs, "sdk-output-retrieval-failed");
 
     private static SuccessfulOperationExecution Map(
-        string operationId, IReadOnlyList<OperationOutputContract> contracts, WorkerMpExecutionResult execution) =>
+        string operationId, IReadOnlyList<OperationOutputContract> contracts,
+        WorkerMpExecutionResult execution, string? responseCode = null) =>
         GrpcOperationOutcomeMapper.RequireSuccess(
             WorkerExecutionOutcome.FromWorkerResponse(new(
                 WorkerExecutionResponseStatus.Completed, execution,
                 new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
                     null, 0, 1, "test", DateTimeOffset.UnixEpoch),
-                execution.DiagnosticCode), 1, Guid.NewGuid()),
+                responseCode), 1, Guid.NewGuid()),
             operationId, Api.ReplaySafety.Safe, contracts, callerDeadlineExceeded: false);
 
     private static Api.GetRelationshipAssociatedDataRequest GetRequest() => new()

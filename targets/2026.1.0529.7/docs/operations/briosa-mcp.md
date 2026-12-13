@@ -430,7 +430,8 @@ when Briosa established that nothing ran:
 
 | `outcome` | `isError` | `mcp.do_not_retry` | The notice starts |
 | --- | --- | --- | --- |
-| `succeeded` | false | false | `Completed: …` for `briosa_query`, `Succeeded.` otherwise. For `briosa_query` the operation ran once and completed with MP code 2 and every output retrieved: its outcome is known, so `do_not_retry` is false. Calling it again runs it again. For the one [reviewed result](briosa-cli.md#ok-results) of `relationship_operations.get_relationship_associated_data`, whose envelope has the warning `output-getters-refused`, the notice instead starts `Completed: the operation returned MP code 2, and the relationship type and the individual points were retrieved. …`. It names the three lists that are empty because the SDK did not deliver them, and never says that every output was retrieved; see [relationship associated data](relationship-associated-data.md). |
+| `succeeded` | false | false | `Completed: …` for an ordinary `briosa_query` with MP code 2 and all outputs retrieved, `Succeeded.` for discovery. Calling a query again runs it again. |
+| `succeeded` with `output-getters-refused` | false | true | `DO NOT RETRY. The operation completed with MP code 2, and the relationship type and the individual points were retrieved. …` The notice names the three lists the SDK did not deliver. See [relationship associated data](relationship-associated-data.md). |
 | `partial_success` | false | true | `DO NOT RETRY. The operation completed with MP code 4 (partial success) …` |
 | `outputs_incomplete` | false | true | `DO NOT RETRY. The operation completed, but at least one output … was not delivered …` |
 | `mp_failed` | false | true | `DO NOT RETRY. The operation ran in SpatialAnalyzer and did not succeed …` |
