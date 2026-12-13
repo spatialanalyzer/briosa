@@ -553,7 +553,7 @@ internal sealed class OperationPolicy
 
         return OperationAdmissionProfile.Find(name) ??
             throw new InvalidOperationException(
-                $"Configuration value '{ProfileKey}' names unknown profile '{name}'. Use {FormatProfiles()}.");
+                $"Configuration value '{ProfileKey}' names an unknown profile. Use {FormatProfiles()}.");
     }
 
     private static Dictionary<OperationRisks, bool> ReadFlags(IConfiguration configuration)

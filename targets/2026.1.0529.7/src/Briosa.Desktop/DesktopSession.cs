@@ -13,6 +13,8 @@ public sealed class DesktopSession : IDisposable
     public bool HistoricalUnknownOutcome { get; private set; }
     public bool HasServer => Instance is not null;
     public event EventHandler? InstanceSelected;
+    /// <summary>Lets tests add to the owned server's environment, such as a profile of their own.</summary>
+    internal Action<ProcessStartInfo>? ConfigureServerLaunch { get; init; }
 
     public DesktopIdentitySettings ReadIdentitySettings() => DesktopStore.ReadIdentitySettings(_packageDirectory);
     public void SaveIdentitySettings(DesktopIdentitySettings settings)
@@ -54,6 +56,7 @@ public sealed class DesktopSession : IDisposable
         start.Environment[DesktopProtocol.InstanceVariable] = Instance;
         start.Environment[DesktopProtocol.CredentialVariable] = _ownership.Credential;
         identitySettings.ApplyTo(start);
+        ConfigureServerLaunch?.Invoke(start);
         try
         {
             _ownedProcess = Process.Start(start) ?? throw new IOException("Server launch failed.");
@@ -74,9 +77,14 @@ public sealed class DesktopSession : IDisposable
         }
         catch
         {
-            State = State.Unavailable("Server startup failed");
             // Never terminate a possibly running server because the UI stopped waiting.
-            if (_ownedProcess is null || _ownedProcess.HasExited) ForgetStoppedServer();
+            if (_ownedProcess is null || _ownedProcess.HasExited)
+            {
+                // The owned process's exit code says why it refused to start; Refresh has nothing left to observe.
+                State = State.StartupFailed(_ownedProcess?.ExitCode);
+                ForgetStoppedServer();
+            }
+            else State = State.Unavailable("Server startup failed");
             throw;
         }
     }
@@ -102,7 +110,7 @@ public sealed class DesktopSession : IDisposable
         {
             State = State.Unavailable();
             var exit = DesktopStore.ReadExit(Instance);
-            if (exit is { Clean: false }) State = State.Unavailable("Server startup or shutdown failed");
+            if (exit is { Clean: false }) State = State.Exited(exit.Clean, exit.ExitCode);
             throw;
         }
     }
@@ -144,16 +152,30 @@ public sealed class DesktopSession : IDisposable
 
     public bool ReconcileExit()
     {
+        // An owned process's own exit code is authoritative; otherwise the server's exit record is
+        // read. A record from an earlier server carries only Clean.
         bool exited = _ownedProcess?.HasExited == true;
-        if (!exited && Instance is not null && !State.Available)
+        bool? clean = null;
+        int? exitCode = null;
+        if (exited)
+        {
+            // A process reopened by ID can be known dead after Windows has released its exit code.
+            try { exitCode = _ownedProcess!.ExitCode; }
+            catch (InvalidOperationException) { }
+            if (exitCode is not null) clean = exitCode == 0;
+        }
+        if (exitCode is null && Instance is not null && (exited || !State.Available))
         {
             var registration = DesktopStore.ReadRegistration(Instance);
-            exited = DesktopStore.ReadExit(Instance) is not null || registration is not null && !DesktopStore.IsAlive(registration);
+            var exit = DesktopStore.ReadExit(Instance);
+            exited = exited || exit is not null || registration is not null && !DesktopStore.IsAlive(registration);
+            clean = exit?.Clean;
+            exitCode = exit?.ExitCode;
         }
         if (exited)
         {
             ForgetStoppedServer();
-            State = State.Unavailable("Server exited");
+            State = State.Exited(clean, exitCode);
             return true;
         }
         return false;
