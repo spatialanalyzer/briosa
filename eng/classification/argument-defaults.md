@@ -24,9 +24,8 @@ record the contract 2.0 behavior before the change, at `0c7ff7a`.
 | `optional-inputs-<target>.csv` | Every optional MP input in the target's evidence, with the operation it matched and its absent behavior. See [Optional-input coverage](#optional-input-coverage). |
 | `audit_scalar_presence.py` | The audit tool that writes the appendix and the coverage files. It reads source and writes CSVs; it generates no operations. `--check` runs in CI. |
 
-Each target has its own files because each cites its own licensed evidence. The
-two targets' operation mappings for every row are identical files, and the rows
-differ only in evidence wording. For callers, the
+Each target cites its own licensed evidence and includes rows only for
+operations available on that release. For callers, the
 [argument defaults migration](../../docs/development/argument-defaults-migration.md)
 summarizes what changes.
 
@@ -130,7 +129,11 @@ Behavior values:
 
 ## Rows
 
-Both targets have the same 73 rows.
+The 73 rows below apply to both targets. SA 2026.1.0529.7 has an additional
+`optional_omit` row for `Extract Geometry From Point Clouds`. The server
+skips the `Bounding Points` setter for an absent wrapper and rejects a
+present wrapper with no values. This operation is unavailable on SA
+2024.1.0508.5. See [probe 48](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md#answers).
 
 | Category | Rows | Arguments | Change in major 3 |
 |---|---:|---|---|

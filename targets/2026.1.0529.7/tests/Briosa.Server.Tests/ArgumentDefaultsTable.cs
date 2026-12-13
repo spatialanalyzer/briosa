@@ -13,6 +13,7 @@ internal static class ArgumentDefaultsTable
 {
     public static IReadOnlyList<ArgumentDefaultRow> Rows { get; } =
         [
+            new("relationship_operations.extract_geometry_from_point_clouds", "ExtractGeometryFromPointCloudsRequest.bounding_points", "Bounding Points", "SetPointNameRefListArg", "omitted", "rejected", "sent"),
             new("instrument_operations.locate_instruments_usmn", "LocateInstrumentsUsmnRequest.nominals_group", "Nominals Group Name (blank for none)", "SetCollectionObjectNameArg2", "omitted", "sends_blank", "sent"),
             new("instrument_operations.locate_instruments_usmn", "LocateInstrumentsUsmnRequest.excluded_groups", "Groups to be Excluded", "SetCollectionObjectNameRefListArg", "omitted", "omitted", "sent"),
             new("reporting_operations.create_chart_from_vector_group", "CreateChartFromVectorGroupRequest.template_chart_name", "Template Chart Name (optional)", "SetChartNameArg", "omitted", "rejected", "sent"),
