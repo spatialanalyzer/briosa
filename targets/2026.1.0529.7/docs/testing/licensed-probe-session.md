@@ -97,7 +97,7 @@ never values.
 | 35 | Do the five corrected callout text setters work ([#220](https://github.com/spatialanalyzer/briosa/issues/220))? | public; opt-in; needs `callout_view` | `p35-*`, `c35-*` |
 | 36 | Does the corrected TCP uncertainty notes getter work (#220)? | public; opt-in; needs `tcp_fixture` | `p36-notes` |
 | 37 | Does the corrected robot `Machine ID` reach Get Robot/Machine Parameter (#220)? | public; opt-in; needs `robot_machine` | `p37-parameter` |
-| 38 | Do the signed axis choices (`+Y Axis`) work on Construct Frame - Copy And Make Left Handed and on a projection parallel to a WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and when `projection_surface` has `construct` true the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
+| 38 | Does the copy reverse the chosen frame axis, and does the parallel projection move along the requested WCF axis? | public; opt-in; projection needs `projection_surface` | `p38-*`, `c38-*`, and when `projection_surface` has `construct` true the setup steps `s-plane-PS38` and `s-surface-S38`; see [Licensed session 5](#licensed-session-5-546) |
 | 39 | Does Generate General Mesh work with both sizes absent, and with 0.05 and 0.25? | public; opt-in | `p39-*`, `c39-*` |
 | 40 | Does Generate General Mesh read or write its JSON file? | public; opt-in | `p40-*`, `c40-*` |
 | 41 | Do the ZXZ and ZYZ decompositions return two different Rz angles? | public; opt-in | `p41-zxz`, `p41-zyz` |
@@ -1546,7 +1546,7 @@ or count. It never records a value, a name from the job, or a path.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
-| 38 | Do the signed axis choices work? The shipped mappings send `+Y Axis` where the exact-target evidence gives an unsigned name. | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point`, preceded by the setup steps `s-plane-PS38` and `s-surface-S38` when the harness makes the surface | `projection_surface`, which names an existing surface, or with `construct` true the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
+| 38 | Does the left-handed copy reverse Y with `Y Axis`? Does the parallel projection move along Y with `+Y Axis`? | public | `p38-frame`, `p38-copy-y`, `c38-frame`, `c38-copy`; with the surface: `p38-active-collection`, `p38-project-y`, `c38-project-names`, `c38-project-point`, preceded by the setup steps `s-plane-PS38` and `s-surface-S38` when the harness makes the surface | `projection_surface`, which names an existing surface, or with `construct` true the surface the harness makes (projection steps only) | MP codes; `reversed_axis` (`x`, `y`, `z`, `none`, `other` or `ambiguous`) and `origin_unchanged`; `match_count`, `source_name_kept` and `moved_along` |
 | 39 | Does Generate General Mesh work with the sizes omitted and with explicit 0.05 and 0.25? Both requests now send those defaults. Server 0.13.0 sent zeros for omitted sizes. A new zero comparison requires explicit zeros. | public | `p39-grid`, `p39-cloud`, `c39-cloud`, `p39-sizes-absent`, `c39-sizes-absent`, `p39-sizes-given`, `c39-sizes-given` | none | MP code per step; the mesh count (`match_count`) |
 | 40 | Does Generate General Mesh read or write the JSON file it names? | public | `p40-grid`, `p40-cloud`, `c40-cloud`, `p40-file-absent`, `p40-file-existing` | none | MP code; `json_file_exists_after` and `json_file_created_or_changed` |
 | 41 | The ZXZ and ZYZ decompositions read both Rz angles through one getter label. Do the two outputs differ? | public | `p41-zxz`, `p41-zyz` | none | per decomposition: `first_rz_matches`, `middle_matches`, `second_rz_matches`, `rz_outputs_equal`, `reconstructs_input`, `translation_zero` |
@@ -1555,13 +1555,14 @@ or count. It never records a value, a name from the job, or a path.
 | 44 | Does an empty list with the highlight flag false clear the highlights? | public; operator answers | `p44-objects-highlight`, `p44-objects-clear`, `p44-relationships-highlight`, `p44-relationships-clear` | none | MP code and disposition; exactly one of `highlight-shown` and `highlight-not-shown` |
 | 45 | Is SA's own auto-vectors group prefix followed by a space? | public | `p45-relationship`, `c45-auto-vectors` | none | `match_count`, `prefix_then_space`, `prefix_then_name` |
 | 46 | Does a skipped setter give the same result as its documented default given explicitly? | public | `p46-vg46a`, `p46-vg46b`, `p46-suffix-absent`, `p46-suffix-default`, `p46-line`; with the surface (existing, or made by the setup steps above): `p46-point-suffix-absent`, `c46-point-suffix-absent`, `p46-point-suffix-default`, `c46-point-suffix-default`; with the picture: `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default`, `c46-callouts-after` | `projection_surface`, `picture_callout` | MP codes; `equals_skipped_setter_result`; callout counts |
-| 47 | How does Set Relationship Associated Data treat a skipped list setter, a list with no items, or only some lists sent, on a geometry relationship? | worker | `p47-cloud`, `p47-relationship`, `c47-initial`; for each of the 15 cases: `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded` |
+| 47 | How does Set Relationship Associated Data treat a skipped list setter, a list with no items, or only some lists sent, on a geometry relationship? | worker | `p47-cloud`, `p47-relationship`, `c47-initial`; for each of the 15 cases: `p47-<case>`, `c47-<case>` | none | outcome kind; per list `<list>_count` and `<list>_match_control`; `variation_succeeded`; on a read-back whose outputs were not all retrieved, `<output>_unavailable_reason` for each output that was not |
 | 48 | Extract Geometry from Point Clouds with the bounding points, the seed points or the geometry type skipped | worker | `p48-grid`, `p48-cloud`, `p48-seed`, `p48-shipped`, `c48-shipped`, `p48-omit-bounding`, `c48-omit-bounding`, `p48-omit-seed`, `c48-omit-seed`, `p48-omit-type`, `c48-omit-type` | none | outcome kind; the relationship count (`match_count`) |
 | 49 | Does Generate Geometry Relationship Summary work when the list entry carries its item type instead of `Any`? | worker | `p49-geometry`, `p49-shipped`, `p49-relationship`; with the feature check: `p49-feature-shipped`, `p49-feature-typed` | `feature_check` (feature check steps only) | outcome kind, MP code and output retrieval |
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared | none | none | none |
 
 - **Probe 38.** The harness frame `F38` has the identity transform. `p38-copy-y`
-  sends the Y choice, which the shipped mapping sends as `+Y Axis`. `c38-frame` and
+  now sends `Y Axis`. Session 5 used `+Y Axis` for the copy and the projection.
+  The parallel projection still sends `+Y Axis`. The checks `c38-frame` and
   `c38-copy` read both working transforms, and the harness names the axis the copy
   reverses. It tries both layouts of the 16 values; if the two readings name
   different axes, it records `ambiguous` and does not choose. The projection request
@@ -1572,8 +1573,8 @@ or count. It never records a value, a name from the job, or a path.
   active collection, so it runs before this step. `p38-project-y` projects `G1::P5` (50, 50, 20)
   along Y onto the projection surface into group `P38PROJ`. `c38-project-point` reads
   `P38PROJ::P5`, which assumes that SA keeps the source point's name;
-  `c38-project-names` records whether it did. Only the parallel projection is sent;
-  the radial one asks the same question.
+  `c38-project-names` records whether it did. This probe runs only the parallel
+  projection. The radial operation needs separate evidence.
 - **The projection surface (probes 38 and 46).** When the manifest's
   `projection_surface` has `construct` true, the harness makes the surface; nobody
   prepares it by hand. `s-plane-PS38` constructs a plane centered at (50, 200, 0)
@@ -1647,8 +1648,9 @@ or count. It never records a value, a name from the job, or a path.
   with `Auto Vectors:` in memory. Only a successful list return has a count. On this
   target, a wildcard selection that matched nothing has returned MP code 3 with no
   list, so if SA puts the group in another collection, the record has no count and
-  the spacing question stays undetermined. The shipped
-  Set operation's default for this prefix is `Auto Vectors:` with no trailing space.
+  the spacing question stays undetermined. At the time of session 5, the Set
+  operation defaulted to `"Auto Vectors:"`. It now sends `"Auto Vectors: "` with
+  one trailing space when `non_geom_rel_vg_default_prefix` is omitted.
   The plan refuses any step that sets the prefix before probe 45, and no session 5
   step sets it. An earlier change in the same SA instance would change the answer,
   so P1 starts from a fresh SA, as the clean state requires.
@@ -1665,17 +1667,21 @@ or count. It never records a value, a name from the job, or a path.
   `C47`, the cloud the cases name. Both must succeed with MP code 2; anything else
   stops the run before any case names an object that was not made. `c47-initial`
   reads `R47`'s associations before anything is set. Each case then sends one Set
-  step, `p47-<case>`, and reads the associations back with `c47-<case>`. Only a
-  read-back that succeeds records list counts and comparison flags, never the lists themselves: it compares every list in memory with the list the
-  shipped request names (the `<list>_match_control` flags keep their earlier name)
-  and records `variation_succeeded`, where false means the case's Set step did not
-  succeed. When `c47-initial` records it, it is false, because no Set step precedes
-  it. The counts and flags describe the state observed after the attempt; the outcome alone does not
-  show whether anything was rolled back. A read-back that ends in `MpFailed` or
-  `OutputRetrievalFailed` is recorded and the run goes on; it records neither counts nor flags, so read its outcome and its per-output retrieval statuses. For a case read-back, read whether the Set succeeded from the preceding `p47-<case>` step's outcome; `c47-initial` has no preceding Set step. Any
-  other read-back outcome, such as a rejected `Relationship Name` setter or an
-  unknown completion, stops the run. No case is a control that must succeed: whether SA accepts the shipped
-  sequence on a geometry relationship is itself one of the cases. The cases share
+  step, `p47-<case>`, and reads the associations back with `c47-<case>`. For each
+  retrieved list, the harness records its count and whether it matches the list
+  in the shipped request (`<list>_match_control`). It compares the entries in
+  memory and never records them. The `variation_succeeded` flag describes the
+  preceding Set step. It is false for `c47-initial`, which has no preceding Set.
+  The observed state alone cannot establish whether a change was rolled back.
+  The run continues after a read-back ends in `MpFailed` or
+  `OutputRetrievalFailed`. An `MpFailed` read-back has no counts or flags.
+  Check the preceding Set step's own outcome. If an `OutputRetrievalFailed`
+  read-back includes all five output states, it records `variation_succeeded`,
+  the counts and comparisons for the lists retrieved and a reason for each
+  unavailable output (see below). Any other read-back outcome, such as a rejected
+  `Relationship Name` setter or unknown completion, stops the run. Whether SA
+  accepts the shipped sequence on a geometry relationship is itself one of
+  the questions. No case is a control that must succeed. The cases share
   `R47`, so each starts from what the cases before it left. They run in this order:
   - `shipped`: all four lists, the shipped sequence, with the ignore-empty flag true;
   - `omit-individual-points-ignore`, `empty-individual-points-ignore`,
@@ -1691,6 +1697,46 @@ or count. It never records a value, a name from the job, or a path.
 
   The `only-*` cases and the empty `Individual Points` are probe 47's own
   variations; see the variation rules under [Design](#design).
+
+  **Why a list was not retrieved.** A public Get reports a refused list getter
+  and an undecodable list as `sdk-output-retrieval-failed`. A getter that throws
+  produces `sdk-output-getter-faulted`. Read the MP result code separately.
+  Codes 2 and 4 both allow output retrieval. The worker's private result
+  distinguishes the causes. An `OutputRetrievalFailed` read-back records each as
+  `<output>_unavailable_reason`, where `<output>` is `relationship_type`,
+  `individual_points`, `point_groups`, `point_clouds` or `objects`. The value is one
+  of five fixed words, never text from SA:
+
+  | Reason | Meaning |
+  |---|---|
+  | `getter-refused` | The list getter returned false. |
+  | `value-malformed` | The list getter returned true with a value the worker could not decode as that list. |
+  | `sdk-call-faulted` | The getter threw. |
+  | `encoding-rejected` | The worker read a value it could not send to the harness. |
+  | `unspecified` | No more specific cause. A refused `Relationship Type` records this, because only list getters separate the first two causes. |
+
+  A retrieved list without entries records `<list>_count` = `0`. When the
+  worker withholds the output states the record has no counts or reasons.
+  Use the worker built from the same revision as the harness. Worker protocol
+  version 27 distinguished getter faults and encoding failures but could not
+  distinguish a refused list getter from an undecodable list. Version 28
+  rejects a version 27 peer before any step runs.
+
+  These reasons have not been observed in a licensed session. This target's
+  session 5 record was made before them and holds only per-output retrieval
+  statuses, so it does not say which cause a failed list getter had. Neither
+  `getter-refused` nor `value-malformed` shows by itself that a list has no entries,
+  and Briosa keeps reporting both as a failed Get until a licensed observation
+  settles it. To collect that observation, run the worker phase with `--probe 47`
+  alone on a scratch job and read, for every `c47-<case>`, the reason of each list
+  beside what the preceding `p47-<case>` sent. What that run cannot show:
+  - whether a list that records a reason holds entries in SA. The harness has no
+    other reader for the associations, so that needs an independent reading of the
+    relationship in SA, at least after `c47-initial` and one `only-*` case;
+  - what a `value-malformed` value was: no list at all, or a list with an entry the
+    worker could not read;
+  - `Point Clouds` or `Objects` skipped or sent empty beside the other lists, which
+    no case does.
 - **Probe 48.** A 51 by 51 grid on z = 0 over 100 by 100 (`G48`), its cloud `C48`,
   and a seed point `G48S::S1` at (50, 50, 0). The control extracts a plane into
   `R48C` with the bounding points `G1::P1`, `P2`, `P4` and `P3` and that seed. Each

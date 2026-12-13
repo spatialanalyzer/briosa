@@ -25,7 +25,7 @@ public sealed class TypedObjectsFromPointsToObjectsMapTests
         Assert.Equal("Get Objects From Points to Objects Map (Point List)", command.StepName);
         Assert.Equal(["SetStringArg", "SetPointNameRefListArg"],
             command.InputArguments.Select(input => input.SdkBinding));
-        Assert.Equal(new WorkerTextValue("Empty"), command.InputArguments[0].Value);
+        Assert.Equal(new WorkerTextValue(string.Empty), command.InputArguments[0].Value);
         Assert.Equal(new WorkerPointNameValue("collection", "group", "point"),
             command.InputArguments[1].RequireValue<WorkerPointNameListValue>().Values[0]);
         Assert.Equal("GetCollectionObjectNameRefListArg", command.OutputArguments[0].SdkBinding);

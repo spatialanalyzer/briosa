@@ -17,10 +17,15 @@ public sealed record DesktopIdentitySettings(string SdkVersion = "", string SdkR
     private static void ValidateClaim(string version, string reference)
     {
         if (string.IsNullOrEmpty(version) && string.IsNullOrEmpty(reference)) return;
-        if (string.IsNullOrWhiteSpace(version) || version.Length > 96 ||
-            !version.All(c => char.IsAsciiDigit(c) || c == '.') ||
+        if (version is not { Length: > 0 and <= 96 } || !IsFourPartVersion(version) ||
             string.IsNullOrWhiteSpace(reference) || reference.Length > 256 || reference.Any(char.IsControl))
-            throw new ArgumentException("Each identity claim needs a version and a non-sensitive evidence reference. Leave both fields empty when no evidence is available.");
+            throw new ArgumentException("Each identity claim needs a four-part numeric version and a non-sensitive evidence reference. Leave both fields empty when no evidence is available.");
+    }
+
+    private static bool IsFourPartVersion(string version)
+    {
+        var parts = version.Split('.');
+        return parts.Length == 4 && parts.All(part => part.Length > 0 && part.All(char.IsAsciiDigit));
     }
 
     public void ApplyTo(ProcessStartInfo start)
