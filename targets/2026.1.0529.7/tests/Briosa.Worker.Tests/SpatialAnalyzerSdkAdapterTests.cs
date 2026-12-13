@@ -10,6 +10,46 @@ namespace Briosa.Worker.Tests;
 
 public sealed partial class SpatialAnalyzerSdkAdapterTests
 {
+    // The server command tests cover presence. These are the corresponding
+    // effective values at the other end of the worker boundary.
+    [Theory]
+    [InlineData(0.05, 0.25, null)]
+    [InlineData(0.5, 0.25, "mesh.json")]
+    [InlineData(0.05, 1.5, "mesh.json")]
+    [InlineData(0, 0.25, null)]
+    [InlineData(0.05, 0, null)]
+    [InlineData(0.75, 2.5, null)]
+    [InlineData(0, 0, "mesh.json")]
+    public void GeneralMeshPassesSizesAndExternalPathToTheSdk(double triangle, double hole, string? path)
+    {
+        using var calls = new RecordingSdkCalls();
+        using var adapter = new SpatialAnalyzerSdkAdapter(calls);
+        List<WorkerMpInputArgument> inputs =
+        [
+            new("Output Mesh Name", WorkerMpValueKind.CollectionObjectName,
+                new WorkerCollectionObjectNameValue("Meshes", "MeshA", WorkerObjectTypeValue.ScanStripeMesh), "SetCollectionObjectNameArg2"),
+            new("Clouds to Mesh", WorkerMpValueKind.CollectionObjectNameList,
+                new WorkerCollectionObjectNameListValue([new("Scans", "CloudA", WorkerObjectTypeValue.Cloud)]), "SetCollectionObjectNameRefListArg"),
+            new("Maximum Triangle Size", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(triangle), "SetDoubleArg"),
+            new("Smallest Hole Diameter", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(hole), "SetDoubleArg"),
+            new("Finalize", WorkerMpValueKind.Logical, new WorkerBooleanValue(true), "SetBoolArg"),
+            new("Use Scan Direction For Point Normal", WorkerMpValueKind.Logical, new WorkerBooleanValue(true), "SetBoolArg")
+        ];
+        if (path is not null)
+            inputs.Add(new("JSON File(optional)", WorkerMpValueKind.Text, new WorkerTextValue(path), "SetStringArg"));
+
+        var result = adapter.Execute(new WorkerMpCommand(
+            "cloud_and_mesh_operations.generate_general_mesh", "Generate General Mesh", inputs, []));
+
+        Assert.True(result.MpSucceeded);
+        Assert.Equal([("Maximum Triangle Size", triangle), ("Smallest Hole Diameter", hole)], calls.DoubleArguments);
+        if (path is null)
+            Assert.DoesNotContain("JSON File(optional)", calls.StringArguments.Keys);
+        else
+            Assert.Equal(path, calls.StringArguments["JSON File(optional)"]);
+        Assert.Empty(calls.FileArguments);
+    }
+
     [Fact]
     public void SuccessfulMpRetrievesRequestedOutputsAfterInspectingMpResult()
     {
@@ -670,6 +710,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
         public Dictionary<string, string> StringArguments { get; } = [];
 
+        public List<(string Name, double Value)> DoubleArguments { get; } = [];
+
         public Dictionary<string, (byte Red, byte Green, byte Blue)> ColorArguments { get; } = [];
 
         public Dictionary<string, (string Path, bool Embedded)> FileArguments { get; } = [];
@@ -729,8 +771,11 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         public bool SetIntegerArg(string name, int value) =>
             RecordSetter("SetIntegerArg", name);
 
-        public bool SetDoubleArg(string name, double value) =>
-            RecordSetter("SetDoubleArg", name);
+        public bool SetDoubleArg(string name, double value)
+        {
+            DoubleArguments.Add((name, value));
+            return RecordSetter("SetDoubleArg", name);
+        }
 
         public bool SetStringArg(string name, string value)
         {

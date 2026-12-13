@@ -212,13 +212,21 @@ public sealed class TypedCloudProcessingTests
         var holeOnly = Mesh();
         holeOnly.SmallestHoleDiameter = 1.5;
         await client.GenerateGeneralMeshAsync(holeOnly, options);
+        triangleOnly.MaximumTriangleSize = 0;
+        await client.GenerateGeneralMeshAsync(triangleOnly, options);
+        holeOnly.SmallestHoleDiameter = 0;
+        await client.GenerateGeneralMeshAsync(holeOnly, options);
+        var both = Mesh();
+        both.MaximumTriangleSize = 0.75;
+        both.SmallestHoleDiameter = 2.5;
+        await client.GenerateGeneralMeshAsync(both, options);
         var zeros = Mesh();
         zeros.MaximumTriangleSize = 0;
         zeros.SmallestHoleDiameter = 0;
         await client.GenerateGeneralMeshAsync(zeros, options);
 
         Assert.Equal(
-            [(0.05, 0.25), (0.5, 0.25), (0.05, 1.5), (0d, 0d)],
+            [(0.05, 0.25), (0.5, 0.25), (0.05, 1.5), (0d, 0.25), (0.05, 0d), (0.75, 2.5), (0d, 0d)],
             worker.Commands.Select(command => (MeshSize(command, "Maximum Triangle Size"),
                 MeshSize(command, "Smallest Hole Diameter"))));
     }
@@ -226,8 +234,10 @@ public sealed class TypedCloudProcessingTests
     // The JSON file argument is a plain string, so an embedded file cannot be sent.
     // Such a request fails validation before dispatch and names the field; an external
     // file, with embedded_file false or unset, is still sent as its path.
-    [Fact]
-    public async Task GeneralMeshRejectsAnEmbeddedJsonFileBeforeDispatchAndSendsAnExternalOne()
+    [Theory]
+    [InlineData("mesh.json")]
+    [InlineData("")]
+    public async Task GeneralMeshRejectsAnEmbeddedJsonFileBeforeDispatchAndSendsAnExternalOne(string path)
     {
         var worker = new CloudProcessingWorker();
         var grpcHost = await GrpcTestHost.StartAsync<CloudAndMeshOperationsService>(worker).ConfigureAwait(true);
@@ -241,7 +251,7 @@ public sealed class TypedCloudProcessingTests
         };
 
         var exception = await Assert.ThrowsAsync<RpcException>(() => client.GenerateGeneralMeshAsync(
-            Mesh(new() { Path = "mesh.json", EmbeddedFile = true }), options).ResponseAsync);
+            Mesh(new() { Path = path, EmbeddedFile = true }), options).ResponseAsync);
 
         Assert.Empty(worker.Commands);
         Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
