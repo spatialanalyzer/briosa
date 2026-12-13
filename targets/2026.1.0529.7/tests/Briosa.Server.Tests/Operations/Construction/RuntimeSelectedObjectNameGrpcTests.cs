@@ -146,12 +146,17 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
     }
 
     [Theory]
-    [MemberData(nameof(Filters))]
-    public async Task ARefusedGetterFailsAfterTheCompletedStep(Api.ObjectType filter)
+    [InlineData(Api.ObjectType.VectorGroup, 2, Api.MpExecutionState.Succeeded)]
+    [InlineData(Api.ObjectType.Any, 2, Api.MpExecutionState.Succeeded)]
+    [InlineData(Api.ObjectType.VectorGroup, 4, Api.MpExecutionState.PartialSuccess)]
+    [InlineData(Api.ObjectType.Any, 4, Api.MpExecutionState.PartialSuccess)]
+    public async Task ARefusedGetterFailsAfterTheCompletedStep(
+        Api.ObjectType filter, int mpResultCode, Api.MpExecutionState expectedState)
     {
-        var (worker, exception) = await FailsAsync(TypedAnswer(SdkGetter.Refuses), filter).ConfigureAwait(true);
+        var script = TypedAnswer(SdkGetter.Refuses, mpResultCode);
+        var (worker, exception) = await FailsAsync(script, filter).ConfigureAwait(true);
 
-        AssertOutputRetrievalFailure(exception, "sdk-output-getter-rejected");
+        AssertOutputRetrievalFailure(exception, "sdk-output-getter-rejected", expectedState, mpResultCode);
         AssertOneStepReadOnlyWithTheTypedGetter(worker, filter);
     }
 
@@ -248,8 +253,12 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
         return (worker, exception);
     }
 
-    // The public failure when the step succeeded and the selected object was not retrieved.
-    private static void AssertOutputRetrievalFailure(RpcException exception, string diagnosticCode)
+    // A failed read keeps the actual MP outcome.
+    private static void AssertOutputRetrievalFailure(
+        RpcException exception,
+        string diagnosticCode,
+        Api.MpExecutionState state = Api.MpExecutionState.Succeeded,
+        int mpResultCode = 2)
     {
         Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
         var error = ErrorOf(exception);
@@ -258,7 +267,7 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
             (Api.OperationFailureKind.OutputRetrievalFailure, diagnosticCode, Api.ExecutionDisposition.Completed),
             (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
         Assert.Equal(Api.ReplayGuidance.DoNotReplay, error.ReplayGuidance);
-        Assert.Equal((Api.MpExecutionState.Succeeded, 2), (error.MpExecution.State, error.MpExecution.MpResultCode));
+        Assert.Equal((state, mpResultCode), (error.MpExecution.State, error.MpExecution.MpResultCode));
         Assert.Equal(
             [("resultant_collection_object_name", Api.OutputRetrievalState.Failed, diagnosticCode)],
             error.MpExecution.OutputRetrievals.Select(static output => (output.FieldName, output.State, output.DiagnosticCode)));
@@ -295,9 +304,9 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
     }
 
     // Only the typed getter is scripted, so a read with any other getter faults.
-    private static SdkScript TypedAnswer(SdkGetter getter)
+    private static SdkScript TypedAnswer(SdkGetter getter, int mpResultCode = 2)
     {
-        var script = new SdkScript();
+        var script = new SdkScript { MpResultCode = mpResultCode };
         script.MethodGetters[(TypedGetter, Label)] = getter;
         return script;
     }

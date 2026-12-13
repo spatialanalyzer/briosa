@@ -15,10 +15,11 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
     [Theory]
     // The shape of the licensed observation on SpatialAnalyzer 2024.1.0508.5: a comma after the type.
-    [InlineData("Collection,Object,Vector Group,")]
+    [InlineData("Collection,Object,Vector Group,", "Collection", "Object")]
     // Not observed. Accepted because it reads the same way.
-    [InlineData("Collection,Object,Vector Group")]
-    public void TypedObjectGetterReturnsTheObjectWithItsOwnType(string answer)
+    [InlineData("Collection,Object,Vector Group", "Collection", "Object")]
+    [InlineData(" Collection , Object ,Vector Group,", " Collection ", " Object ")]
+    public void TypedObjectGetterReturnsTheObjectWithItsOwnType(string answer, string collection, string name)
     {
         using var calls = new RecordingSdkCalls();
         calls.TypedObjectAnswers["Object"] = answer;
@@ -26,7 +27,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         var (result, output) = ReadTypedObject(calls);
 
         Assert.Equal(
-            new WorkerCollectionObjectNameValue("Collection", "Object", WorkerObjectTypeValue.VectorGroup),
+            new WorkerCollectionObjectNameValue(collection, name, WorkerObjectTypeValue.VectorGroup),
             output.RequireValue<WorkerCollectionObjectNameValue>());
         Assert.True(result.MpSucceeded);
         Assert.Null(result.DiagnosticCode);

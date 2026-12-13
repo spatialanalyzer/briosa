@@ -8,7 +8,7 @@ The operation opens operator UI. It is admitted only with the `interactive_ui` o
 
 ## How the result is read
 
-After the MP step succeeds, Briosa reads the output once with the SDK getter `GetObjectNameArg`. It expects one string that holds the collection, the object name, and the object type, separated by commas. One comma after the type is accepted, and so is an answer without it. The type must be an exact object-type name of this release. Nothing is trimmed.
+When the MP step returns code 2 (success) or 4 (partial success), Briosa reads the output once with the SDK getter `GetObjectNameArg`. It expects one string that holds the collection, the object name, and the object type, separated by commas. One comma after the type is accepted, and so is an answer without it. The type must be an exact object-type name of this release. Nothing is trimmed.
 
 When the answer is not exactly one object with its type, the call fails with gRPC `DataLoss` and returns no object:
 
@@ -21,11 +21,11 @@ When the answer is not exactly one object with its type, the call fails with gRP
 | The type is not an object type of this release, differs in case or spacing, is `Any`, or is an item-only type such as `Relationship` | `sdk-output-collection-object-type-unrecognized` |
 | The answer has more than three fields, for example because a name contains a comma | `sdk-output-retrieval-failed` |
 
-In each of these cases the error reports the MP step as succeeded and the execution as completed: SpatialAnalyzer ran the step, and only the read failed. Briosa does not use the requested filter as the type, does not try another getter, and does not run the step again. Do not replay the call automatically. A new call asks the operator to select again.
+A failed read preserves the MP result and the `Completed` execution disposition. Code 2 retains `Succeeded`. Code 4 retains `PartialSuccess`. Managed tests cover code 4 for this selector. It has not been observed in a licensed session. Briosa does not use the requested filter as the type, does not try another getter, and does not run the step again. Do not replay the call automatically. A new call asks the operator to select again.
 
 ## What has been observed
 
-Before this correction the output was read with `GetCollectionObjectNameArg`. A licensed diagnosis on SpatialAnalyzer 2024.1.0508.5 ([#543](https://github.com/spatialanalyzer/briosa/issues/543)) found that this getter returned the collection and the object name without a type, so the call failed with `sdk-output-collection-object-type-omitted` for a specific filter and for `ANY`. In the same diagnosis, under the `ANY` filter, `GetObjectNameArg` returned the collection, the name, and `Vector Group`, each followed by a comma, for the same completed selection.
+Before this correction the output was read with `GetCollectionObjectNameArg`. The reported calls on SpatialAnalyzer 2024.1.0508.5 ([#543](https://github.com/spatialanalyzer/briosa/issues/543)) failed with `sdk-output-collection-object-type-omitted` for a specific filter and for `ANY`. Only the `ANY` run compared both getters on the same selection. `GetCollectionObjectNameArg` supplied the collection and name without a type. `GetObjectNameArg` supplied the collection, the name and `Vector Group`, each followed by a comma.
 
 That diagnosis used a diagnostic build. The corrected operation has **not** been run against a licensed SpatialAnalyzer 2024.1.0508.5 instance, and it remains at-risk until the scenario below has been run. Portable tests cover the mapping with the observed answer and with each failure above, from a generated gRPC client through the production worker adapter to a managed SDK fake.
 
@@ -33,10 +33,12 @@ Only this output changed getter. `MakeCollectionObjectNameRefListRuntimeSelect` 
 
 ## Opt-in licensed scenario (not run)
 
-This scenario has not been run. It needs explicit authorization for a licensed session, an operator at the SpatialAnalyzer desktop, and a scratch job with at least one vector group and one object of another type.
+This check requires an authorized operator at the SpatialAnalyzer desktop and a fresh scratch job containing a known plane. Run it only with a build whose dry plan for this selection shows `GetObjectNameArg`.
 
-1. Start one Briosa server for 2024.1.0508.5 that admits the operation. Confirm that the activated SDK and the connected SpatialAnalyzer are both 2024.1.0508.5.
-2. Specific filter: call the RPC with `object_type` set to `OBJECT_TYPE_VECTOR_GROUP`. The operator selects the vector group and confirms. Expect MP result code 2 and a result with the vector group's collection, its name, and `OBJECT_TYPE_VECTOR_GROUP`.
-3. `ANY` filter: call the RPC with `object_type` set to `OBJECT_TYPE_ANY`. The operator selects the object of the other type and confirms. Expect MP result code 2 and a result with that object's collection, its name, and its own type.
+1. Start a single server for 2024.1.0508.5 with the standard profile and an admission override for this operation. Verify that the activated SDK and connected SpatialAnalyzer both match 2024.1.0508.5.
+2. With `object_type` set to `OBJECT_TYPE_PLANE`, select the known plane.
+3. With `object_type` set to `OBJECT_TYPE_ANY`, select the same plane again.
 
-Record the SpatialAnalyzer and activated SDK versions, the gRPC status, the MP result code, and whether each returned type matched the selected object. Do not record collection or object names. If a call fails, record its `diagnostic_code` and do not retry it: the code describes what the SDK answered on this release.
+Before each call, check that the correct scratch job is open, the plane is visible and the operator is ready. After each call, check that SpatialAnalyzer responds with no prompt or dialog open. Stop on a license prompt, unexpected dialog, hang or unknown outcome. Do not retry a selection.
+
+For a pass, both calls must finish, all four checks must be confirmed and both results must have MP code 2, the expected collection and object name, and type `OBJECT_TYPE_PLANE`. Record the versions, outcomes and match flags for each filter. Keep the selected names out of the record. This check covers one concrete type.
