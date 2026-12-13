@@ -19,6 +19,9 @@ internal sealed class ProbeFileArea
 
     public string DirectoryPath { get; }
 
+    /// <summary>True once this run created the directory; a run that sent no file step made none.</summary>
+    public bool Created => _created;
+
     /// <summary>A new area under the operator's temporary folder, with a name no earlier run used.</summary>
     public static ProbeFileArea Create() =>
         new(Path.Combine(Path.GetTempPath(), DirectoryPrefix + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)));

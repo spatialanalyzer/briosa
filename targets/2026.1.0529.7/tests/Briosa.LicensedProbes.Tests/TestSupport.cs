@@ -70,6 +70,9 @@ internal sealed class FakeOperator(Func<ProbeStep, OperatorCheckpoint, string?>?
     // The operator's license-abort signal, raised outside any checkpoint.
     public LicenseAbortSignal LicenseAbort { get; } = new(static () => false);
 
+    // The operator's stop signal; a test raises it between or during steps.
+    public OperatorStopSignal OperatorStop { get; } = new(static () => false, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(200));
+
     public bool LicenseAbortRaised
     {
         get => LicenseAbort.Raised;

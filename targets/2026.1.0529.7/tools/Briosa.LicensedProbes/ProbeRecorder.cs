@@ -29,7 +29,8 @@ internal static class ProbeRecorder
     // 8 (#573) adds the "unsigned-axis-name" and "signed-axis-name" variants (the one a step has
     // is the family the shipped sequence does not send), the "prerequisite-not-met"
     // classification, and per step "data_file" (the frame-set file's role),
-    // "only_after_success_of" and "required_operator_detail".
+    // "only_after_success_of", "only_after_observation" and "required_operator_detail"; the stop
+    // reasons "operator-stop-signal" and "data-file-changed-since-produced"; and "derives_flags".
     public const int SchemaVersion = 8;
 
     public static string FileStem(ProbeSessionRecord record)
@@ -257,6 +258,7 @@ internal static class ProbeRecorder
             json.WriteStartObject("data_file");
             json.WriteString("role", DataFileRoleName(dataFile.Role));
             json.WriteBoolean("compares_with_control", dataFile.ComparesWithControl);
+            json.WriteBoolean("checks_fields", dataFile.ChecksFields);
             json.WriteEndObject();
         }
         else
@@ -271,6 +273,18 @@ internal static class ProbeRecorder
         }
 
         json.WriteEndArray();
+        json.WriteStartArray("only_after_observation");
+        foreach (var needed in step.OnlyAfterObservation)
+        {
+            json.WriteStartObject();
+            json.WriteString("step", needed.StepId);
+            json.WriteString("key", needed.Key);
+            json.WriteString("value", needed.Value);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
+        json.WriteBoolean("derives_flags", step.Derives is not null);
         WriteNullable(json, "required_operator_detail", step.RequiredOperatorDetail);
 
         if (step.MeasuresResponseSize && record.Outcome is not null)
@@ -528,7 +542,7 @@ internal static class ProbeRecorder
         if (notMet.Count > 0)
         {
             text.Append(CultureInfo.InvariantCulture,
-                    $"\nNever sent, because a step they are sent only after did not succeed or the file an earlier step was to produce is absent: {string.Join(", ", notMet.Select(static id => $"`{id}`"))}. ")
+                    $"\nNever sent, because a step they are sent only after did not succeed or did not record what they wait for, or the file an earlier step was to produce was not seen written: {string.Join(", ", notMet.Select(static id => $"`{id}`"))}. ")
                 .Append("That is not a pass, and it is not an answer to the step's own question.\n");
         }
 
@@ -694,7 +708,7 @@ internal static class ProbeRecorder
 
         if (record.Classification == StepClassification.PrerequisiteNotMet)
         {
-            return "Not run: a step it is sent only after did not succeed, or the file an earlier step was to produce is absent; not sent and not a pass.";
+            return "Not run: a step it is sent only after did not succeed or did not record what it waits for, or the file an earlier step was to produce was not seen written; not sent and not a pass.";
         }
 
         var outcome = record.Outcome;

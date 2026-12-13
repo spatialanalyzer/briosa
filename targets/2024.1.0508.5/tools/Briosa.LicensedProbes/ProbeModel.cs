@@ -118,7 +118,9 @@ internal enum OperatorCheckpoint
     // Before dispatch: the operator confirms that no SpatialAnalyzer dialog is open.
     Before = 1,
 
-    // After the result: the operator records any dialog the step raised and dismisses it.
+    // After the result: the operator reports what SpatialAnalyzer shows. Before session 6 the
+    // operator also dismissed a dialog the step raised; a session 6 step's checkpoint never asks
+    // for that (see OperatorStopSignal).
     After = 2
 }
 
@@ -163,6 +165,9 @@ internal sealed record StallExpectation(string Transport, string DiagnosticCode,
 internal sealed record ProbeRequirement(
     string Description,
     Func<IReadOnlyDictionary<string, ProbeOutcome>, ProbeOutcome, bool> IsSatisfied);
+
+/// <summary>One observation an earlier step must have recorded, by step, key and exact value.</summary>
+internal sealed record RequiredObservation(string StepId, string Key, string Value);
 
 /// <summary>One planned call. Steps are immutable and executed at most once.</summary>
 internal sealed record ProbeStep(
@@ -226,6 +231,15 @@ internal sealed record ProbeStep(
     // When one of them did not succeed, or was not sent, this step is recorded as
     // prerequisite-not-met and never sent, and the run goes on. Each is also a prerequisite.
     public IReadOnlyList<string> OnlyAfterSuccessOf { get; init; } = [];
+
+    // Session 6: observations of earlier steps this step is sent only after. When such a step
+    // did not record exactly that value in this run, this step is recorded as
+    // prerequisite-not-met and never sent, and the run goes on. Each is also a prerequisite.
+    public IReadOnlyList<RequiredObservation> OnlyAfterObservation { get; init; } = [];
+
+    // Session 6: flags worked out in memory from this step's outcome and the outcomes of earlier
+    // steps, after the operator's answer joined the step's observations. They join them too.
+    public Func<IReadOnlyDictionary<string, ProbeOutcome>, ProbeOutcome, IReadOnlyDictionary<string, string>>? Derives { get; init; }
 
     // Probe 53: the detail word the operator's answer after this step must hold for the run to
     // go on (the highlights a control step must have made visible). Any other answer stops the

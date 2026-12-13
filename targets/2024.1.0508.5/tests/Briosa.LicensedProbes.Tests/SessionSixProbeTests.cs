@@ -24,7 +24,8 @@ public sealed class SessionSixProbeTests
 
     private static readonly string[] HighlightKinds = ["objects", "relationships"];
 
-    private static readonly string[] HighlightSteps = ["highlight", "omit-clear", "rehighlight", "named-clear-one", "empty-clear", "named-clear-all"];
+    private static readonly string[] HighlightSteps =
+        ["highlight-first", "highlight-second", "omit-clear", "rehighlight", "named-clear-one", "empty-clear", "named-clear-all"];
 
     private static readonly int[] FrameLayoutNumbers = [36, 37, 38, 39, 40, 41, 42, 43];
 
@@ -118,7 +119,8 @@ public sealed class SessionSixProbeTests
         private readonly Dictionary<string, double[]> _frames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (double X, double Y, double Z)> _points = new(StringComparer.Ordinal);
         private readonly HashSet<string> _highlighted = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _frameSets = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> _lastList = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<(string Name, double[] Position, double[] Angles)>> _frameSets = new(StringComparer.Ordinal);
 
         // Replies that replace the world's own answer for one step.
         public Dictionary<string, ProbeOutcome> Replies { get; } = new(StringComparer.Ordinal);
@@ -134,16 +136,21 @@ public sealed class SessionSixProbeTests
         // Probe 52: what the decomposition returns for its three angles.
         public string Euler { get; init; } = "distinct";
 
-        // Probe 53: "clears-all", "no-change" or "mp-failed" for a clear with the list setter skipped.
+        // Probe 53: "clears-all", "last-list", "no-change" or "mp-failed" for a clear with the list
+        // setter skipped. "last-list" acts on the items the last call with a list named.
         public string OmittedList { get; init; } = "clears-all";
 
         public ProbeOutcomeKind EmptyList { get; init; } = ProbeOutcomeKind.ArgumentRejected;
 
-        // Probes 54 and 55, by layout number: "writes", "writes-same", "no-file" or "mp-failed".
+        // Probes 54 and 55, by layout number: "writes" (a frame layout writes each frame's name,
+        // position and three fixed angles, every other layout its position only), "writes-same"
+        // (every layout writes what the first frame layout writes), "garbage" (one line a frame
+        // that is not a frame), "no-file" or "mp-failed".
         public Func<int, string> Export { get; init; } = static _ => "writes";
 
         public Func<int, bool> ImportWorks { get; init; } = static _ => true;
 
+        // How many of a file's frames an import keeps.
         public Func<int, int> FramesOfLines { get; init; } = static lines => lines;
 
         public List<(string FrameSet, int Layout, string[] Lines)> Imports { get; } = [];
@@ -190,18 +197,31 @@ public sealed class SessionSixProbeTests
                 Api.ImportAsciiPredefinedFrameSetFormatsRequest import => Import(import),
                 Api.ExportAsciiFrameSetRequest export => ExportFrameSet(export),
                 Api.GetNumberOfFramesInFrameSetRequest count => CountFrames(step, count),
+                Api.GetTransformForIthFrameInFrameSetRequest read => ReadFrameOfSet(step, read),
                 _ => TestSupport.Succeeding(step)
             };
         }
 
-        // The operator of this world: after a list highlight step, how many of that step's kind
-        // of harness item show a highlight; otherwise nothing to report.
+        // The operator of this world: after a list highlight step, which of that step's kind of
+        // harness item show a highlight; otherwise nothing to report.
         public string? Answer(ProbeStep step, OperatorCheckpoint timing) =>
             timing == OperatorCheckpoint.After && step.Request is Api.HighlightObjectsRequest or Api.HighlightRelationshipsRequest
-                ? string.Create(CultureInfo.InvariantCulture, $"none highlights-{Shown(step)}")
+                ? "none " + Shown(step)
                 : "none";
 
-        public int Shown(ProbeStep step) => _highlighted.Count(name => name.StartsWith(Kind(step), StringComparison.Ordinal));
+        public string Shown(ProbeStep step)
+        {
+            var objects = step.Request is Api.HighlightObjectsRequest;
+            var first = _highlighted.Contains(Kind(step) + (objects ? FixtureNames.PlaneA : FixtureNames.Relationship));
+            var second = _highlighted.Contains(Kind(step) + (objects ? FixtureNames.PlaneB : SessionSixNames.HighlightRelationship));
+            return (first, second) switch
+            {
+                (true, true) => OperatorObservationText.HighlightsBoth,
+                (true, false) => OperatorObservationText.HighlightsFirstOnly,
+                (false, true) => OperatorObservationText.HighlightsSecondOnly,
+                _ => OperatorObservationText.HighlightsNone
+            };
+        }
 
         private static string Kind(ProbeStep step) => step.Request is Api.HighlightObjectsRequest ? "object:" : "relationship:";
 
@@ -392,11 +412,16 @@ public sealed class SessionSixProbeTests
                 {
                     _highlighted.RemoveWhere(name => name.StartsWith(kind, StringComparison.Ordinal));
                 }
+                else if (OmittedList == "last-list" && !flag && _lastList.TryGetValue(kind, out var last))
+                {
+                    _highlighted.ExceptWith(last);
+                }
 
                 return Ok;
             }
 
             var names = ListNames(list).Select(name => kind + name).ToList();
+            _lastList[kind] = names;
             if (names.Count == 0)
             {
                 if (EmptyList != ProbeOutcomeKind.Succeeded)
@@ -424,6 +449,34 @@ public sealed class SessionSixProbeTests
             return Ok;
         }
 
+        private static bool IsFrameLayout(int layout) => layout is >= 36 and <= 43;
+
+        // What tells one layout's file from another's: the first frame layout and the first other
+        // layout write the plain forms the harness knows; every other layout marks its lines.
+        private static string Mark(int layout) => layout is 36 or 1 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $"L{layout}");
+
+        private static string Number(double value) => value.ToString("F6", CultureInfo.InvariantCulture);
+
+        private static bool TryNumbers(IEnumerable<string> tokens, out double[] numbers)
+        {
+            var parsed = new List<double>();
+            foreach (var token in tokens)
+            {
+                if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+                {
+                    numbers = [];
+                    return false;
+                }
+
+                parsed.Add(number);
+            }
+
+            numbers = [.. parsed];
+            return true;
+        }
+
+        // An import reads a file line by line: its layout's mark when it has one, then a frame
+        // (name, position, three fixed angles) or a position alone. Any other line fails the import.
         private ProbeOutcome Import(Api.ImportAsciiPredefinedFrameSetFormatsRequest import)
         {
             var layout = (int)import.FileFormat;
@@ -434,8 +487,33 @@ public sealed class SessionSixProbeTests
             }
 
             var lines = File.ReadAllLines(path).Where(static line => line.Trim().Length > 0).ToArray();
+            var mark = Mark(layout);
+            var frames = new List<(string, double[], double[])>();
+            foreach (var line in lines)
+            {
+                var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+                if (mark.Length > 0 && tokens[0] != mark)
+                {
+                    return TestSupport.Outcome(ProbeOutcomeKind.MpFailed);
+                }
+
+                var fields = mark.Length > 0 ? tokens.Skip(1).ToList() : tokens;
+                if (fields.Count >= 7 && TryNumbers(fields.Skip(1).Take(6), out var frame))
+                {
+                    frames.Add((fields[0], [frame[0], frame[1], frame[2]], [frame[3], frame[4], frame[5]]));
+                }
+                else if (fields.Count == 3 && TryNumbers(fields, out var position))
+                {
+                    frames.Add(("Frame", position, [0, 0, 0]));
+                }
+                else
+                {
+                    return TestSupport.Outcome(ProbeOutcomeKind.MpFailed);
+                }
+            }
+
             Imports.Add((import.FrameSetContainerName.ObjectName, layout, lines));
-            _frameSets[import.FrameSetContainerName.ObjectName] = FramesOfLines(lines.Length);
+            _frameSets[import.FrameSetContainerName.ObjectName] = [.. frames.Take(FramesOfLines(frames.Count))];
             return Ok;
         }
 
@@ -447,15 +525,21 @@ public sealed class SessionSixProbeTests
                 return TestSupport.Outcome(ProbeOutcomeKind.MpFailed);
             }
 
+            static string Frame((string Name, double[] Position, double[] Angles) frame) =>
+                $"{frame.Name} {string.Join(' ', frame.Position.Concat(frame.Angles).Select(Number))}";
+            var mark = Mark(layout).Length == 0 ? string.Empty : Mark(layout) + " ";
             switch (Export(layout))
             {
                 case "writes":
-                    File.WriteAllLines(export.AsciiFilePath.Path, Enumerable.Range(1, frames).Select(frame =>
-                        string.Create(CultureInfo.InvariantCulture, $"layout {layout} frame {frame}")));
+                    File.WriteAllLines(export.AsciiFilePath.Path, frames.Select(frame =>
+                        mark + (IsFrameLayout(layout) ? Frame(frame) : string.Join(' ', frame.Position.Select(Number)))));
                     return Ok;
                 case "writes-same":
-                    File.WriteAllLines(export.AsciiFilePath.Path, Enumerable.Range(1, frames).Select(static frame =>
-                        string.Create(CultureInfo.InvariantCulture, $"frame {frame}")));
+                    File.WriteAllLines(export.AsciiFilePath.Path, frames.Select(Frame));
+                    return Ok;
+                case "garbage":
+                    File.WriteAllLines(export.AsciiFilePath.Path, Enumerable.Range(1, frames.Count).Select(frame =>
+                        string.Create(CultureInfo.InvariantCulture, $"layout {layout} frame {frame}")));
                     return Ok;
                 case "no-file":
                     return Ok;
@@ -475,7 +559,36 @@ public sealed class SessionSixProbeTests
             var operation = (ProbeOperation<Api.GetNumberOfFramesInFrameSetRequest, Api.GetNumberOfFramesInFrameSetResult>)step.Operation;
             return Ok with
             {
-                Observations = operation.ObservePublic(count, new Api.GetNumberOfFramesInFrameSetResult { TotalCount = frames })
+                Observations = operation.ObservePublic(count, new Api.GetNumberOfFramesInFrameSetResult { TotalCount = frames.Count })
+            };
+        }
+
+        // The frame at an index counted from zero, as its transform row by row: the rotation
+        // Rz Ry Rx of its fixed angles, and its position in the fourth column.
+        private ProbeOutcome ReadFrameOfSet(ProbeStep step, Api.GetTransformForIthFrameInFrameSetRequest read)
+        {
+            if (!_frameSets.TryGetValue(read.FrameSet.ObjectName, out var frames) || read.FrameSetIndex < 0 || read.FrameSetIndex >= frames.Count)
+            {
+                ReadsOfMissingObjects.Add(step.Id);
+                return TestSupport.Outcome(ProbeOutcomeKind.MpFailed);
+            }
+
+            var (_, position, angles) = frames[read.FrameSetIndex];
+            var (sx, cx) = Math.SinCos(angles[0] * Math.PI / 180);
+            var (sy, cy) = Math.SinCos(angles[1] * Math.PI / 180);
+            var (sz, cz) = Math.SinCos(angles[2] * Math.PI / 180);
+            var transform = new Api.Transform();
+            transform.Values.AddRange(
+            [
+                cz * cy, (cz * sy * sx) - (sz * cx), (cz * sy * cx) + (sz * sx), position[0],
+                sz * cy, (sz * sy * sx) + (cz * cx), (sz * sy * cx) - (cz * sx), position[1],
+                -sy, cy * sx, cy * cx, position[2],
+                0, 0, 0, 1
+            ]);
+            var operation = (ProbeOperation<Api.GetTransformForIthFrameInFrameSetRequest, Api.GetTransformForIthFrameInFrameSetResult>)step.Operation;
+            return Ok with
+            {
+                Observations = operation.ObservePublic(read, new Api.GetTransformForIthFrameInFrameSetResult { TransformInWorking = transform })
             };
         }
     }
@@ -1399,7 +1512,7 @@ public sealed class SessionSixProbeTests
     [InlineData("distinct", "as-sent", "distinct", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("repeats-first", "as-sent", "repeats-first", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("repeats-first-radians", "as-sent-radians", "repeats-first", "verified", "true", "verified", "supplement-of-first", "true")]
-    [InlineData("transposed-repeats-first", "transposed", "repeats-first", "verified", "false", "verified", "supplement-of-first", "true")]
+    [InlineData("transposed-repeats-first", "transposed", "repeats-first", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("other-second", "as-sent", "other-value", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("wrong-first", "none", "inconclusive", "not-verified", null, "no-control", null, null)]
     [InlineData("not-a-number", null, "inconclusive", "inconclusive", null, "no-control", null, null)]
@@ -1534,66 +1647,94 @@ public sealed class SessionSixProbeTests
         Assert.False(Flag(empty));
         Assert.Equal("SetCollectionObjectNameRefListArg", Input(empty, label).SdkBinding);
 
-        // The controls around it name both harness items; the named clears name one and both.
-        Assert.Equal([first, second], ListNames(Input(steps["highlight"], label)));
+        // The two highlights before it are made by two calls that each name one item, so the last
+        // list a call named holds the second item only. The later control names both; the named
+        // clears name the first and both.
+        Assert.Equal([first], ListNames(Input(steps["highlight-first"], label)));
+        Assert.Equal([second], ListNames(Input(steps["highlight-second"], label)));
         Assert.Equal([first, second], ListNames(Input(steps["rehighlight"], label)));
         Assert.Equal([first], ListNames(Input(steps["named-clear-one"], label)));
         Assert.Equal([first, second], ListNames(Input(steps["named-clear-all"], label)));
-        Assert.Equal([true, false, true, false, false, false], HighlightSteps.Select(name => Flag(steps[name])));
-        foreach (var control in new[] { steps["highlight"], steps["rehighlight"] })
+        Assert.Equal([true, true, false, true, false, false, false], HighlightSteps.Select(name => Flag(steps[name])));
+        Assert.Equal(
+            [OperatorObservationText.HighlightsFirstOnly, OperatorObservationText.HighlightsBoth, null, OperatorObservationText.HighlightsBoth, null, null, null],
+            HighlightSteps.Select(name => steps[name].RequiredOperatorDetail));
+        foreach (var control in new[] { steps["highlight-first"], steps["highlight-second"], steps["rehighlight"] })
         {
-            Assert.Equal((VariantKind.Shipped, ProbeOutcomes.Succeeded, OperatorObservationText.HighlightCount(2)),
-                (control.Variant.Kind, control.Acceptable, control.RequiredOperatorDetail));
+            Assert.Equal((VariantKind.Shipped, ProbeOutcomes.Succeeded), (control.Variant.Kind, control.Acceptable));
+            Assert.Empty(control.Hypotheses);
         }
 
-        // Every step asks the operator for the count afterwards, and the steps run in this order.
+        // Every step asks the operator which items show a highlight afterwards, and the steps run in this order.
         var ids = plan.Steps.Select(static step => step.Id).ToList();
         Assert.Equal(HighlightSteps.Select(name => steps[name].Id), ids.Where(id => id.StartsWith($"p53-{kind}-", StringComparison.Ordinal)));
         Assert.All(steps.Values, static step =>
         {
             Assert.Equal(OperatorCheckpoint.After, step.Checkpoints);
             Assert.True(ProbeCatalog.AsksHighlightCount(step));
-            Assert.Contains("highlights-<count>", step.Purpose, StringComparison.Ordinal);
+            Assert.Contains("show a highlight: neither, the first only, the second only, or both", step.Purpose, StringComparison.Ordinal);
         });
-        Assert.Equal([steps["highlight"].Id], omit.Prerequisites);
-        Assert.Equal((OperatorObservationText.HighlightCountKey, "0"), (Assert.Single(omit.Hypotheses).ObservationKey, omit.Hypotheses[0].ExpectedValue));
-        Assert.Equal(["1", "0", "0"], HighlightSteps.Skip(3).Select(name => Assert.Single(steps[name].Hypotheses).ExpectedValue));
+        Assert.Equal([steps["highlight-first"].Id], steps["highlight-second"].Prerequisites);
+        Assert.Equal([steps["highlight-second"].Id], omit.Prerequisites);
+
+        // A hypothesis is about what a clearing step did between two reported states, never
+        // about a count alone; and every step after the first works that out.
+        Assert.All(steps.Values.SelectMany(static step => step.Hypotheses), static hypothesis => Assert.Equal(HighlightEffect.EffectKey, hypothesis.ObservationKey));
+        Assert.Equal([HighlightEffect.ClearedAllShown, HighlightEffect.ClearedSecondKeptFirst], omit.Hypotheses.Select(static hypothesis => hypothesis.ExpectedValue));
+        Assert.Equal([HighlightEffect.ClearedFirstKeptSecond, HighlightEffect.ClearedAllShown, HighlightEffect.ClearedAllShown],
+            HighlightSteps.Skip(4).Select(name => Assert.Single(steps[name].Hypotheses).ExpectedValue));
+        Assert.Equal([false, true, true, true, true, true, true], HighlightSteps.Select(name => steps[name].Derives is not null));
 
         // The second relationship is made first and must succeed; the objects run before the relationships.
         var relationship = Step(plan, "p53-relationship");
         Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (relationship.Acceptable, relationship.Requirement?.Description));
         Assert.False(ProbeCatalog.AsksHighlightCount(relationship));
-        Assert.Equal(["p53-relationship", "p53-objects-named-clear-all"], Step(plan, "p53-relationships-highlight").Prerequisites);
+        Assert.Equal(["p53-relationship", "p53-objects-named-clear-all"], Step(plan, "p53-relationships-highlight-first").Prerequisites);
     }
 
     // What the record says for each thing SpatialAnalyzer could do with the skipped list setter
-    // and with the shipped empty list. The count is the operator's; the flags follow from it.
+    // and with the shipped empty list. The reported items are the operator's; what a clear did
+    // follows from the report before it and the report after it, and only when the step succeeded
+    // and something was shown before it.
     [Theory]
-    [InlineData("clears-all", "ArgumentRejected", "Succeeded", "0", true, "1", false)]
-    [InlineData("no-change", "ArgumentRejected", "Succeeded", "2", false, "1", false)]
-    [InlineData("mp-failed", "ArgumentRejected", "MpFailed", "2", false, "1", false)]
-    [InlineData("clears-all", "Succeeded", "Succeeded", "0", true, "0", true)]
-    [InlineData("no-change", "MpFailed", "Succeeded", "2", false, "1", false)]
-    public async Task ProbeFiftyThreeRecordsTheOperatorsCountAfterEveryStep(
-        string omitted, string emptyListKind, string expectedOmitKind, string afterOmit, bool omitCleared, string afterEmpty, bool emptyCleared)
+    [InlineData("clears-all", "ArgumentRejected", "Succeeded", "0", "cleared-all-shown", "1-second", "not-evaluated", "cleared-all-shown")]
+    [InlineData("last-list", "ArgumentRejected", "Succeeded", "1-first", "cleared-second-kept-first", "1-second", "not-evaluated", "cleared-all-shown")]
+    [InlineData("no-change", "ArgumentRejected", "Succeeded", "2", "no-change", "1-second", "not-evaluated", "cleared-all-shown")]
+    [InlineData("mp-failed", "ArgumentRejected", "MpFailed", "2", "not-evaluated", "1-second", "not-evaluated", "cleared-all-shown")]
+    [InlineData("clears-all", "Succeeded", "Succeeded", "0", "cleared-all-shown", "0", "cleared-all-shown", "not-evaluated")]
+    [InlineData("no-change", "MpFailed", "Succeeded", "2", "no-change", "1-second", "not-evaluated", "cleared-all-shown")]
+    public async Task ProbeFiftyThreeRecordsWhatTheOperatorSawAfterEveryStepAndWhatEachClearDid(
+        string omitted, string emptyListKind, string expectedOmitKind, string afterOmit, string omitEffect, string afterEmpty, string emptyEffect,
+        string clearAllEffect)
     {
         var emptyList = Enum.Parse<ProbeOutcomeKind>(emptyListKind);
         var omitKind = Enum.Parse<ProbeOutcomeKind>(expectedOmitKind);
         var plan = Select(ProbePhase.Worker, 53);
         var world = new World { OmittedList = omitted, EmptyList = emptyList };
         var (record, transport, console) = await Run(plan, world);
+        static List<bool> One(string effect) => effect == HighlightEffect.NotEvaluated ? [] : [true];
 
         Assert.True(record.Completed);
         foreach (var kind in HighlightKinds)
         {
             string? Count(string name) => Observed(record, $"p53-{kind}-{name}", OperatorObservationText.HighlightCountKey);
-            Assert.Equal(["2", afterOmit, "2", "1", afterEmpty, "0"], HighlightSteps.Select(Count));
+            string? Effect(string name) => Observed(record, $"p53-{kind}-{name}", HighlightEffect.EffectKey);
+            Assert.Equal(["1-first", "2", afterOmit, "2", "1-second", afterEmpty, "0"], HighlightSteps.Select(Count));
             Assert.Equal(omitKind, Of(record, $"p53-{kind}-omit-clear").Outcome!.Kind);
             Assert.Equal(emptyList, Of(record, $"p53-{kind}-empty-clear").Outcome!.Kind);
-            Assert.Equal([omitCleared], Matched(record, $"p53-{kind}-omit-clear"));
+            Assert.Equal([null, null, omitEffect, null, "cleared-first-kept-second", emptyEffect, clearAllEffect], HighlightSteps.Select(Effect));
+
+            // A clear that was not evaluated matches no hypothesis; one that was matches the
+            // hypothesis its effect names and no other.
+            Assert.Equal(omitEffect == HighlightEffect.NotEvaluated ? [] : [omitEffect == "cleared-all-shown", omitEffect == "cleared-second-kept-first"],
+                Matched(record, $"p53-{kind}-omit-clear"));
             Assert.Equal([true], Matched(record, $"p53-{kind}-named-clear-one"));
-            Assert.Equal([emptyCleared], Matched(record, $"p53-{kind}-empty-clear"));
-            Assert.Equal([true], Matched(record, $"p53-{kind}-named-clear-all"));
+            Assert.Equal(One(emptyEffect), Matched(record, $"p53-{kind}-empty-clear"));
+            Assert.Equal(One(clearAllEffect), Matched(record, $"p53-{kind}-named-clear-all"));
+            Assert.Equal("2", Observed(record, $"p53-{kind}-omit-clear", HighlightEffect.BeforeKey));
+            Assert.Equal(omitKind == ProbeOutcomeKind.Succeeded ? null : "step-did-not-succeed", Observed(record, $"p53-{kind}-omit-clear", HighlightEffect.ReasonKey));
+            Assert.Equal(clearAllEffect == HighlightEffect.NotEvaluated ? "no-visible-before-state" : null,
+                Observed(record, $"p53-{kind}-named-clear-all", HighlightEffect.ReasonKey));
 
             // The answer itself is kept as the operator gave it, next to the step's own outcome.
             foreach (var name in HighlightSteps)
@@ -1605,19 +1746,21 @@ public sealed class SessionSixProbeTests
             }
         }
 
-        Assert.Equal(12, transport.Executed.Count(static id => id.StartsWith("p53-", StringComparison.Ordinal) && id != "p53-relationship"));
-        Assert.Equal(12, console.Checkpoints.Count);
+        Assert.Equal(14, transport.Executed.Count(static id => id.StartsWith("p53-", StringComparison.Ordinal) && id != "p53-relationship"));
+        Assert.Equal(14, console.Checkpoints.Count);
     }
 
     // A control whose highlights the operator did not report: nothing later is sent, so the
     // varied step never runs on a state nobody saw.
     [Theory]
-    [InlineData("p53-objects-highlight", "none highlights-1", ProbeSession.OperatorDetailStop, "p53-objects-omit-clear")]
-    [InlineData("p53-objects-highlight", "dialog-dismissed highlights-0", ProbeSession.OperatorDetailStop, "p53-objects-omit-clear")]
-    [InlineData("p53-objects-highlight", "none", ProbeSession.OperatorDetailStop, "p53-objects-omit-clear")]
+    [InlineData("p53-objects-highlight-first", "none highlights-2", ProbeSession.OperatorDetailStop, "p53-objects-highlight-second")]
+    [InlineData("p53-objects-highlight-first", "none highlights-1-second", ProbeSession.OperatorDetailStop, "p53-objects-highlight-second")]
+    [InlineData("p53-objects-highlight-first", "none", ProbeSession.OperatorDetailStop, "p53-objects-highlight-second")]
+    [InlineData("p53-objects-highlight-second", "none highlights-1-first", ProbeSession.OperatorDetailStop, "p53-objects-omit-clear")]
+    [InlineData("p53-objects-highlight-second", "none highlights-1-second", ProbeSession.OperatorDetailStop, "p53-objects-omit-clear")]
     [InlineData("p53-objects-rehighlight", "none highlights-0", ProbeSession.OperatorDetailStop, "p53-objects-named-clear-one")]
-    [InlineData("p53-relationships-highlight", "none highlights-1", ProbeSession.OperatorDetailStop, "p53-relationships-omit-clear")]
-    [InlineData("p53-objects-highlight", "license-prompt-abort", ProbeSession.LicensePromptStop, "p53-objects-omit-clear")]
+    [InlineData("p53-relationships-highlight-first", "none highlights-2", ProbeSession.OperatorDetailStop, "p53-relationships-highlight-second")]
+    [InlineData("p53-objects-highlight-first", "license-prompt-abort", ProbeSession.LicensePromptStop, "p53-objects-highlight-second")]
     public async Task AHighlightControlTheOperatorDidNotSeeStopsTheRun(string id, string answer, string reason, string next)
     {
         var plan = Select(ProbePhase.Worker, 53);
@@ -1637,17 +1780,21 @@ public sealed class SessionSixProbeTests
 
     [Theory]
     [InlineData("none highlights-2", "none highlights-2")]
-    [InlineData("dialog-dismissed highlights-0", "dialog-dismissed highlights-0")]
-    [InlineData("NONE HIGHLIGHTS-1", "none highlights-1")]
-    [InlineData("none highlights-1 lines-shown", "none highlights-1 lines-shown")]
+    [InlineData("NONE HIGHLIGHTS-1-FIRST", "none highlights-1-first")]
+    [InlineData("none highlights-1-second", "none highlights-1-second")]
+    [InlineData("none highlights-0", "none highlights-0")]
     [InlineData("license-prompt-abort", "license-prompt-abort")]
     [InlineData("none", null)]
+    [InlineData("none highlights-1", null)]
+    [InlineData("dialog-dismissed highlights-0", null)]
+    [InlineData("dialog-seen highlights-2", null)]
+    [InlineData("none highlights-1-first lines-shown", null)]
     [InlineData("none highlight-shown", null)]
     [InlineData("none highlights-3", null)]
-    [InlineData("none highlights-1 highlights-2", null)]
+    [InlineData("none highlights-1-first highlights-2", null)]
     [InlineData("highlights-2", null)]
     [InlineData("license-prompt-abort highlights-2", null)]
-    public void AHighlightCountAnswerIsAcceptedOnlyWhereItIsAsked(string raw, string? expected)
+    public void AHighlightAnswerIsAcceptedOnlyWhereItIsAskedAndSaysWhichItem(string raw, string? expected)
     {
         ArgumentNullException.ThrowIfNull(raw);
         var plan = Select(ProbePhase.Worker, 53);
@@ -1656,58 +1803,77 @@ public sealed class SessionSixProbeTests
         Assert.Equal(expected is not null, OperatorObservationText.TryNormalize(raw, asks, OperatorCheckpoint.After, out var observation));
         Assert.Equal(expected ?? string.Empty, observation);
 
-        // At every other checkpoint a count word is refused, and whatever was accepted before
-        // probe 53 still is.
+        // At a session 6 checkpoint that does not ask for it, a highlight word is refused, and
+        // so is every other detail word and every word about a dialog.
+        var plain = raw is "none" or "license-prompt-abort";
+        foreach (var (step, timing) in new[] { (asks, OperatorCheckpoint.Before), (Step(plan, "p53-relationship"), OperatorCheckpoint.After) })
+        {
+            Assert.Equal(plain, OperatorObservationText.TryNormalize(raw, step, timing, out var elsewhere));
+            Assert.Equal(plain, elsewhere.Length > 0);
+        }
+
+        // At a checkpoint of an earlier session a highlight word of probe 53 is refused, and
+        // whatever was accepted before probe 53 still is.
         var counts = raw.Contains("highlights-", StringComparison.OrdinalIgnoreCase);
         var general = OperatorObservationText.TryNormalize(raw, out _);
-        foreach (var (step, timing) in new[]
-        {
-            (asks, OperatorCheckpoint.Before), (Step(plan, "p53-relationship"), OperatorCheckpoint.After),
-            (Step(Select(ProbePhase.PublicApi, 44), "p44-objects-highlight"), OperatorCheckpoint.Before)
-        })
-        {
-            Assert.Equal(general && !counts, OperatorObservationText.TryNormalize(raw, step, timing, out var elsewhere));
-            Assert.Equal(general && !counts, elsewhere.Length > 0);
-        }
+        var earlier = Step(Select(ProbePhase.PublicApi, 44), "p44-objects-highlight");
+        Assert.Equal(general && !counts, OperatorObservationText.TryNormalize(raw, earlier, OperatorCheckpoint.Before, out var before));
+        Assert.Equal(general && !counts, before.Length > 0);
 
         var probeFortyFour = Step(Select(ProbePhase.PublicApi, 44), "p44-objects-clear");
         Assert.False(OperatorObservationText.TryNormalize("none highlights-2", probeFortyFour, OperatorCheckpoint.After, out _));
         Assert.True(OperatorObservationText.TryNormalize("none highlight-shown", probeFortyFour, OperatorCheckpoint.After, out _));
+        Assert.True(OperatorObservationText.TryNormalize("dialog-dismissed highlight-shown", probeFortyFour, OperatorCheckpoint.After, out _));
     }
 
     [Fact]
-    public void TheHighlightCountIsReadFromTheClosedVocabulary()
+    public void TheHighlightAnswerIsReadFromTheClosedVocabulary()
     {
-        Assert.Equal(["highlights-0", "highlights-1", "highlights-2"], OperatorObservationText.HighlightCounts);
+        Assert.Equal(["highlights-0", "highlights-1-first", "highlights-1-second", "highlights-2"], OperatorObservationText.HighlightCounts);
         Assert.All(OperatorObservationText.HighlightCounts, static word => Assert.Contains(word, OperatorObservationText.Details));
-        Assert.Contains("highlights-<0, 1 or 2>", OperatorObservationText.Rule, StringComparison.Ordinal);
-        Assert.Equal(("2", "0", null), (OperatorObservationText.HighlightCountOf("none highlights-2"),
-            OperatorObservationText.HighlightCountOf("dialog-seen lines-shown highlights-0"), OperatorObservationText.HighlightCountOf("none")));
+        Assert.All(OperatorObservationText.HighlightCounts, static word => Assert.Contains(word, OperatorObservationText.SessionSixRule, StringComparison.Ordinal));
+        Assert.DoesNotContain("highlights-", OperatorObservationText.Rule, StringComparison.Ordinal);
+        Assert.DoesNotContain("dialog", OperatorObservationText.SessionSixRule, StringComparison.Ordinal);
+        Assert.Equal(("2", "1-first", "1-second", "0", null), (OperatorObservationText.HighlightCountOf("none highlights-2"),
+            OperatorObservationText.HighlightCountOf("none highlights-1-first"), OperatorObservationText.HighlightCountOf("none highlights-1-second"),
+            OperatorObservationText.HighlightCountOf("none highlights-0"), OperatorObservationText.HighlightCountOf("none")));
         Assert.Null(OperatorObservationText.HighlightCountOf("highlights-2"));
+        Assert.Null(OperatorObservationText.HighlightCountOf("none highlights-1"));
         Assert.True(OperatorObservationText.HasDetail("none highlights-2", "highlights-2"));
-        Assert.False(OperatorObservationText.HasDetail("none highlights-1", "highlights-2"));
+        Assert.False(OperatorObservationText.HasDetail("none highlights-1-first", "highlights-2"));
         Assert.False(OperatorObservationText.HasDetail("none", "highlights-2"));
     }
 
     [Fact]
-    public void ThePlanRefusesAHighlightVariationWithoutItsControlOrItsCheckpoint()
+    public void ThePlanRefusesAHighlightVariationWithoutItsControlsOrItsCheckpoint()
     {
         var plan = Select(ProbePhase.Worker, 53);
-        var highlight = Step(plan, "p53-objects-highlight") with { Prerequisites = [] };
+        var first = Step(plan, "p53-objects-highlight-first") with { Prerequisites = [] };
+        var second = Step(plan, "p53-objects-highlight-second");
         var omit = Step(plan, "p53-objects-omit-clear");
+        var both = Step(plan, "p53-objects-rehighlight") with { Prerequisites = [second.Id] };
         var named = Step(plan, "p53-objects-named-clear-one") with { Prerequisites = [] };
-        ProbePlan.Validate(ProbePhase.Worker, [highlight, omit]);
+        ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]);
 
-        // A varied highlight sequence needs the operator's answer after it, and an earlier
-        // control whose highlights the operator confirmed.
-        var unconfirmed = Assert.Throws<InvalidOperationException>(() =>
-            ProbePlan.Validate(ProbePhase.Worker, [highlight with { RequiredOperatorDetail = null }, omit]));
-        Assert.Contains("varies a highlight sequence without an operator answer after it", unconfirmed.Message, StringComparison.Ordinal);
-        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [highlight, omit with { Prerequisites = [] }]));
-        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [highlight, omit with { Checkpoints = OperatorCheckpoint.None }]));
-        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [highlight, omit with { Acceptable = ProbeOutcomes.Succeeded }]));
+        // A varied highlight sequence needs the operator's answer after it, and before it two
+        // controls that each named one item and whose highlights the operator confirmed, the
+        // second of them the last highlight call before it.
+        const string refusal = "varies a highlight sequence without an operator answer after it";
+        foreach (var refused in new[]
+        {
+            [first with { RequiredOperatorDetail = null }, second, omit],
+            [first, second with { RequiredOperatorDetail = null }, omit],
+            [first, second, omit with { Checkpoints = OperatorCheckpoint.None }],
+            new[] { first, second, both, omit with { Prerequisites = [both.Id] } }
+        })
+        {
+            Assert.Contains(refusal, Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, refused)).Message, StringComparison.Ordinal);
+        }
 
-        // Every probe 53 highlight step has a checkpoint after it: the count is its only measurement.
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit with { Prerequisites = [] }]));
+        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit with { Acceptable = ProbeOutcomes.Succeeded }]));
+
+        // Every probe 53 highlight step has a checkpoint after it: the operator's report is its only measurement.
         var unwatched = Assert.Throws<InvalidOperationException>(() =>
             ProbePlan.Validate(ProbePhase.Worker, [named with { Checkpoints = OperatorCheckpoint.None }]));
         Assert.Contains("changes highlights that only the operator can report", unwatched.Message, StringComparison.Ordinal);
@@ -1715,10 +1881,10 @@ public sealed class SessionSixProbeTests
         // A required answer belongs to a shipped control with a checkpoint after it, and is a known word.
         foreach (var refused in new[]
         {
-            [highlight, omit with { RequiredOperatorDetail = OperatorObservationText.HighlightCount(0) }],
-            [highlight with { RequiredOperatorDetail = "both" }],
-            [highlight with { Acceptable = ProbeOutcomes.AnyDeterminateSdkOutcome }],
-            new[] { Step(plan, "p53-relationship") with { RequiredOperatorDetail = OperatorObservationText.HighlightCount(2) } }
+            [first, second, omit with { RequiredOperatorDetail = OperatorObservationText.HighlightsNone }],
+            [first with { RequiredOperatorDetail = "both" }],
+            [first with { Acceptable = ProbeOutcomes.AnyDeterminateSdkOutcome }],
+            new[] { Step(plan, "p53-relationship") with { RequiredOperatorDetail = OperatorObservationText.HighlightsBoth } }
         })
         {
             var exception = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, refused));
@@ -1726,7 +1892,9 @@ public sealed class SessionSixProbeTests
         }
 
         var dryRun = plan.RenderDryRun();
+        Assert.Contains("OPERATOR ANSWER REQUIRED after the result: highlights-1-first; any other answer stops the run", dryRun, StringComparison.Ordinal);
         Assert.Contains("OPERATOR ANSWER REQUIRED after the result: highlights-2; any other answer stops the run", dryRun, StringComparison.Ordinal);
+        Assert.Contains("DERIVED: flags worked out in memory from this step's and earlier steps' observations join its record", dryRun, StringComparison.Ordinal);
         Assert.Contains("SetCollectionObjectNameRefListArg \"Object Names (Empty to clear all)\" OMITTED (setter not called)", dryRun, StringComparison.Ordinal);
         Assert.Contains("SetCollectionObjectNameRefListArg \"Relationships (Empty to clear all)\" OMITTED (setter not called)", dryRun, StringComparison.Ordinal);
     }
@@ -1750,40 +1918,76 @@ public sealed class SessionSixProbeTests
 
             Assert.Equal((ProbeDataFileRole.AbsentBefore, ProbeDataFileRole.HarnessWritten, ProbeDataFileRole.ProducedEarlier),
                 (export.Role, harness.Role, produced.Role));
-            Assert.Equal((export.Path, false, true), (produced.Path, export.ComparesWithControl, other.ComparesWithControl));
+            Assert.Equal((export.Path, false, true, false), (produced.Path, export.ComparesWithControl, other.ComparesWithControl, export.ChecksFields));
 
             // An export's file: nothing exists until SpatialAnalyzer writes it. The directory is
-            // created by the first preparation and by nothing earlier.
+            // created by the first preparation and by nothing earlier. A file whose export was
+            // never observed is not produced.
             Assert.False(Directory.Exists(area.DirectoryPath));
             Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
             Assert.False(Directory.Exists(area.DirectoryPath));
             Assert.Equal(ProbeDataFilePreparation.Ready, export.Prepare());
             Assert.True(Directory.Exists(area.DirectoryPath));
-            Assert.Equal(("false", "false", "0"), Flags(export.Observe()));
+            var absent = export.Observe(stepSucceeded: true);
+            Assert.Equal(("false", "false", "0", "false"), (Flags(absent).Item1, Flags(absent).Item2, Flags(absent).Item3, absent["data_file_written_by_step"]));
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
 
-            // Before the control export wrote anything there is nothing to compare with.
+            // Before the control export wrote anything there is nothing to compare with, and a
+            // file that is not there is not compared at all.
             Assert.Equal(ProbeDataFilePreparation.Ready, other.Prepare());
             File.WriteAllText(other.Path, "x\n");
-            Assert.Equal("unreadable", new ProbeDataFileControl().Compare(null) == "no-control" ? "unreadable" : "wrong");
+            Assert.Equal("no-control", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
             Assert.Equal("no-control", new ProbeDataFileControl().Compare([1]));
             File.Delete(other.Path);
-            Assert.Equal("false", other.Observe()["data_file_equals_control"]);
+            Assert.Equal("not-compared", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
 
-            // A file that an earlier step was to produce: absent or empty means not produced.
-            File.WriteAllText(export.Path, string.Empty);
+            // A file of white space only was not written with content: it is no control, and it
+            // is never read back.
+            File.WriteAllText(export.Path, " \n\n\t\n");
+            var blank = export.Observe(stepSucceeded: true);
+            Assert.Equal(("true", "true", "0", "false"), (Flags(blank).Item1, Flags(blank).Item2, Flags(blank).Item3, blank["data_file_written_by_step"]));
             Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
-            File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n");
-            Assert.Equal(("true", "true", "2"), Flags(export.Observe()));
-            Assert.Equal(ProbeDataFilePreparation.Ready, produced.Prepare());
-            Assert.Equal(("true", "false", "2"), Flags(produced.Observe()));
-            Assert.False(produced.Observe().ContainsKey("data_file_equals_control"));
+            File.WriteAllText(other.Path, " \n\n\t\n");
+            Assert.Equal("not-compared", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
 
-            // The same bytes as the control, other bytes, and no file at all.
+            // A step that did not succeed: whatever is on disk is not attributed to it, none of
+            // its hypotheses is evaluated, and the file is no control and is never read back.
+            File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n");
+            var failed = export.Observe(stepSucceeded: false);
+            Assert.Equal(("true", "true", "2", "not-attributed"), (Flags(failed).Item1, Flags(failed).Item2, Flags(failed).Item3, failed["data_file_written_by_step"]));
+            Assert.True(Observations.IsInconclusive(failed));
+            Assert.Equal(ProbeDataFilePreparation.NotProduced, produced.Prepare());
             File.WriteAllText(other.Path, "one 1\n\n   \ntwo 2\n");
-            Assert.Equal("true", other.Observe()["data_file_equals_control"]);
+            Assert.Equal("no-control", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
+
+            // The step succeeded and the file has content: it wrote it. Only now is the file a
+            // control, and only now may the import that names it be sent.
+            var written = export.Observe(stepSucceeded: true);
+            Assert.Equal(("true", "true", "2", "true"), (Flags(written).Item1, Flags(written).Item2, Flags(written).Item3, written["data_file_written_by_step"]));
+            Assert.False(Observations.IsInconclusive(written));
+            Assert.Equal(ProbeDataFilePreparation.Ready, produced.Prepare());
+            Assert.Equal(("true", "false", "2"), Flags(produced.Observe(stepSucceeded: true)));
+            Assert.False(produced.Observe(stepSucceeded: true).ContainsKey("data_file_equals_control"));
+            Assert.False(produced.Observe(stepSucceeded: true).ContainsKey("data_file_written_by_step"));
+
+            // The same bytes as the control, and other bytes.
+            Assert.Equal("true", other.Observe(stepSucceeded: true)["data_file_equals_control"]);
             File.WriteAllText(other.Path, "one 1\ntwo 2\n");
-            Assert.Equal(("true", "true", "2", "false"), (Flags(other.Observe()).Item1, Flags(other.Observe()).Item2, Flags(other.Observe()).Item3,
-                other.Observe()["data_file_equals_control"]));
+            var different = other.Observe(stepSucceeded: true);
+            Assert.Equal(("true", "true", "2", "false"), (Flags(different).Item1, Flags(different).Item2, Flags(different).Item3, different["data_file_equals_control"]));
+
+            // The file an import is to read must still be the file its export's observation saw:
+            // other bytes of the same size, fewer bytes, more bytes, no file, and the file again.
+            File.WriteAllText(export.Path, "one 1\n\n   \ntwo 3\n");
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            File.WriteAllText(export.Path, "one 1\n");
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n" + new string('x', ProbeDataFile.MaximumCountedBytes));
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            File.Delete(export.Path);
+            Assert.Equal(ProbeDataFilePreparation.ChangedSinceProduced, produced.Prepare());
+            File.WriteAllText(export.Path, "one 1\n\n   \ntwo 2\n");
+            Assert.Equal(ProbeDataFilePreparation.Ready, produced.Prepare());
 
             // A file that should be absent but exists is never overwritten, and its step is not sent.
             Assert.Equal(ProbeDataFilePreparation.Failed, export.Prepare());
@@ -1792,17 +1996,29 @@ public sealed class SessionSixProbeTests
             // The harness's own file: its fixed lines, written once, then compared by hash.
             Assert.Equal(ProbeDataFilePreparation.Ready, harness.Prepare());
             Assert.Equal("first 1\nsecond 2\n", File.ReadAllText(harness.Path));
-            Assert.Equal(("true", "false", "2"), Flags(harness.Observe()));
+            Assert.Equal(("true", "false", "2"), Flags(harness.Observe(stepSucceeded: true)));
             File.AppendAllText(harness.Path, "third 3\n");
-            Assert.Equal(("true", "true", "3"), Flags(harness.Observe()));
+            Assert.Equal(("true", "true", "3"), Flags(harness.Observe(stepSucceeded: true)));
             Assert.Equal(ProbeDataFilePreparation.Failed, harness.Prepare());
             Assert.Equal("first 1\nsecond 2\nthird 3\n", File.ReadAllText(harness.Path));
             File.Delete(harness.Path);
-            Assert.Equal(("false", "true", "0"), Flags(harness.Observe()));
+            Assert.Equal(("false", "true", "0"), Flags(harness.Observe(stepSucceeded: true)));
 
-            // A file past the limit is not read for its lines.
+            // A file that cannot be opened is recorded as unreadable: it was not seen written,
+            // and it is compared with nothing.
+            using (new FileStream(other.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var locked = other.Observe(stepSucceeded: true);
+                Assert.Equal(("true", "unreadable", "unverified", "unreadable"), (locked["data_file_exists_after"], locked["data_file_content_lines"],
+                    locked["data_file_written_by_step"], locked["data_file_equals_control"]));
+            }
+
+            // A file past the limit is not read or hashed: it was not seen written, and it is
+            // compared with nothing.
             File.WriteAllText(other.Path, new string('x', ProbeDataFile.MaximumCountedBytes + 1));
-            Assert.Equal("over-limit", other.Observe()["data_file_content_lines"]);
+            var over = other.Observe(stepSucceeded: true);
+            Assert.Equal(("over-limit", "unverified", "not-compared"), (over["data_file_content_lines"], over["data_file_written_by_step"],
+                over["data_file_equals_control"]));
 
             // A directory the harness did not create is not its own.
             Assert.Equal(ProbeDataFilePreparation.Failed, ProbeDataFile.AbsentBefore(ProbeFileArea.At(root.FullName), "elsewhere.txt").Prepare());
@@ -1829,13 +2045,15 @@ public sealed class SessionSixProbeTests
 
     private static readonly string[] FiftyFourSteps =
     [
-        "p54-import-harness-frames", "c54-harness-frames", "p54-export-frame-layout", "p54-export-other-layout",
-        "p54-reimport-frame-layout", "c54-reimport-frame-layout", "p54-import-frames-as-other", "c54-import-frames-as-other",
-        "p54-import-harness-other", "c54-import-harness-other", "p54-reimport-other-layout", "c54-reimport-other-layout"
+        "p54-import-harness-frames", "c54-harness-frames", "c54-harness-frame-1", "c54-harness-frame-2",
+        "p54-export-frame-layout", "p54-export-other-layout",
+        "p54-reimport-frame-layout", "c54-reimport-frame-layout", "c54-reimport-frame-layout-frame-1", "c54-reimport-frame-layout-frame-2",
+        "p54-import-harness-other", "c54-import-harness-other", "c54-import-harness-other-frame-1", "c54-import-harness-other-frame-2",
+        "p54-reimport-other-layout", "c54-reimport-other-layout", "c54-reimport-other-layout-frame-1", "c54-reimport-other-layout-frame-2"
     ];
 
     [Fact]
-    public void ProbeFiftyFourComparesOneOtherLayoutWithOneFrameLayoutInEachDirection()
+    public void ProbeFiftyFourComparesOneOtherLayoutWithOneFrameLayoutAndReadsEveryFileInTheLayoutThatWroteIt()
     {
         var plan = Select(ProbePhase.PublicApi, 54);
         Assert.Equal(FiftyFourSteps, plan.Steps.Where(static step => step.Probe == "54").Select(static step => step.Id));
@@ -1847,6 +2065,7 @@ public sealed class SessionSixProbeTests
         Api.ExportAsciiFrameSetRequest Export(string id) => (Api.ExportAsciiFrameSetRequest)Step(plan, id).Request;
         Api.ImportAsciiPredefinedFrameSetFormatsRequest Import(string id) => (Api.ImportAsciiPredefinedFrameSetFormatsRequest)Step(plan, id).Request;
         string Counted(string id) => ((Api.GetNumberOfFramesInFrameSetRequest)Step(plan, id).Request).FrameSetContainer.ObjectName;
+        Api.GetTransformForIthFrameInFrameSetRequest Read(string id) => (Api.GetTransformForIthFrameInFrameSetRequest)Step(plan, id).Request;
 
         // Both exports write the one harness frame set, each to a file of its own that does not
         // exist, in the plainest form: space separated, no format header, never appended.
@@ -1861,27 +2080,35 @@ public sealed class SessionSixProbeTests
             Assert.Equal((Api.ExportDataDelimeterType.Space, false, 6, false, false),
                 (export.DataDelimiter, export.IncludeExportFormatInfo, export.DecimalPrecision, export.Append, export.AsciiFilePath.EmbeddedFile));
         });
-        Assert.Equal((ProbeDataFileRole.AbsentBefore, false), (Step(plan, "p54-export-frame-layout").DataFile!.Role, Step(plan, "p54-export-frame-layout").DataFile!.ComparesWithControl));
-        Assert.Equal((ProbeDataFileRole.AbsentBefore, true), (Step(plan, "p54-export-other-layout").DataFile!.Role, Step(plan, "p54-export-other-layout").DataFile!.ComparesWithControl));
+        var frameFile = Step(plan, "p54-export-frame-layout").DataFile!;
+        var otherFile = Step(plan, "p54-export-other-layout").DataFile!;
+        Assert.Equal((ProbeDataFileRole.AbsentBefore, false, true), (frameFile.Role, frameFile.ComparesWithControl, frameFile.ChecksFields));
+        Assert.Equal((ProbeDataFileRole.AbsentBefore, true, true), (otherFile.Role, otherFile.ComparesWithControl, otherFile.ChecksFields));
 
-        // The control export accepts success only and must have written its file.
-        Assert.Equal((ProbeOutcomes.Succeeded, "the export wrote its file"),
+        // The control export accepts success only and must be seen to write its file. The
+        // content of both exports is compared with the known frames, never counted only.
+        Assert.Equal((ProbeOutcomes.Succeeded, "the export was seen to write its file"),
             (Step(plan, "p54-export-frame-layout").Acceptable, Step(plan, "p54-export-frame-layout").Requirement?.Description));
         Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, Step(plan, "p54-export-other-layout").Acceptable);
+        Assert.Equal(["data_file_fields"], Step(plan, "p54-export-frame-layout").Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
+        Assert.Equal(["data_file_written_by_step", "data_file_fields"],
+            Step(plan, "p54-export-other-layout").Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
 
-        // Five imports, each into a frame set no other step names, each counted by name.
+        // Four imports, each of a file in the layout that wrote it, each into a frame set no
+        // other step names, each counted by name.
         (string Id, int Layout, string File, ProbeDataFileRole Role, string? After)[] imports =
         [
             ("import-harness-frames", 36, "harness", ProbeDataFileRole.HarnessWritten, null),
             ("reimport-frame-layout", 36, frame.AsciiFilePath.Path, ProbeDataFileRole.ProducedEarlier, "p54-export-frame-layout"),
-            ("import-frames-as-other", 1, frame.AsciiFilePath.Path, ProbeDataFileRole.ProducedEarlier, "p54-export-frame-layout"),
             ("import-harness-other", 1, "harness", ProbeDataFileRole.HarnessWritten, null),
             ("reimport-other-layout", 1, other.AsciiFilePath.Path, ProbeDataFileRole.ProducedEarlier, "p54-export-other-layout")
         ];
+        string[] controlReads = ["c54-harness-frame-1", "c54-harness-frame-2"];
         foreach (var (id, layout, file, role, after) in imports)
         {
             var step = Step(plan, "p54-" + id);
             var request = Import(step.Id);
+            var bootstrap = id == "import-harness-frames";
             Assert.Equal((layout, role, false, false), ((int)request.FileFormat, step.DataFile!.Role, request.EnsureUniqueName, request.AsciiFilePath.EmbeddedFile));
             Assert.Equal(step.DataFile.Path, request.AsciiFilePath.Path);
             if (file != "harness")
@@ -1890,27 +2117,52 @@ public sealed class SessionSixProbeTests
             }
 
             Assert.Equal(after is null ? [] : [after], step.OnlyAfterSuccessOf);
-            var count = Step(plan, id == "import-harness-frames" ? "c54-harness-frames" : "c54-" + id);
+            var count = Step(plan, bootstrap ? "c54-harness-frames" : "c54-" + id);
             Assert.Equal(request.FrameSetContainerName.ObjectName, Counted(count.Id));
             Assert.Contains(step.Id, count.Prerequisites);
-            if (id != "import-harness-frames")
+            if (!bootstrap)
             {
                 Assert.Equal([step.Id], count.OnlyAfterSuccessOf);
                 Assert.Equal(("frame_count", "3"), (Assert.Single(count.Hypotheses).ObservationKey, count.Hypotheses[0].ExpectedValue));
             }
+
+            // Two frames of the frame set are read, at the two indices that name a frame
+            // whichever index is the first, and only after its count was three. A frame set a
+            // later import made also waits for both reads of the harness's own frame set to
+            // have given the known frames.
+            string[] reads = bootstrap ? controlReads : [count.Id + "-frame-1", count.Id + "-frame-2"];
+            RequiredObservation[] controls = bootstrap ? [] : [.. controlReads.Select(static read => new RequiredObservation(read, "frame_data", "as-expected"))];
+            Assert.Equal([1, 2], reads.Select(read => Read(read).FrameSetIndex));
+            Assert.Equal([count.Id], Step(plan, reads[0]).OnlyAfterSuccessOf);
+            Assert.Equal([count.Id, reads[0]], Step(plan, reads[1]).OnlyAfterSuccessOf);
+            Assert.All(reads, read =>
+            {
+                var reading = Step(plan, read);
+                Assert.Equal(request.FrameSetContainerName.ObjectName, Read(read).FrameSet.ObjectName);
+                Assert.Equal([new RequiredObservation(count.Id, "frame_count", "3"), .. controls], reading.OnlyAfterObservation);
+                Assert.Equal(["frame_position_known", "frame_rotation"], reading.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
+                Assert.Equal((OperatorCheckpoint.None, VariantKind.Shipped), (reading.Checkpoints, reading.Variant.Kind));
+            });
         }
 
-        Assert.Equal(5, imports.Select(import => Import("p54-" + import.Id).FrameSetContainerName.ObjectName).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(4, imports.Select(import => Import("p54-" + import.Id).FrameSetContainerName.ObjectName).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(Import("p54-import-harness-frames").FrameSetContainerName, frame.FrameSetContainer);
         Assert.Equal((ProbeOutcomes.Succeeded, "MP code 2"), (Step(plan, "p54-import-harness-frames").Acceptable, Step(plan, "p54-import-harness-frames").Requirement?.Description));
         Assert.Equal(ProbeOutcomes.Succeeded, Step(plan, "c54-harness-frames").Acceptable);
         Assert.NotNull(Step(plan, "c54-harness-frames").Requirement);
 
-        // The steps that send the other layout are watched; the frame-layout controls are not.
+        // No step reads a file with another layout than the one that wrote it.
+        Assert.DoesNotContain(plan.Steps, static step => step.Id.Contains("frames-as", StringComparison.Ordinal));
+        Assert.All(plan.Steps.Where(static step => step.DataFile?.Role == ProbeDataFileRole.ProducedEarlier), step =>
+        {
+            var producer = Export(Assert.Single(step.OnlyAfterSuccessOf));
+            Assert.Equal((producer.FileFormat, producer.AsciiFilePath.Path), (Import(step.Id).FileFormat, Import(step.Id).AsciiFilePath.Path));
+        });
+
+        // The steps that send the other layout are watched; the frame-layout controls and the frame reads are not.
         Assert.Equal(
         [
-            "p54-export-other-layout", "p54-import-frames-as-other", "c54-import-frames-as-other", "p54-import-harness-other",
-            "c54-import-harness-other", "p54-reimport-other-layout", "c54-reimport-other-layout"
+            "p54-export-other-layout", "p54-import-harness-other", "c54-import-harness-other", "p54-reimport-other-layout", "c54-reimport-other-layout"
         ], plan.Steps.Where(static step => step.Checkpoints != OperatorCheckpoint.None).Select(static step => step.Id));
     }
 
@@ -1924,60 +2176,100 @@ public sealed class SessionSixProbeTests
         Assert.True(record.Completed);
         Assert.Empty(world.ReadsOfMissingObjects);
 
-        // The harness wrote its own three frames, in the first frame layout, and SpatialAnalyzer read them.
+        // The harness wrote its own three frames, in the first frame layout, and SpatialAnalyzer
+        // read them: the count is three, and the two frames read back are known frames.
         var bootstrap = world.Imports[0];
         Assert.Equal(("FS54", 36), (bootstrap.FrameSet, bootstrap.Layout));
         Assert.Equal(HarnessFrameLines.Select(static line => "FS54" + line), bootstrap.Lines);
         Assert.Equal(("true", "false", "3"), (Observed(record, "p54-import-harness-frames", "data_file_exists_after"),
             Observed(record, "p54-import-harness-frames", "data_file_created_or_changed"), Observed(record, "p54-import-harness-frames", "data_file_content_lines")));
         Assert.Equal("3", Observed(record, "c54-harness-frames", "frame_count"));
+        Assert.Equal(("second", "as-expected"), (Observed(record, "c54-harness-frame-1", "frame_is"), Observed(record, "c54-harness-frame-1", "frame_data")));
+        Assert.Equal(("third", "as-expected"), (Observed(record, "c54-harness-frame-2", "frame_is"), Observed(record, "c54-harness-frame-2", "frame_data")));
 
-        // The frame layout in both directions.
+        // The frame layout in both directions: the export holds the known frames field by
+        // field, and its import gives them back.
         Assert.Equal(("true", "true", "3"), (Observed(record, "p54-export-frame-layout", "data_file_exists_after"),
             Observed(record, "p54-export-frame-layout", "data_file_created_or_changed"), Observed(record, "p54-export-frame-layout", "data_file_content_lines")));
+        Assert.Equal(("true", "as-expected", "as-sent", "as-sent"), (Observed(record, "p54-export-frame-layout", "data_file_written_by_step"),
+            Observed(record, "p54-export-frame-layout", "data_file_fields"), Observed(record, "p54-export-frame-layout", "data_file_positions"),
+            Observed(record, "p54-export-frame-layout", "data_file_frame_names")));
         Assert.Equal([true], Matched(record, "p54-export-frame-layout"));
         Assert.True(Of(record, "p54-export-frame-layout").RequirementSatisfied);
         Assert.Equal([true], Matched(record, "p54-reimport-frame-layout"));
         Assert.Equal([true], Matched(record, "c54-reimport-frame-layout"));
+        Assert.Equal([true, true], Matched(record, "c54-reimport-frame-layout-frame-1"));
+        Assert.Equal([true, true], Matched(record, "c54-reimport-frame-layout-frame-2"));
 
-        // The other layout: the export failed and wrote nothing, both imports failed, and nothing
-        // that depended on them was sent.
+        // The other layout: the export failed, so nothing is attributed to it and none of its
+        // hypotheses is evaluated; the import of the harness's positions failed; and nothing
+        // that depended on either was sent.
         Assert.Equal(ProbeOutcomeKind.MpFailed, Of(record, "p54-export-other-layout").Outcome!.Kind);
-        Assert.Equal(("false", "false", "false"), (Observed(record, "p54-export-other-layout", "data_file_exists_after"),
-            Observed(record, "p54-export-other-layout", "data_file_created_or_changed"), Observed(record, "p54-export-other-layout", "data_file_equals_control")));
-        Assert.Equal([false], Matched(record, "p54-export-other-layout"));
-        Assert.Equal([false], Matched(record, "p54-import-frames-as-other"));
+        Assert.Equal(("false", "false", "not-attributed", "not-compared"), (Observed(record, "p54-export-other-layout", "data_file_exists_after"),
+            Observed(record, "p54-export-other-layout", "data_file_created_or_changed"), Observed(record, "p54-export-other-layout", "data_file_written_by_step"),
+            Observed(record, "p54-export-other-layout", "data_file_equals_control")));
+        Assert.Empty(Matched(record, "p54-export-other-layout"));
         Assert.Equal([false], Matched(record, "p54-import-harness-other"));
         Assert.Equal(("true", "false"), (Observed(record, "p54-import-harness-other", "data_file_exists_after"),
             Observed(record, "p54-import-harness-other", "data_file_created_or_changed")));
-        AssertNeverSent(record, transport, "c54-import-frames-as-other", "c54-import-harness-other", "p54-reimport-other-layout", "c54-reimport-other-layout");
+        AssertNeverSent(record, transport, "c54-import-harness-other", "c54-import-harness-other-frame-1", "c54-import-harness-other-frame-2",
+            "p54-reimport-other-layout", "c54-reimport-other-layout", "c54-reimport-other-layout-frame-1", "c54-reimport-other-layout-frame-2");
 
         // A step that was never sent is never asked about.
-        Assert.Equal(["p54-export-other-layout:after", "p54-import-frames-as-other:after", "p54-import-harness-other:after"], console.Checkpoints);
+        Assert.Equal(["p54-export-other-layout:after", "p54-import-harness-other:after"], console.Checkpoints);
     }
 
+    // "writes": the other layout writes positions only, so its own export read back gives the
+    // rotated frame unturned, and that read's rotation hypothesis does not match. "writes-same":
+    // it writes what the frame layout writes, which is not the form the harness knows for it.
     [Theory]
-    [InlineData("writes", "false")]
-    [InlineData("writes-same", "true")]
-    public async Task ProbeFiftyFourRecordsAnotherLayoutThatWorks(string export, string equalsControl)
+    [InlineData("writes", "false", "as-expected", "c54-reimport-other-layout-frame-1", "identity-instead")]
+    [InlineData("writes-same", "true", "not-as-expected", "p54-export-other-layout", "as-expected")]
+    public async Task ProbeFiftyFourRecordsAnotherLayoutThatWorks(string export, string equalsControl, string fields, string notMatched, string rotatedFrame)
     {
         var plan = Select(ProbePhase.PublicApi, 54);
         var world = new World { Export = _ => export };
         var (record, transport, console) = await Run(plan, world);
 
         Assert.True(record.Completed);
+        Assert.Empty(world.ReadsOfMissingObjects);
         Assert.Equal(FiftyFourSteps, transport.Executed.Where(static id => id.Contains("54-", StringComparison.Ordinal)));
-        Assert.All(FiftyFourSteps.Skip(2), id => Assert.All(Matched(record, id), Assert.True));
-        Assert.Equal(("true", "3", equalsControl), (Observed(record, "p54-export-other-layout", "data_file_exists_after"),
-            Observed(record, "p54-export-other-layout", "data_file_content_lines"), Observed(record, "p54-export-other-layout", "data_file_equals_control")));
+        Assert.Equal([notMatched], FiftyFourSteps.Where(id => Matched(record, id).Contains(false)));
+        Assert.Equal(("true", "3", "true", fields, equalsControl), (Observed(record, "p54-export-other-layout", "data_file_exists_after"),
+            Observed(record, "p54-export-other-layout", "data_file_content_lines"), Observed(record, "p54-export-other-layout", "data_file_written_by_step"),
+            Observed(record, "p54-export-other-layout", "data_file_fields"), Observed(record, "p54-export-other-layout", "data_file_equals_control")));
         Assert.Null(Observed(record, "p54-export-frame-layout", "data_file_equals_control"));
-        Assert.Equal(7, console.Checkpoints.Count);
+        Assert.Equal(("second", rotatedFrame), (Observed(record, "c54-reimport-other-layout-frame-1", "frame_is"),
+            Observed(record, "c54-reimport-other-layout-frame-1", "frame_rotation")));
+        Assert.Equal(5, console.Checkpoints.Count);
 
-        // The harness's positions file went in as written, with the other layout.
+        // The harness's positions file went in as written, with the other layout, and its
+        // frames came back where they were sent, unturned as a file of positions leaves them.
         var positions = world.Imports.Single(static import => import.FrameSet == "FS54H");
         Assert.Equal(1, positions.Layout);
         Assert.Equal(HarnessPositionLines, positions.Lines);
-        Assert.Equal(["FS54", "FS54R", "FS54P", "FS54H", "FS54Q"], world.Imports.Select(static import => import.FrameSet));
+        Assert.Equal(("second", "as-expected"), (Observed(record, "c54-import-harness-other-frame-1", "frame_is"),
+            Observed(record, "c54-import-harness-other-frame-1", "frame_data")));
+        Assert.Equal(["FS54", "FS54R", "FS54H", "FS54Q"], world.Imports.Select(static import => import.FrameSet));
+    }
+
+    // Three lines that are not frames are not an exported frame set, whatever their count; and
+    // a file like that is not read back as one.
+    [Fact]
+    public async Task AnExportOfLinesThatAreNotFramesIsNotRecordedAsTheKnownFrames()
+    {
+        var plan = Select(ProbePhase.PublicApi, 54);
+        var world = new World { Export = static _ => "garbage" };
+        var (record, _, _) = await Run(plan, world);
+
+        Assert.True(record.Completed);
+        Assert.Equal(("true", "3", "not-as-expected"), (Observed(record, "p54-export-frame-layout", "data_file_written_by_step"),
+            Observed(record, "p54-export-frame-layout", "data_file_content_lines"), Observed(record, "p54-export-frame-layout", "data_file_fields")));
+        Assert.Equal([false], Matched(record, "p54-export-frame-layout"));
+        Assert.Equal([true, false], Matched(record, "p54-export-other-layout"));
+        Assert.Equal([false], Matched(record, "p54-reimport-frame-layout"));
+        Assert.Equal(StepClassification.PrerequisiteNotMet, Of(record, "c54-reimport-frame-layout").Classification);
+        Assert.Equal(StepClassification.PrerequisiteNotMet, Of(record, "c54-reimport-frame-layout-frame-1").Classification);
     }
 
     // An export that reports success and writes nothing leaves no file to import: the import is
@@ -1987,15 +2279,17 @@ public sealed class SessionSixProbeTests
     {
         var plan = Select(ProbePhase.PublicApi, 54);
         var (record, transport, _) = await Run(plan, new World { Export = static layout => layout == 36 ? "writes" : "no-file" });
+        string[] unsent = ["p54-reimport-other-layout", "c54-reimport-other-layout", "c54-reimport-other-layout-frame-1", "c54-reimport-other-layout-frame-2"];
 
         Assert.True(record.Completed);
-        Assert.Equal((ProbeOutcomeKind.Succeeded, "false"),
-            (Of(record, "p54-export-other-layout").Outcome!.Kind, Observed(record, "p54-export-other-layout", "data_file_exists_after")));
-        Assert.Equal([false], Matched(record, "p54-export-other-layout"));
-        AssertNeverSent(record, transport, "p54-reimport-other-layout", "c54-reimport-other-layout");
+        Assert.Equal((ProbeOutcomeKind.Succeeded, "false", "false"), (Of(record, "p54-export-other-layout").Outcome!.Kind,
+            Observed(record, "p54-export-other-layout", "data_file_exists_after"), Observed(record, "p54-export-other-layout", "data_file_written_by_step")));
+        Assert.Equal([false, false], Matched(record, "p54-export-other-layout"));
+        AssertNeverSent(record, transport, unsent);
         Assert.Contains("c54-import-harness-other", transport.Executed);
-        Assert.Contains("Never sent, because a step they are sent only after did not succeed or the file an earlier step was to produce is absent: " +
-            "`p54-reimport-other-layout`, `c54-reimport-other-layout`.", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+        Assert.Contains("Never sent, because a step they are sent only after did not succeed or did not record what they wait for, " +
+            "or the file an earlier step was to produce was not seen written: " + string.Join(", ", unsent.Select(static id => $"`{id}`")) + ".",
+            ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
     }
 
     // The frame set every later step exports must exist and hold its frames, and the control
@@ -2058,16 +2352,13 @@ public sealed class SessionSixProbeTests
         Assert.Equal(44, SweepOrder.Distinct().Count());
         Assert.Equal(
         [
-            "p55-import-harness-frames", "c55-harness-frames",
-            .. SweepOrder.SelectMany(static layout =>
+            "p55-import-harness-frames", "c55-harness-frames", "c55-harness-frame-1", "c55-harness-frame-2",
+            .. numbers.SelectMany(static number => new[]
             {
-                var number = layout.ToString("00", CultureInfo.InvariantCulture);
-                string[] own = [$"p55-export-{number}", $"p55-import-{number}", $"c55-count-{number}"];
-                return FrameLayoutNumbers.Contains(layout) ? own : [.. own, $"p55-import-frames-as-{number}", $"c55-frames-as-{number}"];
+                $"p55-export-{number}", $"p55-import-{number}", $"c55-count-{number}", $"c55-frame-1-{number}", $"c55-frame-2-{number}"
             })
         ], steps.Select(static step => step.Id));
-        Assert.Equal(2 + (44 * 3) + (36 * 2), steps.Count);
-        Assert.Equal(44, numbers.Count);
+        Assert.Equal(4 + (44 * 5), steps.Count);
         Assert.All(steps, static step => Assert.Equal(OperatorCheckpoint.None, step.Checkpoints));
 
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2078,9 +2369,11 @@ public sealed class SessionSixProbeTests
             var export = Step(plan, $"p55-export-{number}");
             var import = Step(plan, $"p55-import-{number}");
             var count = Step(plan, $"c55-count-{number}");
+            ProbeStep[] reads = [Step(plan, $"c55-frame-1-{number}"), Step(plan, $"c55-frame-2-{number}")];
             var exported = (Api.ExportAsciiFrameSetRequest)export.Request;
             var imported = (Api.ImportAsciiPredefinedFrameSetFormatsRequest)import.Request;
 
+            // The file a layout's import reads is the one that layout's own export wrote.
             Assert.Equal((layout, layout), ((int)exported.FileFormat, (int)imported.FileFormat));
             Assert.Equal("FS55", exported.FrameSetContainer.ObjectName);
             Assert.Equal(exported.AsciiFilePath.Path, imported.AsciiFilePath.Path);
@@ -2093,43 +2386,43 @@ public sealed class SessionSixProbeTests
             Assert.Equal([import.Id], count.OnlyAfterSuccessOf);
             Assert.All(new[] { export, import }, static step => Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, step.Acceptable));
             Assert.Contains(FrameLayoutNumbers.Contains(layout) ? "(a frame layout)" : "(not a frame layout)", export.Purpose, StringComparison.Ordinal);
-            if (FrameLayoutNumbers.Contains(layout))
-            {
-                Assert.DoesNotContain(plan.Steps, step => step.Id == $"p55-import-frames-as-{number}");
-                continue;
-            }
 
-            // A layout that is not a frame layout also reads a file that exists: the first frame
-            // layout's export, with this layout, into a frame set of its own, and only after
-            // that export succeeded.
-            var framesAs = Step(plan, $"p55-import-frames-as-{number}");
-            var framesAsCount = Step(plan, $"c55-frames-as-{number}");
-            var read = (Api.ImportAsciiPredefinedFrameSetFormatsRequest)framesAs.Request;
-            Assert.Equal(layout, (int)read.FileFormat);
-            Assert.Equal(((Api.ExportAsciiFrameSetRequest)Step(plan, "p55-export-36").Request).AsciiFilePath.Path, read.AsciiFilePath.Path);
-            Assert.True(frameSets.Add(read.FrameSetContainerName.ObjectName));
-            Assert.Equal(read.FrameSetContainerName.ObjectName, ((Api.GetNumberOfFramesInFrameSetRequest)framesAsCount.Request).FrameSetContainer.ObjectName);
-            Assert.Equal((ProbeDataFileRole.ProducedEarlier, ProbeOutcomes.AnyDeterminateSdkOutcome, VariantKind.Shipped),
-                (framesAs.DataFile!.Role, framesAs.Acceptable, framesAs.Variant.Kind));
-            Assert.Equal(["p55-export-36"], framesAs.OnlyAfterSuccessOf);
-            Assert.Equal([framesAs.Id], framesAsCount.OnlyAfterSuccessOf);
-            Assert.Equal(("frame_count", "3"), (Assert.Single(framesAsCount.Hypotheses).ObservationKey, framesAsCount.Hypotheses[0].ExpectedValue));
+            // The two layouts whose form the harness knows on its own have their fields compared.
+            string[] hypotheses = layout is 36 or 1 ? ["data_file_written_by_step", "data_file_fields"] : ["data_file_written_by_step"];
+            Assert.Equal(layout is 36 or 1, export.DataFile.ChecksFields);
+            Assert.Equal(hypotheses, export.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
+
+            // Two frames of the imported frame set are read, only after its count was three and
+            // both reads of the harness's own frame set gave the known frames.
+            Assert.Equal([1, 2], reads.Select(static read => ((Api.GetTransformForIthFrameInFrameSetRequest)read.Request).FrameSetIndex));
+            Assert.Equal([count.Id], reads[0].OnlyAfterSuccessOf);
+            Assert.Equal([count.Id, reads[0].Id], reads[1].OnlyAfterSuccessOf);
+            Assert.All(reads, read =>
+            {
+                Assert.Equal(imported.FrameSetContainerName.ObjectName, ((Api.GetTransformForIthFrameInFrameSetRequest)read.Request).FrameSet.ObjectName);
+                Assert.Equal(
+                [
+                    new RequiredObservation(count.Id, "frame_count", "3"), new RequiredObservation("c55-harness-frame-1", "frame_data", "as-expected"),
+                    new RequiredObservation("c55-harness-frame-2", "frame_data", "as-expected")
+                ], read.OnlyAfterObservation);
+            });
         }
 
-        Assert.Equal(44 + 36, frameSets.Count);
+        // No step reads a file with another layout than the one that wrote it.
+        Assert.Equal(44, frameSets.Count);
         Assert.DoesNotContain("FS55", frameSets);
+        Assert.DoesNotContain(steps, static step => step.Id.Contains("frames-as", StringComparison.Ordinal));
     }
 
-    // The five counts: exports sent, imports of a layout's own export, their frame counts, imports
-    // of the first frame layout's export read with another layout, and their frame counts.
+    // The counts: exports sent, imports sent, frame counts read, and frames read.
     [Theory]
-    [InlineData("frame-layouts-only", 44, 8, 8, 36, 0)]
-    [InlineData("other-layouts-write-nothing", 44, 8, 8, 36, 36)]
-    [InlineData("every-layout-works", 44, 44, 44, 36, 36)]
-    [InlineData("other-layouts-export-only", 44, 44, 8, 36, 0)]
-    [InlineData("control-export-fails", 44, 43, 43, 0, 0)]
-    public async Task ProbeFiftyFiveImportsOnlyWhatAnExportWroteAndCountsOnlyWhatWasImported(
-        string behaviour, int exports, int imports, int counts, int framesAsImports, int framesAsCounts)
+    [InlineData("frame-layouts-only", 44, 8, 8, 16)]
+    [InlineData("other-layouts-write-nothing", 44, 8, 8, 16)]
+    [InlineData("every-layout-works", 44, 44, 44, 88)]
+    [InlineData("other-layouts-export-only", 44, 44, 8, 16)]
+    [InlineData("control-export-fails", 44, 43, 43, 86)]
+    public async Task ProbeFiftyFiveImportsOnlyWhatAnExportWroteAndReadsOnlyWhatWasImported(
+        string behaviour, int exports, int imports, int counts, int reads)
     {
         var plan = Select(ProbePhase.PublicApi, 55);
         static bool Frame(int layout) => layout is >= 36 and <= 43;
@@ -2147,39 +2440,60 @@ public sealed class SessionSixProbeTests
         Assert.True(record.Completed);
         Assert.Empty(console.Checkpoints);
         Assert.Empty(world.ReadsOfMissingObjects);
-        Assert.Equal((exports, imports, counts, framesAsImports, framesAsCounts), (
-            Sent("p55-export-"), Sent("p55-import-") - Sent("p55-import-frames-as-") - Sent("p55-import-harness-frames"),
-            Sent("c55-count-"), Sent("p55-import-frames-as-"), Sent("c55-frames-as-")));
-        Assert.Equal((44 - imports) + (44 - counts) + (36 - framesAsImports) + (36 - framesAsCounts),
+        Assert.Equal((exports, imports, counts, reads, 2), (Sent("p55-export-"), Sent("p55-import-") - Sent("p55-import-harness-frames"),
+            Sent("c55-count-"), Sent("c55-frame-"), Sent("c55-harness-frame-")));
+        Assert.Equal((44 - imports) + (44 - counts) + (88 - reads),
             record.Steps.Count(static step => step.Classification == StepClassification.PrerequisiteNotMet));
+
+        // Every import read a file in the layout that wrote it, into that layout's own frame set.
+        Assert.All(world.Imports.Skip(1), static import =>
+            Assert.Equal("FS55I" + import.Layout.ToString("00", CultureInfo.InvariantCulture), import.FrameSet));
         if (behaviour == "control-export-fails")
         {
-            // Without the first frame layout's export there is no file to read with another layout.
-            AssertNeverSent(record, transport, "p55-import-36", "c55-count-36", "p55-import-frames-as-01", "c55-frames-as-01", "p55-import-frames-as-44");
+            // A control export that failed is no control: nothing is attributed to it, none of
+            // its hypotheses is evaluated, it is never imported, and no other export is
+            // compared with it.
+            Assert.Equal("not-attributed", Observed(record, "p55-export-36", "data_file_written_by_step"));
+            Assert.Empty(Matched(record, "p55-export-36"));
+            AssertNeverSent(record, transport, "p55-import-36", "c55-count-36", "c55-frame-1-36", "c55-frame-2-36");
             Assert.Equal([true], Matched(record, "p55-import-37"));
             Assert.Equal("no-control", Observed(record, "p55-export-37", "data_file_equals_control"));
             return;
         }
 
-        // The file every other layout reads is the first frame layout's export, with its frames.
-        var readAsOther = world.Imports.Where(static import => import.FrameSet.StartsWith("FS55F", StringComparison.Ordinal)).ToList();
-        Assert.Equal(framesAsCounts, readAsOther.Count);
-        Assert.All(readAsOther, static import => Assert.Equal(["layout 36 frame 1", "layout 36 frame 2", "layout 36 frame 3"], import.Lines));
-        Assert.Equal(framesAsCounts == 36 ? [true] : [false], Matched(record, "p55-import-frames-as-01"));
-        Assert.Equal(framesAsCounts == 36 ? "3" : null, Observed(record, "c55-frames-as-44", "frame_count"));
-
-        // Every frame layout answered in full; the first other layout shows the behaviour.
+        // Every frame layout answered in full: the export, the import, the count and both frames.
         foreach (var layout in FrameLayoutNumbers)
         {
-            Assert.Equal([true], Matched(record, $"p55-export-{layout}"));
+            Assert.All(Matched(record, $"p55-export-{layout}"), Assert.True);
             Assert.Equal([true], Matched(record, $"p55-import-{layout}"));
             Assert.Equal("3", Observed(record, $"c55-count-{layout}", "frame_count"));
             Assert.Equal(layout == 36 ? null : "false", Observed(record, $"p55-export-{layout}", "data_file_equals_control"));
+            Assert.Equal([true, true], Matched(record, $"c55-frame-1-{layout}"));
+            Assert.Equal([true, true], Matched(record, $"c55-frame-2-{layout}"));
         }
 
-        Assert.Equal([behaviour is "every-layout-works" or "other-layouts-export-only"], Matched(record, "p55-export-01"));
+        Assert.Equal(("true", "as-expected"), (Observed(record, "p55-export-36", "data_file_written_by_step"), Observed(record, "p55-export-36", "data_file_fields")));
+
+        // The first other layout shows the behaviour. An export that failed evaluates nothing.
+        List<bool> firstOther = behaviour switch
+        {
+            "frame-layouts-only" => [],
+            "other-layouts-write-nothing" => [false, false],
+            _ => [true, true]
+        };
+        Assert.Equal(firstOther, Matched(record, "p55-export-01"));
         Assert.Equal(behaviour == "every-layout-works" ? StepClassification.Observed : StepClassification.PrerequisiteNotMet,
             Of(record, "c55-count-44").Classification);
+        if (behaviour == "every-layout-works")
+        {
+            // A layout of positions only gives the positions back and the rotated frame
+            // unturned: the count is three, and the rotation hypothesis still does not match.
+            Assert.Equal(("3", "second", "identity-instead"), (Observed(record, "c55-count-44", "frame_count"),
+                Observed(record, "c55-frame-1-44", "frame_is"), Observed(record, "c55-frame-1-44", "frame_rotation")));
+            Assert.Equal([true, false], Matched(record, "c55-frame-1-44"));
+            Assert.Equal([true, true], Matched(record, "c55-frame-2-44"));
+        }
+
         if (behaviour == "other-layouts-export-only")
         {
             Assert.Equal((ProbeOutcomeKind.MpFailed, StepClassification.Observed), (Of(record, "p55-import-01").Outcome!.Kind, Of(record, "p55-import-01").Classification));
@@ -2267,14 +2581,21 @@ public sealed class SessionSixProbeTests
             Assert.DoesNotContain("FS54", text, StringComparison.Ordinal);
             Assert.DoesNotContain("FS55", text, StringComparison.Ordinal);
             Assert.DoesNotContain("10.0 20.0", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("layout 36 frame", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("10.000000", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("90.000000", text, StringComparison.Ordinal);
             Assert.DoesNotContain(TestSupport.Sentinel, text, StringComparison.Ordinal);
         }
 
         Assert.Contains("FRAME-SET FILE: the harness writes the file, right before the step", dryRun, StringComparison.Ordinal);
         Assert.Contains("FRAME-SET FILE: the file does not exist", dryRun, StringComparison.Ordinal);
-        Assert.Contains("FRAME-SET FILE: the file an earlier export step of this run names; when it is absent or empty the step is never sent", dryRun, StringComparison.Ordinal);
-        Assert.Contains("and whether it equals the control export, never the path or content", dryRun, StringComparison.Ordinal);
+        Assert.Contains("FRAME-SET FILE: the file an earlier export step of this run names; sent only when that step was seen to write it " +
+            "and it is still that file (same presence, size and SHA-256, compared in memory); a file that changed stops the run", dryRun, StringComparison.Ordinal);
+        Assert.Contains(", whether the step wrote it, whether its fields are the known frames', and whether it equals the control export; a file over",
+            dryRun, StringComparison.Ordinal);
+        Assert.Contains("is not read, hashed or imported; never the path, content or hash", dryRun, StringComparison.Ordinal);
+        Assert.Contains("recorded frame_count = 3; otherwise never sent and recorded as prerequisite-not-met", dryRun, StringComparison.Ordinal);
+        Assert.Contains("prints that folder's exact name when it ends. Only that one folder is the run's to delete afterwards, never by a wildcard.",
+            dryRun, StringComparison.Ordinal);
     }
 
     // Unknown outcomes and the record
@@ -2287,10 +2608,11 @@ public sealed class SessionSixProbeTests
     [InlineData("worker", 53, "p53-relationships-omit-clear")]
     [InlineData("public-api", 52, "p52-zyz-first")]
     [InlineData("public-api", 54, "p54-export-other-layout")]
-    [InlineData("public-api", 54, "p54-import-frames-as-other")]
+    [InlineData("public-api", 54, "p54-reimport-other-layout")]
+    [InlineData("public-api", 54, "c54-reimport-frame-layout-frame-1")]
     [InlineData("public-api", 55, "p55-export-01")]
     [InlineData("public-api", 55, "p55-import-37")]
-    [InlineData("public-api", 55, "p55-import-frames-as-01")]
+    [InlineData("public-api", 55, "c55-frame-2-01")]
     public async Task AnUnknownOutcomeOfASessionSixStepStopsTheRunAndIsNeverReplayed(string phase, int probe, string id)
     {
         foreach (var unknown in new[]
@@ -2336,8 +2658,8 @@ public sealed class SessionSixProbeTests
         Assert.Equal(["p51-copy-signed-x"], unsent.GetProperty("only_after_success_of").EnumerateArray().Select(static id => id.GetString()));
         Assert.Empty(steps["p51-copy-signed-x"].GetProperty("only_after_success_of").EnumerateArray());
         Assert.Contains("| `c51-copy-signed-x` |", workerMarkdown, StringComparison.Ordinal);
-        Assert.Contains("Not run: a step it is sent only after did not succeed, or the file an earlier step was to produce is absent; not sent and not a pass.",
-            workerMarkdown, StringComparison.Ordinal);
+        Assert.Contains("Not run: a step it is sent only after did not succeed or did not record what it waits for, " +
+            "or the file an earlier step was to produce was not seen written; not sent and not a pass.", workerMarkdown, StringComparison.Ordinal);
         Assert.Contains("That is not a pass, and it is not an answer to the step's own question.", workerMarkdown, StringComparison.Ordinal);
 
         // Each pair's varied step is recorded with the family the target does not ship, and its control as shipped.
@@ -2348,15 +2670,20 @@ public sealed class SessionSixProbeTests
         Assert.Equal("shipped", steps[$"p51-radial-{Word(Other(radialSent))}-z"].GetProperty("variant").GetProperty("kind").GetString());
         Assert.Equal("shipped", steps[$"p51-copy-{Word(Other(copySent))}-x"].GetProperty("variant").GetProperty("kind").GetString());
 
-        // Probe 53: the answer a control requires, and the count the operator gave.
-        Assert.Equal("highlights-2", steps["p53-objects-highlight"].GetProperty("required_operator_detail").GetString());
+        // Probe 53: the answer each control requires, what the operator reported, and what the
+        // varied step did between the report before it and the report after it.
+        Assert.Equal("highlights-1-first", steps["p53-objects-highlight-first"].GetProperty("required_operator_detail").GetString());
+        Assert.Equal("highlights-2", steps["p53-objects-highlight-second"].GetProperty("required_operator_detail").GetString());
         Assert.Equal(JsonValueKind.Null, steps["p53-objects-omit-clear"].GetProperty("required_operator_detail").ValueKind);
         Assert.Equal("omit-argument", steps["p53-objects-omit-clear"].GetProperty("variant").GetProperty("kind").GetString());
-        Assert.Equal("0", steps["p53-objects-omit-clear"].GetProperty("outcome").GetProperty("observations")
-            .GetProperty(OperatorObservationText.HighlightCountKey).GetString());
+        var omitted = steps["p53-objects-omit-clear"].GetProperty("outcome").GetProperty("observations");
+        Assert.Equal(("0", "2", "cleared-all-shown"), (omitted.GetProperty(OperatorObservationText.HighlightCountKey).GetString(),
+            omitted.GetProperty(HighlightEffect.BeforeKey).GetString(), omitted.GetProperty(HighlightEffect.EffectKey).GetString()));
         Assert.Equal("none highlights-0", Assert.Single(steps["p53-objects-omit-clear"].GetProperty("operator_observations").EnumerateArray())
             .GetProperty("text").GetString());
         Assert.Equal(JsonValueKind.Null, steps["p53-objects-omit-clear"].GetProperty("data_file").ValueKind);
+        Assert.Equal((false, true), (steps["p53-objects-highlight-first"].GetProperty("derives_flags").GetBoolean(),
+            steps["p53-objects-omit-clear"].GetProperty("derives_flags").GetBoolean()));
 
         // Probe 54: each file's role, never its name.
         var publicPlan = Select(ProbePhase.PublicApi, 52, 54);
@@ -2364,16 +2691,29 @@ public sealed class SessionSixProbeTests
         var publicJson = ProbeRecorder.ToJson(publicRecord);
         using var publicDocument = JsonDocument.Parse(publicJson);
         var publicSteps = publicDocument.RootElement.GetProperty("steps").EnumerateArray().ToDictionary(static step => step.GetProperty("id").GetString()!);
-        (string?, bool) File(string id) => (publicSteps[id].GetProperty("data_file").GetProperty("role").GetString(),
-            publicSteps[id].GetProperty("data_file").GetProperty("compares_with_control").GetBoolean());
+        (string?, bool, bool) File(string id) => (publicSteps[id].GetProperty("data_file").GetProperty("role").GetString(),
+            publicSteps[id].GetProperty("data_file").GetProperty("compares_with_control").GetBoolean(),
+            publicSteps[id].GetProperty("data_file").GetProperty("checks_fields").GetBoolean());
 
         Assert.True(publicRecord.Completed);
-        Assert.Equal(("harness-written", false), File("p54-import-harness-frames"));
-        Assert.Equal(("absent-before", false), File("p54-export-frame-layout"));
-        Assert.Equal(("absent-before", true), File("p54-export-other-layout"));
-        Assert.Equal(("produced-earlier", false), File("p54-reimport-frame-layout"));
+        Assert.Equal(("harness-written", false, false), File("p54-import-harness-frames"));
+        Assert.Equal(("absent-before", false, true), File("p54-export-frame-layout"));
+        Assert.Equal(("absent-before", true, true), File("p54-export-other-layout"));
+        Assert.Equal(("produced-earlier", false, false), File("p54-reimport-frame-layout"));
         Assert.Equal(JsonValueKind.Null, publicSteps["c54-harness-frames"].GetProperty("data_file").ValueKind);
         Assert.Equal("prerequisite-not-met", publicSteps["p54-reimport-other-layout"].GetProperty("classification").GetString());
+
+        // A frame read: what it waited for, and flags only for what it read.
+        var read = publicSteps["c54-reimport-frame-layout-frame-1"];
+        Assert.Equal(
+        [
+            "c54-reimport-frame-layout frame_count 3", "c54-harness-frame-1 frame_data as-expected", "c54-harness-frame-2 frame_data as-expected"
+        ], read.GetProperty("only_after_observation").EnumerateArray().Select(static needed =>
+            $"{needed.GetProperty("step").GetString()} {needed.GetProperty("key").GetString()} {needed.GetProperty("value").GetString()}"));
+        Assert.Equal(["frame_data", "frame_is", "frame_position", "frame_position_known", "frame_readable", "frame_reading", "frame_rotation"],
+            read.GetProperty("outcome").GetProperty("observations").EnumerateObject().Select(static flag => flag.Name)
+                .Where(static name => name.StartsWith("frame_", StringComparison.Ordinal)));
+        Assert.Empty(publicSteps["p54-export-other-layout"].GetProperty("only_after_observation").EnumerateArray());
         Assert.Equal("repeats-first", (await Run(Select(ProbePhase.PublicApi, 52), new World { Euler = "repeats-first" })).Record.Steps
             .Single(static step => step.Step.Id == "p52-zxz-first").Outcome!.Observations["second_rz_retrieval"]);
         Assert.DoesNotContain(TestSupport.Sentinel, workerJson + workerMarkdown + publicJson + ProbeRecorder.ToMarkdown(publicRecord), StringComparison.Ordinal);
@@ -2388,8 +2728,7 @@ public sealed class SessionSixProbeTests
             .Concat(typeof(SessionSixNames).GetFields(BindingFlags.Public | BindingFlags.Static))
             .Where(static field => field.IsLiteral).Select(static field => (string)field.GetRawConstantValue()!)
             .Concat([SessionSixNames.SignedCopy(string.Empty), SessionSixNames.UnsignedCopy(string.Empty), SessionSixNames.SignedRadialGroup(string.Empty),
-                SessionSixNames.UnsignedRadialGroup(string.Empty), SessionSixNames.SweepImportedFrameSet(string.Empty),
-                SessionSixNames.SweepFramesAsFrameSet(string.Empty)])
+                SessionSixNames.UnsignedRadialGroup(string.Empty), SessionSixNames.SweepImportedFrameSet(string.Empty)])
             .ToList();
         var steps = new[] { ProbePhase.PublicApi, ProbePhase.Worker }
             .SelectMany(static phase => ProbeCatalog.Create(phase, TestSupport.SentinelManifest(), InteractionModeSettings.Placeholder))
@@ -2538,8 +2877,23 @@ public sealed class SessionSixProbeTests
             return "p53-<k>-" + id[(id.IndexOf('-', 4) + 1)..];
         }
 
-        return id.StartsWith("p55-export-", StringComparison.Ordinal) || id.StartsWith("p55-import-frames-as-", StringComparison.Ordinal) ||
-            id.StartsWith("c55-count-", StringComparison.Ordinal) || id.StartsWith("c55-frames-as-", StringComparison.Ordinal) ||
+        // A frame read is written with its read number as a pattern, and probe 55's with its layout too.
+        if (id.StartsWith("c55-frame-", StringComparison.Ordinal))
+        {
+            return "c55-frame-<i>-<nn>";
+        }
+
+        if (id.StartsWith("c54-", StringComparison.Ordinal) && id.Contains("-frame-", StringComparison.Ordinal) && char.IsAsciiDigit(id[^1]))
+        {
+            return id[..^1] + "<i>";
+        }
+
+        if (id.StartsWith("c55-harness-frame-", StringComparison.Ordinal))
+        {
+            return id[..^1] + "<i>";
+        }
+
+        return id.StartsWith("p55-export-", StringComparison.Ordinal) || id.StartsWith("c55-count-", StringComparison.Ordinal) ||
             (id.StartsWith("p55-import-", StringComparison.Ordinal) && char.IsAsciiDigit(id[^1]))
             ? id[..^2] + "<nn>"
             : id;
@@ -2548,7 +2902,10 @@ public sealed class SessionSixProbeTests
     private static readonly string[] UnansweredRows = ["| 51 |", "| 52 |", "| 53 |", "| 54, 55 |", "| 55 |"];
 
     private static readonly string[] WordsThatAreNotAnswers =
-        ["`inconclusive`", "`other-value`", "`no-control`", "`invalid-comparison`", "`repeats-first`", "`other`"];
+    [
+        "`inconclusive`", "`other-value`", "`no-control`", "`invalid-comparison`", "`repeats-first`", "`other`", "`not-evaluated`", "`not-attributed`",
+        "`unverified`", "`not-as-expected`", "`not-compared`", "`prerequisite-not-met`"
+    ];
 
     [Fact]
     public void TheRunbookNamesEverySessionSixStepItsCheckpointsAndWhatTheProbesCannotAnswer()
@@ -2560,14 +2917,16 @@ public sealed class SessionSixProbeTests
         var steps = worker.Steps.Concat(publicPlan.Steps).Where(static step => IsSessionSix(step) || step.PreparesProbes.Contains("51")).ToList();
 
         // Every planned step is in the probe table, and every pattern there is a planned step.
-        Assert.Equal(31 + 13 + 8 + 12 + 206, steps.Count);
+        Assert.Equal(31 + 15 + 8 + 18 + 224, steps.Count);
         var forms = steps.Select(static step => RunbookForm(step.Id)).Distinct(StringComparer.Ordinal).ToList();
-        Assert.Equal(15 + 7 + 2 + 12 + 7, forms.Count);
+        Assert.Equal(15 + 8 + 2 + 14 + 7, forms.Count);
         Assert.All(forms, form => Assert.Contains("`" + form + "`", section, StringComparison.Ordinal));
         Assert.Equal("p51-copy-unsigned-<a>", RunbookForm("p51-copy-unsigned-z"));
         Assert.Equal("p52-<s>-<r>-inverse", RunbookForm("p52-zyz-second-inverse"));
         Assert.Equal("p53-<k>-omit-clear", RunbookForm("p53-relationships-omit-clear"));
-        Assert.Equal("p55-import-frames-as-<nn>", RunbookForm("p55-import-frames-as-44"));
+        Assert.Equal("c55-frame-<i>-<nn>", RunbookForm("c55-frame-2-44"));
+        Assert.Equal("c54-reimport-other-layout-frame-<i>", RunbookForm("c54-reimport-other-layout-frame-1"));
+        Assert.Equal("c55-harness-frame-<i>", RunbookForm("c55-harness-frame-2"));
         Assert.Equal("p55-import-<nn>", RunbookForm("p55-import-36"));
         Assert.Equal("p55-import-harness-frames", RunbookForm("p55-import-harness-frames"));
 
@@ -2581,9 +2940,34 @@ public sealed class SessionSixProbeTests
         Assert.All(OperatorObservationText.HighlightCounts, word => Assert.Contains("`" + word + "`", section, StringComparison.Ordinal));
         Assert.Contains("`" + ProbeSession.OperatorDetailStop + "`", section, StringComparison.Ordinal);
         Assert.Contains("`" + ProbeSession.DataFileStop + "`", section, StringComparison.Ordinal);
+        Assert.Contains("`" + ProbeSession.DataFileChangedStop + "`", section, StringComparison.Ordinal);
         Assert.Contains("`" + ProbeSession.UnknownOutcomeStop + "`", section, StringComparison.Ordinal);
+        Assert.Contains("`" + ProbeSession.OperatorStopSignalStop + "`", section, StringComparison.Ordinal);
+        Assert.Contains("`" + ProbeSession.OperatorStopPendingCode + "`", section, StringComparison.Ordinal);
         Assert.Contains("`prerequisite-not-met`", section, StringComparison.Ordinal);
-        Assert.Contains("`" + ProbeFileArea.FrameSetDirectoryPrefix + "*`", section, StringComparison.Ordinal);
+
+        // The run's own scratch folder is named by the harness and never matched by a wildcard,
+        // and the operator's stop file is named exactly.
+        Assert.DoesNotContain(ProbeFileArea.FrameSetDirectoryPrefix + "*", runbook, StringComparison.Ordinal);
+        Assert.Contains("`" + FileOperatorConsole.DirectoryName + "\\" + FileOperatorConsole.OperatorStopFileName + "`", section, StringComparison.Ordinal);
+
+        // Every flag a session 6 step can record is named, so no record holds a word the runbook does not explain.
+        Assert.All(
+            new[]
+            {
+                HighlightEffect.BeforeKey, HighlightEffect.EffectKey, HighlightEffect.ReasonKey, "data_file_written_by_step", "data_file_fields",
+                "data_file_positions", "data_file_frame_names", "data_file_equals_control", "frame_count", "frame_is", "frame_position_known",
+                "frame_position", "frame_rotation", "frame_data", "frame_reading", "convention", "second_rz_retrieval", "matrix_candidate",
+                "matrix_second_matches_sent", "complement_candidate", "complement_rule", "complement_agrees_with_matrix"
+            },
+            key => Assert.Contains("`" + key + "`", section, StringComparison.Ordinal));
+        Assert.All(
+            new[]
+            {
+                HighlightEffect.ClearedAllShown, HighlightEffect.ClearedFirstKeptSecond, HighlightEffect.ClearedSecondKeptFirst, HighlightEffect.NoChange,
+                "step-did-not-succeed", "before-state-unknown", "no-operator-count", "no-visible-before-state"
+            },
+            word => Assert.Contains("`" + word + "`", section, StringComparison.Ordinal));
 
         // Probe 51: which step of a pair is varied depends on what the build ships, so both
         // variation kinds are named, each with what the dry run prints for it.

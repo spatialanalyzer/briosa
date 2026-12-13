@@ -17,6 +17,11 @@ namespace Briosa.LicensedProbes;
 /// two ways to derive it. Probe 53 (worker) clears highlights with the list setter skipped.
 /// Probes 54 and 55 (public) export and import a frame set in frame layouts and in the other
 /// layouts of the same value domain.
+///
+/// A step's flag supports a conclusion only when the step succeeded and its measurement can
+/// tell the answers apart. A step that failed, a state nobody saw, a file that only exists and
+/// a frame set that only has the right count are recorded as what they are, and none of them
+/// matches a hypothesis.
 /// </summary>
 internal static partial class ProbeCatalog
 {
@@ -60,8 +65,27 @@ internal static partial class ProbeCatalog
     public const string HighlightCountProbe = "53";
 
     /// <summary>
-    /// Probe 53: a step after which the operator reports how many of its two harness items show
-    /// a highlight. No shipped getter reads highlight state, so this count is the measurement.
+    /// Session 6 (#573): a step of probes 51 to 55. At its checkpoints the operator is never asked
+    /// to dismiss a dialog, and no answer can say that one was seen or dismissed: anything that
+    /// blocks is signalled with the operator's stop file.
+    /// </summary>
+    public static bool IsSessionSix(ProbeStep step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return step.Probe is "51" or "52" or "53" or "54" or "55";
+    }
+
+    /// <summary>Probe 53: the items a highlight request names, in order; empty for any other request.</summary>
+    public static IReadOnlyList<string> HighlightedNames(IMessage request) => request switch
+    {
+        Api.HighlightObjectsRequest objects => [.. objects.ObjectNames.Select(static name => name.ObjectName)],
+        Api.HighlightRelationshipsRequest relationships => [.. relationships.Relationships.Select(static name => name.ItemName)],
+        _ => []
+    };
+
+    /// <summary>
+    /// Probe 53: a step after which the operator reports which of the probe's two harness items
+    /// show a highlight. No shipped getter reads highlight state, so this report is the measurement.
     /// </summary>
     public static bool AsksHighlightCount(ProbeStep step)
     {
@@ -71,18 +95,19 @@ internal static partial class ProbeCatalog
     }
 
     // Probes 54 and 55: the frames of the harness's own frame-set file, in the first frame
-    // layout (frame name, position, three fixed angles; the optional timestamp left out).
+    // layout (frame name, position, three fixed angles; the optional timestamp left out). The
+    // frames themselves are FrameSetData.Frames, which every later comparison uses too.
     public const int HarnessFrameCount = 3;
 
-    public static IReadOnlyList<string> HarnessFrameLines(string prefix) =>
-    [
-        $"{prefix}A 10.0 20.0 30.0 0.0 0.0 0.0",
-        $"{prefix}B 40.0 50.0 60.0 0.0 0.0 90.0",
-        $"{prefix}C 70.0 80.0 90.0 0.0 0.0 0.0"
-    ];
+    public static IReadOnlyList<string> HarnessFrameLines(string prefix) => FrameSetData.FrameLines(prefix);
 
-    // Probe 54: three positions in the plainest layout that is not a frame layout.
-    public static IReadOnlyList<string> HarnessPointLines { get; } = ["10.0 20.0 30.0", "40.0 50.0 60.0", "70.0 80.0 90.0"];
+    // Probe 54: the same three positions in the plainest layout that is not a frame layout.
+    public static IReadOnlyList<string> HarnessPointLines => FrameSetData.PositionLines;
+
+    // Probes 54 and 55: the two indices at which a frame of a three-frame set is read. Both name
+    // a frame whether the first index is zero or one, and one of the two frames read is the
+    // turned one either way. No other index is ever sent.
+    public static IReadOnlyList<int> FrameReadIndices { get; } = [1, 2];
 
     // The eight frame layouts of the shared file format domain, and the other 36 layouts of it.
     // The shipped mappings of both frame-set operations send any of the 44.
@@ -386,12 +411,16 @@ internal static partial class ProbeCatalog
         }
     }
 
-    // Probe 53 (worker): does a highlight step with its list setter skipped and the flag false
-    // clear the highlights? For objects and then for relationships: both harness items are
-    // highlighted and the operator must report both (or the run stops); the varied step follows;
-    // both are highlighted again; then the shipped named clear of one item, the shipped empty
-    // list, and the shipped named clear of both. After every step the operator reports how many
-    // of the two items show a highlight, and that count joins the step's observations.
+    // Probe 53 (worker): what does a highlight step with its list setter skipped and the flag
+    // false do? For objects and then for relationships: the first item is highlighted by a call
+    // of its own and the operator must report exactly it; the second by another call of its own,
+    // and the operator must report both (or the run stops). So the last list any call named
+    // holds only the second item, and the varied step can show whether it clears everything, only
+    // the item of that last list, or nothing. Both are highlighted again; then the shipped named
+    // clear of the first item, the shipped empty list, and the shipped named clear of both. After
+    // every step the operator reports which items show a highlight. What a clearing step did is
+    // worked out from the report before it and the report after it (see HighlightEffect), and
+    // only that effect is a hypothesis: never the count alone.
     private static void AddHighlightOmitProbe(StepList steps)
     {
         // The relationship list needs two relationships. R1 is the fixture's; the second is a
@@ -405,112 +434,149 @@ internal static partial class ProbeCatalog
         steps.Add(RequiresMpCodeTwo(steps.NewProbe("p53-relationship", "53", "Construct the second harness relationship the highlight steps name",
             ProbeOperations.MakeGeometryFitOnlyRelationship, fit)));
 
+        // The words themselves are in the rule every checkpoint states; a purpose holds no digit.
         static string Asks(string items) =>
-            $" (operator: add how many of the step's two {items} show a highlight, as highlights-<count>)";
-        static ProbeHypothesis Shown(string label, int count) =>
-            new(label, OperatorObservationText.HighlightCountKey, Observations.Count(count));
+            $" (operator: add the word for which of the two {items} show a highlight: neither, the first only, the second only, or both)";
+        static ProbeHypothesis Effect(string label, string effect) => new(label, HighlightEffect.EffectKey, effect);
 
         void Sequence(
-            string kind, string items, string listLabel, ProbeOperation operation, Func<bool, int, IMessage> request, params string[] first)
+            string kind, string items, string listLabel, ProbeOperation operation, Func<bool, bool, bool, IMessage> request, params string[] first)
         {
             var asks = Asks(items);
-            var highlight = $"p53-{kind}-highlight";
+            var highlightFirst = $"p53-{kind}-highlight-first";
+            var highlightSecond = $"p53-{kind}-highlight-second";
+            var omit = $"p53-{kind}-omit-clear";
             var rehighlight = $"p53-{kind}-rehighlight";
-            steps.Add(steps.NewControl(highlight, "53", $"Highlight both {items}; the run stops unless the operator reports both" + asks,
-                operation, request(true, 2)) with
+            var clearOne = $"p53-{kind}-named-clear-one";
+            var clearEmpty = $"p53-{kind}-empty-clear";
+            steps.Add(steps.NewControl(highlightFirst, "53",
+                $"Highlight the first of the two {items} by name; the run stops unless the operator reports exactly it" + asks,
+                operation, request(true, true, false)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                RequiredOperatorDetail = OperatorObservationText.HighlightCount(2),
+                RequiredOperatorDetail = OperatorObservationText.HighlightsFirstOnly,
                 Prerequisites = first
             });
-            steps.Add(steps.NewVariant($"p53-{kind}-omit-clear", "53", "The same operation with the list setter skipped and the flag false" + asks,
-                operation, request(false, 0), CommandVariant.Omit(listLabel)) with
+            steps.Add(steps.NewControl(highlightSecond, "53",
+                $"Highlight the second of the two {items} by name, in a call of its own; the run stops unless the operator reports both" + asks,
+                operation, request(true, false, true)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                Hypotheses = [Shown("skipping the list setter cleared both highlights", 0)],
-                Prerequisites = [highlight]
+                RequiredOperatorDetail = OperatorObservationText.HighlightsBoth,
+                Derives = HighlightEffect.After(highlightFirst, clears: false),
+                Prerequisites = [highlightFirst]
             });
-            steps.Add(steps.NewControl(rehighlight, "53", $"Highlight both {items} again; the run stops unless the operator reports both" + asks,
-                operation, request(true, 2)) with
+            steps.Add(steps.NewVariant(omit, "53",
+                "The same operation with the list setter skipped and the flag false; the last list a call named holds only the second item" + asks,
+                operation, request(false, false, false), CommandVariant.Omit(listLabel)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                RequiredOperatorDetail = OperatorObservationText.HighlightCount(2),
-                Prerequisites = [$"p53-{kind}-omit-clear"]
+                Hypotheses =
+                [
+                    Effect("skipping the list setter cleared both highlights", HighlightEffect.ClearedAllShown),
+                    Effect("skipping the list setter cleared only the item the last list named", HighlightEffect.ClearedSecondKeptFirst)
+                ],
+                Derives = HighlightEffect.After(highlightSecond, clears: true),
+                Prerequisites = [highlightSecond]
             });
-            steps.Add(steps.NewProbe($"p53-{kind}-named-clear-one", "53", "Clear the highlight of the first item by name (shipped sequence)" + asks,
-                operation, request(false, 1)) with
+            steps.Add(steps.NewControl(rehighlight, "53", $"Highlight both {items} by name; the run stops unless the operator reports both" + asks,
+                operation, request(true, true, true)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                Hypotheses = [Shown("the named clear removed one highlight and left the other", 1)],
+                RequiredOperatorDetail = OperatorObservationText.HighlightsBoth,
+                Derives = HighlightEffect.After(omit, clears: false),
+                Prerequisites = [omit]
+            });
+            steps.Add(steps.NewProbe(clearOne, "53", "Clear the highlight of the first item by name (shipped sequence)" + asks,
+                operation, request(false, true, false)) with
+            {
+                Checkpoints = OperatorCheckpoint.After,
+                Hypotheses = [Effect("the named clear removed the first item's highlight and left the second", HighlightEffect.ClearedFirstKeptSecond)],
+                Derives = HighlightEffect.After(rehighlight, clears: true),
                 Prerequisites = [rehighlight]
             });
-            steps.Add(steps.NewProbe($"p53-{kind}-empty-clear", "53", "The shipped request that clears all highlights: an empty list and the flag false" + asks,
-                operation, request(false, 0)) with
+            steps.Add(steps.NewProbe(clearEmpty, "53", "The shipped request that clears all highlights: an empty list and the flag false" + asks,
+                operation, request(false, false, false)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                Hypotheses = [Shown("the empty list cleared the remaining highlight", 0)],
-                Prerequisites = [$"p53-{kind}-named-clear-one"]
+                Hypotheses = [Effect("the empty list cleared every highlight that was shown", HighlightEffect.ClearedAllShown)],
+                Derives = HighlightEffect.After(clearOne, clears: true),
+                Prerequisites = [clearOne]
             });
             steps.Add(steps.NewProbe($"p53-{kind}-named-clear-all", "53", "Clear the highlights of both items by name (shipped sequence)" + asks,
-                operation, request(false, 2)) with
+                operation, request(false, true, true)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
-                Hypotheses = [Shown("the named clear left no highlight", 0)],
-                Prerequisites = [$"p53-{kind}-empty-clear"]
+                Hypotheses = [Effect("the named clear of both removed every highlight that was shown", HighlightEffect.ClearedAllShown)],
+                Derives = HighlightEffect.After(clearEmpty, clears: true),
+                Prerequisites = [clearEmpty]
             });
         }
 
-        Sequence("objects", "harness planes", HighlightObjectsListLabel, ProbeOperations.HighlightObjects, static (highlight, named) =>
+        static IEnumerable<string> Named(bool first, bool second, string firstName, string secondName) =>
+            new[] { (first, firstName), (second, secondName) }.Where(static item => item.Item1).Select(static item => item.Item2);
+
+        Sequence("objects", "harness planes", HighlightObjectsListLabel, ProbeOperations.HighlightObjects, static (highlight, first, second) =>
         {
             var request = new Api.HighlightObjectsRequest { HighLightObjects = highlight };
-            request.ObjectNames.AddRange(new[] { FixtureNames.PlaneA, FixtureNames.PlaneB }.Take(named)
+            request.ObjectNames.AddRange(Named(first, second, FixtureNames.PlaneA, FixtureNames.PlaneB)
                 .Select(static name => Object(name, Api.ObjectType.Plane)));
             return request;
         });
-        Sequence("relationships", "harness relationships", HighlightRelationshipsListLabel, ProbeOperations.HighlightRelationships, static (highlight, named) =>
+        Sequence("relationships", "harness relationships", HighlightRelationshipsListLabel, ProbeOperations.HighlightRelationships, static (highlight, first, second) =>
         {
             var request = new Api.HighlightRelationshipsRequest { HighLightRelationships = highlight };
-            request.Relationships.AddRange(new[] { FixtureNames.Relationship, SessionSixNames.HighlightRelationship }.Take(named)
+            request.Relationships.AddRange(Named(first, second, FixtureNames.Relationship, SessionSixNames.HighlightRelationship)
                 .Select(Relationship));
             return request;
         }, "p53-relationship", "p53-objects-named-clear-all");
     }
 
-    // Probe 54: one frame layout against one other layout, in each direction. The harness
-    // writes a small frame-set file and imports it; that frame set must hold its three frames,
-    // or the run stops. It is exported in the frame layout (the control, which must write its
-    // file) and in the other layout. Then four imports, each into a frame set of its own: the
-    // control export in the frame layout, the control export read with the other layout, a
-    // harness file of positions in the other layout, and the other layout's own export. Each
-    // import's frame set is counted only after that import succeeded.
+    // Probe 54: one frame layout against one other layout. The harness writes a small frame-set
+    // file and imports it; that frame set must hold its three frames, or the run stops, and two
+    // of its frames are read back and compared with the known frames (the control of every later
+    // frame read). It is exported in the frame layout (the control export, which the step must be
+    // seen to write) and in the other layout; the content of both is compared with the known
+    // frames. Then three imports, each into a frame set of its own and each of a file in its own
+    // layout: the control export, a harness file of positions in the other layout, and the other
+    // layout's own export. Each import's frame set is counted only after that import succeeded,
+    // and two of its frames are read only after that count was three.
+    //
+    // No step imports a file with another layout than the one that wrote it: what such an import
+    // does with the first frame layout's text says nothing the record could verify.
     private static void AddFrameSetLayoutProbe(StepList steps, ProbeFileArea area)
     {
         const string source = SessionSixNames.FrameSet;
         var control = new ProbeDataFileControl();
-        AddHarnessFrameSet(steps, area, "54", source, "p54-harness-frames.txt", "c54-harness-frames");
+        var controls = AddHarnessFrameSet(steps, area, "54", source, "p54-harness-frames.txt", "c54-harness-frames", "c54-harness-frame");
 
-        var frameFile = ProbeDataFile.AbsentBefore(area, "p54-export-frame-layout.txt", captures: control);
-        steps.Add(steps.NewControl("p54-export-frame-layout", "54", "Export the harness frame set in a frame layout (the control; it must write its file)",
+        var frameFile = ProbeDataFile.AbsentBefore(area, "p54-export-frame-layout.txt", captures: control,
+            fields: static content => FrameSetData.FileFields(content, source));
+        steps.Add(steps.NewControl("p54-export-frame-layout", "54", "Export the harness frame set in a frame layout (the control; the step must be seen to write its file)",
             ProbeOperations.ExportAsciiFrameSet, Export(source, frameFile, ControlFrameLayout)) with
         {
             DataFile = frameFile,
             Requirement = WroteItsFile,
-            Hypotheses = [new ProbeHypothesis("one line for each frame", "data_file_content_lines", Observations.Count(HarnessFrameCount))],
+            Hypotheses = [FileHoldsKnownFrames],
             Prerequisites = ["c54-harness-frames"]
         });
-        var otherFile = ProbeDataFile.AbsentBefore(area, "p54-export-other-layout.txt", comparesWith: control);
+        var otherFile = ProbeDataFile.AbsentBefore(area, "p54-export-other-layout.txt", comparesWith: control,
+            fields: static content => FrameSetData.FileFields(content, framePrefix: null));
         steps.Add(steps.NewProbe("p54-export-other-layout", "54", "Export the same frame set in a layout that is not a frame layout",
             ProbeOperations.ExportAsciiFrameSet, Export(source, otherFile, ComparedOtherLayout)) with
         {
             DataFile = otherFile,
             Checkpoints = OperatorCheckpoint.After,
-            Hypotheses = [new ProbeHypothesis("the layout wrote a file", "data_file_exists_after", "true")],
+            Hypotheses = [StepWroteItsFile, FileHoldsKnownFrames],
             Prerequisites = ["p54-export-frame-layout"]
         });
 
-        void Import(string suffix, string purpose, ProbeDataFile file, Api.AsciiFileFormat layout, string frameSet, bool watched, string? producer)
+        void Import(
+            string suffix, string purpose, ProbeDataFile file, Api.AsciiFileFormat layout, string frameSet, bool watched, bool withRotation,
+            string? producer)
         {
             var id = $"p54-{suffix}";
+            var count = $"c54-{suffix}";
             var checkpoint = watched ? OperatorCheckpoint.After : OperatorCheckpoint.None;
             steps.Add(steps.NewProbe(id, "54", purpose, ProbeOperations.ImportAsciiPredefinedFrameSetFormats, FrameSetImport(file, layout, frameSet)) with
             {
@@ -520,7 +586,7 @@ internal static partial class ProbeCatalog
                 Prerequisites = producer is null ? ["c54-harness-frames"] : [producer],
                 OnlyAfterSuccessOf = producer is null ? [] : [producer]
             });
-            steps.Add(CountCheck(steps, $"c54-{suffix}", "Count the frames in the frame set that import named",
+            steps.Add(CountCheck(steps, count, "Count the frames in the frame set that import named",
                 ProbeOperations.GetNumberOfFramesInFrameSet, FrameCount(frameSet)) with
             {
                 Checkpoints = checkpoint,
@@ -528,52 +594,55 @@ internal static partial class ProbeCatalog
                 Prerequisites = [id],
                 OnlyAfterSuccessOf = [id]
             });
+            AddFrameReads(steps, count + "-frame", static index => Observations.Count(index), frameSet, withRotation, count, controls);
         }
 
         Import("reimport-frame-layout", "Import the control export in the frame layout it was written in",
-            ProbeDataFile.ProducedBy(frameFile), ControlFrameLayout, SessionSixNames.ReimportedFrameSet, watched: false, "p54-export-frame-layout");
-        Import("import-frames-as-other", "Import the control export, read with the layout that is not a frame layout",
-            ProbeDataFile.ProducedBy(frameFile), ComparedOtherLayout, SessionSixNames.FramesAsOtherFrameSet, watched: true, "p54-export-frame-layout");
+            ProbeDataFile.ProducedBy(frameFile), ControlFrameLayout, SessionSixNames.ReimportedFrameSet, watched: false, withRotation: true,
+            "p54-export-frame-layout");
         Import("import-harness-other", "Import a harness file of three positions in the layout that is not a frame layout",
             ProbeDataFile.HarnessWritten(area, "p54-harness-positions.txt", HarnessPointLines), ComparedOtherLayout,
-            SessionSixNames.HarnessOtherFrameSet, watched: true, producer: null);
+            SessionSixNames.HarnessOtherFrameSet, watched: true, withRotation: false, producer: null);
         Import("reimport-other-layout", "Import the other layout's own export in that layout",
-            ProbeDataFile.ProducedBy(otherFile), ComparedOtherLayout, SessionSixNames.ReimportedOtherFrameSet, watched: true, "p54-export-other-layout");
+            ProbeDataFile.ProducedBy(otherFile), ComparedOtherLayout, SessionSixNames.ReimportedOtherFrameSet, watched: true, withRotation: true,
+            "p54-export-other-layout");
     }
 
     // Probe 55: every layout of the shared file format domain, the eight frame layouts first.
     // The harness frame set is exported in each layout to a file of its own; that file is then
-    // imported in the same layout, only after its export succeeded and wrote it; and the
-    // imported frame set is counted only after that import succeeded. A layout whose export
-    // wrote no file has no import of its own file, so each layout that is not a frame layout
-    // also reads a file that exists: the first frame layout's export, imported with that layout.
+    // imported in the same layout, only after its export succeeded and was seen to write it, and
+    // only while it is still the file that export's observation saw; the imported frame set is
+    // counted only after that import succeeded; and two of its frames are read and compared with
+    // the known frames only after that count was three. A layout whose export wrote no file has
+    // no import at all: no step reads another layout's file with it.
     private static void AddFrameSetLayoutSweepProbe(StepList steps, ProbeFileArea area)
     {
         const string source = SessionSixNames.SweepFrameSet;
         var control = new ProbeDataFileControl();
-        AddHarnessFrameSet(steps, area, "55", source, "p55-harness-frames.txt", "c55-harness-frames");
+        var controls = AddHarnessFrameSet(steps, area, "55", source, "p55-harness-frames.txt", "c55-harness-frames", "c55-harness-frame");
         ProbeHypothesis mp2 = new("MP code 2", ProbeOutcome.FactPrefix + "mp_result_code", "2");
         ProbeHypothesis everyFrame = new("the import made every frame", "frame_count", Observations.Count(HarnessFrameCount));
-        var controlExport = $"p55-export-{(int)ControlFrameLayout:00}";
-        ProbeDataFile? controlFile = null;
         foreach (var layout in FrameLayouts.Concat(OtherLayouts))
         {
             var number = ((int)layout).ToString("00", CultureInfo.InvariantCulture);
-            var isControl = layout == ControlFrameLayout;
-            var file = isControl
-                ? ProbeDataFile.AbsentBefore(area, $"p55-export-{number}.txt", captures: control)
-                : ProbeDataFile.AbsentBefore(area, $"p55-export-{number}.txt", comparesWith: control);
-            var isFrameLayout = FrameLayouts.Contains(layout);
-            var kind = isFrameLayout ? "a frame layout" : "not a frame layout";
-            controlFile ??= file;
+
+            // The two layouts whose form the harness knows on its own have their fields compared.
+            Func<byte[], IReadOnlyDictionary<string, string>>? fields = layout == ControlFrameLayout
+                ? static content => FrameSetData.FileFields(content, source)
+                : layout == ComparedOtherLayout ? static content => FrameSetData.FileFields(content, framePrefix: null) : null;
+            var file = layout == ControlFrameLayout
+                ? ProbeDataFile.AbsentBefore(area, $"p55-export-{number}.txt", captures: control, fields: fields)
+                : ProbeDataFile.AbsentBefore(area, $"p55-export-{number}.txt", comparesWith: control, fields: fields);
+            var kind = FrameLayouts.Contains(layout) ? "a frame layout" : "not a frame layout";
             var export = $"p55-export-{number}";
             var import = $"p55-import-{number}";
+            var count = $"c55-count-{number}";
             var frameSet = SessionSixNames.SweepImportedFrameSet(number);
             steps.Add(steps.NewProbe(export, "55", $"Export the harness frame set in the step's layout ({kind})",
                 ProbeOperations.ExportAsciiFrameSet, Export(source, file, layout)) with
             {
                 DataFile = file,
-                Hypotheses = [new ProbeHypothesis("the layout wrote a file", "data_file_exists_after", "true")],
+                Hypotheses = fields is null ? [StepWroteItsFile] : [StepWroteItsFile, FileHoldsKnownFrames],
                 Prerequisites = ["c55-harness-frames"]
             });
             var exported = ProbeDataFile.ProducedBy(file);
@@ -585,43 +654,25 @@ internal static partial class ProbeCatalog
                 Prerequisites = [export],
                 OnlyAfterSuccessOf = [export]
             });
-            steps.Add(CountCheck(steps, $"c55-count-{number}", "Count the frames in the frame set that import named",
+            steps.Add(CountCheck(steps, count, "Count the frames in the frame set that import named",
                 ProbeOperations.GetNumberOfFramesInFrameSet, FrameCount(frameSet)) with
             {
                 Hypotheses = [everyFrame],
                 Prerequisites = [import],
                 OnlyAfterSuccessOf = [import]
             });
-            if (isFrameLayout)
-            {
-                continue;
-            }
-
-            var framesAs = $"p55-import-frames-as-{number}";
-            var controlExported = ProbeDataFile.ProducedBy(controlFile);
-            var framesAsFrameSet = SessionSixNames.SweepFramesAsFrameSet(number);
-            steps.Add(steps.NewProbe(framesAs, "55", "Import the first frame layout's export, read with the step's layout (not a frame layout)",
-                ProbeOperations.ImportAsciiPredefinedFrameSetFormats, FrameSetImport(controlExported, layout, framesAsFrameSet)) with
-            {
-                DataFile = controlExported,
-                Hypotheses = [mp2],
-                Prerequisites = [controlExport],
-                OnlyAfterSuccessOf = [controlExport]
-            });
-            steps.Add(CountCheck(steps, $"c55-frames-as-{number}", "Count the frames in the frame set that import named",
-                ProbeOperations.GetNumberOfFramesInFrameSet, FrameCount(framesAsFrameSet)) with
-            {
-                Hypotheses = [everyFrame],
-                Prerequisites = [framesAs],
-                OnlyAfterSuccessOf = [framesAs]
-            });
+            AddFrameReads(steps, "c55-frame", index => $"{Observations.Count(index)}-{number}", frameSet, withRotation: true, count, controls);
         }
     }
 
     // No shipped operation constructs a frame set, so the harness writes its own file in the
     // first frame layout and imports it. The import must succeed with MP code 2 and the frame
     // set must hold exactly the file's frames; anything else stops the run before a step names it.
-    private static void AddHarnessFrameSet(StepList steps, ProbeFileArea area, string probe, string frameSet, string fileName, string countId)
+    // Two of its frames are then read back: the control of every later frame read. They show
+    // that an import of a known file gives the known frames, and how the getter returns them.
+    // Returns the ids of those two control reads.
+    private static List<string> AddHarnessFrameSet(
+        StepList steps, ProbeFileArea area, string probe, string frameSet, string fileName, string countId, string readPrefix)
     {
         var file = ProbeDataFile.HarnessWritten(area, fileName, HarnessFrameLines(frameSet));
         var import = $"p{probe}-import-harness-frames";
@@ -639,13 +690,59 @@ internal static partial class ProbeCatalog
                     string.Equals(count, Observations.Count(HarnessFrameCount), StringComparison.Ordinal)),
             Prerequisites = [import]
         });
+        return AddFrameReads(steps, readPrefix, static index => Observations.Count(index), frameSet, withRotation: true, countId, controls: []);
     }
 
-    private static ProbeRequirement WroteItsFile { get; } = new("the export wrote its file",
-        static (_, outcome) => outcome.Observations.TryGetValue("data_file_exists_after", out var exists) &&
-            string.Equals(exists, "true", StringComparison.Ordinal) &&
-            outcome.Observations.TryGetValue("data_file_content_lines", out var lines) &&
-            int.TryParse(lines, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0);
+    // Two reads of one frame set, at the two indices that name a frame under either index base.
+    // A read is sent only after the count step recorded three frames, after the read before it
+    // succeeded, and, for a frame set a later import made, after both control reads of the
+    // harness's own frame set recorded the known frames. Otherwise it is never sent: a read that
+    // cannot be compared is not worth a call that might fail. Returns the ids of the reads.
+    private static List<string> AddFrameReads(
+        StepList steps, string prefix, Func<int, string> suffix, string frameSet, bool withRotation, string countId, IReadOnlyList<string> controls)
+    {
+        var ids = new List<string>();
+        foreach (var index in FrameReadIndices)
+        {
+            var id = $"{prefix}-{suffix(index)}";
+            string[] after = [countId, .. ids.TakeLast(1)];
+            steps.Add(CountCheck(steps, id,
+                $"Read one frame of that frame set (the {(ids.Count == 0 ? "first" : "second")} of two reads) and compare it with the harness's known frames, in memory",
+                ProbeOperations.FrameSetTransformRead(FrameSetData.Reader(withRotation)), new Api.GetTransformForIthFrameInFrameSetRequest
+                {
+                    FrameSet = Object(frameSet, Api.ObjectType.FrameSet),
+                    FrameSetIndex = index
+                }) with
+            {
+                Hypotheses =
+                [
+                    new ProbeHypothesis("the frame is at a known frame's position", "frame_position_known", "true"),
+                    new ProbeHypothesis("with that frame's rotation", "frame_rotation", "as-expected")
+                ],
+                Prerequisites = [.. after, .. controls],
+                OnlyAfterSuccessOf = after,
+                OnlyAfterObservation =
+                [
+                    new RequiredObservation(countId, "frame_count", Observations.Count(HarnessFrameCount)),
+                    .. controls.Select(static control => new RequiredObservation(control, "frame_data", "as-expected"))
+                ]
+            });
+            ids.Add(id);
+        }
+
+        return ids;
+    }
+
+    // An export is seen to write its file when the step succeeded with MP code 2 and the file,
+    // absent before, is there afterwards with at least one line of content.
+    private static ProbeRequirement WroteItsFile { get; } = new("the export was seen to write its file",
+        static (_, outcome) => outcome.Observations.TryGetValue("data_file_written_by_step", out var written) &&
+            string.Equals(written, "true", StringComparison.Ordinal));
+
+    private static ProbeHypothesis StepWroteItsFile { get; } = new("the step wrote a file with content", "data_file_written_by_step", "true");
+
+    private static ProbeHypothesis FileHoldsKnownFrames { get; } =
+        new("the file holds the harness's known frames in the layout's fields", "data_file_fields", "as-expected");
 
     // Space separated, no format header, the documented default precision, never appended: the
     // file holds only what the layout writes for the three frames.
@@ -684,7 +781,6 @@ internal static class SessionSixNames
     public const string HighlightRelationship = "R53";
     public const string FrameSet = "FS54";
     public const string ReimportedFrameSet = "FS54R";
-    public const string FramesAsOtherFrameSet = "FS54P";
     public const string HarnessOtherFrameSet = "FS54H";
     public const string ReimportedOtherFrameSet = "FS54Q";
     public const string SweepFrameSet = "FS55";
@@ -698,6 +794,4 @@ internal static class SessionSixNames
     public static string UnsignedRadialGroup(string axis) => "P51RU" + axis;
 
     public static string SweepImportedFrameSet(string layoutNumber) => "FS55I" + layoutNumber;
-
-    public static string SweepFramesAsFrameSet(string layoutNumber) => "FS55F" + layoutNumber;
 }

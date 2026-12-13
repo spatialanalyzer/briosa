@@ -56,6 +56,14 @@ internal interface IOperatorConsole
     /// next check of it, nothing more is sent, started or terminated, not even a graceful stop.
     /// </summary>
     LicenseAbortSignal LicenseAbort { get; }
+
+    /// <summary>
+    /// The operator's stop signal (session 6, #573), raised by its signal file when SpatialAnalyzer
+    /// shows a license prompt or a dialog that blocks, or a step hangs. The session looks for it
+    /// before and after each step and while a step is pending; from the check that sees it, nothing
+    /// more is sent, started or terminated, and no step is sent again.
+    /// </summary>
+    OperatorStopSignal OperatorStop { get; }
 }
 
 /// <summary>A refusal before any planned step, with any identity observed during startup.</summary>
@@ -212,6 +220,20 @@ internal static class ProbeSession
     // requires (the highlights it must have made visible), so nothing later is sent.
     public const string OperatorDetailStop = "operator-observation-not-as-required";
 
+    // Session 6: the operator created the stop signal. Nothing more is sent, started or
+    // terminated, and no step is sent again. The reason the run would otherwise have stopped
+    // for, if any, is kept as superseded.
+    public const string OperatorStopSignalStop = "operator-stop-signal";
+
+    // Session 6: the step was pending when the operator's stop signal was seen and did not
+    // return within the signal's bounded wait. It may have run: its completion is unknown.
+    public const string OperatorStopPendingCode = "operator-stop-while-pending";
+
+    // Probes 54 and 55: the file an earlier export step wrote is not the file that step's
+    // observation saw (it appeared, changed, shrank, grew or went away since), so the import that
+    // names it is not sent and the run stops.
+    public const string DataFileChangedStop = "data-file-changed-since-produced";
+
     /// <summary>Records the plan without starting any transport.</summary>
     public static ProbeSessionRecord DryRun(ProbePlan plan, TimeProvider clock)
     {
@@ -243,6 +265,7 @@ internal static class ProbeSession
         var started = clock.GetUtcNow();
         var records = new List<ProbeStepRecord>(plan.CatalogSteps.Count);
         var licenseAbort = console.LicenseAbort;
+        var operatorStop = console.OperatorStop;
 
         // A license prompt already signalled: the transport is never started.
         if (licenseAbort.Raised)
@@ -253,17 +276,26 @@ internal static class ProbeSession
                 operatorIdentity, records, StoppedAt: null, LicensePromptStop), plan);
         }
 
+        // The operator's stop already signalled: the transport is never started either.
+        if (operatorStop.Raised)
+        {
+            transport.Abandon();
+            records.AddRange(plan.CatalogSteps.Select(step => Unsent(plan, step)));
+            return Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started, clock.GetUtcNow(),
+                operatorIdentity, records, StoppedAt: null, OperatorStopSignalStop), plan);
+        }
+
         SessionIdentity identity;
         try
         {
-            identity = Merge(await transport.StartAsync(plan, licenseAbort, cancellationToken).ConfigureAwait(false), operatorIdentity);
+            identity = Merge(await StartAsync(transport, plan, licenseAbort, operatorStop, cancellationToken).ConfigureAwait(false), operatorIdentity);
         }
         catch (ProbeRefusedException refusal)
         {
             records.AddRange(plan.CatalogSteps.Select(step => Unsent(plan, step)));
-            return WithLicensePrecedence(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
                 clock.GetUtcNow(), Merge(refusal.Identity ?? SessionIdentity.None, operatorIdentity),
-                records, StoppedAt: null, refusal.DiagnosticCode), plan), licenseAbort, transport);
+                records, StoppedAt: null, refusal.DiagnosticCode), plan), operatorStop, transport), licenseAbort, transport);
         }
 
         var history = new Dictionary<string, ProbeOutcome>(StringComparer.Ordinal);
@@ -272,6 +304,25 @@ internal static class ProbeSession
         string? stopReason = null;
         string? stalledAt = null;
         var ordinal = 0;
+
+        // The operator's stop signal, looked for before a step is sent: the step is refused, it
+        // and every later step are never sent, and the transport sends and terminates nothing more.
+        bool StoppedByOperator(ProbeStep step, IReadOnlyList<OperatorObservation> observations)
+        {
+            if (!operatorStop.Raised)
+            {
+                return false;
+            }
+
+            transport.Abandon();
+            records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(OperatorStopSignalStop), StepClassification.Refused, [], null)
+            {
+                OperatorObservations = observations
+            });
+            (stoppedAt, stopReason) = (step.Id, OperatorStopSignalStop);
+            return true;
+        }
+
         foreach (var step in plan.CatalogSteps)
         {
             // An operator-excluded step, or one whose manual fixture is missing, is recorded
@@ -304,9 +355,17 @@ internal static class ProbeSession
                 continue;
             }
 
+            if (StoppedByOperator(step, []))
+            {
+                continue;
+            }
+
             // Session 6: a step sent only after other steps succeeded. When one of them did not
             // succeed in this run, or was not sent, this step is never sent and the run goes on.
-            if (step.OnlyAfterSuccessOf.Any(id => !history.TryGetValue(id, out var earlier) || earlier.Kind != ProbeOutcomeKind.Succeeded))
+            // The same holds for a step sent only after an earlier step observed a given value.
+            if (step.OnlyAfterSuccessOf.Any(id => !history.TryGetValue(id, out var earlier) || earlier.Kind != ProbeOutcomeKind.Succeeded) ||
+                step.OnlyAfterObservation.Any(needed => !history.TryGetValue(needed.StepId, out var earlier) ||
+                    !string.Equals(earlier.Fact(needed.Key), needed.Value, StringComparison.Ordinal)))
             {
                 records.Add(PrerequisiteNotMet(step));
                 continue;
@@ -329,6 +388,11 @@ internal static class ProbeSession
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
                 var before = await console.CheckpointAsync(step, OperatorCheckpoint.Before, cancellationToken).ConfigureAwait(false);
+                if (before is null && StoppedByOperator(step, []))
+                {
+                    continue;
+                }
+
                 if (before is null || OperatorObservationText.IsLicensePromptAbort(before))
                 {
                     var license = OperatorObservationText.IsLicensePromptAbort(before);
@@ -386,27 +450,40 @@ internal static class ProbeSession
 
                 if (preparation != ProbeDataFilePreparation.Ready)
                 {
-                    records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(DataFileStop), StepClassification.Refused, [], null)
+                    // A file that is no longer what its export's observation saw, or one the
+                    // harness could not prepare: the step is not sent and the run stops.
+                    var reason = preparation == ProbeDataFilePreparation.ChangedSinceProduced ? DataFileChangedStop : DataFileStop;
+                    records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(reason), StepClassification.Refused, [], null)
                     {
                         OperatorObservations = operatorObservations
                     });
-                    (stoppedAt, stopReason) = (step.Id, DataFileStop);
+                    (stoppedAt, stopReason) = (step.Id, reason);
                     continue;
                 }
             }
 
+            // The last look for the operator's stop signal before the step is sent.
+            if (StoppedByOperator(step, operatorObservations))
+            {
+                continue;
+            }
+
             console.Dispatching(step, ordinal, plan.Steps.Count);
             var dispatched = clock.GetUtcNow();
-            var outcome = await transport.ExecuteAsync(step, cancellationToken).ConfigureAwait(false);
+            var outcome = await ExecuteAsync(transport, step, operatorStop, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
             if (step.JsonFile is { } observedFile)
             {
                 outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedFile.Observe()) };
             }
 
+            // The file is attributed to the step only when the step succeeded with MP code 2.
             if (step.DataFile is { } observedDataFile)
             {
-                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, observedDataFile.Observe()) };
+                outcome = outcome with
+                {
+                    Observations = WithFileFlags(outcome.Observations, observedDataFile.Observe(SucceededWithCodeTwo(outcome)))
+                };
             }
 
             console.Completed(step, ordinal, plan.Steps.Count, outcome, elapsed);
@@ -422,15 +499,20 @@ internal static class ProbeSession
             // before anything else is sent.
             // A license prompt signalled while the step ran: its own result stands, and no
             // checkpoint or later step follows.
+            // The operator's stop signalled while the step was pending or right after it: the
+            // step's own result stands too, and no checkpoint or later step follows.
             var unanswered = false;
             var detailMissing = false;
             var licensePrompt = licenseAbort.Raised;
-            if (!licensePrompt && step.Checkpoints.HasFlag(OperatorCheckpoint.After))
+            var stopped = operatorStop.Raised;
+            if (!licensePrompt && !stopped && step.Checkpoints.HasFlag(OperatorCheckpoint.After))
             {
                 var after = await console.CheckpointAsync(step, OperatorCheckpoint.After, cancellationToken).ConfigureAwait(false);
                 if (after is null)
                 {
-                    unanswered = true;
+                    // The stop signal ends a waiting checkpoint without an answer.
+                    stopped = operatorStop.Raised;
+                    unanswered = !stopped;
                 }
                 else
                 {
@@ -458,6 +540,19 @@ internal static class ProbeSession
                 {
                     licenseAbort.Raise();
                 }
+            }
+
+            if (stopped)
+            {
+                transport.Abandon();
+            }
+
+            // Session 6: flags worked out from this step's outcome and earlier steps' outcomes,
+            // after the operator's answer, if any, joined the observations.
+            if (step.Derives is { } derives)
+            {
+                outcome = outcome with { Observations = WithFileFlags(outcome.Observations, derives(history, outcome)) };
+                history[step.Id] = outcome;
             }
 
             // An inconclusive comparison with the fixture evaluates none of the step's hypotheses.
@@ -499,6 +594,11 @@ internal static class ProbeSession
                     (stoppedAt, stopReason) = (step.Id, LicensePromptStop);
                 }
 
+                if (stopped && stopReason is null)
+                {
+                    (stoppedAt, stopReason) = (step.Id, OperatorStopSignalStop);
+                }
+
                 continue;
             }
 
@@ -517,8 +617,118 @@ internal static class ProbeSession
                 : accepted ? RequirementStop : UnexpectedDispositionStop;
         }
 
-        return WithLicensePrecedence(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
-            clock.GetUtcNow(), identity, records, stoppedAt, stopReason), plan), licenseAbort, transport);
+        return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            clock.GetUtcNow(), identity, records, stoppedAt, stopReason), plan), operatorStop, transport), licenseAbort, transport);
+    }
+
+    // Starts the transport once and waits for it. While the start is pending the operator's stop
+    // signal is looked for as it is while a step is pending. Once it is seen the transport sends,
+    // starts and terminates nothing more, and the start is waited for at most the signal's bounded
+    // wait. A start that returns in that time stands, and the first step is then refused. One that
+    // does not return, or that the transport refused because it was abandoned, ends the run with
+    // no step sent.
+    private static async Task<SessionIdentity> StartAsync(
+        IProbeTransport transport, ProbePlan plan, LicenseAbortSignal licenseAbort, OperatorStopSignal operatorStop, CancellationToken cancellationToken)
+    {
+        var pending = transport.StartAsync(plan, licenseAbort, cancellationToken);
+        using var waiting = new CancellationTokenSource();
+        try
+        {
+            while (!pending.IsCompleted && !operatorStop.Raised)
+            {
+                await Task.WhenAny(pending, Task.Delay(operatorStop.PollInterval, waiting.Token)).ConfigureAwait(false);
+            }
+
+            if (pending.IsCompleted)
+            {
+                return await pending.ConfigureAwait(false);
+            }
+
+            transport.Abandon();
+            await Task.WhenAny(pending, Task.Delay(operatorStop.PendingWait, waiting.Token)).ConfigureAwait(false);
+            if (!pending.IsCompleted)
+            {
+                // The start is left behind, never awaited again; a later failure of it is observed here.
+                _ = pending.ContinueWith(static left => _ = left.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                throw new ProbeRefusedException(OperatorStopSignalStop);
+            }
+
+            try
+            {
+                return await pending.ConfigureAwait(false);
+            }
+            catch (ProbeRefusedException refusal) when (refusal.DiagnosticCode == LicensePromptStop && !licenseAbort.Raised)
+            {
+                // An abandoned transport refuses with the license reason; here the operator's stop abandoned it.
+                throw new ProbeRefusedException(OperatorStopSignalStop, refusal.Identity);
+            }
+        }
+        finally
+        {
+            await waiting.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Sends one step once and waits for it. While it is pending the operator's stop signal is
+    // looked for every poll interval. Once it is seen the transport sends and terminates nothing
+    // more, and the step is waited for at most the signal's bounded wait: when it returns, its own
+    // outcome stands; when it does not, its completion is unknown, and it is never sent again.
+    private static async Task<ProbeOutcome> ExecuteAsync(
+        IProbeTransport transport, ProbeStep step, OperatorStopSignal operatorStop, CancellationToken cancellationToken)
+    {
+        var pending = transport.ExecuteAsync(step, cancellationToken);
+        using var waiting = new CancellationTokenSource();
+        try
+        {
+            while (!pending.IsCompleted && !operatorStop.Raised)
+            {
+                await Task.WhenAny(pending, Task.Delay(operatorStop.PollInterval, waiting.Token)).ConfigureAwait(false);
+            }
+
+            if (pending.IsCompleted)
+            {
+                return await pending.ConfigureAwait(false);
+            }
+
+            transport.Abandon();
+            await Task.WhenAny(pending, Task.Delay(operatorStop.PendingWait, waiting.Token)).ConfigureAwait(false);
+            if (pending.IsCompleted)
+            {
+                return await pending.ConfigureAwait(false);
+            }
+
+            // The step is left behind, never awaited again; a later failure of it is observed here.
+            _ = pending.ContinueWith(static left => _ = left.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return ProbeOutcome.Unknown("harness", OperatorStopPendingCode);
+        }
+        finally
+        {
+            await waiting.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static bool SucceededWithCodeTwo(ProbeOutcome outcome) => outcome is { Kind: ProbeOutcomeKind.Succeeded, MpResultCode: 2 };
+
+    /// <summary>
+    /// The operator's stop signal, seen at any check of the run, is the run's stop reason, and
+    /// the transport sends and terminates nothing more, including on disposal. The reason it took
+    /// precedence over, for example the unknown outcome of the step that was pending, is kept.
+    /// </summary>
+    internal static ProbeSessionRecord WithOperatorStop(ProbeSessionRecord record, OperatorStopSignal operatorStop, IProbeTransport? transport)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(operatorStop);
+        if (!operatorStop.Raised)
+        {
+            return record;
+        }
+
+        transport?.Abandon();
+        return record.StopReason == OperatorStopSignalStop
+            ? record
+            : record with { StopReason = OperatorStopSignalStop, SupersededStopReason = record.StopReason };
     }
 
     /// <summary>

@@ -504,6 +504,7 @@ internal sealed class ProbePlan
         var jsonFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var dataFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var exportedFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var lastHighlight = new Dictionary<string, ProbeStep>(StringComparer.Ordinal);
         var prefixSet = false;
         var activeCollectionChanged = false;
         foreach (var step in steps)
@@ -638,12 +639,28 @@ internal sealed class ProbePlan
             }
 
             // Probe 53: a varied highlight sequence has no getter to read its effect. The operator
-            // answers after it, and an earlier control must have made highlights the operator saw.
-            if (step.Variant.Kind != VariantKind.Shipped && HighlightOperations.Contains(command.OperationId))
+            // answers after it. Before it, two shipped controls of the same operation each named
+            // one item in a call of its own: after the first the operator must report exactly that
+            // item, after the second both. The second is the last call of the operation before the
+            // varied step, so the last list any call named holds one item only, and a skipped list
+            // setter that reuses that list is told from one that clears everything.
+            if (HighlightOperations.Contains(command.OperationId))
             {
-                Require(step.Checkpoints.HasFlag(OperatorCheckpoint.After) &&
-                    step.Prerequisites.Any(prerequisite => byId[prerequisite].RequiredOperatorDetail is not null),
-                    $"Step '{step.Id}' varies a highlight sequence without an operator answer after it and an earlier control whose highlights the operator confirmed.");
+                if (step.Variant.Kind != VariantKind.Shipped)
+                {
+                    var second = lastHighlight.GetValueOrDefault(command.OperationId);
+                    var first = second?.Prerequisites.Select(prerequisite => byId[prerequisite]).FirstOrDefault(control =>
+                        string.Equals(control.Command.OperationId, command.OperationId, StringComparison.Ordinal) &&
+                        string.Equals(control.RequiredOperatorDetail, OperatorObservationText.HighlightsFirstOnly, StringComparison.Ordinal));
+                    Require(step.Checkpoints.HasFlag(OperatorCheckpoint.After) && second is not null && first is not null &&
+                        step.Prerequisites.Contains(second.Id, StringComparer.Ordinal) &&
+                        string.Equals(second.RequiredOperatorDetail, OperatorObservationText.HighlightsBoth, StringComparison.Ordinal) &&
+                        ProbeCatalog.HighlightedNames(second.Request).Count == 1 && ProbeCatalog.HighlightedNames(first.Request).Count == 1 &&
+                        !string.Equals(ProbeCatalog.HighlightedNames(second.Request)[0], ProbeCatalog.HighlightedNames(first.Request)[0], StringComparison.Ordinal),
+                        $"Step '{step.Id}' varies a highlight sequence without an operator answer after it, or the two highlights before it were not made by two calls that each named one item and that the operator confirmed, the last of them right before it.");
+                }
+
+                lastHighlight[command.OperationId] = step;
             }
 
             // Probe 53: the operator's count is the only measurement of a highlight step's effect,
@@ -665,6 +682,23 @@ internal sealed class ProbePlan
             Require(step.OnlyAfterSuccessOf.All(id => step.Prerequisites.Contains(id, StringComparer.Ordinal)) &&
                 (step.OnlyAfterSuccessOf.Count == 0 || IsProbeOrCheck(step)),
                 $"Step '{step.Id}' is sent only after a step that is not one of its prerequisites, or is a guard or setup step.");
+            Require(step.OnlyAfterObservation.All(needed => step.Prerequisites.Contains(needed.StepId, StringComparer.Ordinal)) &&
+                (step.OnlyAfterObservation.Count == 0 || IsProbeOrCheck(step)),
+                $"Step '{step.Id}' is sent only after an observation of a step that is not one of its prerequisites, or is a guard or setup step.");
+
+            // Probes 54 and 55: a frame is read by index only from a frame set whose count an
+            // earlier step of the plan reads, only after that count was three, and only at an
+            // index that names a frame whether the first index is zero or one.
+            if (step.Request is Api.GetTransformForIthFrameInFrameSetRequest frameRead)
+            {
+                Require(ProbeCatalog.FrameReadIndices.Contains(frameRead.FrameSetIndex) &&
+                    step.OnlyAfterObservation.Any(needed => string.Equals(needed.Key, "frame_count", StringComparison.Ordinal) &&
+                        string.Equals(needed.Value, Observations.Count(ProbeCatalog.HarnessFrameCount), StringComparison.Ordinal) &&
+                        step.OnlyAfterSuccessOf.Contains(needed.StepId, StringComparer.Ordinal) &&
+                        byId[needed.StepId].Request is Api.GetNumberOfFramesInFrameSetRequest counted &&
+                        string.Equals(counted.FrameSetContainer?.ObjectName, frameRead.FrameSet?.ObjectName, StringComparison.Ordinal)),
+                    $"Step '{step.Id}' reads a frame by index without an earlier count of three frames in the same frame set, or at an index that may not name a frame.");
+            }
 
             // Probes 54 and 55: a frame-set file in the harness's own directory, named by the step's
             // export or import request. An export names a file that does not exist; an import names
@@ -683,9 +717,13 @@ internal sealed class ProbePlan
                     $"Step '{step.Id}' exports to a file that may exist, or imports a file that does not.");
                 if (dataFile.Role == ProbeDataFileRole.ProducedEarlier)
                 {
+                    // The import reads the file in the layout that wrote it: what another layout
+                    // makes of that text is nothing the harness can verify.
                     Require(exportedFiles.TryGetValue(dataFile.Path, out var exporter) &&
-                        step.OnlyAfterSuccessOf.Contains(exporter, StringComparer.Ordinal),
-                        $"Step '{step.Id}' imports a file that no earlier export step names, or is not held back until that export succeeded.");
+                        step.OnlyAfterSuccessOf.Contains(exporter, StringComparer.Ordinal) &&
+                        byId[exporter].Request is Api.ExportAsciiFrameSetRequest exported &&
+                        step.Request is Api.ImportAsciiPredefinedFrameSetFormatsRequest imported && exported.FileFormat == imported.FileFormat,
+                        $"Step '{step.Id}' imports a file that no earlier export step names, is not held back until that export succeeded, or reads it with another layout.");
                 }
                 else
                 {
@@ -915,6 +953,20 @@ internal sealed class ProbePlan
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
         }
 
+        if (Steps.Any(ProbeCatalog.IsSessionSix))
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $"Operator stop (session 6): if SpatialAnalyzer shows a license prompt or a dialog that blocks, or a step hangs, touch nothing and create " +
+                $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName} in the output directory. Nothing more is sent, started or terminated; " +
+                $"a step in flight is waited for at most {OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s and never sent again.\n");
+        }
+
+        if (Steps.Any(static step => step.DataFile is not null))
+        {
+            text.Append("Frame-set files: a licensed run makes one folder of its own under the temporary folder and prints that folder's exact name when it ends. ")
+                .Append("Only that one folder is the run's to delete afterwards, never by a wildcard.\n");
+        }
+
         if (Phase == ProbePhase.PublicApi)
         {
             text.Append("Server admission: start Briosa.Server.exe with\n");
@@ -1006,17 +1058,31 @@ internal sealed class ProbePlan
                     {
                         ProbeDataFileRole.AbsentBefore => "      FRAME-SET FILE: the file does not exist; its directory is one the harness creates for this run; ",
                         ProbeDataFileRole.HarnessWritten => "      FRAME-SET FILE: the harness writes the file, right before the step, in a directory it creates for this run; ",
-                        _ => "      FRAME-SET FILE: the file an earlier export step of this run names; when it is absent or empty the step is never sent; "
+                        _ => "      FRAME-SET FILE: the file an earlier export step of this run names; sent only when that step was seen to write it " +
+                            "and it is still that file (same presence, size and SHA-256, compared in memory); a file that changed stops the run; "
                     })
                     .Append("records whether it exists afterwards, whether it was created or changed, and its count of lines with content")
+                    .Append(dataFile.Role == ProbeDataFileRole.AbsentBefore ? ", whether the step wrote it" : string.Empty)
+                    .Append(dataFile.ChecksFields ? ", whether its fields are the known frames'" : string.Empty)
                     .Append(dataFile.ComparesWithControl ? ", and whether it equals the control export" : string.Empty)
-                    .Append(", never the path or content\n");
+                    .Append(CultureInfo.InvariantCulture, $"; a file over {ProbeDataFile.MaximumCountedBytes} bytes is not read, hashed or imported; never the path, content or hash\n");
             }
 
             if (step.OnlyAfterSuccessOf.Count > 0)
             {
                 text.Append(CultureInfo.InvariantCulture,
                     $"      sent only after success of: {string.Join(", ", step.OnlyAfterSuccessOf)}; otherwise never sent and recorded as prerequisite-not-met\n");
+            }
+
+            foreach (var needed in step.OnlyAfterObservation)
+            {
+                text.Append(CultureInfo.InvariantCulture,
+                    $"      sent only after {needed.StepId} recorded {needed.Key} = {needed.Value}; otherwise never sent and recorded as prerequisite-not-met\n");
+            }
+
+            if (step.Derives is not null)
+            {
+                text.Append("      DERIVED: flags worked out in memory from this step's and earlier steps' observations join its record\n");
             }
 
             if (step.RequiredOperatorDetail is { } requiredDetail)
@@ -1032,7 +1098,9 @@ internal sealed class ProbePlan
 
             if (step.Checkpoints.HasFlag(OperatorCheckpoint.After))
             {
-                text.Append("      CHECKPOINT after the result: the operator records and dismisses any dialog\n");
+                text.Append(ProbeCatalog.IsSessionSix(step)
+                    ? "      CHECKPOINT after the result: the operator answers; a dialog or prompt is never dismissed, it is signalled with the operator's stop file\n"
+                    : "      CHECKPOINT after the result: the operator records and dismisses any dialog\n");
             }
 
             if (step.ClientTimeout is { } deadline)

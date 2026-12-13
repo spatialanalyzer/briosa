@@ -292,6 +292,8 @@ public sealed class OperatorCheckpointTests : IDisposable
     {
         public LicenseAbortSignal LicenseAbort => files.LicenseAbort;
 
+        public OperatorStopSignal OperatorStop => files.OperatorStop;
+
         public void Dispatching(ProbeStep step, int ordinal, int count) => files.Dispatching(step, ordinal, count);
 
         public void Completed(ProbeStep step, int ordinal, int count, ProbeOutcome outcome, long elapsedMilliseconds) =>
@@ -485,11 +487,14 @@ public sealed class OperatorCheckpointTests : IDisposable
         console.Dispatching(AnyStep(), 40, 70);
         console.Completed(AnyStep(), 40, 70, TestSupport.Outcome(ProbeOutcomeKind.MpFailed), 1234);
 
-        // The first line, written when the console starts, says how to signal a license prompt.
+        // The first two lines, written when the console starts, say how to signal a license
+        // prompt and how to stop the run without touching SpatialAnalyzer.
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.StartsWith("LICENSE PROMPT: ", lines[0], StringComparison.Ordinal);
-        Assert.StartsWith("[040/070] p24-r0 (probe 24): dispatched at ", lines[1], StringComparison.Ordinal);
-        Assert.Equal("[040/070] p24-r0: MpFailed, MP code 3, 1234 ms.", lines[2]);
+        Assert.StartsWith("OPERATOR STOP: ", lines[1], StringComparison.Ordinal);
+        Assert.Contains("do not click, type or dismiss anything and copy no text: create checkpoints\\operator-stop.signal", lines[1], StringComparison.Ordinal);
+        Assert.StartsWith("[040/070] p24-r0 (probe 24): dispatched at ", lines[2], StringComparison.Ordinal);
+        Assert.Equal("[040/070] p24-r0: MpFailed, MP code 3, 1234 ms.", lines[3]);
     }
 
     [Theory]
