@@ -257,7 +257,7 @@ public sealed class CallOutcomeTests
         await using var server = await FakeBriosaServer.StartAsync();
         // The operation is SAFE, so the server says it may be replayed; the CLI
         // still tells the caller to check SpatialAnalyzer first, and never replays.
-        var error = Error(OperationFailureKind.WorkerWatchdogTimeout, "worker-watchdog-timeout",
+        var error = Error(OperationFailureKind.WorkerWatchdogTimeout, "worker-execution-watchdog-timeout",
             ExecutionDisposition.StartedOutcomeUnknown, ReplayGuidance.MayReplay);
         error.RecoveryGuidance = RecoveryGuidance.WorkerReplacement;
         server.Reply = _ => FakeReply.Error(StatusCode.Unavailable, error);
