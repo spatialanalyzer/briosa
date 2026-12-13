@@ -198,6 +198,21 @@ internal static class Program
                     managedSetupNotes.Visibility != Visibility.Visible ||
                     !setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Managed identity recovery must retain the enabled Stop server action and local setup guidance.");
+
+                foreach (var unavailable in new[]
+                {
+                    DesktopState.FromReply(status with { CanManage = true }).Unavailable(),
+                    new DesktopState().Unavailable("Server startup failed")
+                })
+                {
+                    window.Render(unavailable);
+                    if (controls.Any(control => control.IsEnabled) ||
+                        setup.Text.Contains("server owner", StringComparison.OrdinalIgnoreCase) ||
+                        setup.Text.Contains("Stop the server", StringComparison.OrdinalIgnoreCase) ||
+                        !setup.Text.Contains("status", StringComparison.OrdinalIgnoreCase) ||
+                        ((TextBlock)window.FindName("OwnershipText")).Text.Contains("Monitoring only", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Losing status must not turn a managed server into an external one.");
+                }
             }
         }
         finally { window.Exit(); }
