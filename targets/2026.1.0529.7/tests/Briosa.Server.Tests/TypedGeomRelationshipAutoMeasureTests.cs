@@ -30,7 +30,7 @@ public sealed class TypedGeomRelationshipAutoMeasureTests
         Assert.True(defaultCommand.InputArguments[1].RequireValue<WorkerBooleanValue>().Value);
         Assert.Equal(new WorkerCollectionInstrumentIdValue("instruments", 7),
             defaultCommand.InputArguments[2].RequireValue<WorkerCollectionInstrumentIdValue>());
-        Assert.Equal(new WorkerTextValue("Empty"), defaultCommand.InputArguments[3].Value);
+        Assert.Equal(new WorkerTextValue(string.Empty), defaultCommand.InputArguments[3].Value);
 
         var suppliedRequest = new Api.SetGeomRelationshipAutoMeasureNominalFeatureRequest
         {

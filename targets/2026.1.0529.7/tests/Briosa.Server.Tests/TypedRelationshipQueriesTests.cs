@@ -237,11 +237,11 @@ public sealed class TypedRelationshipQueriesTests
             ["All Points", "Used Points", "Ignored Points"],
             pointListCommand.OutputArguments.Select(output => output.Name));
         Assert.All(pointListCommand.OutputArguments, output => Assert.Equal("GetPointNameRefListArg", output.SdkBinding));
-        Assert.Equal(new WorkerTextValue("Empty"), criteriaDefaultCommand.InputArguments[1].Value);
+        Assert.Equal(new WorkerTextValue(string.Empty), criteriaDefaultCommand.InputArguments[1].Value);
         Assert.Equal(new WorkerTextValue("High Tolerance"), criteriaCommand.InputArguments[1].Value);
         Assert.Equal("SetStringArg", criteriaCommand.InputArguments[1].SdkBinding);
         Assert.Equal(10, criteriaCommand.OutputArguments.Count);
-        Assert.Equal(new WorkerTextValue("Empty"), setCriteriaDefaultCommand.InputArguments[1].Value);
+        Assert.Equal(new WorkerTextValue(string.Empty), setCriteriaDefaultCommand.InputArguments[1].Value);
         Assert.True(setCriteriaDefaultCommand.InputArguments[2].RequireValue<WorkerBooleanValue>().Value);
         Assert.Equal(new WorkerToleranceScalarOptionsValue(new(false, 0), new(false, 0)),
             setCriteriaDefaultCommand.InputArguments[3].RequireValue<WorkerToleranceScalarOptionsValue>());
@@ -384,7 +384,7 @@ public sealed class TypedRelationshipQueriesTests
         Assert.Equal(new WorkerIntegerValue(12), desiredMeasurementCountCommand.InputArguments[1].Value);
         Assert.Equal(new WorkerTextValue("GR-AVN-"), autoVectorPrefixesDefaultCommand.InputArguments[0].Value);
         Assert.Equal(new WorkerTextValue("GR-AVF-"), autoVectorPrefixesDefaultCommand.InputArguments[1].Value);
-        Assert.Equal(new WorkerTextValue("Auto Vectors:"), autoVectorPrefixesDefaultCommand.InputArguments[2].Value);
+        Assert.Equal(new WorkerTextValue("Auto Vectors: "), autoVectorPrefixesDefaultCommand.InputArguments[2].Value);
         Assert.All(autoVectorPrefixesCommand.InputArguments, input => Assert.Equal("SetStringArg", input.SdkBinding));
         Assert.Equal(["Nominal:", "Fit:", "Other:"], autoVectorPrefixesCommand.InputArguments
             .Select(input => input.RequireValue<WorkerTextValue>().Value));

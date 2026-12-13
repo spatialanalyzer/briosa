@@ -24,7 +24,7 @@ internal static class SetGeomRelationshipCriteriaOperation
                 new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
                     CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Criteria", WorkerMpValueKind.Text,
-                    new WorkerTextValue(request.HasCriteria ? request.Criteria : "Empty"), "SetStringArg"),
+                    new WorkerTextValue(request.HasCriteria ? request.Criteria : string.Empty), "SetStringArg"),
                 new("Show in Report", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(!request.HasShowInReport || request.ShowInReport), "SetBoolArg"),
                 new("Tolerance Options", WorkerMpValueKind.ToleranceScalarOptions,
