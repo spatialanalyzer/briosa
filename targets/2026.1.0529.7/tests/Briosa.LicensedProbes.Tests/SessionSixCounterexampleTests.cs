@@ -712,6 +712,7 @@ public sealed class SessionSixCounterexampleTests
 
         // The read step that returns a frame at a position no known frame has, unturned.
         public string? StrangerRead { get; init; }
+        public string? LostRotationRead { get; init; }
 
         public List<string> OutOfRangeReads { get; } = [];
 
@@ -850,6 +851,10 @@ public sealed class SessionSixCounterexampleTests
             }
 
             var (_, position, angles) = step.Id == StrangerRead ? (string.Empty, [5.0, -3.0, 1.0], [0.0, 0.0, 0.0]) : frames[index];
+            if (step.Id == LostRotationRead)
+            {
+                angles = [0.0, 0.0, 0.0];
+            }
             var (sx, cx) = Math.SinCos(Radians(angles[0]));
             var (sy, cy) = Math.SinCos(Radians(angles[1]));
             var (sz, cz) = Math.SinCos(Radians(angles[2]));
@@ -1093,6 +1098,24 @@ public sealed class SessionSixCounterexampleTests
         var (record, transport) = await Run(plan, Respond);
         Assert.Equal("as-expected", Observed(record, prefix + "1", "frame_data"));
         Assert.Equal("as-expected", Observed(record, prefix + "2", "frame_data"));
+        Assert.Equal("false", Observed(record, prefix + "2", "control_pair_verified"));
+        Assert.DoesNotContain(number == 54 ? "c54-reimport-frame-layout-frame-1" : "c55-frame-1-36", transport.Executed);
+    }
+
+    [Theory]
+    [InlineData(54, 0)]
+    [InlineData(54, 1)]
+    [InlineData(55, 0)]
+    [InlineData(55, 1)]
+    public async Task OrderedPositionsWithoutTheTurnedFrameDoNotEnableLaterReads(int number, int firstIndex)
+    {
+        var plan = Select(ProbePhase.PublicApi, number);
+        var prefix = "c" + Observations.Count(number) + "-harness-frame-";
+        var turned = prefix + (firstIndex == 1 ? "2" : "1");
+        var sa = new FrameSa { FirstIndex = firstIndex, LostRotationRead = turned };
+        var (record, transport) = await Run(plan, sa.Respond);
+        Assert.Equal("second", Observed(record, turned, "frame_is"));
+        Assert.Equal("not-as-expected", Observed(record, turned, "frame_data"));
         Assert.Equal("false", Observed(record, prefix + "2", "control_pair_verified"));
         Assert.DoesNotContain(number == 54 ? "c54-reimport-frame-layout-frame-1" : "c55-frame-1-36", transport.Executed);
     }

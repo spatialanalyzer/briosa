@@ -2008,6 +2008,12 @@ afterwards, the run stops before the count and frame reads. An unknown outcome
 still requires recovery. Leave the files alone even after the harness exits,
 until you have confirmed that no call is still pending.
 
+An importer that needs exclusive access or opens the file for writing may be
+unable to read it while this handle is open. The importer's sharing mode is
+unknown. A failed import alone cannot distinguish a sharing conflict from a
+format problem. Record that direction as inconclusive. Keep the handle open
+and do not retry the step.
+
 - **Probe 51, the variation.** For each operation and axis there are two steps.
   `p51-…-signed-<a>` sends the axis argument as the signed name, with a plus sign;
   `p51-…-unsigned-<a>` sends the unsigned name of the same axis. Both go through the

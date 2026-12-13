@@ -247,6 +247,13 @@ public sealed class SessionThreeProbeTests
         Assert.Contains("Stalled as planned.", markdown, StringComparison.Ordinal);
         Assert.Contains("Recovery guidance `OperatorInterventionRequired`.", markdown, StringComparison.Ordinal);
         Assert.Contains("stall recovery", markdown, StringComparison.Ordinal);
+
+        var stop = new OperatorStopSignal(static () => true, TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        var stopped = ProbeRecorder.ToMarkdown(ProbeSession.WithOperatorStop(record, stop, null));
+        Assert.Contains("during shutdown", stopped, StringComparison.Ordinal);
+        Assert.Contains("stall of its last step, `p26-zero-match-stall`", stopped, StringComparison.Ordinal);
+        Assert.Contains("stall recovery", stopped, StringComparison.Ordinal);
+        Assert.DoesNotContain("later steps were not run", stopped, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

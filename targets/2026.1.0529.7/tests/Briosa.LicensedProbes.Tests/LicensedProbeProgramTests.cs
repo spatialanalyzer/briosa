@@ -140,6 +140,8 @@ public sealed class LicensedProbeProgramTests : IDisposable
         Assert.Contains("stop_reason=" + ProbeSession.OperatorStopSignalStop, output.ToString(), StringComparison.Ordinal);
         var draft = await File.ReadAllTextAsync(Directory.EnumerateFiles(folder, "*.md").Single());
         Assert.Contains("during shutdown", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("Later steps were not run", draft, StringComparison.Ordinal);
+        Assert.Contains("Nothing was replayed", draft, StringComparison.Ordinal);
         Assert.DoesNotContain("A license prompt was signalled", draft, StringComparison.Ordinal);
     }
 

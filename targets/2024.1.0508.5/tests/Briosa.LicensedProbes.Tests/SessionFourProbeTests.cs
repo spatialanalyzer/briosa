@@ -557,6 +557,8 @@ public sealed class SessionFourProbeTests
         signalFile = false;
 
         Assert.Equal((ProbeSession.LicensePromptStop, ProbeSession.UnknownOutcomeStop), (superseded.StopReason, superseded.SupersededStopReason));
+        var stop = new OperatorStopSignal(static () => true, TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        Assert.Same(superseded, ProbeSession.WithOperatorStop(superseded, stop, transport));
         Assert.True(transport.Abandoned);
         Assert.True(signal.Raised);
         using var json = JsonDocument.Parse(ProbeRecorder.ToJson(superseded));

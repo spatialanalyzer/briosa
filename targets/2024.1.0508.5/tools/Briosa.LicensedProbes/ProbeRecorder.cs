@@ -524,20 +524,23 @@ internal static class ProbeRecorder
                     $"{signal} while `{superseded}` was being handled. The signal takes precedence. ")
                     .Append("Once the harness saw it, it sent, started and terminated nothing more. An action already sent was not recalled. ");
             }
+        }
 
+        if (record.EndedInPlannedStall)
+        {
+            var stall = record.Steps.Last(static step => step.Classification != StepClassification.Excluded).Step.Id;
+            text.Append(CultureInfo.InvariantCulture, $"\nThe run ended as planned in the stall of its last step, `{stall}`. ")
+                .Append("Completion of that step is unknown. It was not replayed and nothing was sent after it. ")
+                .Append("Follow the runbook's stall recovery before any further SDK use.\n");
+        }
+        else if (record.StopReason is not null)
+        {
             var unknown = record.StopReason == ProbeSession.UnknownOutcomeStop ||
                 record.SupersededStopReason == ProbeSession.UnknownOutcomeStop ||
                 record.Steps.Any(static step => step.Outcome?.CompletionUnknown == true);
             text.Append(unknown
-                ? "Completion of that step is unknown. It was not replayed and later steps were not run. Follow the runbook's recovery before any further SDK use.\n"
-                : "Later steps were not run and nothing was replayed.\n");
-        }
-        else if (record.EndedInPlannedStall)
-        {
-            var stall = record.Steps.Last(static step => step.Classification != StepClassification.Excluded).Step.Id;
-            text.Append(CultureInfo.InvariantCulture, $"\nThe run ended as planned in the stall of its last step, `{stall}`. ")
-                .Append("Completion of that step is unknown. It was not replayed and nothing was sent after it; ")
-                .Append("follow the runbook's stall recovery before any further SDK use.\n");
+                ? "Completion of that step is unknown. It was not replayed. Follow the runbook's recovery before any further SDK use.\n"
+                : "Nothing was replayed.\n");
         }
 
         var notRun = record.Steps.Where(static step => step.Classification == StepClassification.NotRun).Select(static step => step.Step.Id).ToList();
