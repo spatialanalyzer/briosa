@@ -181,6 +181,25 @@ public sealed class EulerSecondZRotationGrpcTests
         AssertRebuilds(axis, values, result, ServerTolerance);
     }
 
+    [Theory]
+    [InlineData('X', 1, 103, 1)]
+    [InlineData('Y', 19, 86, 19)]
+    [InlineData('X', -20, 125, 8)]
+    [InlineData('Y', 111, 160, 53)]
+    public async Task FiveDecimalRotationsCanNeedBothColumns(char axis, double first, double middle, double second)
+    {
+        // At five decimal places the first column alone gives a Z angle that misses
+        // the tolerance on the second column. The SDK still reads the first Z twice.
+        double[] values = [.. Transform(axis, first, middle, second).Select(static value => Math.Round(value, 5))];
+        var (worker, result) = await DecomposeAsync(axis, values, Sdk(axis, first, middle)).ConfigureAwait(true);
+
+        Assert.Equal((first, middle), (result.FirstRz, result.Middle));
+        Assert.InRange(Math.Abs(Math.IEEERemainder(result.SecondRz - second, 360)), 0, 1e-4);
+        AssertRebuilds(axis, values, result, ServerTolerance);
+        AssertSixOutputsRetrieved(axis, result.Execution);
+        AssertOneStepWithSixNamedReads(worker, axis, values);
+    }
+
     public static TheoryData<char, string> UnverifiableAnswers()
     {
         var data = new TheoryData<char, string>();

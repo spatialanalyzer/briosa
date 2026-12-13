@@ -49,8 +49,18 @@ internal static class EulerSecondZRotation
         var cosine = (leading.M00 * input.M00) + (leading.M10 * input.M10) + (leading.M20 * input.M20);
         var sine = (leading.M01 * input.M00) + (leading.M11 * input.M10) + (leading.M21 * input.M20);
         var calculated = Math.Atan2(sine, cosine) * (180 / Math.PI);
-        return double.IsFinite(calculated) && Rebuilds(leading, calculated, input, RebuildTolerance)
-            ? calculated
+        if (double.IsFinite(calculated) && Rebuilds(leading, calculated, input, RebuildTolerance))
+        {
+            return calculated;
+        }
+
+        // Rounding can make the first column alone fit the second poorly. The second
+        // starts with -sin, cos. Combining both gives the least-squares Z rotation.
+        var minusSine = (leading.M00 * input.M01) + (leading.M10 * input.M11) + (leading.M20 * input.M21);
+        var secondCosine = (leading.M01 * input.M01) + (leading.M11 * input.M11) + (leading.M21 * input.M21);
+        var combined = Math.Atan2(sine - minusSine, cosine + secondCosine) * (180 / Math.PI);
+        return double.IsFinite(combined) && Rebuilds(leading, combined, input, RebuildTolerance)
+            ? combined
             : throw Unverified();
     }
 

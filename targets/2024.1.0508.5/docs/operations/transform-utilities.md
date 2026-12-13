@@ -26,8 +26,8 @@ licensed validation on this release.
 [returned the first angle twice](../testing/evidence/probe-session-5-2024.1.0508.5-2026-12-11.md)
 even though the step succeeded with MP code 2. The resulting angles did
 not reproduce the input rotation. [Session 6](../testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md#euler-rotations-52) confirmed
-the same failure and verified the calculation below on two rotations
-per sequence. The inverse controls independently agreed with it.
+the same failure and verified the first-column calculation below on two
+rotations per sequence. The inverse controls independently agreed with it.
 
 Briosa still reads all six outputs. It keeps the translation, the first Z
 angle and the middle angle from the SDK. For `second_rz`, it checks the
@@ -38,8 +38,11 @@ The angles are in degrees and the rotation order is
 - If the three SDK angles reproduce every entry within `1e-9`, Briosa
   returns the SDK's second angle unchanged.
 - Otherwise, Briosa removes the first and middle rotations from the
-  input and computes the remaining Z angle in the range −180° to 180°.
-  It returns that angle only if all nine entries rebuild within `1e-5`.
+  input and computes the remaining Z angle from the first column, in
+  the range −180° to 180°. If rounding prevents that angle from matching
+  the input, Briosa uses both of the first two columns to estimate it.
+  Either calculation must reproduce all nine entries within `1e-5`.
+  The two-column calculation has only been tested with simulated SDK replies.
   At a singularity several angle triples can describe the same rotation.
   The result keeps the first angle the SDK chose.
 - A refused or missing getter still fails the call. An unverifiable
