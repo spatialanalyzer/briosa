@@ -1997,7 +1997,7 @@ session 4's [recording](#recording-and-posting) apply. Commit one reviewed summa
 
 ## Licensed session 6 (#573)
 
-[#573](https://github.com/spatialanalyzer/briosa/issues/573) prepares probes 51 to
+[#573](https://github.com/spatialanalyzer/briosa/issues/573) covers probes 51 to
 57. Each collects what one open decision needs, starting from what session 5
 recorded on this target:
 
@@ -2010,7 +2010,10 @@ recorded on this target:
 | 56 | [#556](https://github.com/spatialanalyzer/briosa/issues/556) and the initial associated-data read | the initial read returned a relationship type and one list. The reasons for the other three unavailable lists were not recorded. |
 | 57 | [#543](https://github.com/spatialanalyzer/briosa/issues/543): whether the single-object runtime select returns the selected object with its own type, under a concrete filter and under the any-type filter | not probed. The failure #543 records was observed on SA `2024.1.0508.5` and is not an observation of this target |
 
-**Status: prepared, not run.** Only the maintainer can authorize a licensed
+The [13 December 2026 record](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md) lists completed
+checks, stops and approved changes to the plan. It distinguishes the
+observations on that build from changes made since. The procedures below
+describe how to run the checks. Only the maintainer can authorize a licensed
 session (AGENTS.md validation level 5). Record the date and scope of that
 approval and the agreed rules in the evidence template. Items marked
 **Proposed** apply only as agreed for this session. Before each run, check
@@ -2372,17 +2375,20 @@ sizes or names. Never repeat the read to resolve an ambiguous outcome.
 
 ### Single-object runtime select (probe 57)
 
-**Status: prepared, not run.** S6-P3 waits for a build that holds the output
-correction of [#543](https://github.com/spatialanalyzer/briosa/issues/543). The
-dry run prints the getter the build ships for `Resultant Collection Object Name`.
-A build that prints `GetCollectionObjectNameArg` there still has the binding #543
-corrects, so S6-P3 is not run on it. The failure #543 records was observed on SA
-`2024.1.0508.5`; nothing here says what this target returns.
+In the [completed S6-P3 run](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md#single-object-selection-57)
+the selected plane and its type matched under both filters. See
+[the single-object operation](../operations/runtime-selected-object-name.md)
+for the scope of [#543](https://github.com/spatialanalyzer/briosa/issues/543).
+
+Use a build whose dry run prints `GetObjectNameArg` for
+`Resultant Collection Object Name`. A build that prints
+`GetCollectionObjectNameArg` there still has the earlier binding,
+so S6-P3 is not run on it.
 
 S6-P3 is a public run of its own on a fresh scratch job: the shared setup steps,
 then `p57-select-concrete` (the filter is the plane type) and `p57-select-any`
 (the any-type filter). Both send the shipped `Make a Collection Object Name -
-Runtime Select` sequence, never the list operation. The maintainer makes exactly
+Runtime Select` sequence, never the list operation. The authorized operator makes exactly
 two selections, one per step, each of the harness plane `PA` in `B277`, which
 `s-plane-PA` made in the same run. The run uses no frame-set file, so its
 harness names no folder to delete.
@@ -2396,7 +2402,7 @@ For each of the two steps:
    plane. Select only `B277::PA` and complete the selection promptly. The
    harness allows `--operator-timeout-seconds` (default 300) for each selection.
    The default interactive watchdog is 30 minutes. Stop immediately if SA is
-   blocked. No selection gesture has been verified for this selector.
+   blocked. Use the selection method for the current release.
 3. Checkpoint after: answer `none` only if SA responds and no prompt or dialog is open.
 
 At either checkpoint, stop for any open prompt or dialog.
@@ -2499,7 +2505,7 @@ folder was used, never where it is.
 ### Stopping a run without touching SpatialAnalyzer
 
 **Proposed.** Only the two requested plane selections in S6-P3 are allowed,
-each while its own call is pending. The maintainer selects the plane after
+each while its own call is pending. The authorized operator selects the plane after
 the before-checkpoint and before the call returns. At a checkpoint no prompt
 is expected. Nobody dismisses a dialog for the harness.
 
@@ -2843,3 +2849,4 @@ transfer one target's observations to the other target.
 | 2026-11-09 | [Licensed probe session 3 on SA `2026.1.0529.7`](evidence/probe-session-3-2026.1.0529.7-2026-11-09.md). Public run A stopped at `p30-vector-list` (`outcome-unknown-do-not-replay`); separately authorized rerun A2, public runs B and C, and worker run D completed. The record answers probes 26, 27, 29, 30, 31, 32, and 33 (probe 28 was not run) and lists the follow-ups. |
 | 2026-11-26 | [Licensed probe session 4 on SA `2026.1.0529.7`](evidence/probe-session-4-2026.1.0529.7-2026-11-26.md). Public attempt 1 stopped at `p34-bspline` (`sa-modal-dialog-open`, watchdog) with one residual SDK process that later exited on its own; worker run R2 and public attempt 2 completed cleanly. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
 | 2026-12-11 | [Licensed probe session 5 on SA `2026.1.0529.7`](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md). Public run `P1-local` and worker run `W1-local` completed cleanly with no residual process. Records observations for probes 38, 39, 40, 41, 43, 44, 45, 46 (suffix and point-suffix steps), 47 (7 of 15 geometry-relationship cases), 48, and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 47's eight single-omission and empty-list cases, probe 49's feature check steps, and probe 50 were not run on this target. |
+| 2026-12-13 | [Licensed probe session 6 on SA `2026.1.0529.7`](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md). The two-filter selection passed on a fresh job. The record covers the frame-copy controls, Euler angles, highlight checks and relationship read, including stops and the untested projection and file layouts. |
