@@ -67,7 +67,7 @@ internal static partial class ServerStartupFailure
         using var services = new ServiceCollection()
             .AddLogging(logging => logging.AddBriosaLogging(loggingConfiguration))
             .BuildServiceProvider();
-        return Refuse(kind, line, announcement, services.GetRequiredService<ILoggerFactory>());
+        return Refuse(kind, line, announcement, services.GetRequiredService<ILoggerProvider>());
     }
 
     /// <summary>
@@ -75,9 +75,11 @@ internal static partial class ServerStartupFailure
     /// exit record. Returns the documented exit code.
     /// </summary>
     public static int Refuse(ServerStartupFailureKind kind, string line, DesktopAnnouncement? announcement,
-        ILoggerFactory? logging)
+        ILoggerProvider? logging)
     {
         Console.Error.WriteLine(line);
+        // Send only this required, value-free event straight to the configured provider.
+        // Category filters still apply to ordinary logs, and disabled sinks stay disabled.
         if (logging is not null)
             BestEffortDiagnostics.Record(() => LogStartupFailed(logging.CreateLogger(LogCategory), kind));
         var exitCode = kind == ServerStartupFailureKind.EndpointBindFailed

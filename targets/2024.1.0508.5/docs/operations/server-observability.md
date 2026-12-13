@@ -132,7 +132,9 @@ be placed from the log alone:
 - A server that refuses to start records neither. Once it has read its logging
   settings it records StartupFailed instead, with StartupFailure
   `InvalidConfiguration` (exit code 2) or `EndpointBindFailed` (exit code 3)
-  and no setting value.
+  and no setting value. Enabled log destinations receive this event even
+  when a category filter would suppress it. Other records follow the
+  configured filters. Each log level takes a single name.
 - WorkerStartPhase records each worker start sub-phase with the milliseconds
   since the start began: `process-created`, `control-pipe-connected`, and
   `ready-received` (a valid Ready message), or `startup-bound-expired` or

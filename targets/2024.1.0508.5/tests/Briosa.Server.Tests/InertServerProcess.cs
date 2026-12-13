@@ -48,6 +48,8 @@ internal static class InertServerProcess
                 start.Environment.Remove(key);
         }
         foreach (var key in InheritedHostSettings) start.Environment.Remove(key);
+        start.Environment["Briosa__SpatialAnalyzer__ExecutablePath"] =
+            Path.Combine(AppContext.BaseDirectory, "absent", "Spatial Analyzer64.exe");
     }
 
     public static async Task<InertServerRun> RunToExitAsync(ProcessStartInfo start)

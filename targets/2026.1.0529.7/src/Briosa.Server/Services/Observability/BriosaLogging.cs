@@ -26,7 +26,8 @@ internal static class BriosaLogging
             if (provider.Key.Equals("LogLevel", StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var level in provider.GetSection("LogLevel").GetChildren())
             {
-                if (!string.IsNullOrEmpty(level.Value) && !Enum.TryParse<LogLevel>(level.Value, true, out _))
+                if (!string.IsNullOrEmpty(level.Value) &&
+                    (level.Value.Contains(',', StringComparison.Ordinal) || !Enum.TryParse<LogLevel>(level.Value, true, out _)))
                     throw new InvalidOperationException("Invalid provider logging level.");
             }
         }
