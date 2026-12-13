@@ -71,8 +71,12 @@ public partial class MainWindow : Window
         StopSdkButton.IsEnabled = !_busy && state.CanStopSdk;
         RecoverButton.IsEnabled = !_busy && state.CanRecover;
         IdentityFields.IsEnabled = !_busy && !_session.HasServer;
-        SetupStatus.Text = _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
-            : "Save any fallback changes before starting the server.";
+        bool monitoring = _session.HasServer && !state.CanManage;
+        SetupStatus.Text = monitoring
+            ? "Ask the server owner to change fallback evidence in the launch configuration used by the client or launcher, then restart the server."
+            : _session.HasServer ? "Stop the server before editing connection setup. SpatialAnalyzer stays open."
+                : "Save any fallback changes before starting the server.";
+        SetupNotes.Visibility = monitoring ? Visibility.Collapsed : Visibility.Visible;
         ServerStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -220,7 +224,7 @@ public partial class MainWindow : Window
             ActionText.Text = "Connection setup saved. The next server launch from Overview will use these fallback settings.";
         }
         catch (ArgumentException)
-        { ActionText.Text = "For each optional fallback, leave both fields empty or enter a numeric version and a non-sensitive evidence reference."; }
+        { ActionText.Text = $"For each optional fallback, enter a four-part numeric version like {DesktopProtocol.Target} and a non-sensitive evidence reference, or leave both fields empty."; }
         catch (Exception exception) when (ExpectedFailure(exception))
         { ActionText.Text = "Connection setup could not be saved. Stop the server and check access to your Briosa settings."; }
     }
