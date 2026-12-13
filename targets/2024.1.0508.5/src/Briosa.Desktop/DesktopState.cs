@@ -81,8 +81,44 @@ public sealed record DesktopState
     public DesktopState Unavailable(string heading = "Status unavailable") => this with
     {
         Available = false, CanManage = false, Ready = false, NeedsAttention = true,
-        Heading = heading, Host = "Unavailable", Guidance =
-            "The last observation is shown below. Refresh after checking the server; no action has been retried."
+        Heading = heading, Host = "Unavailable", Guidance = ObservedAt is null
+            ? "No status has been observed from this server yet. Refresh after checking the server; no action has been retried."
+            : "The last observation is shown below. Refresh after checking the server; no action has been retried."
+    };
+
+    // Once a server has exited there is nothing left to refresh, so the guidance names the next step.
+    // Exit codes 2 and 3 are the server's documented startup refusals; an exit record from an
+    // earlier server, or one left by a crash, carries no reason.
+    public DesktopState Exited(bool? clean, int? exitCode) => Stopped(exitCode switch
+    {
+        ServerExitCode.InvalidConfiguration or ServerExitCode.EndpointBindFailed => StartupRefusal(exitCode.Value),
+        _ when clean == true => ("Server exited", "The server stopped. Start the API host when you are ready to use Briosa."),
+        _ when clean == false => ("Server startup or shutdown failed", "The server stopped without recording a reason. " + FindTheError),
+        _ => ("Server exited", "The server is no longer running and recorded no reason. " + FindTheError)
+    });
+
+    // An owned server that exited, or could not be launched, before it answered.
+    public DesktopState StartupFailed(int? exitCode) => Stopped(exitCode switch
+    {
+        null => ("Server startup failed", "Briosa.Server.exe could not be launched. Check that the complete package is installed, then start the server again."),
+        0 => ("Server exited", "The server stopped during startup. Start the API host when you are ready to use Briosa."),
+        ServerExitCode.InvalidConfiguration or ServerExitCode.EndpointBindFailed => StartupRefusal(exitCode.Value),
+        _ => ("Server startup failed", "The server exited during startup without a documented reason. " + FindTheError)
+    });
+
+    private const string FindTheError =
+        "Check the server log, or run Briosa.Server.exe from a command prompt with the same settings to see the error, then start the server again.";
+
+    private static (string, string) StartupRefusal(int exitCode) => exitCode == ServerExitCode.InvalidConfiguration
+        ? ("Server startup failed · invalid configuration",
+            "The server refused its configuration and did not start. Run Briosa.Server.exe from a command prompt with the same settings to see which setting it refuses, correct that setting, then start the server again.")
+        : ("Server startup failed · endpoint unavailable",
+            "The server could not listen on its configured endpoint, usually because another program, such as another Briosa server, is using the port. Stop that program or set Briosa:Endpoint:Port to a free port, then start the server again.");
+
+    private DesktopState Stopped((string Heading, string Guidance) description) => this with
+    {
+        Available = false, CanManage = false, Ready = false, NeedsAttention = true,
+        Heading = description.Heading, Host = "Unavailable", Guidance = description.Guidance
     };
 
     private static (string, string, bool) Describe(string host, GetServerInfoResponse info,

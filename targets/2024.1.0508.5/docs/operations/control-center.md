@@ -15,6 +15,11 @@ the recommended JavaScript/TypeScript version.
 - An interactive packaged `Briosa.Server.exe` launch automatically starts a
   hidden monitor. This also applies to client-library launches. Its original
   launcher retains ownership, so the monitor cannot stop it or change its SDK.
+- If the server refuses to start, the status names the reason, **Server startup
+  failed · invalid configuration** or **Server startup failed · endpoint
+  unavailable**, with the next step. A monitor shows the same reason for the
+  server it watches. A server from an earlier release records no reason, so
+  Control Center shows only that it stopped and where to look.
 - Right-click the notification-area icon to open status, activity, copy the
   endpoint, or access actions permitted by ownership and current state.
 - Windows may put the icon in the notification-area overflow. Its tooltip

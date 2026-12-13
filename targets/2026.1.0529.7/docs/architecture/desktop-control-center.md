@@ -154,7 +154,8 @@ desktop runtime. The existing installer verifies and stores the complete payload
 installation does not launch it. Updates remain separate immutable products.
 The root launcher shares the host's core runtime; the WPF executable and its
 desktop runtime are isolated under `desktop/` to avoid mixed framework DLLs.
-An early per-instance announcement lets a monitor retain a failed startup;
+An early per-instance announcement lets a monitor retain a failed startup,
+including the documented exit code of a refused start;
 a clean-exit marker removes automatic monitors after normal shutdown.
 Inactive private instance records expire after seven days on subsequent launches.
 An active controller can keep files in use; close it and stop its server before

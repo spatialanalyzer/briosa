@@ -12,15 +12,38 @@ if (args is ["diagnostics"] or ["--diagnostics"])
 // Every protocol descriptor is built here, on this thread, before anything can serve a
 // request; built on demand, two first requests could break one (#537).
 _ = ProtocolDescriptors.BuildAll();
-// Package configuration, including the operation allowlist, belongs to the
-// installation rather than the caller's working directory. An explicit
-// --contentRoot, ASPNETCORE_CONTENTROOT, or DOTNET_CONTENTROOT still wins.
-var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+// A refused start exits with a documented code and one value-free line.
+// 2 for invalid configuration, 3 for an endpoint that cannot be bound.
+WebApplicationBuilder builder;
+try
 {
-    Args = args,
-    ContentRootPath = HasExplicitContentRoot(args) ? null : AppContext.BaseDirectory
-});
-var desktopOptions = DesktopHostOptions.Create(builder.Configuration);
+    // Package configuration, including the operation allowlist, belongs to the
+    // installation rather than the caller's working directory. An explicit
+    // --contentRoot, ASPNETCORE_CONTENTROOT, or DOTNET_CONTENTROOT still wins.
+    builder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        Args = args,
+        ContentRootPath = HasExplicitContentRoot(args) ? null : AppContext.BaseDirectory
+    });
+}
+catch (InvalidDataException)
+{
+    // A configuration file that cannot be read; its message names the file.
+    Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
+        ServerStartupFailure.InvalidConfigurationLine, announcement: null, logging: null);
+    return;
+}
+DesktopHostOptions desktopOptions;
+try
+{
+    desktopOptions = DesktopHostOptions.Create(builder.Configuration);
+}
+catch (InvalidOperationException exception)
+{
+    Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
+        ServerStartupFailure.ConfigurationLine(exception), announcement: null, logging: null);
+    return;
+}
 using var desktopAnnouncement = new DesktopAnnouncement(desktopOptions);
 try
 {
@@ -29,50 +52,91 @@ try
 }
 catch (InvalidOperationException)
 {
-    Console.Error.WriteLine("Invalid Briosa observability configuration.");
-    Environment.ExitCode = 2;
+    Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
+        ServerStartupFailure.ObservabilityConfigurationLine, desktopAnnouncement, logging: null);
     return;
 }
-builder.Services.AddSingleton<BriosaTelemetry>();
-builder.Services.AddSingleton<LifecycleAuditLogger>();
-builder.Services.AddHostedService<BriosaTelemetryExport>();
-var publicEndpoint = PublicEndpointConfiguration.Resolve(builder.Configuration);
-builder.WebHost.ConfigureKestrel(options =>
-    options.Listen(
-        publicEndpoint.Address,
-        publicEndpoint.Port,
-        listenOptions => listenOptions.Protocols = HttpProtocols.Http2));
-builder.Services.AddBriosaGrpc();
-builder.Services.AddBriosaDevelopmentGrpcReflection(builder.Environment);
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddWorkerProcessLifecycle(builder.Configuration);
-builder.Services.AddBriosaHealthAndDiscovery();
-builder.Services.AddSingleton<SpatialAnalyzerSdkLifecycleStateProjection>();
-builder.Services.AddSingleton<ISpatialAnalyzerSdkLifecycleStateProvider>(provider =>
-    provider.GetRequiredService<SpatialAnalyzerSdkLifecycleStateProjection>());
-builder.Services.AddSpatialAnalyzerLifecycle(builder.Configuration);
-builder.Services.AddSingleton<SpatialAnalyzerSdkLifecycleCoordinator>();
-builder.Services.AddSingleton<OperationExecutor>();
-builder.Services.AddSingleton(desktopOptions with { Announced = true });
-builder.Services.AddSingleton<ServerDiscoveryService>();
-builder.Services.AddHostedService<DesktopHost>();
+// From here on the logging settings are valid, so every refusal is also logged.
+try
+{
+    builder.Services.AddSingleton<BriosaTelemetry>();
+    builder.Services.AddSingleton<LifecycleAuditLogger>();
+    builder.Services.AddHostedService<BriosaTelemetryExport>();
+    var publicEndpoint = PublicEndpointConfiguration.Resolve(builder.Configuration);
+    builder.WebHost.ConfigureKestrel(options =>
+        options.Listen(
+            publicEndpoint.Address,
+            publicEndpoint.Port,
+            listenOptions => listenOptions.Protocols = HttpProtocols.Http2));
+    builder.Services.AddBriosaGrpc();
+    builder.Services.AddBriosaDevelopmentGrpcReflection(builder.Environment);
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddWorkerProcessLifecycle(builder.Configuration);
+    builder.Services.AddBriosaHealthAndDiscovery();
+    builder.Services.AddSingleton<SpatialAnalyzerSdkLifecycleStateProjection>();
+    builder.Services.AddSingleton<ISpatialAnalyzerSdkLifecycleStateProvider>(provider =>
+        provider.GetRequiredService<SpatialAnalyzerSdkLifecycleStateProjection>());
+    builder.Services.AddSpatialAnalyzerLifecycle(builder.Configuration);
+    builder.Services.AddSingleton<SpatialAnalyzerSdkLifecycleCoordinator>();
+    builder.Services.AddSingleton<OperationExecutor>();
+    builder.Services.AddSingleton(desktopOptions with { Announced = true });
+    builder.Services.AddSingleton<ServerDiscoveryService>();
+    builder.Services.AddHostedService<DesktopHost>();
+}
+catch (InvalidOperationException exception)
+{
+    Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
+        ServerStartupFailure.ConfigurationLine(exception), desktopAnnouncement, builder.Configuration);
+    return;
+}
 
 var app = builder.Build();
-// After every hosted service has started, including the listening public endpoint.
-app.Lifetime.ApplicationStarted.Register(
-    app.Services.GetRequiredService<LifecycleAuditLogger>().EndpointListening);
+try
+{
+    var startupLogging = app.Services.GetRequiredService<ILoggerFactory>();
+    try
+    {
+        // The admission policy is the one setting otherwise bound lazily, during host start.
+        _ = app.Services.GetRequiredService<OperationPolicy>();
+    }
+    catch (InvalidOperationException exception)
+    {
+        Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.InvalidConfiguration,
+            ServerStartupFailure.ConfigurationLine(exception), desktopAnnouncement, startupLogging);
+        return;
+    }
 
-app.MapGet("/", () => Results.Text(
-    $"Briosa server {ServerBuildIdentity.Version}"));
+    // After every hosted service has started, including the listening public endpoint.
+    app.Lifetime.ApplicationStarted.Register(
+        app.Services.GetRequiredService<LifecycleAuditLogger>().EndpointListening);
 
-app.MapGrpcHealthChecksService();
-app.MapGrpcService<ServerDiscoveryService>();
-app.MapGrpcService<SpatialAnalyzerSdkLifecycleService>();
-app.MapGrpcService<SpatialAnalyzerLifecycleService>();
-app.MapSpatialAnalyzerServices();
-app.MapBriosaDevelopmentGrpcReflection();
+    app.MapGet("/", () => Results.Text(
+        $"Briosa server {ServerBuildIdentity.Version}"));
 
-app.Run();
+    app.MapGrpcHealthChecksService();
+    app.MapGrpcService<ServerDiscoveryService>();
+    app.MapGrpcService<SpatialAnalyzerSdkLifecycleService>();
+    app.MapGrpcService<SpatialAnalyzerLifecycleService>();
+    app.MapSpatialAnalyzerServices();
+    app.MapBriosaDevelopmentGrpcReflection();
+
+    try
+    {
+        await app.StartAsync().ConfigureAwait(false);
+    }
+    catch (Exception exception) when (ServerStartupFailure.IsEndpointBindFailure(exception))
+    {
+        Environment.ExitCode = ServerStartupFailure.Refuse(ServerStartupFailureKind.EndpointBindFailed,
+            ServerStartupFailure.EndpointBindFailedLine, desktopAnnouncement, startupLogging);
+        return;
+    }
+    await app.WaitForShutdownAsync().ConfigureAwait(false);
+}
+finally
+{
+    // As app.Run() did: disposal also drains the log sinks.
+    await app.DisposeAsync().ConfigureAwait(false);
+}
 desktopAnnouncement.Complete();
 
 // Mirrors the host's content-root sources and their precedence.

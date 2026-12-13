@@ -61,7 +61,29 @@ The public endpoint has one authoritative configuration surface: `Briosa:Endpoin
 
 LAN, Internet, reverse-proxy, tunnel, shared-host, and other remotely reachable deployments are unsupported. Briosa currently has no client authentication, per-operation authorization, or TLS configuration. See the [public endpoint operator guide](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/endpoint-security.md) and [current threat model](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/security/threat-model.md) before deployment.
 
-The worker admission budget defaults to 32 MiB and can be set with `Briosa__Worker__MaxRetainedWorkMiB` (1–1024 MiB). Each accepted request reserves 16 KiB plus eight times its protobuf wire size, capped at 1 MiB, before MP command mapping. The reservation remains charged while queued or in flight; this is a conservative retained-work budget, not an exact CLR heap measurement. The existing queue count remains an independent limit. Results have their own size limit (below), with one active exchange per worker.
+The worker admission budget defaults to 32 MiB and can be set with `Briosa__Worker__MaxRetainedWorkMiB`, a whole number of MiB from 1 through 1024. Each accepted request reserves 16 KiB plus eight times its protobuf wire size, capped at 1 MiB, before MP command mapping. The reservation remains charged while queued or in flight; this is a conservative retained-work budget, not an exact CLR heap measurement. The existing queue count remains an independent limit. Results have their own size limit (below), with one active exchange per worker.
+
+### Startup refusals
+
+Before it reports that it is listening, the server validates its effective
+configuration and binds its endpoint. If either step fails, the server refuses
+to start: it writes one line to standard error, with no stack trace, and exits
+with one of these codes.
+
+| Exit code | Cause | Next step |
+| --- | --- | --- |
+| `2` | A setting is malformed or out of range, or a configuration file cannot be read. The line names the setting where it can and never repeats the configured value. | Correct the setting or the file, then start the server again. |
+| `3` | The server could not listen on its configured endpoint, usually because another program, such as another Briosa server, is using the port. | Stop that program, or set `Briosa:Endpoint:Port` to a free port, then start the server again. |
+
+These codes apply to starting the server; the `diagnostics` command keeps its
+own exit codes (above). A refused server never records `ControlPlaneReady` or
+`EndpointListening`. Once the server has read its logging settings, a refusal is
+also recorded as a `StartupFailed` event in the
+[server log](https://github.com/spatialanalyzer/briosa/blob/main/targets/2024.1.0508.5/docs/operations/server-observability.md).
+An unreadable configuration file, or an invalid Control Center, logging or
+telemetry setting, is reported on standard error only. Control Center shows the
+reason for a server it started, and for a monitored server that refused to
+start after reading its Control Center settings.
 
 ### Request and result sizes
 
@@ -123,7 +145,7 @@ Requests and results have separate size limits.
 
 ### Worker time bounds
 
-The server chooses each request's execution budget from its effective duration class (`quick`, `long_running`, or `interactive`). That is the operation's reviewed class in the target's classification table, unless admission escalates it: a request whose caller option turns on operator UI, such as `show_results_dialog`, is admitted only with the `interactive_ui` opt-in and runs under the interactive budget. A request never receives less than its operation's reviewed budget. The readiness probe, worker startup, and the SpatialAnalyzer application's launch and close have their own bounds; duration classes never apply to them. Every value is a .NET `TimeSpan` (`hh:mm:ss`). The server validates them at startup and refuses to start, naming the configuration key, if a value is malformed, not positive, above its maximum, or a longer-class budget is shorter than the quick budget. The defaults are defined once, in the server; the packaged `appsettings.json` does not repeat them.
+The server chooses each request's execution budget from its effective duration class (`quick`, `long_running`, or `interactive`). That is the operation's reviewed class in the target's classification table, unless admission escalates it: a request whose caller option turns on operator UI, such as `show_results_dialog`, is admitted only with the `interactive_ui` opt-in and runs under the interactive budget. A request never receives less than its operation's reviewed budget. The readiness probe, worker startup, and the SpatialAnalyzer application's launch and close have their own bounds; duration classes never apply to them. Every value is a .NET `TimeSpan` (`hh:mm:ss`). The server validates them at startup and refuses to start with exit code `2`, naming the configuration key, if a value is malformed, not positive, above its maximum, or a longer-class budget is shorter than the quick budget. The defaults are defined once, in the server; the packaged `appsettings.json` does not repeat them.
 
 | Configuration key (environment variable form) | Bounds | Default | Maximum |
 | --- | --- | --- | --- |
@@ -151,7 +173,7 @@ Server 0.10.1 and later publish the allowances that follow from these settings i
 
 Job state or an argument value can make SpatialAnalyzer open a blocking dialog even when no caller asked for UI. Examples are "No objects matched specified criteria." from a wildcard selection that matches nothing, and "Template Chart Not found". The dialog holds the MP, and with it the single SDK worker, until someone clicks OK. On an unattended station that lasts until the execution watchdog fires. `eng/classification/conditional-ui.json` lists the observed cases.
 
-`Briosa__SpatialAnalyzer__InteractionMode` (configuration key `Briosa:SpatialAnalyzer:InteractionMode`) sets SpatialAnalyzer's Interaction Mode for Briosa. The value is case-sensitive. Any other value stops the server at startup with an error that names the key.
+`Briosa__SpatialAnalyzer__InteractionMode` (configuration key `Briosa:SpatialAnalyzer:InteractionMode`) sets SpatialAnalyzer's Interaction Mode for Briosa. The value is case-sensitive. Any other value stops the server at startup with exit code `2` and an error that names the key.
 
 | Value | Effect |
 | --- | --- |

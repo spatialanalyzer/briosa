@@ -14,8 +14,12 @@ public static class DesktopStore
         return directory.Name.Equals("desktop", StringComparison.OrdinalIgnoreCase) && directory.Parent is { } parent &&
             File.Exists(Path.Combine(parent.FullName, "Briosa.Server.exe")) ? parent.FullName : directory.FullName;
     }
-    public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    private static readonly AsyncLocal<string?> TestRoot = new();
+    public static string Root => TestRoot.Value ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Briosa", "ControlCenter", DesktopProtocol.Target);
+
+    /// <summary>Tests keep this process's store in a directory of their own, for the calling flow only.</summary>
+    internal static void UseRootForTests(string? root) => TestRoot.Value = root;
 
     public static string EnsurePrivateDirectory(string path)
     {
@@ -49,10 +53,10 @@ public static class DesktopStore
         File.Delete(Path.Combine(Root, instance + ".instance.json"));
     }
 
-    public static void MarkExit(string instance, bool clean)
+    public static void MarkExit(string instance, bool clean, int? exitCode = null)
     {
         if (!DesktopProtocol.IsInstance(instance)) return;
-        Write(Path.Combine(EnsurePrivateDirectory(Root), instance + ".exit.json"), new DesktopExit(instance, clean));
+        Write(Path.Combine(EnsurePrivateDirectory(Root), instance + ".exit.json"), new DesktopExit(instance, clean, exitCode));
         RemoveRegistration(instance);
     }
 

@@ -33,8 +33,12 @@ Restart the server to change them. There is no logging RPC. The MP command
 
 For example, a direct launch can set
 `--Logging:LogLevel:Briosa.Server=Debug --Briosa:Logging:ConsoleEnabled=false`.
-Invalid settings fail startup with a value-free error. A filesystem failure
-during operation is contained and does not replace RPC results.
+Invalid settings fail startup with exit code 2 and one value-free line on
+standard error; see
+[startup refusals](windows-package.md#startup-refusals). An invalid logging
+setting cannot be recorded in the log it configures, so it appears on standard
+error only. A filesystem failure during operation is contained and does not
+replace RPC results.
 
 ## Retention and overload
 
@@ -74,8 +78,9 @@ ServerInstanceId, SpatialAnalyzerTarget, and applicable event metadata.
 
 | Event ID | Name | Default severity |
 | --- | --- | --- |
-| 1000 | ControlPlaneReady | Information |
+| 1000 | ControlPlaneReady (after the endpoint is bound) | Information |
 | 1001 | EndpointListening (ElapsedMilliseconds since process start) | Information |
+| 1002 | StartupFailed (StartupFailure: `InvalidConfiguration` or `EndpointBindFailed`) | Error |
 | 1201 | WorkerTransition | Error for a degraded generation; otherwise Warning whenever an attached snapshot lacks two effective exact matches (including during `Verifying` on a zero-attestation Connect before the probe completes, or when `Stopping` drops the runtime connected-SA version), and Information otherwise; read the diagnostic and subsequent state to distinguish a normal transition from a held-back attachment |
 | 1202 | InteractionModeApplied (SaInteractionMode, MpInteractionMode, MpDialogInteractionMode, MpResultCode) | Information; Warning when the mode was not applied |
 | 1203 | WorkerStartPhase (Generation, Phase, ElapsedMilliseconds) | Information; Warning when the startup bound expired or the start failed |
@@ -119,9 +124,15 @@ failure (#351). Output retrieval remains separate.
 The lifecycle records form a start-up timeline, so a slow or stalled start can
 be placed from the log alone:
 
-- EndpointListening records when the public endpoint started listening, in
-  milliseconds since the server process was created. The time from there to
-  the first lifecycle RPC is the client's own connect delay.
+- ControlPlaneReady records that the server has started, once its public
+  endpoint is bound. EndpointListening follows it and records when that
+  endpoint started listening, in milliseconds since the server process was
+  created. The time from there to the first lifecycle RPC is the client's own
+  connect delay.
+- A server that refuses to start records neither. Once it has read its logging
+  settings it records StartupFailed instead, with StartupFailure
+  `InvalidConfiguration` (exit code 2) or `EndpointBindFailed` (exit code 3)
+  and no setting value.
 - WorkerStartPhase records each worker start sub-phase with the milliseconds
   since the start began: `process-created`, `control-pipe-connected`, and
   `ready-received` (a valid Ready message), or `startup-bound-expired` or
