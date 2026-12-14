@@ -2,10 +2,13 @@
 
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2026.1.0529.7.
-Briosa Servers 0.12.0 and 0.13.0 work with .NET, JavaScript/TypeScript, and
-Python clients 0.5.0 and 0.5.1 for this SpatialAnalyzer release.
-JavaScript/TypeScript client 0.5.2 also works with both server versions and is
-the recommended JavaScript/TypeScript version.
+
+For Briosa Server 0.13.x, choose the latest client for this SpatialAnalyzer
+release. Use [.NET 0.5.2](https://github.com/spatialanalyzer/briosa-dotnet/releases/tag/v0.5.2),
+[JavaScript/TypeScript 0.5.3](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.3),
+or [Python 0.5.2](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.2).
+Earlier 0.5.x clients remain supported. JavaScript/TypeScript 0.5.3 keeps the
+larger HTTP/2 receive window. CommonJS callers must use dynamic `import()`.
 
 ## Open or start
 

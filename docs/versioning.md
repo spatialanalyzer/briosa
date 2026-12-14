@@ -4,13 +4,13 @@ Briosa server releases and first-party client libraries (.NET, JavaScript/TypeSc
 
 ## Compatible server and client versions
 
-For either supported SpatialAnalyzer release, .NET, JavaScript/TypeScript and Python clients 0.5.0 and 0.5.1 work with Briosa Server 0.10.0, 0.10.1, 0.10.2, 0.11.0, 0.12.0 and 0.13.0. JavaScript/TypeScript client 0.5.2 works with those same servers and is the recommended JavaScript/TypeScript version. Use the client and server packages for the same exact SpatialAnalyzer release.
+For Server 0.13.0, use the latest client package for the same exact SpatialAnalyzer release. [.NET 0.5.2](https://github.com/spatialanalyzer/briosa-dotnet/releases/tag/v0.5.2), [JavaScript/TypeScript 0.5.3](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.3), and [Python 0.5.2](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.2) are available for both targets. Earlier 0.5.x clients remain supported.
 
-[JavaScript/TypeScript client 0.5.2](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.2) raises the HTTP/2 receive window to mitigate an issue in which a call can occasionally receive no reply after a large response. The issue remains open. [#450](https://github.com/spatialanalyzer/briosa/issues/450)
+JavaScript/TypeScript 0.5.3 keeps the larger HTTP/2 receive window introduced in 0.5.2 to mitigate missing replies after large responses. The issue remains open. CommonJS callers must use dynamic `import()`. [#450](https://github.com/spatialanalyzer/briosa/issues/450)
 
 | Server line | Published server releases | Compatible first-party clients | Published client releases | Status |
 | --- | --- | --- | --- | --- |
-| `0.13.x` | `0.13.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Current release line |
+| `0.13.x` | `0.13.0` | `0.5.x` | `0.5.0` through `0.5.2` for all three clients. JavaScript/TypeScript also `0.5.3` | Current release line |
 | `0.12.x` | `0.12.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible release |
 | `0.11.x` | `0.11.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible release |
 | `0.10.x` | `0.10.0`, `0.10.1`, `0.10.2` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible releases |
