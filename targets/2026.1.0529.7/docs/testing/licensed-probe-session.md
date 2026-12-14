@@ -2892,16 +2892,24 @@ Review the two dry plans separately.
 1. Check the exact target and reviewed revision against each plan. Neither
    plan includes probe 51, a signed frame copy, parallel projection, file
    operations or a sweep. Agree a time limit for each run before starting.
-2. After approval, reserve exclusive use and follow the [clean state check](#running-the-state-check)
-   for each run. Use the matching package, harness revision, validated
-   manifest and a new output directory. No manual fixture is needed.
-3. Use [Phase 1](#phase-1-public-api) steps 3–5 for 58 or
+2. After approval, reserve exclusive use. Record the original SDK registration
+   by release and time only. Verify that the SDK class is registered to the
+   target before launching anything. If it differs, stop for the maintainer.
+   A registration change needs separate approval. Leave elevation prompts
+   to the maintainer.
+3. Check the [clean state](#before-the-session-once-per-target) and run the
+   [preflight check](#running-the-state-check) for each run. Use the matching
+   package, harness revision, validated manifest and a new output directory.
+   Both plans create their own geometry. The shared command-line check still
+   requires the manifest's `ui_profile_file` to exist for a licensed run,
+   even though neither plan loads the profile.
+4. Use [Phase 1](#phase-1-public-api) steps 3–5 for 58 or
    [Phase 2](#phase-2-worker) step 3 for 59. Apply the table above in place
    of the earlier probe, admission and timing settings. Disregard the
    earlier instructions to dismiss dialogs. Omit
    `--restore-sa-interaction-mode` in both runs. Neither run calls for a
    selection or dialog.
-4. Watch through shutdown. Leave prompts untouched. For a license prompt,
+5. Watch through shutdown. Leave prompts untouched. For a license prompt,
    follow [License prompt first](#license-prompt-first). For any other
    prompt, dialog, hang, monitor alert, time limit or operator stop, use
    the [operator stop file](#stopping-a-run-without-touching-spatialanalyzer).
@@ -2916,12 +2924,30 @@ For an operator stop the harness waits up to 30 seconds for a pending step.
 Keep a completed step's actual outcome. Do not infer cancellation from a
 timeout.
 
-On a failed control, probe 59 releases its handles without sending a
-worker stop. If a worker call ends with unknown completion before the
-harness detects a signal, the transport can already have terminated the
-worker it launched. The public server has its own watchdog. Begin
-[postflight](#session-4-postflight) with observation only. Once cleared,
-discard the job without saving, even after success.
+What happens to a pending step depends on the phase.
+
+- **58** uses a separate server. Its call can outlast the harness wait.
+  The server's two-minute watchdog can retire the worker and leave the
+  server degraded even after the harness has stopped.
+- **59** skips the graceful worker stop on every stopped run, including
+  a startup refusal. If a worker call has an unknown outcome before a
+  signal is detected, the transport attempts to terminate its own worker.
+  Releasing the transport closes the control pipe. The worker can exit
+  on pipe closure or when its parent exits, as described in
+  [License prompt first](#license-prompt-first). Check what remains.
+
+After a stop, observe only. Use `--observe-processes --observe-seconds 0`
+with a new output directory. Record any residual processes and leave SA,
+the server and workers untouched until the maintainer decides how to
+proceed. This takes precedence over the normal shutdown steps.
+
+On a normal finish follow [postflight](#session-4-postflight). For 58,
+stop only this run's server in its own console before the state check.
+For 59 there is no server to stop. Check state with SA open, discard the
+job without saving, then observe for residual processes. A license prompt
+at any stage takes precedence over this sequence. Recheck the SDK
+registration at the end and record `unchanged`, `restored and verified`
+or `unresolved`. Leave any unresolved state to the maintainer.
 
 Both plans require a nonnegative collection count that can increase by
 one before creating the collection. They verify the increase before
@@ -2937,22 +2963,24 @@ all remaining axes and does not attempt restoration.
 Probe 58 constructs P1, P2, P3 and P5 under identity and reads all four
 there and under a proper half turn about Z. The second control must show
 the expected change in coordinates before any copy. Both controls use
-right-handed frames. They do not establish that the read path preserves
-handedness.
+right-handed frames and leave Z unchanged. They do not test whether the
+read path preserves negative Z. For example, a read that discarded the
+sign of Z could make a half turn about Y look like an X reversal here.
+This example is hypothetical.
 
 For each shipped unsigned copy, read the four points only after successful
 creation and a verified switch. The last read reports `frame_effect`. Only
-the requested axis (`x`, `y` or `z`) with `origin_unchanged=true` supports
-that reversal. Identity, another axis, the control rotation (`turned`) and
-other patterns describe the observed coordinates. A mismatch leaves the
-copy's handedness unresolved. On normal completion the last two steps
-restore the starting reference from memory and verify it again. Check
-both before reporting restoration.
+the requested axis (`x`, `y` or `z`) with `origin_unchanged=true` counts
+as a match in the readings. Identity, another axis, the control rotation
+(`turned`) and other patterns leave the requested effect unconfirmed.
+No classification alone establishes the copy's handedness inside SA.
+On normal completion the last two steps restore the starting reference
+from memory and verify it again. Check both before reporting restoration.
 
 **Probe 59** sets the new collection active and leaves it active until the
 job is discarded. It verifies the source and an oblique surface. The
 gradient read must return the perpendicular foot and a finite, nonzero
-normal in either direction. It generates no lines. The source has three
+normal in either direction. The request disables output lines. The source has three
 different coordinates so that for every axis the radial endpoint differs
 from the nearest point with that coordinate fixed.
 
