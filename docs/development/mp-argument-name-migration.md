@@ -165,9 +165,9 @@ See the [cross-product validation record and release sequence](mp-argument-name-
 | Set User Interface Profile | input | `profile_file_name_optional` | `profile_file_name` | Optional in the MP editor; the existing API presence and omission behavior is unchanged. | Both targets |
 | Auto-Range and Set Vector Group Colorization (All) | input | `colorization_options_uses_mode_only` | `colorization_options` | MP qualifier: Uses Mode Only. | Both targets |
 | Auto-Range and Set Vector Group Colorization (Selected) | input | `colorization_options_uses_mode_only` | `colorization_options` | MP qualifier: Uses Mode Only. | Both targets |
-| Highlight Objects | input | `object_names_empty_to_clear_all` | `object_names` | An empty selection clears all highlights. | Both targets |
+| Highlight Objects | input | `object_names_empty_to_clear_all` | `object_names` | To clear all highlights, send no names and omit `high_light_objects` or set it to `false`. | Both targets |
 | Highlight Point | input | `point_name_empty_to_clear_all` | `point_name` | An empty selection clears all highlights. | Both targets |
-| Highlight Relationships | input | `relationships_empty_to_clear_all` | `relationships` | An empty selection clears all highlights. | Both targets |
+| Highlight Relationships | input | `relationships_empty_to_clear_all` | `relationships` | To clear all highlights, send no names and omit `high_light_relationships` or set it to `false`. | Both targets |
 | Show / Hide by Object Type | input | `hide_show_false` | `hide` | False shows the objects. | Both targets |
 | Show / Hide Points | input | `show_hide_false` | `show` | False hides the points. | Both targets |
 | Get Observation Info | output | `temperature_fahrenheit` | `temperature` | Temperature in degrees Fahrenheit. | Both targets |

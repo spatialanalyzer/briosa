@@ -142,7 +142,7 @@ message HideObjectsResult {
 }
 
 message HighlightObjectsRequest {
-  // An empty selection clears all highlights.
+  // To clear all object highlights, send no names and omit high_light_objects or set it to false.
   repeated CollectionObjectName object_names = 1;
   optional bool high_light_objects = 2;
 }
@@ -162,7 +162,7 @@ message HighlightPointResult {
 }
 
 message HighlightRelationshipsRequest {
-  // An empty selection clears all highlights.
+  // To clear all relationship highlights, send no names and omit high_light_relationships or set it to false.
   repeated CollectionItemName relationships = 1;
   optional bool high_light_relationships = 2;
 }

@@ -314,8 +314,16 @@ public sealed class SessionFiveProbeTests
         Assert.Equal(100, ((Api.CreatePictureCalloutRequest)Step(plan, "p46-scale-default").Request).ScaleImagePercent);
 
         // Probe 44: an empty list with the flag false, after one highlighted harness object.
+        // The shipped sequence of that request sends the flag alone (#555).
         Assert.Empty(((Api.HighlightObjectsRequest)Step(plan, "p44-objects-clear").Request).ObjectNames);
         Assert.Empty(((Api.HighlightRelationshipsRequest)Step(plan, "p44-relationships-clear").Request).Relationships);
+        var clears = plan.Steps.Where(static step => step.Id is "p44-objects-clear" or "p44-relationships-clear").ToList();
+        Assert.Equal(2, clears.Count);
+        Assert.All(clears, static clear =>
+        {
+            var flag = Assert.Single(clear.Command.InputArguments);
+            Assert.Equal((WorkerMpValueKind.Logical, "SetBoolArg", false), (flag.Kind, flag.SdkBinding, flag.RequireValue<WorkerBooleanValue>().Value));
+        });
         Assert.All(plan.Steps.Where(static step => step.Probe == "44"), static step =>
         {
             Assert.True(step.Checkpoints.HasFlag(OperatorCheckpoint.After));

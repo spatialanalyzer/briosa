@@ -424,9 +424,12 @@ internal static partial class ProbeCatalog
         });
     }
 
-    // Probe 44: does an empty list with the highlight flag false clear the highlights? Each list
-    // highlight operation first highlights one harness object; the operator answers whether
-    // it is highlighted after each step. No getter reads highlight state.
+    // Probe 44: does the request that clears all highlights, an empty list with the highlight
+    // flag false, clear them? Each list highlight operation first highlights one harness object;
+    // the operator answers whether it is highlighted after each step. No getter reads highlight
+    // state. In licensed session 5 that request sent the list setter with no items, and the SDK
+    // refused the setter before anything ran. Since #555 it skips the list setter, so these two
+    // steps send the flag alone. Probe 53 holds the list setter with no items as a variation.
     private static void AddHighlightClearProbe(StepList steps)
     {
         const string Answer = " (operator: add exactly one of highlight-shown or highlight-not-shown)";

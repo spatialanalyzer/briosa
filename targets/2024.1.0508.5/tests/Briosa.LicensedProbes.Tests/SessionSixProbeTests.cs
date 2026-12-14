@@ -710,7 +710,7 @@ public sealed class SessionSixProbeTests
 
             // Every public step is the shipped sequence; the worker steps vary one setter in eight
             // steps: for each axis the copy and the projection that send the family of axis name
-            // the target does not ship, and the two clears with the list setter skipped.
+            // the target does not ship, and the two clears that call the list setter with no items.
             Assert.All(publicPlan.Steps, static step => Assert.Equal(VariantKind.Shipped, step.Variant.Kind));
             var copyVaried = Word(Other(ShippedFamily(worker, "copy")));
             var radialVaried = Word(Other(ShippedFamily(worker, "radial")));
@@ -718,7 +718,7 @@ public sealed class SessionSixProbeTests
             Assert.Equal(
             [
                 .. Axes.Select(axis => $"p51-copy-{copyVaried}-{axis}"), .. Axes.Select(axis => $"p51-radial-{radialVaried}-{axis}"),
-                "p53-objects-omit-clear", "p53-relationships-omit-clear"
+                "p53-objects-empty-clear", "p53-relationships-empty-clear"
             ], varied.Select(static step => step.Id));
             Assert.All(varied, static step =>
             {
@@ -1634,7 +1634,7 @@ public sealed class SessionSixProbeTests
         Assert.Equal("other-value", new EulerSecondRotation(middle).Forward(sent, values, zero, [sent[0], sent[1], sent[2] + 1e-2])["second_rz_retrieval"]);
     }
 
-    // Probe 53: a clear with the list setter skipped
+    // Probe 53: a clear with the list setter skipped, and one with the list setter called with no items
 
     private static string ListLabel(string kind) =>
         kind == "objects" ? ProbeCatalog.HighlightObjectsListLabel : ProbeCatalog.HighlightRelationshipsListLabel;
@@ -1642,7 +1642,7 @@ public sealed class SessionSixProbeTests
     [Theory]
     [InlineData("objects", "PA", "PB")]
     [InlineData("relationships", "R1", "R53")]
-    public void TheOmittedListStepSkipsOnlyTheListSetter(string kind, string first, string second)
+    public void TheSkippedListStepIsTheShippedClearAllAndTheEmptyListIsTheVariation(string kind, string first, string second)
     {
         var plan = Select(ProbePhase.Worker, 53);
         var label = ListLabel(kind);
@@ -1652,20 +1652,30 @@ public sealed class SessionSixProbeTests
         static bool Flag(ProbeStep step) => step.Command.InputArguments.Single(static argument => argument.Kind == WorkerMpValueKind.Logical)
             .RequireValue<WorkerBooleanValue>().Value;
 
-        // The varied step: the list setter is not called, the flag is false, nothing else is sent.
-        Assert.Equal((VariantKind.OmitArgument, label), (omit.Variant.Kind, omit.Variant.ArgumentLabel));
-        Assert.Equal([label], omit.Variant.OmittedLabels);
-        Assert.False(Flag(Assert.Single(omit.Command.InputArguments) == omit.Command.InputArguments[0] ? omit : empty));
-        Assert.DoesNotContain(omit.Command.InputArguments, argument => argument.Name == label);
+        // The step that skips the list setter is the shipped request that clears all highlights:
+        // it names nothing, the list setter is not called, the flag is false, nothing else is sent.
+        Assert.Equal(VariantKind.Shipped, omit.Variant.Kind);
+        Assert.Empty(ProbeCatalog.HighlightedNames(omit.Request));
+        var flagOnly = Assert.Single(omit.Command.InputArguments);
+        Assert.Equal((WorkerMpValueKind.Logical, "SetBoolArg"), (flagOnly.Kind, flagOnly.SdkBinding));
+        Assert.False(Flag(omit));
+        Assert.DoesNotContain(ProbePlan.DescribeSequence(omit), line => line.Contains(label, StringComparison.Ordinal));
 
-        // Its shipped form is exactly the shipped clear-all request, which calls the list setter
-        // with no items. The two steps differ in that one setter call and in nothing else.
-        Assert.Equal(VariantKind.Shipped, empty.Variant.Kind);
-        Assert.Equal(Described(empty.Command.InputArguments), Described(omit.ShippedCommand.InputArguments));
+        // The varied step calls the list setter with no items and the flag false: the sequence
+        // that request sent before it skipped the setter. It is the named clear of both with its
+        // list emptied, so the list keeps its kind and its SDK binding, and the two steps differ
+        // in that one setter call and in nothing else.
+        var named = steps["named-clear-all"];
+        Assert.Equal((VariantKind.EmptyListArgument, label), (empty.Variant.Kind, empty.Variant.ArgumentLabel));
+        Assert.Equal(ProbeOutcomes.AnyDeterminateSdkOutcome, empty.Acceptable);
+        Assert.Equal(Described(named.Command.InputArguments), Described(empty.ShippedCommand.InputArguments));
+        Assert.Equal([label, flagOnly.Name], empty.Command.InputArguments.Select(static argument => argument.Name));
         Assert.Equal(Described(empty.Command.InputArguments.Where(argument => argument.Name != label)), Described(omit.Command.InputArguments));
         Assert.Empty(ListNames(Input(empty, label)));
         Assert.False(Flag(empty));
-        Assert.Equal("SetCollectionObjectNameRefListArg", Input(empty, label).SdkBinding);
+        Assert.Equal((Input(named, label).Kind, "SetCollectionObjectNameRefListArg"), (Input(empty, label).Kind, Input(empty, label).SdkBinding));
+        Assert.Equal(Input(named, label).Value.GetType(), Input(empty, label).Value.GetType());
+        Assert.Contains($"SetCollectionObjectNameRefListArg \"{label}\" = EMPTY LIST", ProbePlan.DescribeSequence(empty));
 
         // The two highlights before it are made by two calls that each name one item, so the last
         // list a call named holds the second item only. The later control names both; the named
@@ -1696,6 +1706,7 @@ public sealed class SessionSixProbeTests
         });
         Assert.Equal([steps["highlight-first"].Id], steps["highlight-second"].Prerequisites);
         Assert.Equal([steps["highlight-second"].Id], omit.Prerequisites);
+        Assert.Equal([steps["named-clear-one"].Id], empty.Prerequisites);
 
         // A hypothesis is about what a clearing step did between two reported states, never
         // about a count alone; and every step after the first works that out.
@@ -1713,7 +1724,7 @@ public sealed class SessionSixProbeTests
     }
 
     // What the record says for each thing SpatialAnalyzer could do with the skipped list setter
-    // and with the shipped empty list. The reported items are the operator's; what a clear did
+    // and with the list setter called with no items. The reported items are the operator's; what a clear did
     // follows from the report before it and the report after it, and only when the step succeeded
     // and something was shown before it.
     [Theory]
@@ -1864,8 +1875,37 @@ public sealed class SessionSixProbeTests
         Assert.False(OperatorObservationText.HasDetail("none", "highlights-2"));
     }
 
+    [Theory]
+    [InlineData("objects", true)]
+    [InlineData("objects", false)]
+    [InlineData("relationships", true)]
+    [InlineData("relationships", false)]
+    public void AControlThatClearsItsItemCannotEstablishHighlights(string kind, bool changeFirst)
+    {
+        var plan = Select(ProbePhase.Worker, 53);
+        var first = Step(plan, $"p53-{kind}-highlight-first") with { Prerequisites = [] };
+        var second = Step(plan, $"p53-{kind}-highlight-second");
+        var omit = Step(plan, $"p53-{kind}-omit-clear");
+        ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]);
+
+        var control = changeFirst ? first : second;
+        if (control.Request is Api.HighlightObjectsRequest objects)
+        {
+            objects.HighLightObjects = false;
+        }
+        else
+        {
+            Assert.IsType<Api.HighlightRelationshipsRequest>(control.Request).HighLightRelationships = false;
+        }
+
+        var flag = Assert.Single(control.Command.InputArguments, static argument => argument.Kind == WorkerMpValueKind.Logical);
+        Assert.False(flag.RequireValue<WorkerBooleanValue>().Value);
+        var error = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]));
+        Assert.Contains("skips a highlight list setter without an operator answer after it", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
-    public void ThePlanRefusesAHighlightVariationWithoutItsControlsOrItsCheckpoint()
+    public void ThePlanRefusesASkippedHighlightListWithoutItsControlsAndAnyVariationButTheEmptyList()
     {
         var plan = Select(ProbePhase.Worker, 53);
         var first = Step(plan, "p53-objects-highlight-first") with { Prerequisites = [] };
@@ -1873,12 +1913,15 @@ public sealed class SessionSixProbeTests
         var omit = Step(plan, "p53-objects-omit-clear");
         var both = Step(plan, "p53-objects-rehighlight") with { Prerequisites = [second.Id] };
         var named = Step(plan, "p53-objects-named-clear-one") with { Prerequisites = [] };
+        var empty = Step(plan, "p53-objects-empty-clear") with { Prerequisites = [] };
         ProbePlan.Validate(ProbePhase.Worker, [first, second, omit]);
+        ProbePlan.Validate(ProbePhase.Worker, [empty]);
+        ProbePlan.Validate(ProbePhase.Worker, [Step(plan, "p53-relationships-empty-clear") with { Prerequisites = [] }]);
 
-        // A varied highlight sequence needs the operator's answer after it, and before it two
-        // controls that each named one item and whose highlights the operator confirmed, the
-        // second of them the last highlight call before it.
-        const string refusal = "varies a highlight sequence without an operator answer after it";
+        // The step that skips the list setter needs the operator's answer after it, and before
+        // it two controls that each named one item and whose highlights the operator confirmed,
+        // the second of them the last highlight call before it.
+        const string refusal = "skips a highlight list setter without an operator answer after it";
         foreach (var refused in new[]
         {
             [first with { RequiredOperatorDetail = null }, second, omit],
@@ -1891,7 +1934,52 @@ public sealed class SessionSixProbeTests
         }
 
         Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit with { Prerequisites = [] }]));
-        Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [first, second, omit with { Acceptable = ProbeOutcomes.Succeeded }]));
+
+        // The one variation of a highlight sequence is its list setter called with no items,
+        // with the operator's answer after it. Skipping the setter of a request that names
+        // items, and another change to the list, are refused.
+        const string label = ProbeCatalog.HighlightObjectsListLabel;
+        const string variation = "varies a highlight sequence other than by calling its list setter with no items";
+        foreach (var refused in new[]
+        {
+            empty with { Checkpoints = OperatorCheckpoint.None },
+            empty with { Variant = CommandVariant.Omit(label) },
+            empty with { Variant = CommandVariant.Recase(label, label.ToUpperInvariant()) }
+        })
+        {
+            Assert.Contains(variation, Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [refused])).Message, StringComparison.Ordinal);
+        }
+
+        // No step sends a list of no items with the flag true: not the variation, and not the
+        // shipped sequence of a request that names nothing and sets the flag.
+        var flagTrue = new Api.HighlightObjectsRequest { HighLightObjects = true };
+        flagTrue.ObjectNames.Add(((Api.HighlightObjectsRequest)empty.Request).ObjectNames);
+        const string unseen = "sends a highlight list with no items and the flag true";
+        foreach (var refused in new[]
+        {
+            empty with { Request = flagTrue },
+            omit with { Request = new Api.HighlightObjectsRequest { HighLightObjects = true }, Prerequisites = [] },
+            Step(Select(ProbePhase.PublicApi, 44), "p44-objects-clear") with { Request = new Api.HighlightObjectsRequest { HighLightObjects = true }, Prerequisites = [] }
+        })
+        {
+            Assert.Equal([0], refused.Command.InputArguments.Where(static argument => argument.Kind != WorkerMpValueKind.Logical).Select(static list => ListNames(list).Count));
+            Assert.True(Assert.Single(refused.Command.InputArguments, static argument => argument.Kind == WorkerMpValueKind.Logical).RequireValue<WorkerBooleanValue>().Value);
+            Assert.Contains(unseen, Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(refused.Phase, [refused])).Message, StringComparison.Ordinal);
+        }
+
+        var narrowed = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [empty with { Acceptable = ProbeOutcomes.Succeeded }]));
+        Assert.Contains("must record every determinate outcome of its variant", narrowed.Message, StringComparison.Ordinal);
+
+        // An item name list with no items exists as a value, but only the list of Highlight
+        // Relationships may be sent that way: probe 49's summary list is refused.
+        var summary = Step(Select(ProbePhase.Worker, 49), "p49-shipped") with
+        {
+            Variant = CommandVariant.EmptyList(ProbeCatalog.SummaryListLabel),
+            Prerequisites = []
+        };
+        Assert.Empty(Assert.IsType<WorkerCollectionItemNameListValue>(Input(summary, ProbeCatalog.SummaryListLabel).Value).Values);
+        var elsewhere = Assert.Throws<InvalidOperationException>(() => ProbePlan.Validate(ProbePhase.Worker, [summary]));
+        Assert.Contains("empties an item name list other than the list of Highlight Relationships", elsewhere.Message, StringComparison.Ordinal);
 
         // Every probe 53 highlight step has a checkpoint after it: the operator's report is its only measurement.
         var unwatched = Assert.Throws<InvalidOperationException>(() =>
@@ -1915,8 +2003,9 @@ public sealed class SessionSixProbeTests
         Assert.Contains("OPERATOR ANSWER REQUIRED after the result: highlights-1-first; any other answer stops the run", dryRun, StringComparison.Ordinal);
         Assert.Contains("OPERATOR ANSWER REQUIRED after the result: highlights-2; any other answer stops the run", dryRun, StringComparison.Ordinal);
         Assert.Contains("DERIVED: flags worked out in memory from this step's and earlier steps' observations join its record", dryRun, StringComparison.Ordinal);
-        Assert.Contains("SetCollectionObjectNameRefListArg \"Object Names (Empty to clear all)\" OMITTED (setter not called)", dryRun, StringComparison.Ordinal);
-        Assert.Contains("SetCollectionObjectNameRefListArg \"Relationships (Empty to clear all)\" OMITTED (setter not called)", dryRun, StringComparison.Ordinal);
+        Assert.Contains("SetCollectionObjectNameRefListArg \"Object Names (Empty to clear all)\" = EMPTY LIST", dryRun, StringComparison.Ordinal);
+        Assert.Contains("SetCollectionObjectNameRefListArg \"Relationships (Empty to clear all)\" = EMPTY LIST", dryRun, StringComparison.Ordinal);
+        Assert.DoesNotContain("OMITTED (setter not called)", dryRun, StringComparison.Ordinal);
     }
 
     // Probes 54 and 55: frame-set files
@@ -2634,6 +2723,8 @@ public sealed class SessionSixProbeTests
     [InlineData("worker", 51, "p51-radial-unsigned-z")]
     [InlineData("worker", 53, "p53-objects-omit-clear")]
     [InlineData("worker", 53, "p53-relationships-omit-clear")]
+    [InlineData("worker", 53, "p53-objects-empty-clear")]
+    [InlineData("worker", 53, "p53-relationships-empty-clear")]
     [InlineData("public-api", 52, "p52-zyz-first")]
     [InlineData("public-api", 54, "p54-export-other-layout")]
     [InlineData("public-api", 54, "p54-reimport-other-layout")]
@@ -2699,11 +2790,15 @@ public sealed class SessionSixProbeTests
         Assert.Equal("shipped", steps[$"p51-copy-{Word(Other(copySent))}-x"].GetProperty("variant").GetProperty("kind").GetString());
 
         // Probe 53: the answer each control requires, what the operator reported, and what the
-        // varied step did between the report before it and the report after it.
+        // step that skips the list setter did between the report before it and the report after
+        // it. That step is recorded as shipped, and the list setter with no items as the variation.
         Assert.Equal("highlights-1-first", steps["p53-objects-highlight-first"].GetProperty("required_operator_detail").GetString());
         Assert.Equal("highlights-2", steps["p53-objects-highlight-second"].GetProperty("required_operator_detail").GetString());
         Assert.Equal(JsonValueKind.Null, steps["p53-objects-omit-clear"].GetProperty("required_operator_detail").ValueKind);
-        Assert.Equal("omit-argument", steps["p53-objects-omit-clear"].GetProperty("variant").GetProperty("kind").GetString());
+        Assert.Equal("shipped", steps["p53-objects-omit-clear"].GetProperty("variant").GetProperty("kind").GetString());
+        Assert.Equal(("empty-list-argument", ProbeCatalog.HighlightObjectsListLabel), (steps["p53-objects-empty-clear"].GetProperty("variant").GetProperty("kind").GetString(),
+            steps["p53-objects-empty-clear"].GetProperty("variant").GetProperty("argument").GetString()));
+        Assert.Contains($"`{ProbeCatalog.HighlightRelationshipsListLabel}` empty list", workerMarkdown, StringComparison.Ordinal);
         var omitted = steps["p53-objects-omit-clear"].GetProperty("outcome").GetProperty("observations");
         Assert.Equal(("0", "2", "cleared-all-shown"), (omitted.GetProperty(OperatorObservationText.HighlightCountKey).GetString(),
             omitted.GetProperty(HighlightEffect.BeforeKey).GetString(), omitted.GetProperty(HighlightEffect.EffectKey).GetString()));

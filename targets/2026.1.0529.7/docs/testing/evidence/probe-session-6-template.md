@@ -93,10 +93,10 @@ never sent.
 | 53 | `p53-relationship` | | must be MP code 2, or the run stopped |
 | 53 | `p53-objects-highlight-first` | | checkpoint answer, as recorded; must be `highlights-1-first`, or the run stopped |
 | 53 | `p53-objects-highlight-second` | | checkpoint answer; must be `highlights-2`, or the run stopped; `highlights_before` |
-| 53 | `p53-objects-omit-clear` | | checkpoint answer, `operator_highlights_shown`, `highlights_before`, `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
+| 53 | `p53-objects-omit-clear` | | `variant.kind` from this run, checkpoint answer, `operator_highlights_shown`, `highlights_before`, `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 53 | `p53-objects-rehighlight` | | checkpoint answer; must be `highlights-2`, or the run stopped; `highlights_before` |
 | 53 | `p53-objects-named-clear-one` | | as for `p53-objects-omit-clear` |
-| 53 | `p53-objects-empty-clear` | | as for `p53-objects-omit-clear` |
+| 53 | `p53-objects-empty-clear` | | record its own `variant.kind` and the same observations as for `p53-objects-omit-clear` |
 | 53 | `p53-objects-named-clear-all` | | as for `p53-objects-omit-clear` |
 | 53 | the seven `p53-relationships-*` steps, in the same order | | as for the object steps |
 | 54 | `p54-import-harness-frames`, `c54-harness-frames` | | MP code 2 and `frame_count` 3, or the run stopped |

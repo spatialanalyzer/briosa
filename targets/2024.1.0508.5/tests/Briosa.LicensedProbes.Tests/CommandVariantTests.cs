@@ -95,6 +95,30 @@ public sealed class CommandVariantTests
     }
 
     [Fact]
+    public void EmptyListOfAnItemNameListKeepsTheKindAndTheBinding()
+    {
+        var shipped = new WorkerMpCommand(
+            "test.operation",
+            "Shipped Step",
+            [
+                new WorkerMpInputArgument("Relationships (Empty to clear all)", WorkerMpValueKind.CollectionItemNameList,
+                    new WorkerCollectionItemNameListValue([new WorkerCollectionItemNameValue("B277", "R1", WorkerItemTypeValue.Relationship)]),
+                    "SetCollectionObjectNameRefListArg"),
+                new WorkerMpInputArgument("HighLight Relationships?", WorkerMpValueKind.Logical, new WorkerBooleanValue(false), "SetBoolArg")
+            ],
+            []);
+
+        var varied = CommandVariant.EmptyList("Relationships (Empty to clear all)").Apply(shipped);
+
+        var argument = varied.InputArguments[0];
+        Assert.Equal(("Relationships (Empty to clear all)", WorkerMpValueKind.CollectionItemNameList, "SetCollectionObjectNameRefListArg"),
+            (argument.Name, argument.Kind, argument.SdkBinding));
+        Assert.Empty(Assert.IsType<WorkerCollectionItemNameListValue>(argument.Value).Values);
+        Assert.Same(shipped.InputArguments[1], varied.InputArguments[1]);
+        Assert.Single(Assert.IsType<WorkerCollectionItemNameListValue>(shipped.InputArguments[0].Value).Values);
+    }
+
+    [Fact]
     public void EmptyListRefusesKindsWithoutAReviewedEmptyValue()
     {
         Assert.Throws<InvalidOperationException>(() => CommandVariant.EmptyList("Group To Fit").Apply(Shipped()));
