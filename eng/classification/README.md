@@ -275,7 +275,8 @@ definitions, profiles or measurements. Overwriting a caller-named file is
 | the eight `reporting_operations.add_*_to_report_bar` | Clear Existing? | Clears tabs from the Report Bar, a view of existing items; no SA object or job data is removed (2024 pp. 951–961). |
 | `file_operations.direct_cad_access` | Remove Empty Folders | Deletes only the empty folders that the import itself created from the CAD hierarchy (2024 p. 57). |
 | `view_control.set_view_clipping_plane` | Remove Clipping Plane? | Removes a view clipping plane; view state only (2024 p. 231). |
-| `view_control.highlight_objects`, `highlight_point`, `highlight_relationships` | empty list clears all | Clears highlighting; view state only. |
+| `view_control.highlight_objects`, `highlight_relationships` | No names and a false or omitted highlight flag | Clears highlighting in the view. |
+| `view_control.highlight_point` | Show Point? | Changes highlighting in the view. |
 | `utility_operations.set_object_notes`, `set_point_notes`, `set_collection_notes`, `set_folder_notes` | Append? (FALSE = Overwrite) | Replaces the note text like any property setter; no object, entity or definition is removed. |
 | the six `relationship_operations.make_*_relationship` operations with Auto Update a Vector Group? | Auto Update a Vector Group? | Creates an auto-updating vector group; nothing existing is replaced. |
 | `construction_operations.construct_point_cloud_from_existing_clouds`, `construct_point_clouds_from_existing_clouds_uniform_spacing`, `construct_surface_by_offsetting_surface`, `construct_surface_from_collection_of_surfaces` | Hide Original ... | Hides the source objects; visibility only. (Delete Original Surfaces? is flagged above.) |

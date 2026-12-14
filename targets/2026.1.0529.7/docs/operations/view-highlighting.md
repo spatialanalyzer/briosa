@@ -33,18 +33,22 @@ highlighted again, clearing the first by name left the second highlighted.
 Sending an explicit empty list was refused before execution and left the
 second highlighted. A clear naming both items removed the remaining highlight.
 
-Neither session tried an empty list with `true`. Portable tests use a
-generated gRPC client and the production worker adapter with a managed
-SDK fake. The fake refuses an empty list before the flag setter runs.
+Neither session tried an empty list with `true` or checked whether clearing
+one kind of highlight affects the other. Portable tests use a generated
+gRPC client and the production worker adapter with a managed SDK fake.
+The fake refuses an empty list before the flag setter runs.
 
 ## Licensed check for the corrected public calls
 
 The corrected public calls still need licensed validation on SpatialAnalyzer
 2026.1.0529.7. With separate approval, use a fresh scratch job and the matching
 server. Follow the [session 5 procedure](../testing/licensed-probe-session.md#session-5-probes)
-with `--phase public-api --probe 44` alone. Inspect the dry plan first.
-Both clear steps must omit the list setter and send `false`. Require a
-completed run, successful setup and MP code 2 for all four highlight and
+with `--phase public-api --probe 44` alone. In the dry plan, check that
+each clear step shows only the flag setter. The plan omits argument values.
+The [probe tests](../../tests/Briosa.LicensedProbes.Tests/SessionFiveProbeTests.cs)
+verify that both flags are `false`.
+
+Require a completed run, successful setup and MP code 2 for all four highlight and
 clear steps. For each kind, confirm `highlight-shown` after highlighting
 and `highlight-not-shown` after clearing. Follow the runbook's stop rules
 and leave any unconfirmed effect open.

@@ -156,6 +156,38 @@ public sealed class TypedViewAppearanceAndHighlightingOperationTests
 
     [Theory]
     [MemberData(nameof(NamedRequests))]
+    public void ASelectionOfOneKeepsItsNameEvenWhenClearing(string kind, bool? flag)
+    {
+        var route = Route(kind);
+        WorkerMpCommand command;
+        if (kind == Objects)
+        {
+            var request = ObjectsRequest(true, flag);
+            request.ObjectNames.RemoveAt(1);
+            command = HighlightObjectsOperation.CreateCommand(request);
+        }
+        else
+        {
+            var request = RelationshipsRequest(true, flag);
+            request.Relationships.RemoveAt(1);
+            command = HighlightRelationshipsOperation.CreateCommand(request);
+        }
+
+        Assert.Collection(command.InputArguments,
+            list =>
+            {
+                Assert.Equal(ListSetter, list.SdkBinding);
+                Assert.Equal(route.Entries[0], Assert.Single(Entries(list)));
+            },
+            toggle =>
+            {
+                Assert.Equal("SetBoolArg", toggle.SdkBinding);
+                Assert.Equal(flag ?? false, toggle.RequireValue<WorkerBooleanValue>().Value);
+            });
+    }
+
+    [Theory]
+    [MemberData(nameof(NamedRequests))]
     public void NamedSelectionKeepsTheListSetterItsEntriesAndTheFlagInMpOrder(string kind, bool? flag)
     {
         var route = Route(kind);
