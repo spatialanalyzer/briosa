@@ -126,6 +126,17 @@ internal sealed class SdkScript
 {
     public int MpResultCode { get; init; } = 2;
 
+    /// <summary>
+    /// When true, a reference-list setter returns true only for a <see cref="VariantWrapper"/>
+    /// that holds at least one entry. It refuses a wrapper around an empty array, the refusal
+    /// the licensed sessions recorded for a list of no items, and an array that is not wrapped.
+    /// When false, every setter returns true.
+    /// </summary>
+    public bool ReferenceListSettersRefuseEmptyOrBareArrays { get; init; }
+
+    /// <summary>What each reference-list setter received, in call order. The scripted SDK fills it.</summary>
+    public List<SdkReferenceListSetterCall> ReferenceListSetterCalls { get; } = [];
+
     /// <summary>The answer of each output getter, by the exact MP argument label it is asked for.</summary>
     public Dictionary<string, SdkGetter> Getters { get; } = new(StringComparer.Ordinal);
 
@@ -136,6 +147,10 @@ internal sealed class SdkScript
     /// </summary>
     public Dictionary<(string Method, string Label), SdkGetter> MethodGetters { get; } = [];
 }
+
+/// <summary>One reference-list setter call as the scripted SDK received it.</summary>
+internal sealed record SdkReferenceListSetterCall(
+    string Method, string Label, bool InVariantWrapper, int Entries, bool Accepted);
 
 /// <summary>One output getter's answer.</summary>
 internal sealed record SdkGetter
@@ -226,6 +241,15 @@ public class ScriptedSdkCalls : DispatchProxy
 
         _calls.Add(string.Create(CultureInfo.InvariantCulture,
             $"{name}({string.Join(", ", args.Select(SdkCallRecorder.Render))})"));
+        if (name.StartsWith("Set", StringComparison.Ordinal) && name.EndsWith("RefListArg", StringComparison.Ordinal))
+        {
+            var wrapper = args[1] as VariantWrapper;
+            var entries = ((wrapper is null ? args[1] : wrapper.WrappedObject) as Array)?.Length ?? 0;
+            var accepted = !Script.ReferenceListSettersRefuseEmptyOrBareArrays || (wrapper is not null && entries > 0);
+            Script.ReferenceListSetterCalls.Add(new(name, (string)args[0]!, wrapper is not null, entries, accepted));
+            return accepted;
+        }
+
         return targetMethod.ReturnType == typeof(bool) ? true : null;
     }
 }

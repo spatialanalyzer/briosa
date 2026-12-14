@@ -22,8 +22,9 @@ internal enum VariantKind
     ReplaceStepText,
 
     // The named list setter is called with a list of no items and the same SDK binding. A
-    // collection object name list may be emptied (probes 33 and 47); a point name list only
-    // where the plan accepts it, Set Relationship Associated Data's Individual Points (probe 47).
+    // collection object name list may be emptied (probes 33, 47 and 53); a point name list only
+    // where the plan accepts it, Set Relationship Associated Data's Individual Points (probe 47);
+    // an item name list only as the list of Highlight Relationships (probe 53).
     EmptyListArgument,
 
     // One entry of the named list keeps its collection and name and is sent with one named
@@ -305,13 +306,15 @@ internal sealed record CommandVariant
         _ => throw new InvalidOperationException("No reviewed blank value exists for this argument kind.")
     };
 
-    // Empty keeps the SDK binding and the value kind: a collection object name list (probes 33
-    // and 47) or a point name list (probe 47's Individual Points) becomes a list of no items.
-    // The plan accepts the empty point name list only on that one label.
+    // Empty keeps the SDK binding and the value kind: a collection object name list (probes 33,
+    // 47 and 53), a point name list (probe 47's Individual Points) or an item name list (probe
+    // 53's relationships) becomes a list of no items. The plan accepts the empty point name list
+    // and the empty item name list only on those labels.
     private static WorkerMpValue EmptyValue(WorkerMpInputArgument argument) => argument.Value switch
     {
         WorkerCollectionObjectNameListValue => new WorkerCollectionObjectNameListValue([]),
         WorkerPointNameListValue => new WorkerPointNameListValue([]),
+        WorkerCollectionItemNameListValue => new WorkerCollectionItemNameListValue([]),
         _ => throw new InvalidOperationException("No reviewed empty value exists for this argument kind.")
     };
 

@@ -706,6 +706,10 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
         public bool ReferenceSettersReceivedVariantWrapper { get; private set; } = true;
 
+        // When true, a reference-list setter that receives no entries returns false: the refusal
+        // the licensed sessions recorded for a list of no items. The call is still recorded.
+        public bool RefuseEmptyReferenceLists { get; init; }
+
         public bool ContainerGettersReceivedVariantWrapper { get; private set; } = true;
 
         public Dictionary<string, object> ContainerArguments { get; } = [];
@@ -1217,10 +1221,11 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
                 values = wrapper.WrappedObject!;
             }
 
-            ReferenceArguments[name] = ((IEnumerable)values).Cast<object>()
+            var entries = ((IEnumerable)values).Cast<object>()
                 .Select(value => Assert.IsType<string>(value))
                 .ToArray();
-            return true;
+            ReferenceArguments[name] = entries;
+            return !RefuseEmptyReferenceLists || entries.Length > 0;
         }
 
         private bool ReturnReferenceList(

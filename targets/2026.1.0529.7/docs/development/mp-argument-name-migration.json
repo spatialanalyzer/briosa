@@ -1789,7 +1789,7 @@
       "old_name": "object_names_empty_to_clear_all",
       "new_name": "object_names",
       "mp_label": "Object Names (Empty to clear all)",
-      "note": "An empty selection clears all highlights."
+      "note": "To clear all highlights, send no names and omit high_light_objects or set it to false."
     },
     {
       "operation_id": "view_control.highlight_point",
@@ -1813,7 +1813,7 @@
       "old_name": "relationships_empty_to_clear_all",
       "new_name": "relationships",
       "mp_label": "Relationships (Empty to clear all)",
-      "note": "An empty selection clears all highlights."
+      "note": "To clear all highlights, send no names and omit high_light_relationships or set it to false."
     },
     {
       "operation_id": "view_control.show_hide_by_object_type",

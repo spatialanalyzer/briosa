@@ -14,7 +14,8 @@ namespace Briosa.LicensedProbes;
 /// sequence and the other the variation; which is which is read from each operation's shipped
 /// command, so the labels stay right when a target ships the other name. Probe 52 (public)
 /// measures what the two Euler decompositions return for their second Z rotation and checks
-/// two ways to derive it. Probe 53 (worker) clears highlights with the list setter skipped.
+/// two ways to derive it. Probe 53 (worker) clears highlights with the list setter skipped and
+/// with the list setter called with no items.
 /// Probes 54 and 55 (public) export and import a frame set in frame layouts and in the other
 /// layouts of the same value domain.
 ///
@@ -417,12 +418,18 @@ internal static partial class ProbeCatalog
     // false do? For objects and then for relationships: the first item is highlighted by a call
     // of its own and the operator must report exactly it; the second by another call of its own,
     // and the operator must report both (or the run stops). So the last list any call named
-    // holds only the second item, and the varied step can show whether it clears everything, only
-    // the item of that last list, or nothing. Both are highlighted again; then the shipped named
-    // clear of the first item, the shipped empty list, and the shipped named clear of both. After
-    // every step the operator reports which items show a highlight. What a clearing step did is
-    // worked out from the report before it and the report after it (see HighlightEffect), and
-    // only that effect is a hypothesis: never the count alone.
+    // holds only the second item, and the step that skips the list setter can show whether it
+    // clears everything, only the item of that last list, or nothing. Both are highlighted again;
+    // then the shipped named clear of the first item, the list setter called with no items, and
+    // the shipped named clear of both. After every step the operator reports which items show a
+    // highlight. What a clearing step did is worked out from the report before it and the report
+    // after it (see HighlightEffect), and only that effect is a hypothesis: never the count alone.
+    //
+    // Which of the two clears is the shipped sequence changed with #555. Until then the request
+    // that clears all highlights sent the list setter with no items, and the skipped list setter
+    // was the variation. Since then that request skips the list setter, and the list setter with
+    // no items is the variation: the named clear of both with its list emptied, so the flag stays
+    // false. Each step id still sends the sequence it sent in licensed session 6.
     private static void AddHighlightOmitProbe(StepList steps)
     {
         // The relationship list needs two relationships. R1 is the fixture's; the second is a
@@ -468,9 +475,9 @@ internal static partial class ProbeCatalog
                 Derives = HighlightEffect.After(highlightFirst, clears: false),
                 Prerequisites = [highlightFirst]
             });
-            steps.Add(steps.NewVariant(omit, "53",
-                "The same operation with the list setter skipped and the flag false; the last list a call named holds only the second item" + asks,
-                operation, request(false, false, false), CommandVariant.Omit(listLabel)) with
+            steps.Add(steps.NewProbe(omit, "53",
+                "The shipped request that clears all highlights: the list setter is skipped and the flag is false; the last list a call named holds only the second item" + asks,
+                operation, request(false, false, false)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
                 Hypotheses =
@@ -497,8 +504,9 @@ internal static partial class ProbeCatalog
                 Derives = HighlightEffect.After(rehighlight, clears: true),
                 Prerequisites = [rehighlight]
             });
-            steps.Add(steps.NewProbe(clearEmpty, "53", "The shipped request that clears all highlights: an empty list and the flag false" + asks,
-                operation, request(false, false, false)) with
+            steps.Add(steps.NewVariant(clearEmpty, "53",
+                "The list setter called with no items and the flag false (the earlier shipped sequence of the request that clears all highlights)" + asks,
+                operation, request(false, true, true), CommandVariant.EmptyList(listLabel)) with
             {
                 Checkpoints = OperatorCheckpoint.After,
                 Hypotheses = [Effect("the empty list cleared every highlight that was shown", HighlightEffect.ClearedAllShown)],
