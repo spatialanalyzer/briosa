@@ -401,7 +401,10 @@ The release changes these inputs and defaults.
 - Omitted general mesh sizes use 0.05 for the maximum triangle size and 0.25
   for the smallest hole diameter
   ([#552](https://github.com/spatialanalyzer/briosa/issues/552)). Server 0.13.0
-  sent zero for either omitted size.
+  sent zero for either omitted size. `GenerateGeneralMesh` now rejects
+  `json_file.embedded_file = true` before dispatch with `SUPPORTED_CHOICE`
+  on `json_file.embedded_file`. Server 0.13.0 passed the path to
+  SpatialAnalyzer as an external file even when the flag was true.
 - Six operations now send the type chosen for each item in a list
   ([#550](https://github.com/spatialanalyzer/briosa/issues/550)).
   These are `FeatureInspectionAutoFilter`, `EvaluateFeatureChecks`,
@@ -448,6 +451,9 @@ It also changes these results and diagnostics.
   ([#564](https://github.com/spatialanalyzer/briosa/issues/564)).
 - A queued or later MP request refused with `sdk-recovery-required` did
   not start ([#563](https://github.com/spatialanalyzer/briosa/issues/563)).
+  When recovery is available for that request's SDK generation, Server
+  0.13.1 reports this code in cases where Server 0.13.0 could report
+  `worker-not-ready` or `worker-execution-queue-closed`.
   Check the interrupted call's disposition separately. Its outcome can
   remain unknown. Never replay it automatically. CLI and MCP
   failures keep watchdog and readiness codes
