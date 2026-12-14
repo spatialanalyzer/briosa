@@ -140,7 +140,7 @@ internal sealed class ProbePlan
     /// </summary>
     public IReadOnlyList<string> ServerAdmissionArguments => CreateServerAdmissionArguments(
         [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))],
-        Steps.Any(static step => step.Probe == ProbeCatalog.SingleObjectSelectProbe)
+        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe)
             ? OperationAdmissionProfile.Standard.Name
             : ServerAdmissionProfile);
 
@@ -173,7 +173,15 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("--probe and --exclude-probe cannot be combined; name only the probes to run.");
         }
 
-        var catalog = SelectSteps(phase, ProbeCatalog.Create(phase, manifest, interactionMode), selected);
+        var axisCheck = selected.Any(static number => number is 58 or 59);
+        if (axisCheck && selected.Count != 1)
+        {
+            throw new ProbeUsageException("Run each axis check alone on a fresh scratch job.");
+        }
+
+        var catalog = SelectSteps(phase, axisCheck
+            ? ProbeCatalog.CreateAxisCheck(phase)
+            : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
         Validate(phase, catalog);
 
         // The stall leaves no step to restore another mode afterwards, and #313 asks for SA in Manual.
@@ -497,6 +505,11 @@ internal sealed class ProbePlan
         Require(steps.Count > 0, "A probe plan must contain steps.");
         Require(steps.Select(static step => step.Id).Distinct(StringComparer.Ordinal).Count() == steps.Count,
             "Probe step identifiers must be unique.");
+
+        if (steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
+        {
+            ProbeCatalog.ValidateAxisCheck(phase, steps);
+        }
 
         // A stall step ends its run on purpose (#313): it is the plan's only stall and its
         // last step, so nothing can ever be sent after a stall.
@@ -1014,6 +1027,11 @@ internal sealed class ProbePlan
         if (Steps.Any(static step => step.Checkpoints != OperatorCheckpoint.None))
         {
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
+        }
+
+        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
+        {
+            text.Append("Run alone on a fresh disposable job. Never dismiss a dialog. Use the operator stop or license abort signal. Never replay a stopped step.\n");
         }
 
         if (Steps.Any(ProbeCatalog.IsSessionSix))

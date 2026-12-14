@@ -308,6 +308,7 @@ internal static class ProbeSession
                 records, StoppedAt: null, refusal.DiagnosticCode), plan), operatorStop, transport), licenseAbort, transport);
         }
 
+        var startingFrame = plan.Steps.Any(static step => step.Probe == ProbeCatalog.FramePointProbe) ? new StartingFrame() : null;
         var history = new Dictionary<string, ProbeOutcome>(StringComparer.Ordinal);
         var created = new HashSet<string>(StringComparer.Ordinal);
         string? stoppedAt = null;
@@ -360,6 +361,17 @@ internal static class ProbeSession
                 return null;
             }
 
+            // Only the explicitly planned public restore uses a returned reference. Keep the
+            // original step in all records, and never dispatch the plan's structural example.
+            var sending = startingFrame is null ? step : startingFrame.ForDispatch(step);
+            if (sending is null)
+            {
+                const string refusal = "starting-frame-unverified";
+                records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(refusal), StepClassification.Refused, [], null));
+                (stoppedAt, stopReason) = (step.Id, refusal);
+                return null;
+            }
+
             // The last look for the operator's stop signal before the step is sent.
             if (StoppedByOperator(step, operatorObservations))
             {
@@ -368,8 +380,13 @@ internal static class ProbeSession
 
             console.Dispatching(step, ordinal, plan.Steps.Count);
             var dispatched = clock.GetUtcNow();
-            var outcome = await ExecuteAsync(transport, step, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
+            var outcome = await ExecuteAsync(transport, sending, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
+            if (step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe)
+            {
+                outcome = AxisEvidence.Observe(step, outcome);
+            }
+
             if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe)
             {
                 // These runs record getter categories, or the two match flags of a selection,
