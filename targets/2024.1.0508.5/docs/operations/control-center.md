@@ -6,18 +6,27 @@ status window for SpatialAnalyzer 2024.1.0508.5.
 For Briosa Server 0.13.x, choose the latest client for this SpatialAnalyzer
 release. Use [.NET 0.5.2](https://github.com/spatialanalyzer/briosa-dotnet/releases/tag/v0.5.2),
 [JavaScript/TypeScript 0.5.3](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.3),
-or [Python 0.5.2](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.2).
+or [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3).
 Earlier 0.5.x clients remain supported. JavaScript/TypeScript 0.5.3 keeps the
 larger HTTP/2 receive window. CommonJS callers must use dynamic `import()`.
 
-**Python users should upgrade to 0.5.2.** Python clients 0.5.0 and 0.5.1
-could silently send the wrong value for [eight enum choices](https://github.com/spatialanalyzer/briosa-py/blob/v0.5.2/targets/2024.1.0508.5/README.md#enum-corrections),
-including `ObjectType.SURFACE`. Check earlier results before deciding
-whether to repeat an operation.
+**Upgrade the Python client from 0.5.0 or 0.5.1 to 0.5.3.**
+The earlier clients could silently send the wrong value for [eight enum choices](https://github.com/spatialanalyzer/briosa-py/blob/v0.5.3/targets/2024.1.0508.5/README.md#enum-corrections),
+including `ObjectType.SURFACE`. Python 0.5.2 corrected those choices.
+Python 0.5.3 keeps the corrections and improves startup diagnostics.
+Check earlier results before deciding whether to repeat an operation.
 
-The .NET and Python 0.5.2 clients allow some inputs to be omitted. With
-Server 0.13.0, keep supplying all four lists to
+The .NET 0.5.2 client and Python clients 0.5.2 and 0.5.3 allow some inputs
+to be omitted.
+Server 0.13.1 accepts `SetRelationshipAssociatedData` with one to four nonempty lists.
+With Server 0.13.0, keep supplying all four lists to
 `SetRelationshipAssociatedData`.
+
+JavaScript/TypeScript 0.5.3 still requires all four lists.
+
+Server 0.13.1 needs the worker from its own package. After an upgrade, enter
+any fallback values again in **Connection setup**, which stores them
+separately for each package directory.
 
 ## Open or start
 

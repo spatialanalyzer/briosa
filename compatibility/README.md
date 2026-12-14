@@ -295,12 +295,12 @@ explicit pins (`e6df2cab`, `d67ba80f`, and `6ee825e4`).
 The [2026-12-08 reports](evidence/2026-12-08/) match the CI artifacts after
 conversion to LF line endings. Their server hashes match the published
 conformance ZIPs. The provenance files published with both Windows server
-ZIPs, which copy each package's server manifest, record compatibility 3.3. The
-matrix continues to record 3.3 in `contract` and now contains 242
-evidence-backed pairs, including 200 released-package pairs with 1,826 accepted
-scenario runs and 42 development-candidate pairs. The twenty new reports cover
-fake-SDK conformance and pre-launch rejection. No licensed-SA coverage is
-implied.
+ZIPs, which copy each package's server manifest, record compatibility 3.3. After
+Server 0.13.0, the matrix continued to record 3.3 in `contract` and contained
+242 evidence-backed pairs, including 200 released-package pairs with 1,826
+accepted scenario runs and 42 development-candidate pairs. The twenty new
+reports cover fake-SDK conformance and pre-launch rejection. No licensed-SA
+coverage is implied.
 
 The signed-draft installer acceptance also checked side-by-side selection on
 both targets, with Server 0.9.2, 0.12.0, and 0.13.0 installed. All 20 probes
@@ -309,7 +309,8 @@ compatible 0.5.x clients selected 0.13.0, then fell back to 0.12.0 after
 removal. The 0.4.0 clients selected 0.9.2 at both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/539#issuecomment-7501123484)
 
 The [JavaScript 0.5.3 packages](https://github.com/spatialanalyzer/briosa-js/actions/runs/49175781042)
-from `092f7334` joined the checks for both targets. Each npm tarball
+from `092f7334` joined the server check on both targets after Server 0.13.0
+was published. Each npm tarball
 matches the corresponding release build byte for byte. The JavaScript
 `0.5.x` jobs now use the fixture at `092f7334`. The conformance scripts and
 scenarios are unchanged. The fixture install picks up the
@@ -321,17 +322,52 @@ earlier reports stay verifiable.
 The [.NET 0.5.2 packages](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49136629850)
 from `aa206056` and the
 [Python 0.5.2 packages](https://github.com/spatialanalyzer/briosa-py/actions/runs/49128818882)
-from `c6d4a7ee` joined the checks for both targets. Each PyPI wheel
+from `c6d4a7ee` joined the server check on both targets after Server 0.13.0
+was published. Each PyPI wheel
 matches the corresponding release build byte for byte. Each NuGet package
 matches its release build in every archive entry and adds only the registry
 signature. All four packages keep the 3.0 minimum in `requiredContract`. The
-.NET and Python `0.5.x` jobs used the fixtures at `aa206056` and
+.NET and Python `0.5.x` jobs for Server 0.13.1 used the fixtures at `aa206056` and
 `c6d4a7ee`. Their conformance scripts, tools and lock files are unchanged
 from `f03d2c8c` and `f101fcdf`. Each job must pass `large-result` exactly
 once. The earlier fixtures at `f03d2c8c` and `f101fcdf` remain in
 `historicalFixtureSources` with their scenario lists so earlier reports stay
-verifiable. The [Server 0.13.1 workflow](https://github.com/spatialanalyzer/briosa/actions/runs/49251458364)
-tested 26 packages, with 20 accepted and six rejected before launch.
+verifiable. The check then had 26 jobs, with 6 rejections and 20 accepted
+published packages. No release gate before Server 0.13.1 ran these four
+packages or the two JavaScript `0.5.3` packages, so the matrix records no
+pair for them with an earlier server.
+
+Server `0.13.1` was published on 2026-12-14 from
+`26f80ca4dee0f377ad52ff68c27f2a089bf878c2`. Both exact targets keep `major` 3
+and `revision` 3 in `compatibility.json`. The public RPCs, messages, fields
+and enum values match Server 0.13.0. Each target's
+`descriptor/briosa.protoset` has a new SHA-256 because comments changed in
+three `.proto` files. Server 0.13.1 works with the published 0.5.0, 0.5.1 and
+0.5.2 clients for .NET, JavaScript/TypeScript and Python, and with
+JavaScript/TypeScript and Python 0.5.3 for the same SpatialAnalyzer target. Published
+0.4.0 clients still use Server 0.9.x.
+[Server 0.13.1 record](../docs/development/contract-major-3.md#server-0131)
+
+In the [release gate](https://github.com/spatialanalyzer/briosa/actions/runs/49251458364),
+all 33 checks that run before signing passed, including the 26 jobs of the
+retained-client gate. It is the first release gate that ran the .NET and
+Python `0.5.2` packages and the JavaScript/TypeScript `0.5.3` packages. On
+each target, ten published packages passed all 15 required fake-SDK scenarios
+and `large-result`, for 320 scenario runs across both targets. The ten are
+the .NET and Python `0.5.0`, `0.5.1` and `0.5.2` packages and the
+JavaScript/TypeScript `0.5.0`, `0.5.1`, `0.5.2` and `0.5.3` packages. The six
+published `0.4.0` packages rejected Server 0.13.1 before launch, proving
+installation/startup rejection only. The release workflow ran the
+accepted jobs on the fixtures (`aa206056`, `092f7334`, and
+`c6d4a7ee`) and kept the explicit pins of the `0.4.0` jobs (`e6df2cab`,
+`d67ba80f`, and `6ee825e4`).
+
+The [2026-12-14 reports](evidence/2026-12-14/) record those 26 results. The
+matrix continues to record 3.3 in `contract` and now contains 268
+evidence-backed pairs, including 226 released-package pairs with 2,146
+accepted scenario runs and 42 development-candidate pairs. The 26 new reports
+cover fake-SDK conformance and pre-launch rejection. No licensed-SA coverage
+is implied.
 
 The [Python 0.5.3 wheels](https://github.com/spatialanalyzer/briosa-py/actions/runs/49303965745)
 for [SA 2024.1.0508.5](https://pypi.org/project/briosa-2024-1-0508-5/0.5.3/) and
@@ -341,8 +377,8 @@ match the publishing artifacts byte for byte. The PyPI attestations identify
 Each passed all 16 scenarios against the matching Server 0.13.0 and 0.13.1
 simulators in [separate checks](https://github.com/spatialanalyzer/briosa/issues/609#issuecomment-7703932052).
 Those 64 results are separate from the 26 jobs in the Server 0.13.1 workflow.
-At the time of this inventory update, [the matrix](matrix.json) contains
-no pairs for Server 0.13.1 or Python 0.5.3.
+The [matrix](matrix.json) includes the 26 release reports. It has no
+Python 0.5.3 pair.
 
 The [current inventory](retained-clients.json) plans 28 jobs for pull
 requests and releases. The 22 accepted packages each require `large-result`

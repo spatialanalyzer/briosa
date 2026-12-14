@@ -99,9 +99,10 @@ Keep configuration values, paths, ports and stderr out of the diagnostic.
 
 Test these outcomes with a controlled child process or a server implementing
 [the exit conventions](https://github.com/spatialanalyzer/briosa/issues/564).
-Server 0.13.0 uses 2 for invalid logging settings but does not report 3 for
-an occupied port. Check a lone file-size override against a real, inert server
-with both a conflicting and a compatible inherited total limit.
+Server 0.13.0 uses 2 for invalid logging or telemetry settings and has no
+dedicated exit status for an occupied port. Server 0.13.1 reports both
+statuses. Check a lone file-size override against a real, inert server with
+both a conflicting and a compatible inherited total limit.
 
 ### Behavioral layers
 
@@ -597,8 +598,8 @@ Only the documented exact 0.6.1 legacy entry permits absent contract metadata.
 Published exact-pinned clients retain their original checks. Published 0.5.x
 clients use minimum revision 0 for both installation selection and live
 discovery. Server 0.10.0 declares revision 0, Server 0.10.1 declares revision 1,
-and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0 and 0.13.0
-declare [revision 3](../development/contract-major-3.md#revision-3).
+and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0, 0.13.0 and
+0.13.1 declare [revision 3](../development/contract-major-3.md#revision-3).
 
 The client captures the admitted capability set for each generation. Runtime
 policy may expose a supported subset, so startup does not infer that every RPC

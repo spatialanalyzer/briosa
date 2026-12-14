@@ -51,8 +51,12 @@ zero, false or blank default sends that value explicitly.
 
 Server 0.13.0 requires all four lists on `SetRelationshipAssociatedData`.
 It also requires `bounding_points` on the 2026-only
-`ExtractGeometryFromPointClouds`. The following changes are planned for
-Server 0.13.1. Calls that already supply all the lists keep working.
+`ExtractGeometryFromPointClouds`. The following changes apply from
+[Server 0.13.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.1).
+Calls that already supply all the lists keep working. To omit a list,
+use the .NET 0.5.2 client or Python client 0.5.2 or 0.5.3.
+JavaScript/TypeScript 0.5.3 still requires all four relationship lists
+and, on SA 2026.1.0529.7, the bounding points.
 
 - On both targets, supply one or more associated-data lists. For example,
   to send only point groups, supply the relationship name and a nonempty
