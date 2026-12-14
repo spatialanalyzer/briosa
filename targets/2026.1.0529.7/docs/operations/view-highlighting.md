@@ -24,7 +24,7 @@ probe 44 showed that both empty lists with the flag set to `false` were
 refused before execution. The calls returned `FailedPrecondition`,
 `sdk-argument-rejected` and `NotStarted`. Both highlights stayed visible.
 
-[Session 6, probe 53](https://github.com/spatialanalyzer/briosa/issues/555)
+[Session 6, probe 53](../testing/evidence/probe-session-6-2026.1.0529.7-2026-12-13.md#highlight-controls-53)
 tested the SDK inputs through the worker. With two planes and then two
 relationships, separate calls highlighted the first and second items.
 Although the last list named only the second item, skipping the list

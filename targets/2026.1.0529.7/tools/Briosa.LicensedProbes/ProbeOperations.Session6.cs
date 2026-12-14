@@ -175,8 +175,7 @@ internal sealed class ProjectionClassifier(IReadOnlyList<(string Name, double X,
 ///
 /// The shipped sequence reads both Z rotations through one getter label, and the exact-target
 /// evidence gives no other label and no getter that takes a position. So the probe measures
-/// what the shipped retrieval returns and checks two ways to get the second Z rotation
-/// without a second getter:
+/// the public results in both directions and checks two ways to derive the second Z rotation:
 /// the matrix candidate (the second Z rotation left over when the first two returned angles are
 /// removed from the input transform) and the complement candidate (taken from the first Z
 /// rotation of the inverse's decomposition). A candidate is verified only when the rotation
@@ -313,7 +312,10 @@ internal sealed class EulerSecondRotation(char middleAxis)
         {
             ["angles_readable"] = Observations.Flag(true),
             ["rz_outputs_equal"] = Observations.Flag(Math.Abs(inverseFirst - (angles[2] * _scale)) <= SessionSixGeometry.AngleToleranceDegrees),
-            ["inverse_angles_rebuild_inverse"] = Observations.Flag(fits)
+            // The inverse control uses just the first two angles. Check the complete public
+            // triple separately, since its final angle can still repeat the first.
+            ["inverse_angles_rebuild_inverse"] = Observations.Flag(fits),
+            ["shipped_outputs_rebuild_input"] = SessionSixGeometry.Rebuilds(middleAxis, inverse, angles)
         };
         if (translation is not null)
         {

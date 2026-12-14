@@ -118,7 +118,10 @@ internal static class GenuineResponses
             var details = (MpExecutionDetails)Successful.GetProperty("Details")!.GetValue(completed)!;
             try
             {
-                return new GenuineReply((IMessage)operation.CreateResult.Invoke(null, [completed])!, null, details);
+                object[] arguments = operation.CreateResult.GetParameters() is [var request, _]
+                    ? [EulerRequest(request.ParameterType), completed]
+                    : [completed];
+                return new GenuineReply((IMessage)operation.CreateResult.Invoke(null, arguments)!, null, details);
             }
             catch (TargetInvocationException exception) when (exception.InnerException is ArgumentException or
                 InvalidOperationException or OverflowException)
@@ -137,9 +140,31 @@ internal static class GenuineResponses
         (RpcException)Mapper.GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(candidate => candidate.Name == method).Invoke(null, arguments)!;
 
-    public static IReadOnlyList<WorkerMpOutputValue> Retrieved(GenuineOperation operation) =>
-        operation.Contracts.Select(contract =>
-            (WorkerMpOutputValue)new WorkerRetrievedOutput(contract.ArgumentName, contract.Kind, ValueFor(contract.Kind))).ToArray();
+    // The two Euler result mappings also need the input. Zero translation and angles
+    // match an identity transform, so these cases exercise a genuine successful mapping.
+    private static IMessage EulerRequest(Type request)
+    {
+        var identity = new Transform { Values = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+        if (request == typeof(DecomposeTransformIntoDoublesEulerZxzRequest))
+        {
+            return new DecomposeTransformIntoDoublesEulerZxzRequest { InputTransform = identity };
+        }
+
+        if (request == typeof(DecomposeTransformIntoDoublesEulerZyzRequest))
+        {
+            return new DecomposeTransformIntoDoublesEulerZyzRequest { InputTransform = identity };
+        }
+
+        throw new InvalidOperationException($"No sample request for {request.Name}.");
+    }
+
+    public static IReadOnlyList<WorkerMpOutputValue> Retrieved(GenuineOperation operation)
+    {
+        var needsInput = operation.CreateResult.GetParameters().Length == 2;
+        return operation.Contracts.Select(contract =>
+            (WorkerMpOutputValue)new WorkerRetrievedOutput(contract.ArgumentName, contract.Kind,
+                needsInput ? new WorkerDoubleValue(0) : ValueFor(contract.Kind))).ToArray();
+    }
 
     public static WorkerMpOutputValue Unavailable(GenuineContract contract,
         WorkerUnavailableOutputReason reason = WorkerUnavailableOutputReason.None) =>
@@ -271,7 +296,9 @@ internal static class GenuineResponses
 
             foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
-                if (method.GetParameters() is [{ } parameter] && parameter.ParameterType == Successful &&
+                var parameters = method.GetParameters();
+                if (parameters.Length is 1 or 2 && parameters[^1].ParameterType == Successful &&
+                    (parameters.Length == 1 || typeof(IMessage).IsAssignableFrom(parameters[0].ParameterType)) &&
                     typeof(IMessage).IsAssignableFrom(method.ReturnType))
                 {
                     if (!creators.TryGetValue(method.ReturnType, out var list))

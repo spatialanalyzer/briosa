@@ -656,7 +656,10 @@ public sealed class SessionSixCounterexampleTests
         // The inverse's own first two angles verify it, whatever its second Z rotation repeats.
         Assert.Equal(("verified", "supplement-of-first", "true"), (rotation.Inverse(inverse, [68, 47, 147])["complement_candidate"],
             rotation.Inverse(inverse, [68, 47, 147])["complement_rule"], rotation.Inverse(inverse, [68, 47, 147])["complement_agrees_with_matrix"]));
-        Assert.Equal("verified", rotation.Inverse(inverse, [68, 47, 68])["complement_candidate"]);
+        var repeated = rotation.Inverse(inverse, [68, 47, 68]);
+        Assert.Equal("verified", repeated["complement_candidate"]);
+        Assert.Equal("no", repeated["shipped_outputs_rebuild_input"]);
+        Assert.Equal("as-sent", rotation.Inverse(inverse, [68, 47, 147])["shipped_outputs_rebuild_input"]);
         Assert.Equal(("verified", "negated-first"), (rotation.Inverse(inverse, [-112, -47, -33])["complement_candidate"], rotation.Inverse(inverse, [-112, -47, -33])["complement_rule"]));
     }
 

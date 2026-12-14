@@ -2002,7 +2002,7 @@ session 4's [recording](#recording-and-posting) apply. Commit one reviewed summa
 
 ## Licensed session 6 (#573)
 
-[#573](https://github.com/spatialanalyzer/briosa/issues/573) prepares probes 51 to
+[#573](https://github.com/spatialanalyzer/briosa/issues/573) covers probes 51 to
 57. Each collects what one open decision needs, starting from what session 5
 recorded on this target:
 
@@ -2015,7 +2015,10 @@ recorded on this target:
 | 56 | [#556](https://github.com/spatialanalyzer/briosa/issues/556) and the initial associated-data read | the initial read returned a relationship type and one list. The reasons for the other three unavailable lists were not recorded. |
 | 57 | [#543](https://github.com/spatialanalyzer/briosa/issues/543): whether the single-object runtime select returns the selected object with its own type, under a concrete filter and under the any-type filter | not probed. The failure #543 records was observed on SA `2024.1.0508.5` and is not an observation of this target |
 
-**Status: prepared, not run.** Only the maintainer can authorize a licensed
+The [13 December 2026 record](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md) lists completed
+checks, stops and approved changes to the plan on the tested build.
+The procedures below describe how to run the checks.
+Only the maintainer can authorize a licensed
 session (AGENTS.md validation level 5). Record the date and scope of that
 approval and the agreed rules in the evidence template. Items marked
 **Proposed** apply only as agreed for this session. Before each run, check
@@ -2046,7 +2049,7 @@ a file name, file content or a hash.
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
 | 51 | For X, Y and Z: does the left-handed frame copy work with the signed axis name, and with the unsigned name of the same axis? The same for the radial projection: does it work, and where does it put the point? One of the two names is the one the build ships and the other is the variation; see below. | worker | `p51-frame`, `c51-frame`; for `<a>` = `x`, `y`, `z`: `p51-copy-signed-<a>`, `c51-copy-signed-<a>`, `p51-copy-unsigned-<a>`, `c51-copy-unsigned-<a>`; the setup steps `s-plane-PS51` and `s-surface-S51`; `p51-active-collection`, `p51-parallel-y`, `c51-parallel-y`; for each `<a>`: `p51-radial-signed-<a>`, `c51-radial-signed-<a>`, `p51-radial-unsigned-<a>`, `c51-radial-unsigned-<a>`. In each pair the step that sends the shipped name runs first | none | which step of each pair is the shipped sequence (`variant.kind`); outcome kind and MP code of every copy and projection; `reversed_axis` and `origin_unchanged`; `projection` |
-| 52 | Does the shipped retrieval return the second Z rotation of a known rotation? Do two other ways give it: the angle computed from the request's own matrix, and the first Rz of the inverse rotation's decomposition? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
+| 52 | Do the public angles rebuild the known rotation and its inverse? Do the matrix check and the first Z angle from the inverse agree? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
 | 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | which of the two clears without names is the shipped sequence (`variant.kind`); outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 54 | Do frame-set export and import work with a frame layout, and with one layout that is not a frame layout, each reading only a file written in its own layout? | public; the operator answers | `p54-import-harness-frames`, `c54-harness-frames`, `c54-harness-frame-<i>` (`<i>` = `1`, `2`), `p54-export-frame-layout`, `p54-export-other-layout`, `p54-reimport-frame-layout`, `c54-reimport-frame-layout`, `c54-reimport-frame-layout-frame-<i>`, `p54-import-harness-other`, `c54-import-harness-other`, `c54-import-harness-other-frame-<i>`, `p54-reimport-other-layout`, `c54-reimport-other-layout`, `c54-reimport-other-layout-frame-<i>` | none | MP codes; `frame_count`; per file `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`; per export `data_file_written_by_step`, `data_file_fields`, `data_file_positions`, `data_file_frame_names` and, for the other layout's export, `data_file_equals_control`; per frame read `frame_reading`, `frame_is`, `frame_position_known`, `frame_position`, `frame_rotation`, `frame_data` |
 | 55 | Which of the 44 layouts export the frame set to a file, and which read their own export back as the same three frames? | public; its own run | `p55-import-harness-frames`, `c55-harness-frames`, `c55-harness-frame-<i>`; for each layout `<nn>` (`36` to `43`, then `01` to `35` and `44`): `p55-export-<nn>`, `p55-import-<nn>`, `c55-count-<nn>`, `c55-frame-<i>-<nn>` | none | as probe 54, per layout; `data_file_fields` only for layouts `36` and `01` |
@@ -2184,6 +2187,13 @@ handle until the call ends. Do not retry the step.
     returned angles; `matrix_second_matches_sent` then says whether that angle is
     the one the reading expects for the rotation that was sent.
 
+  On both forward and inverse steps, `shipped_outputs_rebuild_input`
+  compares all three **public** angles with that step's own input. For the
+  [corrected public result](../operations/transform-utilities.md#licensed-reconstruction-check)
+  require `as-sent` in both directions. On older builds the inverse step
+  did not record this check. A distinct public angle does not identify
+  which angle the SDK getter supplied.
+
   The inverse step sends the inverse of the same rotation. Its own first two
   returned angles must rebuild that inverse under the forward step's reading
   (`inverse_angles_rebuild_inverse`): a first angle next to a middle angle that is
@@ -2198,10 +2208,10 @@ handle until the call ends. Do not retry the step.
   rotation's inverse, `invalid-comparison`.
   The exact-target evidence gives both outputs the label `Euler Rz` and a getter
   that takes the label only, so the shipped sequence has no second way to ask.
-  Read the answers this way: `repeats-first` on a forward step says the shipped
-  retrieval cannot return that rotation's second Z angle (unsupported as shipped);
+  A forward result of `repeats-first` failed to return that rotation's second
+  Z angle.
   `inconclusive`, `other-value`, a `convention` of `none` or `ambiguous`,
-  `no-control` and `invalid-comparison` are not answers. A hypothesis printed as
+  `no-control` and `invalid-comparison` leave the comparison open. A hypothesis printed as
   not matched next to one of those is not an answer either. The matrix candidate is
   computed from the request, so it checks the arithmetic against the convention SA
   returned and is not a second SA output. The complement candidate comes from a
@@ -2388,12 +2398,15 @@ sizes or names. Never repeat the read to resolve an ambiguous outcome.
 
 ### Single-object runtime select (probe 57)
 
-**Status: prepared, not run.** S6-P3 waits for a build that holds the output
-correction of [#543](https://github.com/spatialanalyzer/briosa/issues/543). The
-dry run prints the getter the build ships for `Resultant Collection Object Name`.
-A build that prints `GetCollectionObjectNameArg` there still has the binding #543
-corrects, so S6-P3 is not run on it. The failure #543 records was observed on SA
-`2024.1.0508.5`; nothing here says what this target returns.
+In the [completed S6-P3 run](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md#single-object-selection-57)
+the selected plane and its type matched under both filters. See
+[the single-object operation](../operations/runtime-selected-object-name.md)
+for the scope of [#543](https://github.com/spatialanalyzer/briosa/issues/543).
+
+Use a build whose dry run prints `GetObjectNameArg` for
+`Resultant Collection Object Name`. A build that prints
+`GetCollectionObjectNameArg` there still has the earlier binding,
+so S6-P3 is not run on it.
 
 S6-P3 is a public run of its own on a fresh scratch job: the shared setup steps,
 then `p57-select-concrete` (the filter is the plane type) and `p57-select-any`
@@ -2412,7 +2425,8 @@ For each of the two steps:
    plane. Select only `B277::PA` and complete the selection promptly. The
    harness allows `--operator-timeout-seconds` (default 300) for each selection.
    The default interactive watchdog is 30 minutes. Stop immediately if SA is
-   blocked. No selection gesture has been verified for this selector.
+   blocked. The session record does not identify the selection gesture
+   used on this release.
 3. Checkpoint after: answer `none` only if SA responds and no prompt or dialog is open.
 
 At either checkpoint, stop for any open prompt or dialog.
@@ -2460,7 +2474,7 @@ that the run completed, not that the check passed.
 | 51 | What a radial projection recorded as `other` did | `other` only says the point is at none of the seven computed places. |
 | 51 | The negative axis choices | Only a positive signed name has an unsigned name for the same direction, so no negative name is sent. |
 | 51 | Which name a different build ships | "Shipped" and "varied" are those of the build under test. A record made with another build can have them the other way round for the same step id; compare records by what each step sent. |
-| 52 | Whether another retrieval of the second `Euler Rz` exists | The probe measures the shipped retrieval. A way to read an output by position is not in the exact-target evidence and is not tried. `repeats-first` is an observation of these four requests, not proof that no retrieval exists. |
+| 52 | Whether another retrieval of the second `Euler Rz` exists | The probe checks the second Z angle in the public result. It cannot tell whether the SDK supplied that angle or Briosa calculated it. The exact-target evidence gives no way to read an output by position. A `repeats-first` observation cannot rule out another retrieval method. |
 | 52 | Rotations with equal Z angles, or a middle angle of 0° or 180° | They cannot tell a repeated angle from a right one, so none is sent. |
 | 53 | Highlight state apart from the operator's report | No shipped getter reads it. A state nobody could see is not recorded; see [Reporting highlights](#reporting-highlights-probe-53). |
 | 53 | What a clearing step did when it failed, was rejected, or began with nothing shown | Its `clear_effect` is `not-evaluated`. Nothing shown afterwards is attributed to a step that did not succeed, and nothing can be seen to clear when nothing was shown. |
@@ -2860,3 +2874,4 @@ transfer one target's observations to the other target.
 | 2026-11-09 | [Licensed probe session 3 on SA `2026.1.0529.7`](evidence/probe-session-3-2026.1.0529.7-2026-11-09.md). Public run A stopped at `p30-vector-list` (`outcome-unknown-do-not-replay`); separately authorized rerun A2, public runs B and C, and worker run D completed. The record answers probes 26, 27, 29, 30, 31, 32, and 33 (probe 28 was not run) and lists the follow-ups. |
 | 2026-11-26 | [Licensed probe session 4 on SA `2026.1.0529.7`](evidence/probe-session-4-2026.1.0529.7-2026-11-26.md). Public attempt 1 stopped at `p34-bspline` (`sa-modal-dialog-open`, watchdog) with one residual SDK process that later exited on its own; worker run R2 and public attempt 2 completed cleanly. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
 | 2026-12-11 | [Licensed probe session 5 on SA `2026.1.0529.7`](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md). Public run `P1-local` and worker run `W1-local` completed cleanly with no residual process. Records observations for probes 38, 39, 40, 41, 43, 44, 45, 46 (suffix and point-suffix steps), 47 (7 of 15 geometry-relationship cases), 48, and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 47's eight single-omission and empty-list cases, probe 49's feature check steps, and probe 50 were not run on this target. |
+| 2026-12-13 | [Licensed probe session 6 on SA `2026.1.0529.7`](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md). The two-filter selection passed on a fresh job. The record covers the frame-copy controls, Euler angles, highlight checks and relationship read, including stops and the untested projection and file layouts. |

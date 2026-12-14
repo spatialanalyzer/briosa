@@ -135,6 +135,7 @@ public sealed class SessionSixProbeTests
 
         // Probe 52: what the decomposition returns for its three angles.
         public string Euler { get; init; } = "distinct";
+        public double InverseTranslation { get; init; }
 
         // Probe 53: "clears-all", "last-list", "no-change" or "mp-failed" for a clear with the list
         // setter skipped. "last-list" acts on the items the last call with a list named.
@@ -374,7 +375,8 @@ public sealed class SessionSixProbeTests
             {
                 Observations = operation.ObservePublic(request, new Api.DecomposeTransformIntoDoublesEulerZxzResult
                 {
-                    X = 0, Y = 0, Z = 0, FirstRz = angles[0], Rx = angles[1], SecondRz = angles[2]
+                    X = step.Id.EndsWith("-inverse", StringComparison.Ordinal) ? InverseTranslation : 0,
+                    Y = 0, Z = 0, FirstRz = angles[0], Rx = angles[1], SecondRz = angles[2]
                 })
             };
         }
@@ -387,7 +389,8 @@ public sealed class SessionSixProbeTests
             {
                 Observations = operation.ObservePublic(request, new Api.DecomposeTransformIntoDoublesEulerZyzResult
                 {
-                    X = 0, Y = 0, Z = 0, FirstRz = angles[0], Ry = angles[1], SecondRz = angles[2]
+                    X = step.Id.EndsWith("-inverse", StringComparison.Ordinal) ? InverseTranslation : 0,
+                    Y = 0, Z = 0, FirstRz = angles[0], Ry = angles[1], SecondRz = angles[2]
                 })
             };
         }
@@ -1487,9 +1490,9 @@ public sealed class SessionSixProbeTests
                     Assert.Equal(2, step.Command.OutputArguments.Count(static output => output.Name == "Euler Rz"));
                 });
                 Assert.Equal([forward.Id], inverse.Prerequisites);
-                Assert.Equal(["second_rz_retrieval", "matrix_candidate", "matrix_second_matches_sent"],
+                Assert.Equal(["second_rz_retrieval", "shipped_outputs_rebuild_input", "matrix_candidate", "matrix_second_matches_sent"],
                     forward.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
-                Assert.Equal(["complement_candidate", "complement_agrees_with_matrix"], inverse.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
+                Assert.Equal(["shipped_outputs_rebuild_input", "complement_candidate", "complement_agrees_with_matrix"], inverse.Hypotheses.Select(static hypothesis => hypothesis.ObservationKey));
 
                 // Exactly one reading of the first two angles fits each rotation.
                 var rotation = SessionSixGeometry.Rotation(values);
@@ -1505,9 +1508,7 @@ public sealed class SessionSixProbeTests
         }
     }
 
-    // What the record says for each thing the decomposition could return. "repeats-first" is the
-    // answer that the shipped retrieval cannot return the second Z rotation; "inconclusive" and
-    // "no-control" are not answers.
+    // A valid inverse control can coexist with a wrong public third angle.
     [Theory]
     [InlineData("distinct", "as-sent", "distinct", "verified", "true", "verified", "supplement-of-first", "true")]
     [InlineData("repeats-first", "as-sent", "repeats-first", "verified", "true", "verified", "supplement-of-first", "true")]
@@ -1537,15 +1538,34 @@ public sealed class SessionSixProbeTests
                 Assert.Equal((complement, rule, agrees),
                     (Observed(record, inverse, "complement_candidate"), Observed(record, inverse, "complement_rule"),
                         Observed(record, inverse, "complement_agrees_with_matrix")));
-                Assert.Equal([retrieval == "distinct", matrix == "verified", matchesSent == "true"], Matched(record, forward));
-                Assert.Equal([complement == "verified", agrees == "true"], Matched(record, inverse));
+                var reconstructs = behaviour == "distinct";
+                Assert.Equal([retrieval == "distinct", reconstructs, matrix == "verified", matchesSent == "true"], Matched(record, forward));
+                Assert.Equal([reconstructs, complement == "verified", agrees == "true"], Matched(record, inverse));
                 if (behaviour is "distinct" or "repeats-first")
                 {
                     Assert.Equal(("true", "true", behaviour == "distinct" ? "as-sent" : "no", "true"),
                         (Observed(record, forward, "first_rz_matches"), Observed(record, forward, "middle_matches"),
                             Observed(record, forward, "shipped_outputs_rebuild_input"), Observed(record, forward, "translation_zero")));
-                    Assert.Equal(behaviour == "distinct" ? "false" : "true", Observed(record, forward, "rz_outputs_equal"));
+                    Assert.Equal(reconstructs ? "false" : "true", Observed(record, forward, "rz_outputs_equal"));
+                    Assert.Equal(reconstructs ? "as-sent" : "no", Observed(record, inverse, "shipped_outputs_rebuild_input"));
+                    Assert.Equal("true", Observed(record, inverse, "translation_zero"));
                 }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task InverseTranslationsAreMeasuredIndependentlyOfTheForwardRotation()
+    {
+        var (record, _, _) = await Run(Select(ProbePhase.PublicApi, 52), new World { InverseTranslation = 1 });
+        Assert.True(record.Completed);
+        foreach (var sequence in Sequences)
+        {
+            foreach (var name in Rotations)
+            {
+                var forward = $"p52-{sequence}-{name}";
+                Assert.Equal("true", Observed(record, forward, "translation_zero"));
+                Assert.Equal("false", Observed(record, forward + "-inverse", "translation_zero"));
             }
         }
     }
@@ -2944,7 +2964,12 @@ public sealed class SessionSixProbeTests
             }
         }
 
-        Assert.Contains("**Status: prepared, not run.**", section, StringComparison.Ordinal);
+        var record = $"probe-session-6-{ProbeTarget.SpatialAnalyzerTarget}-2026-12-13.md";
+        Assert.Contains($"(evidence/{record})", section, StringComparison.Ordinal);
+        var evidence = File.ReadAllText(Path.Combine(TestSupport.TargetRoot(), "docs", "testing", "evidence", record));
+        Assert.StartsWith($"# SA {ProbeTarget.SpatialAnalyzerTarget} licensed probe session 6, 2026-12-13\n",
+            evidence, StringComparison.Ordinal);
+        Assert.DoesNotContain("**Status: prepared, not run.**", section, StringComparison.Ordinal);
 
         // Every confirmation flag in the section is this target's own.
         var flags = section.Split(CommandSeparators, StringSplitOptions.RemoveEmptyEntries)
