@@ -6,14 +6,20 @@ Briosa server releases and first-party client libraries (.NET, JavaScript/TypeSc
 
 For Server 0.13.0, use the latest client package for the same exact SpatialAnalyzer release. [.NET 0.5.2](https://github.com/spatialanalyzer/briosa-dotnet/releases/tag/v0.5.2), [JavaScript/TypeScript 0.5.3](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.3), and [Python 0.5.2](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.2) are available for both targets. Earlier 0.5.x clients remain supported.
 
+**Python users should upgrade to 0.5.2.** Python clients 0.5.0 and 0.5.1 could silently send the wrong value for eight enum choices, including `ObjectType.SURFACE`. Check earlier results before deciding whether to repeat an operation.
+
+With Server 0.13.0, keep supplying all four lists to `SetRelationshipAssociatedData` and, on the 2026 target, bounding points to `ExtractGeometryFromPointClouds`. The .NET and Python 0.5.2 clients allow these inputs to be omitted, but the server changes are planned for 0.13.1.
+
 JavaScript/TypeScript 0.5.3 keeps the larger HTTP/2 receive window introduced in 0.5.2 to mitigate missing replies after large responses. The issue remains open. CommonJS callers must use dynamic `import()`. [#450](https://github.com/spatialanalyzer/briosa/issues/450)
+
+The table lists compatible client releases. For the exact packages tested together with a simulated SDK, see the [compatibility evidence](../compatibility/README.md). The [Server 0.13.0 release checks](../compatibility/evidence/2026-12-08/) predate .NET and Python 0.5.2 and JavaScript/TypeScript 0.5.3.
 
 | Server line | Published server releases | Compatible first-party clients | Published client releases | Status |
 | --- | --- | --- | --- | --- |
 | `0.13.x` | `0.13.0` | `0.5.x` | `0.5.0` through `0.5.2` for all three clients. JavaScript/TypeScript also `0.5.3` | Current release line |
-| `0.12.x` | `0.12.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible release |
-| `0.11.x` | `0.11.0` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible release |
-| `0.10.x` | `0.10.0`, `0.10.1`, `0.10.2` | `0.5.x` | `0.5.0`, `0.5.1`; JavaScript/TypeScript also `0.5.2` | Earlier compatible releases |
+| `0.12.x` | `0.12.0` | `0.5.x` | `0.5.0` through `0.5.2` for all three clients. JavaScript/TypeScript also `0.5.3` | Earlier compatible release |
+| `0.11.x` | `0.11.0` | `0.5.x` | `0.5.0` through `0.5.2` for all three clients. JavaScript/TypeScript also `0.5.3` | Earlier compatible release |
+| `0.10.x` | `0.10.0`, `0.10.1`, `0.10.2` | `0.5.x` | `0.5.0` through `0.5.2` for all three clients. JavaScript/TypeScript also `0.5.3` | Earlier compatible releases |
 | `0.9.x` | `0.9.0`, `0.9.1`, `0.9.2` | `0.4.x` | `0.4.0` | Server `0.9.2` remains available side by side for `0.4.x` clients |
 | `0.7.0`, `0.8.0` | `0.7.0`, `0.8.0` | `0.2.0`, `0.3.0` | `0.2.0`, `0.3.0` | Earlier tested releases |
 | `0.6.1` | `0.6.1` | `0.1.1`, `0.2.0`, `0.3.0` | `0.1.1`, `0.2.0`, `0.3.0` | Client `0.1.1` requires exactly Server `0.6.1` |

@@ -10,6 +10,16 @@ or [Python 0.5.2](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5
 Earlier 0.5.x clients remain supported. JavaScript/TypeScript 0.5.3 keeps the
 larger HTTP/2 receive window. CommonJS callers must use dynamic `import()`.
 
+**Python users should upgrade to 0.5.2.** Python clients 0.5.0 and 0.5.1
+could silently send the wrong value for [eight enum choices](https://github.com/spatialanalyzer/briosa-py/blob/v0.5.2/targets/2026.1.0529.7/README.md#enum-corrections),
+including `ObjectType.SURFACE`. Check earlier results before deciding
+whether to repeat an operation.
+
+The .NET and Python 0.5.2 clients allow some inputs to be omitted. With
+Server 0.13.0, keep supplying all four lists to
+`SetRelationshipAssociatedData`. Also supply bounding points to
+`ExtractGeometryFromPointClouds`.
+
 ## Open or start
 
 - Start `Briosa.ControlCenter.exe` to start an owned API host in the background.
