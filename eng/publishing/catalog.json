@@ -206,6 +206,40 @@
       "spatialAnalyzerTarget": "2026.1.0529.7"
     },
     {
+      "id": "briosa-0.13.1-sa-2024.1.0508.5-win-x64",
+      "component": "server",
+      "version": "0.13.1",
+      "runtimeIdentifier": "win-x64",
+      "artifact": {
+        "path": "packages/server/2024.1.0508.5/0.13.1/briosa-0.13.1-sa-2024.1.0508.5-win-x64.zip",
+        "size": 135291670,
+        "sha256": "28aa2924c2b3d8da098d7f574453fd5b42eae2cef2ae1de7fd43f15af37182f0"
+      },
+      "provenance": {
+        "path": "packages/server/2024.1.0508.5/0.13.1/briosa-0.13.1-sa-2024.1.0508.5-win-x64.provenance.json",
+        "size": 585,
+        "sha256": "09f15f92d8d5ad7e4ea62bf9710dd30f472eefea5da88f17f604824d88758fc2"
+      },
+      "spatialAnalyzerTarget": "2024.1.0508.5"
+    },
+    {
+      "id": "briosa-0.13.1-sa-2026.1.0529.7-win-x64",
+      "component": "server",
+      "version": "0.13.1",
+      "runtimeIdentifier": "win-x64",
+      "artifact": {
+        "path": "packages/server/2026.1.0529.7/0.13.1/briosa-0.13.1-sa-2026.1.0529.7-win-x64.zip",
+        "size": 135455274,
+        "sha256": "5d232a3b9ca1145e0f96e93a96d20d85c6ab5efef959e799dedca2d51cb1c8ff"
+      },
+      "provenance": {
+        "path": "packages/server/2026.1.0529.7/0.13.1/briosa-0.13.1-sa-2026.1.0529.7-win-x64.provenance.json",
+        "size": 585,
+        "sha256": "c525807a0096cbddc94db5117c0b5a4c96772a092f836f9e30e13a62411f0a64"
+      },
+      "spatialAnalyzerTarget": "2026.1.0529.7"
+    },
+    {
       "id": "briosa-0.4.0-sa-2026.1.0529.7-win-x64",
       "component": "server",
       "version": "0.4.0",
@@ -571,6 +605,22 @@
         "path": "packages/installer/0.4.1/briosa-installer-0.4.1-win-x64.provenance.json",
         "size": 199,
         "sha256": "1d33cfc70380cba755800cad6d1f35125f12021656c7e20a120d8c88418ecf4d"
+      }
+    },
+    {
+      "id": "briosa-installer-0.4.2-win-x64",
+      "component": "installer",
+      "version": "0.4.2",
+      "runtimeIdentifier": "win-x64",
+      "artifact": {
+        "path": "packages/installer/0.4.2/briosa-installer-0.4.2-win-x64.zip",
+        "size": 127793045,
+        "sha256": "e1c2cdba367cd168dcc76bb185e3539edd53eb28affd3d4440cab8eba2f66ddd"
+      },
+      "provenance": {
+        "path": "packages/installer/0.4.2/briosa-installer-0.4.2-win-x64.provenance.json",
+        "size": 199,
+        "sha256": "61878331b94ad107c5b5ef5672b24374ea8c25b26dd14b6f69a35bc24cce6e14"
       }
     }
   ]
