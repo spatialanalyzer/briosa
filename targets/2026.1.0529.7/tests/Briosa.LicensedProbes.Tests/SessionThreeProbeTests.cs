@@ -92,7 +92,7 @@ public sealed class SessionThreeProbeTests
     [Theory]
     [InlineData("selected more than once", "--probe", "30", "--probe", "30")]
     [InlineData("named a retired probe", "--probe", "22")]
-    [InlineData("a probe that is not in the approved list", "--probe", "58")]
+    [InlineData("a probe that is not in the approved list", "--probe", "60")]
     [InlineData("takes one probe number", "--probe", "030")]
     [InlineData("cannot be combined", "--probe", "30", "--exclude-probe", "2")]
     [InlineData("names an opt-in probe", "--exclude-probe", "29")]
