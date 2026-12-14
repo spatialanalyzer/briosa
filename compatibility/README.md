@@ -309,7 +309,7 @@ compatible 0.5.x clients selected 0.13.0, then fell back to 0.12.0 after
 removal. The 0.4.0 clients selected 0.9.2 at both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/539#issuecomment-7501123484)
 
 The [JavaScript 0.5.3 packages](https://github.com/spatialanalyzer/briosa-js/actions/runs/49175781042)
-from `092f7334` join the next server check on both targets. Each npm tarball
+from `092f7334` joined the checks for both targets. Each npm tarball
 matches the corresponding release build byte for byte. The JavaScript
 `0.5.x` jobs now use the fixture at `092f7334`. The conformance scripts and
 scenarios are unchanged. The fixture install picks up the
@@ -321,18 +321,35 @@ earlier reports stay verifiable.
 The [.NET 0.5.2 packages](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49136629850)
 from `aa206056` and the
 [Python 0.5.2 packages](https://github.com/spatialanalyzer/briosa-py/actions/runs/49128818882)
-from `c6d4a7ee` join the next server check on both targets. Each PyPI wheel
+from `c6d4a7ee` joined the checks for both targets. Each PyPI wheel
 matches the corresponding release build byte for byte. Each NuGet package
 matches its release build in every archive entry and adds only the registry
 signature. All four packages keep the 3.0 minimum in `requiredContract`. The
-.NET and Python `0.5.x` jobs now use the fixtures at `aa206056` and
+.NET and Python `0.5.x` jobs used the fixtures at `aa206056` and
 `c6d4a7ee`. Their conformance scripts, tools and lock files are unchanged
 from `f03d2c8c` and `f101fcdf`. Each job must pass `large-result` exactly
 once. The earlier fixtures at `f03d2c8c` and `f101fcdf` remain in
 `historicalFixtureSources` with their scenario lists so earlier reports stay
-verifiable. The check now plans 26 jobs, with 6 rejections and 20 accepted
-published packages. No release gate has run the four new packages yet, so
-the matrix records no pair for them.
+verifiable. The [Server 0.13.1 workflow](https://github.com/spatialanalyzer/briosa/actions/runs/49251458364)
+tested 26 packages, with 20 accepted and six rejected before launch.
+
+The [Python 0.5.3 wheels](https://github.com/spatialanalyzer/briosa-py/actions/runs/49303965745)
+for [SA 2024.1.0508.5](https://pypi.org/project/briosa-2024-1-0508-5/0.5.3/) and
+[SA 2026.1.0529.7](https://pypi.org/project/briosa-2026-1-0529-7/0.5.3/)
+match the publishing artifacts byte for byte. The PyPI attestations identify
+`0c7a1c29`. Both wheels require contract 3.0 or a later revision of major 3.
+Each passed all 16 scenarios against the matching Server 0.13.0 and 0.13.1
+simulators in [separate checks](https://github.com/spatialanalyzer/briosa/issues/609#issuecomment-7703932052).
+Those 64 results are separate from the 26 jobs in the Server 0.13.1 workflow.
+At the time of this inventory update, [the matrix](matrix.json) contains
+no pairs for Server 0.13.1 or Python 0.5.3.
+
+The [current inventory](retained-clients.json) plans 28 jobs for pull
+requests and releases. The 22 accepted packages each require `large-result`
+exactly once. The six `0.4.0` jobs still require rejection before launch.
+The Python `0.5.x` jobs now use the fixture at `0c7a1c29`. Its conformance
+scripts, tools and lock files match `c6d4a7ee`, which remains in
+`historicalFixtureSources` for earlier reports.
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves

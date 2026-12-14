@@ -370,6 +370,34 @@
         "major": 3,
         "minimumRevision": 0
       }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2024.1.0508.5",
+      "version": "0.5.3",
+      "sourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+      "url": "https://files.pythonhosted.org/packages/25/2f/ad85cfdf508efc996b3f4085f29f7db48c9a4cfba725120b200f7e8b8081/briosa_2024_1_0508_5-0.5.3-py3-none-any.whl",
+      "fileName": "briosa_2024_1_0508_5-0.5.3-py3-none-any.whl",
+      "sha256": "6c4b029ed4be95923da50c4b888c22b5987624e693b65380258d84a399b8b2c5",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2026.1.0529.7",
+      "version": "0.5.3",
+      "sourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+      "url": "https://files.pythonhosted.org/packages/2d/fa/5163fa78133aa62faf5e04142c0b77c1fe0b866df50fa33c68af2da0f602/briosa_2026_1_0529_7-0.5.3-py3-none-any.whl",
+      "fileName": "briosa_2026_1_0529_7-0.5.3-py3-none-any.whl",
+      "sha256": "ad54ed6717dcd2273d3df19923b3a1d51b5e05ca988e9e5ec099f9a314678afe",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
     }
   ],
   "retiredClients": [
@@ -559,7 +587,7 @@
     },
     {
       "language": "py",
-      "sourceRevision": "c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3",
+      "sourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
       "optionalScenarios": [
         "large-result"
       ]
@@ -626,6 +654,13 @@
     {
       "language": "py",
       "sourceRevision": "f101fcdf51224c26a0d0f45624b1c895a663cbae",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "py",
+      "sourceRevision": "c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3",
       "optionalScenarios": [
         "large-result"
       ]
