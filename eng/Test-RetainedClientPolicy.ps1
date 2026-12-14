@@ -276,60 +276,82 @@ try {
         throw 'Retiring the previous-major clients must leave only the current-major release pairs.'
     }
 
-    # The committed inventory. Its release plan must be exactly these jobs, so dropping or
-    # changing a committed entry fails here. Update the expected table with every change to
-    # compatibility/retained-clients.json. Only JavaScript has two additional patch releases in this plan.
-    $repositoryRoot = Split-Path -Parent $PSScriptRoot
-    $committed = Get-RetainedClientMatrix -Path (Join-Path $repositoryRoot 'compatibility/retained-clients.json') -ServerVersion '0.13.1' -RepositoryRoot $repositoryRoot
-    $jsPatches = [ordered]@{
-        '0.5.2' = 'a4c3af8928db200f1912459362f6cfa6c0e67a96'
-        '0.5.3' = '092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a'
+    # The committed inventory. A release and a pull request must both plan exactly these jobs,
+    # so dropping or changing a committed entry fails here. Update the table with every change
+    # to compatibility/retained-clients.json. It lists each published release with the source
+    # revision of its packages, oldest first. The accepted jobs of a language all run on the
+    # fixture of its newest release and keep their published 3.0 minimum. The rejected 0.4.0
+    # packages keep their 2.0 minimum and the fixture that tested them.
+    $releases = [ordered]@{
+        dotnet = [ordered]@{
+            '0.4.0' = '8f80e5052b60ff9eb26fee41b6a8274312988ff6'
+            '0.5.0' = 'bc72244454c436441cabbaad1ae4e8ca519a5a9e'
+            '0.5.1' = 'f03d2c8c5da9f434acb0001ef841a1ade6c9b924'
+            '0.5.2' = 'aa206056fd192cde52ed9459007539af653c9a01'
+        }
+        js = [ordered]@{
+            '0.4.0' = '3f8c87c6a9ce643e7945c5d49ea52469eba32263'
+            '0.5.0' = 'b94fce3f6e95b3e15f99f9d65f1710cc8c8d3119'
+            '0.5.1' = '4e5ab1ce03d3f5de77fc88e165e3f57a17d93e8e'
+            '0.5.2' = 'a4c3af8928db200f1912459362f6cfa6c0e67a96'
+            '0.5.3' = '092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a'
+        }
+        py = [ordered]@{
+            '0.4.0' = '6289610ae5f016e560d4cec6e40a2e30500999dc'
+            '0.5.0' = 'cae6e535ebfd89fd6c4ba280c741ec5f7fd04a0d'
+            '0.5.1' = 'f101fcdf51224c26a0d0f45624b1c895a663cbae'
+            '0.5.2' = 'c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3'
+        }
     }
-    $expectedJobs = @(foreach ($version in @('0.4.0', '0.5.0', '0.5.1') + $jsPatches.Keys) {
-            foreach ($language in @(if ($jsPatches.Contains($version)) { 'js' } else { $languages })) {
+    $rejectedFixtures = @{
+        dotnet = 'e6df2cabc02d3f175f8242646a43972b5648cb1f'
+        js = 'd67ba80f98e21313992dd1b27c4161b2500c704b'
+        py = '6ee825e425eea8ed91dc4de3eaae87718c978c73'
+    }
+    $jobFormat = '{0} {1} {2} source={3} fixture={4} minimum={5} published={6} {7} requires={8}'
+    $expectedJobs = @(foreach ($language in $releases.Keys) {
+            $newestRelease = @($releases[$language].Values)[-1]
+            foreach ($version in $releases[$language].Keys) {
                 foreach ($target in $targets) {
-                    $rejected = $version -ceq '0.4.0'
-                    '{0} {1} {2} published=True {3} requires={4}' -f $language, $target, $version,
-                        $(if ($rejected) { 'rejected' } else { 'accepted' }), $(if ($rejected) { '[]' } else { '["large-result"]' })
+                    if ($version -ceq '0.4.0') {
+                        $jobFormat -f $language, $target, $version, $releases[$language][$version], $rejectedFixtures[$language], '2.0', $true, 'rejected', '[]'
+                    }
+                    else {
+                        $jobFormat -f $language, $target, $version, $releases[$language][$version], $newestRelease, '3.0', $true, 'accepted', '["large-result"]'
+                    }
                 }
             }
         })
-    $plannedJobs = @($committed.include | ForEach-Object {
-            '{0} {1} {2} published={3} {4} requires={5}' -f $_.language, $_.target, $_.version, $_.published,
-                $(if ($_.expectIncompatible) { 'rejected' } else { 'accepted' }), (Get-WorkflowScenarioJson $_)
-        })
-    $missingJobs = @($expectedJobs | Where-Object { $plannedJobs -cnotcontains $_ })
-    $unexpectedJobs = @($plannedJobs | Where-Object { $expectedJobs -cnotcontains $_ })
-    if ($missingJobs.Count -ne 0 -or $unexpectedJobs.Count -ne 0 -or $plannedJobs.Count -ne $expectedJobs.Count) {
-        throw ("The committed retained-client inventory must plan the $($expectedJobs.Count) expected release jobs; it plans $($plannedJobs.Count). " +
-            "Missing: $(if ($missingJobs.Count) { $missingJobs -join '; ' } else { 'none' }). Unexpected: $(if ($unexpectedJobs.Count) { $unexpectedJobs -join '; ' } else { 'none' }).")
-    }
-    # Each committed accepted job fails the gate when its list arrives empty or the runner
-    # never passed large-result, and each committed rejection passes with no output.
-    foreach ($job in @($committed.include)) {
-        if ($job.expectIncompatible) { Invoke-Gate $job @(); continue }
-        Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
-        Assert-GateRejected $job @() "Client $($job.version) must pass large-result exactly once."
-    }
-    # All accepted JavaScript clients use the updated fixture. The package
-    # revision and minimum server requirement still belong to each release.
-    foreach ($job in $committed.include) {
-        if ($job.language -cne 'js' -or $job.expectIncompatible) { continue }
-        $version = $job.version
-        if ($job.fixtureSourceRevision -cne $jsPatches['0.5.3']) {
-            throw "JavaScript $version on $($job.target) must use the 0.5.3 fixture."
+    $repositoryRoot = Split-Path -Parent $PSScriptRoot
+    $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
+    $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.13.1' -RepositoryRoot $repositoryRoot
+    $pullRequest = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.2.0-ci' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
+    foreach ($plan in @($committed, $pullRequest)) {
+        $plannedJobs = @($plan.include | ForEach-Object {
+                $jobFormat -f $_.language, $_.target, $_.version, $_.sourceRevision, $_.fixtureSourceRevision,
+                    "$($_.requiredContract.major).$($_.requiredContract.minimumRevision)", $_.published,
+                    $(if ($_.expectIncompatible) { 'rejected' } else { 'accepted' }), (Get-WorkflowScenarioJson $_)
+            })
+        $missingJobs = @($expectedJobs | Where-Object { $plannedJobs -cnotcontains $_ })
+        $unexpectedJobs = @($plannedJobs | Where-Object { $expectedJobs -cnotcontains $_ })
+        if ($missingJobs.Count -ne 0 -or $unexpectedJobs.Count -ne 0 -or $plannedJobs.Count -ne $expectedJobs.Count) {
+            throw ("The committed retained-client inventory must plan the $($expectedJobs.Count) expected jobs; it plans $($plannedJobs.Count). " +
+                "Missing: $(if ($missingJobs.Count) { $missingJobs -join '; ' } else { 'none' }). Unexpected: $(if ($unexpectedJobs.Count) { $unexpectedJobs -join '; ' } else { 'none' }).")
         }
-        if ($job.requiredContract.major -ne 3 -or $job.requiredContract.minimumRevision -ne 0) {
-            throw "JavaScript $version on $($job.target) must retain its published 3.0 minimum."
+        # Each committed accepted job passes the gate only when the runner passed large-result
+        # exactly once, and fails when its list arrives empty. Each committed rejection passes
+        # with no output.
+        foreach ($job in @($plan.include)) {
+            if ($job.expectIncompatible) { Invoke-Gate $job @(); continue }
+            $message = "Client $($job.version) must pass large-result exactly once."
+            Invoke-Gate $job ($otherLines + $passLine)
+            Assert-GateRejected $job @() $message
+            Assert-GateRejected $job $otherLines $message
+            Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
+            Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
         }
-        if ($jsPatches.Contains($version) -and $job.sourceRevision -cne $jsPatches[$version]) {
-            throw "Check the published source revision for js $version on $($job.target)."
-        }
-        Invoke-Gate $job ($otherLines + $passLine)
-        $message = "Client $version must pass large-result exactly once."
-        Assert-GateRejected $job $otherLines $message
-        Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
     }
+    $acceptedCount = @($committed.include | Where-Object { -not $_.expectIncompatible }).Count
     # #450: a soak run repeats one accepted job of the committed plan, unchanged, once per
     # iteration, optionally narrowed to one scenario that the job runs.
     $soakSource = @($committed.include | Where-Object { $_.language -ceq 'js' -and $_.target -ceq '2024.1.0508.5' -and $_.version -ceq '0.5.1' })
@@ -480,7 +502,7 @@ try {
         Assert-NothingEchoed ($result.Output + $written) 'the summary of a rejected dispatch'
     }
 
-    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs the committed inventory plans for a release, the soak plan, and the soak workflow's input checks."
+    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs ($acceptedCount accepted, $($expectedJobs.Count - $acceptedCount) rejected) the committed inventory plans for a release and for a pull request, the soak plan, and the soak workflow's input checks."
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($temporary)
