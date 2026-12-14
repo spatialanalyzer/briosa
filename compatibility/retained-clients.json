@@ -286,6 +286,34 @@
         "major": 3,
         "minimumRevision": 0
       }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2024.1.0508.5",
+      "version": "0.5.3",
+      "sourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2024.1.0508.5/-/briosa-2024.1.0508.5-0.5.3.tgz",
+      "fileName": "briosa-2024.1.0508.5-0.5.3.tgz",
+      "sha256": "18e7674bf039d888b14956e1182473f5be3afdfad09fa2d5a410268fc32809aa",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2026.1.0529.7",
+      "version": "0.5.3",
+      "sourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2026.1.0529.7/-/briosa-2026.1.0529.7-0.5.3.tgz",
+      "fileName": "briosa-2026.1.0529.7-0.5.3.tgz",
+      "sha256": "739d8ba0d2b371bcd6cb37f81d5df5cfc1423f0e3f1d38ed37b1edee57f401df",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
     }
   ],
   "retiredClients": [
@@ -468,7 +496,7 @@
     },
     {
       "language": "js",
-      "sourceRevision": "a4c3af8928db200f1912459362f6cfa6c0e67a96",
+      "sourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
       "optionalScenarios": [
         "large-result"
       ]
@@ -521,6 +549,13 @@
     {
       "language": "js",
       "sourceRevision": "4e5ab1ce03d3f5de77fc88e165e3f57a17d93e8e",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "js",
+      "sourceRevision": "a4c3af8928db200f1912459362f6cfa6c0e67a96",
       "optionalScenarios": [
         "large-result"
       ]
