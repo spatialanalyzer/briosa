@@ -341,6 +341,9 @@ match the publishing artifacts byte for byte. The PyPI attestations identify
 Each passed all 16 scenarios against the matching Server 0.13.0 and 0.13.1
 simulators in [separate checks](https://github.com/spatialanalyzer/briosa/issues/609#issuecomment-7703932052).
 Those 64 results are separate from the 26 jobs in the Server 0.13.1 workflow.
+This inventory update adds no pairs to [the matrix](matrix.json) for either
+Server 0.13.1 or Python 0.5.3. Only release reports recorded in
+`testedPairs` count as evidence for published pairs.
 
 The [current inventory](retained-clients.json) plans 28 jobs for pull
 requests and releases. The 22 accepted packages each require `large-result`
