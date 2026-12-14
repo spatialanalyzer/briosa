@@ -295,6 +295,16 @@ internal static class ProbeSession
                 operatorIdentity, records, StoppedAt: null, OperatorStopSignalStop), plan);
         }
 
+        ProbeSessionRecord Finish(ProbeSessionRecord record)
+        {
+            // A failed control can leave a healthy worker. Once this standalone
+            // run has stopped, disposal must not send it a graceful Stop.
+            if (record.StopReason is not null && plan.Phase == ProbePhase.Worker && plan.SelectedProbes is [59])
+                transport.Abandon();
+
+            return WithLicensePrecedence(WithOperatorStop(Describe(record, plan), operatorStop, transport), licenseAbort, transport);
+        }
+
         SessionIdentity identity;
         try
         {
@@ -303,9 +313,9 @@ internal static class ProbeSession
         catch (ProbeRefusedException refusal)
         {
             records.AddRange(plan.CatalogSteps.Select(step => Unsent(plan, step)));
-            return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            return Finish(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
                 clock.GetUtcNow(), Merge(refusal.Identity ?? SessionIdentity.None, operatorIdentity),
-                records, StoppedAt: null, refusal.DiagnosticCode), plan), operatorStop, transport), licenseAbort, transport);
+                records, StoppedAt: null, refusal.DiagnosticCode));
         }
 
         var startingFrame = plan.Steps.Any(static step => step.Probe == ProbeCatalog.FramePointProbe) ? new StartingFrame() : null;
@@ -668,8 +678,8 @@ internal static class ProbeSession
                 : accepted ? RequirementStop : UnexpectedDispositionStop;
         }
 
-        return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
-            clock.GetUtcNow(), identity, records, stoppedAt, stopReason), plan), operatorStop, transport), licenseAbort, transport);
+        return Finish(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            clock.GetUtcNow(), identity, records, stoppedAt, stopReason));
     }
 
     // Starts the transport once and waits for it. While the start is pending the operator's stop

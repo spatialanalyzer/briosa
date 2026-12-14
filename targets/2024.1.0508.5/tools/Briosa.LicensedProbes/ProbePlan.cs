@@ -1031,7 +1031,13 @@ internal sealed class ProbePlan
 
         if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
         {
-            text.Append("Run alone on a fresh disposable job. Never dismiss a dialog. Use the operator stop or license abort signal. Never replay a stopped step.\n");
+            text.Append(CultureInfo.InvariantCulture,
+                $"Run alone on a fresh disposable job. Never dismiss a dialog. In the output directory, create " +
+                $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.LicenseAbortFileName} for a license prompt or " +
+                $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName} for other unexpected prompts, dialogs or hangs. " +
+                $"Once a stop is detected, nothing more is sent. After an operator stop the harness waits at most " +
+                $"{OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s for a pending step, then records unknown completion if still pending. " +
+                $"Never replay a stopped step.\n");
         }
 
         if (Steps.Any(ProbeCatalog.IsSessionSix))

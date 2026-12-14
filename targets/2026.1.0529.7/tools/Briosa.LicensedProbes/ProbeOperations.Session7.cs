@@ -1,6 +1,8 @@
+using System.Globalization;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
 using Api = global::Briosa;
+using CollectionCount = Briosa.Server.Operations.AnalysisOperations.GetNumberOfCollectionsOperation;
 using Gradient = Briosa.Server.Operations.ConstructionOperations.GetGradientAtProjectedPointOnSurfaceOperation;
 using PointRead = Briosa.Server.Operations.AnalysisOperations.GetPointCoordinateOperation;
 using ReadFrame = Briosa.Server.Operations.UtilityOperations.GetWorkingFramePropertiesOperation;
@@ -10,6 +12,18 @@ namespace Briosa.LicensedProbes;
 
 internal static partial class ProbeOperations
 {
+    // Both isolated plans require an explicit value, including when the count is zero.
+    public static ProbeOperation AxisCollectionCount { get; } =
+        Op<Api.GetNumberOfCollectionsRequest, Api.GetNumberOfCollectionsResult>(
+            CollectionCount.Descriptor, CollectionCount.CreateCommand,
+            static (invoker, request, options) => Analysis(invoker).GetNumberOfCollectionsAsync(request, options),
+            static result => result.Execution,
+            static (_, result) => result.HasTotalCount && Retrieved(result.Execution, CollectionCount.OutputContracts)
+                ? Observations.Of(("collection_count", Observations.Count(result.TotalCount))) : AxisEvidence.Inconclusive,
+            static (_, outputs) => Retrieved(outputs, CollectionCount.OutputContracts) &&
+                outputs is [WorkerRetrievedOutput { Value: WorkerIntegerValue count }]
+                ? Observations.Of(("collection_count", Observations.Count(count.Value))) : AxisEvidence.Inconclusive);
+
     public static ProbeOperation SetWorkingFrame { get; } =
         Op<Api.SetWorkingFrameRequest, Api.SetWorkingFrameResult>(
             SetFrame.Descriptor, SetFrame.CreateCommand,
@@ -63,7 +77,7 @@ internal static partial class ProbeOperations
                     return AxisEvidence.Inconclusive;
                 }
 
-                var place = SessionSixGeometry.PlaceOf(x.Value, y.Value, z.Value, ProbeCatalog.ObliqueProjectionPlaces);
+                var place = SessionSixGeometry.PlaceOf(x.Value, y.Value, z.Value, ProbeCatalog.RadialPlaces);
                 return place is "ambiguous" or "unreadable" ? AxisEvidence.Inconclusive : Observations.Of(("projection", place));
             });
 
@@ -81,7 +95,7 @@ internal static partial class ProbeOperations
                     return AxisEvidence.Inconclusive;
                 }
 
-                var p = ProbeCatalog.ProjectionSource;
+                var p = ProbeCatalog.RadialSource;
                 var c = ProbeCatalog.ObliquePlaneCenter;
                 var n = ProbeCatalog.ObliquePlaneNormal;
                 var offset = ((c.X - p.X) * n.X) + ((c.Y - p.Y) * n.Y) + ((c.Z - p.Z) * n.Z);
@@ -147,6 +161,12 @@ internal sealed class StartingFrame
 
 internal static class AxisEvidence
 {
+    public static bool CanAddCollection(ProbePhase phase, ProbeOutcome outcome) =>
+        outcome.Outputs is [{ Retrieved: true } output] &&
+        output.Name == (phase == ProbePhase.PublicApi ? CollectionCount.OutputContracts[0].FieldName : CollectionCount.TotalCountArgumentName) &&
+        int.TryParse(outcome.Fact("collection_count"), NumberStyles.None, CultureInfo.InvariantCulture, out var count) &&
+        count is >= 0 and < int.MaxValue;
+
     public static IReadOnlyDictionary<string, string> Inconclusive { get; } =
         Observations.Of((Observations.FixtureComparison, Observations.Inconclusive));
 
