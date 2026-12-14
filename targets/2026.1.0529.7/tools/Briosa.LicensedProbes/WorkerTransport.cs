@@ -188,8 +188,9 @@ internal sealed class WorkerTransport : IProbeTransport
             if (!AcceptsAttachment(attached.Connection, activated))
                 throw new InvalidDataException("The worker returned an invalid attachment.");
 
-            // A held-back reply (Unverified: a different or unrecognized connected SA
-            // version) leaves the worker healthy; disposal stops it gracefully.
+            // A different or unrecognized connected SA version can leave a healthy
+            // worker unverified. Disposal requests a graceful stop only if the
+            // session has not abandoned the transport and neither signal is raised.
             var verified = await RequestAsync(WorkerControlMessage.VerifyExecution(Guid.NewGuid(), VerificationRequest),
                 WorkerControlMessageKind.ExecutionVerificationResult, AttachTimeout, cancellationToken).ConfigureAwait(false);
             if (verified.Connection?.RuntimeIdentity?.ActivatedSdk is { } reported && reported != activated)

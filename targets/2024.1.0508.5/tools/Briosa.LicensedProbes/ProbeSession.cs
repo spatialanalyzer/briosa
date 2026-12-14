@@ -295,6 +295,16 @@ internal static class ProbeSession
                 operatorIdentity, records, StoppedAt: null, OperatorStopSignalStop), plan);
         }
 
+        ProbeSessionRecord Finish(ProbeSessionRecord record)
+        {
+            // A failed control can leave a healthy worker. Once this standalone
+            // run has stopped, disposal must not send it a graceful Stop.
+            if (record.StopReason is not null && plan.Phase == ProbePhase.Worker && plan.SelectedProbes is [59])
+                transport.Abandon();
+
+            return WithLicensePrecedence(WithOperatorStop(Describe(record, plan), operatorStop, transport), licenseAbort, transport);
+        }
+
         SessionIdentity identity;
         try
         {
@@ -303,11 +313,12 @@ internal static class ProbeSession
         catch (ProbeRefusedException refusal)
         {
             records.AddRange(plan.CatalogSteps.Select(step => Unsent(plan, step)));
-            return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            return Finish(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
                 clock.GetUtcNow(), Merge(refusal.Identity ?? SessionIdentity.None, operatorIdentity),
-                records, StoppedAt: null, refusal.DiagnosticCode), plan), operatorStop, transport), licenseAbort, transport);
+                records, StoppedAt: null, refusal.DiagnosticCode));
         }
 
+        var startingFrame = plan.Steps.Any(static step => step.Probe == ProbeCatalog.FramePointProbe) ? new StartingFrame() : null;
         var history = new Dictionary<string, ProbeOutcome>(StringComparer.Ordinal);
         var created = new HashSet<string>(StringComparer.Ordinal);
         string? stoppedAt = null;
@@ -360,6 +371,17 @@ internal static class ProbeSession
                 return null;
             }
 
+            // Only the explicitly planned public restore uses a returned reference. Keep the
+            // original step in all records, and never dispatch the plan's structural example.
+            var sending = startingFrame is null ? step : startingFrame.ForDispatch(step);
+            if (sending is null)
+            {
+                const string refusal = "starting-frame-unverified";
+                records.Add(new ProbeStepRecord(step, ProbeOutcome.Refused(refusal), StepClassification.Refused, [], null));
+                (stoppedAt, stopReason) = (step.Id, refusal);
+                return null;
+            }
+
             // The last look for the operator's stop signal before the step is sent.
             if (StoppedByOperator(step, operatorObservations))
             {
@@ -368,8 +390,13 @@ internal static class ProbeSession
 
             console.Dispatching(step, ordinal, plan.Steps.Count);
             var dispatched = clock.GetUtcNow();
-            var outcome = await ExecuteAsync(transport, step, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
+            var outcome = await ExecuteAsync(transport, sending, operatorStop, verifiedInput, cancellationToken).ConfigureAwait(false);
             var elapsed = (long)(clock.GetUtcNow() - dispatched).TotalMilliseconds;
+            if (step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe)
+            {
+                outcome = AxisEvidence.Observe(step, outcome);
+            }
+
             if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe)
             {
                 // These runs record getter categories, or the two match flags of a selection,
@@ -651,8 +678,8 @@ internal static class ProbeSession
                 : accepted ? RequirementStop : UnexpectedDispositionStop;
         }
 
-        return WithLicensePrecedence(WithOperatorStop(Describe(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
-            clock.GetUtcNow(), identity, records, stoppedAt, stopReason), plan), operatorStop, transport), licenseAbort, transport);
+        return Finish(new ProbeSessionRecord(plan.Phase, DryRun: false, plan.PlaceholderFixtures, started,
+            clock.GetUtcNow(), identity, records, stoppedAt, stopReason));
     }
 
     // Starts the transport once and waits for it. While the start is pending the operator's stop
