@@ -2870,10 +2870,12 @@ transfer one target's observations to the other target.
 
 ## Frame and radial checks
 
-These two opt-in checks need separate approval. Neither has licensed results.
-In Session 6 the unsigned frame copies returned MP code 2, but their working
-transforms did not identify the reversal. The signed copies failed. The run
-stopped during parallel projection, before it sent any radial request.
+Each check needs separate approval and a fresh disposable job. Neither has
+licensed results. In session 6 the unsigned frame copies returned MP code 2
+but the transforms did not identify the reversal. The signed copies failed.
+The monitor reported `attention-required` while the parallel step was pending.
+That step returned MP code 2. The trigger is unknown. The run stopped before
+the point read and sent no radial request.
 
 Review the two dry plans separately.
 
@@ -2882,59 +2884,96 @@ Review the two dry plans separately.
 & $probe --phase worker --dry-run --probe 59
 ```
 
-1. Check the exact target and reviewed revision. Expect 47 planned steps for
-   probe 58 and 21 for probe 59. Neither plan includes probe 51, a signed frame
-   copy, a parallel projection, file operations or a sweep.
+| Probe | Steps | Server settings | Harness settings |
+| --- | --- | --- | --- |
+| 58 | 47 | `--Briosa:Security:Operations:Profile=standard`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged`, `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00` | `--phase public-api --probe 58 --step-timeout-seconds 150` |
+| 59 | 21 | No server | `--phase worker --probe 59 --step-timeout-seconds 120` |
+
+1. Check the exact target and reviewed revision against each plan. Neither
+   plan includes probe 51, a signed frame copy, parallel projection, file
+   operations or a sweep. Agree a time limit for each run before starting.
 2. After approval, reserve exclusive use and follow the [clean state check](#running-the-state-check)
-   for each run. Start each with one fresh disposable job. Use the matching
-   package, harness revision, validated manifest and a new output directory.
-   No manual fixture is needed.
-3. For 58 use [Phase 1](#phase-1-public-api) steps 3–5 with only `--probe 58`,
-   the standard profile and the exact settings from its dry plan. Leave
-   interaction mode unchanged. For 59 use [Phase 2](#phase-2-worker) step 3
-   with only `--probe 59` and no server. Omit the interaction mode restore
-   option in both runs. Ignore earlier instructions to dismiss dialogs.
-   Neither run calls for a selection or dialog.
-4. Watch through shutdown. Leave prompts untouched and follow the
-   [stop procedure](#stopping-a-run-without-touching-spatialanalyzer).
-   Use the license signal for a license prompt. After a stop, failed control
-   or unknown completion, send nothing else, including restoration or cleanup.
-   Never replay. Begin [postflight](#session-4-postflight) with observation
-   only. Once cleared, discard the job without saving, even after success.
+   for each run. Use the matching package, harness revision, validated
+   manifest and a new output directory. No manual fixture is needed.
+3. Use [Phase 1](#phase-1-public-api) steps 3–5 for 58 or
+   [Phase 2](#phase-2-worker) step 3 for 59. Apply the table above in place
+   of the earlier probe, admission and timing settings. Disregard the
+   earlier instructions to dismiss dialogs. Omit
+   `--restore-sa-interaction-mode` in both runs. Neither run calls for a
+   selection or dialog.
+4. Watch through shutdown. Leave prompts untouched. For a license prompt,
+   follow [License prompt first](#license-prompt-first). For any other
+   prompt, dialog, hang, monitor alert, time limit or operator stop, use
+   the [operator stop file](#stopping-a-run-without-touching-spatialanalyzer).
+   Record only the trigger category. If the monitor gives no cause, keep
+   its status and mark the cause unknown.
+
+After a stop, failed control or unknown completion, send no further MP
+steps, including restoration or cleanup. Never replay. Once the harness
+detects an operator or license signal, it sends no more requests and does
+not terminate processes.
+For an operator stop the harness waits up to 30 seconds for a pending step.
+Keep a completed step's actual outcome. Do not infer cancellation from a
+timeout.
+
+On a failed control, probe 59 releases its handles without sending a
+worker stop. If a worker call ends with unknown completion before the
+harness detects a signal, the transport can already have terminated the
+worker it launched. The public server has its own watchdog. Begin
+[postflight](#session-4-postflight) with observation only. Once cleared,
+discard the job without saving, even after success.
+
+Both plans require a nonnegative collection count that can increase by
+one before creating the collection. They verify the increase before
+continuing setup.
 
 **Probe 58** checks the starting frame before setup. The separate names must
-agree with a complete, typed frame reference. An unnamed or unverifiable
-start stops the run. Every switch requires a fresh identity check.
-The harness constructs P1, P2, P3 and P5 under identity and reads all four
+agree with a complete frame reference. The server can supply the documented
+frame type when the SDK omits it. An unnamed or unverifiable start stops the
+run. Every switch requires a fresh identity check. A refused switch or failed
+check stops the entire run. If a trial switch fails, the harness skips
+all remaining axes and does not attempt restoration.
+
+Probe 58 constructs P1, P2, P3 and P5 under identity and reads all four
 there and under a proper half turn about Z. The second control must show
-the expected change in coordinates before any copy.
+the expected change in coordinates before any copy. Both controls use
+right-handed frames. They do not establish that the read path preserves
+handedness.
 
-For each shipped unsigned copy, the harness reads the four points only after
-successful creation and a verified switch. The last read reports `frame_effect`.
-Only the requested axis (`x`, `y` or `z`) with `origin_unchanged=true` supports
-that reversal. The other outcomes distinguish identity, a different reversal,
-the control rotation (`turned`), other geometry and inconclusive readings.
-On normal completion the last two steps restore the verified starting
-reference from memory and verify it again. Check both before reporting
-restoration.
+For each shipped unsigned copy, read the four points only after successful
+creation and a verified switch. The last read reports `frame_effect`. Only
+the requested axis (`x`, `y` or `z`) with `origin_unchanged=true` supports
+that reversal. Identity, another axis, the control rotation (`turned`) and
+other patterns describe the observed coordinates. A mismatch leaves the
+copy's handedness unresolved. On normal completion the last two steps
+restore the starting reference from memory and verify it again. Check
+both before reporting restoration.
 
-**Probe 59** verifies the source and a new oblique surface. The gradient
-read must return the perpendicular foot and a finite, nonzero normal in
-either direction. It generates no lines. For each axis compare the shipped
-positive signed name and the unsigned variation in separate groups.
-Read each destination only after its own success. Compare `projection`
-with the requested radial location. The classifier also distinguishes the
-other radial locations, three parallel locations, the source and other
-geometry. No parallel call is needed.
+**Probe 59** sets the new collection active and leaves it active until the
+job is discarded. It verifies the source and an oblique surface. The
+gradient read must return the perpendicular foot and a finite, nonzero
+normal in either direction. It generates no lines. The source has three
+different coordinates so that for every axis the radial endpoint differs
+from the nearest point with that coordinate fixed.
+
+For each axis compare the shipped positive signed name and its unsigned
+variation in separate groups. Read each destination only after its own
+success. Look for the original target name in that group. A failed read
+cannot distinguish a missing point from one given a different name.
+Compare `projection` with the requested radial location. The classifier
+also distinguishes the other radial locations, three parallel locations,
+the source and other geometry. A match supports the endpoint on this
+fixture. It does not establish the general construction rule.
 
 For both checks, record execution, result retrieval, MP code and output
-retrieval separately. Require MP code 2 for controls and dependent reads.
-`trial_succeeded` gates the next switch or read. A missing measurement
-leaves `fixture_comparison` inconclusive.
-A determinate trial rejection can leave later trials eligible. A skipped
-or failed read is inconclusive and cannot establish absence. A completed
-plan alone proves no geometry. Keep only counts, categories and flags in
-the observations. Keep results separate by target.
+retrieval separately. A control needs MP code 2. Only a successful trial
+with `trial_succeeded=true` permits its dependent switch or read. A
+determinate trial rejection can leave later trials eligible only if SA
+returns without a dialog or other stop condition. A missing measurement
+leaves `fixture_comparison` inconclusive. A skipped or failed read cannot
+establish absence. A completed plan alone proves no geometry. Keep only
+counts, categories and flags in observations. Keep results separate by
+target.
 
 ## Recorded sessions
 
