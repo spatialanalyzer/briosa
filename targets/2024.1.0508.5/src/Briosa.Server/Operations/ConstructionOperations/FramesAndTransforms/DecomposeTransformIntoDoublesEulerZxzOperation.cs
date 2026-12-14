@@ -32,17 +32,24 @@ internal static class DecomposeTransformIntoDoublesEulerZxzOperation
             OutputContracts.Select(value => new WorkerMpOutputArgument(value.ArgumentName, value.Kind, "GetDoubleArg")).ToArray());
     }
 
-    public static Api.DecomposeTransformIntoDoublesEulerZxzResult CreateResult(SuccessfulOperationExecution completed)
+    public static Api.DecomposeTransformIntoDoublesEulerZxzResult CreateResult(
+        Api.DecomposeTransformIntoDoublesEulerZxzRequest request, SuccessfulOperationExecution completed)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(completed);
         var values = completed.Execution.OutputValues;
+        var firstRz = values[3].RequireValue<WorkerDoubleValue>().Value;
+        var middle = values[4].RequireValue<WorkerDoubleValue>().Value;
+        var secondRz = values[5].RequireValue<WorkerDoubleValue>().Value;
         return new()
         {
             X = values[0].RequireValue<WorkerDoubleValue>().Value,
             Y = values[1].RequireValue<WorkerDoubleValue>().Value,
             Z = values[2].RequireValue<WorkerDoubleValue>().Value,
-            FirstRz = values[3].RequireValue<WorkerDoubleValue>().Value,
-            Rx = values[4].RequireValue<WorkerDoubleValue>().Value,
-            SecondRz = values[5].RequireValue<WorkerDoubleValue>().Value,
+            FirstRz = firstRz,
+            Rx = middle,
+            SecondRz = EulerSecondZRotation.Resolve(
+                EulerMiddleAxis.X, request.InputTransform?.Values, firstRz, middle, secondRz),
             Execution = completed.Details
         };
     }

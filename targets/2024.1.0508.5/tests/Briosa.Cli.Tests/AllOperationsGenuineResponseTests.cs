@@ -22,6 +22,17 @@ public sealed class AllOperationsGenuineResponseTests(ITestOutputHelper output)
     /// <summary>Whether a diagnostic code is one the CLI gives conflicting evidence.</summary>
     internal static bool IsConflict(string code) => ConflictCodes.Contains(code);
 
+    [Theory]
+    [InlineData("construction_operations.decompose_transform_into_doubles_euler_zxz")]
+    [InlineData("construction_operations.decompose_transform_into_doubles_euler_zyz")]
+    public void EulerSamplesIncludeTheTransformUsedByTheResultMapper(string operationId)
+    {
+        var operation = GenuineResponses.Operation(operationId);
+        var reply = GenuineResponses.Complete(operation, 2);
+        Assert.NotNull(reply.Result);
+        Assert.Equal(BridgeOutcome.Succeeded, GenuineResponses.Classify(operation, reply).Outcome);
+    }
+
     [Fact]
     public void EveryGenuineResponseOfEveryRegisteredOperationIsItsRealOutcome()
     {

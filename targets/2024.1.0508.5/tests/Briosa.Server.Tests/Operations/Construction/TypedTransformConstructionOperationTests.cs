@@ -110,7 +110,12 @@ public sealed class TypedTransformConstructionOperationTests
         var doubles = ZxzOutputNames
             .Select((name, index) => new WorkerRetrievedOutput(name, WorkerMpValueKind.FloatingPoint,
                 new WorkerDoubleValue(index + 1d))).ToArray();
-        var zxz = DecomposeTransformIntoDoublesEulerZxzOperation.CreateResult(Success(doubles));
+
+        // The transform is Rz(4) Rx(5) Rz(6) at (1, 2, 3), so the six outputs already rebuild it
+        // and each is returned from its own position, the second Z rotation included.
+        var zxz = DecomposeTransformIntoDoublesEulerZxzOperation.CreateResult(
+            new() { InputTransform = EulerTestTransforms.Transform('X', 4, 5, 6, [1, 2, 3]) }, Success(doubles));
+        Assert.Equal((1d, 2d, 3d), (zxz.X, zxz.Y, zxz.Z));
         Assert.Equal((4d, 5d, 6d), (zxz.FirstRz, zxz.Rx, zxz.SecondRz));
         var vectorOutputs = new WorkerMpOutputValue[]
         {
