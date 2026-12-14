@@ -59,8 +59,8 @@ that runs an accepted 0.5.0 or later client on a fixture that does not. The
 workflow gate also checks each job's list against the floor before it counts
 pass lines, so a list lost on the way to the job still fails.
 `eng/Test-RetainedClientPolicy.ps1` also checks the jobs that the committed
-inventory plans for the current release. Update its expected table with every
-change to `retained-clients.json`.
+inventory plans for a release and for a pull request. Update its expected
+table with every change to `retained-clients.json`.
 
 The initial 0.7.0 bootstrap remains historical evidence; the empty-inventory
 exception is no longer active. All twelve published 0.2.0 and 0.3.0 products are recorded with their
@@ -317,6 +317,22 @@ scenarios are unchanged. The fixture install picks up the
 Each job must pass `large-result` exactly once. The earlier fixture at
 `a4c3af89` remains in `historicalFixtureSources` with its scenario list so
 earlier reports stay verifiable.
+
+The [.NET 0.5.2 packages](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49136629850)
+from `aa206056` and the
+[Python 0.5.2 packages](https://github.com/spatialanalyzer/briosa-py/actions/runs/49128818882)
+from `c6d4a7ee` join the next server check on both targets. Each PyPI wheel
+matches the corresponding release build byte for byte. Each NuGet package
+matches its release build in every archive entry and adds only the registry
+signature. All four packages keep the 3.0 minimum in `requiredContract`. The
+.NET and Python `0.5.x` jobs now use the fixtures at `aa206056` and
+`c6d4a7ee`. Their conformance scripts, tools and lock files are unchanged
+from `f03d2c8c` and `f101fcdf`. Each job must pass `large-result` exactly
+once. The earlier fixtures at `f03d2c8c` and `f101fcdf` remain in
+`historicalFixtureSources` with their scenario lists so earlier reports stay
+verifiable. The check now plans 26 jobs, with 6 rejections and 20 accepted
+published packages. No release gate has run the four new packages yet, so
+the matrix records no pair for them.
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
