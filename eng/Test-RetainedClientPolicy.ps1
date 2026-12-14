@@ -301,6 +301,7 @@ try {
             '0.5.0' = 'cae6e535ebfd89fd6c4ba280c741ec5f7fd04a0d'
             '0.5.1' = 'f101fcdf51224c26a0d0f45624b1c895a663cbae'
             '0.5.2' = 'c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3'
+            '0.5.3' = '0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6'
         }
     }
     $rejectedFixtures = @{
