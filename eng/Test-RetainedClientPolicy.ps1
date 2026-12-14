@@ -311,19 +311,24 @@ try {
         Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
         Assert-GateRejected $job @() "Client $($job.version) must pass large-result exactly once."
     }
-    # JavaScript 0.5.x uses the fixture from 0.5.3. The package revision
-    # still identifies the source of each installed version.
-    foreach ($version in $jsPatches.Keys) {
-        $jobs = @($committed.include | Where-Object { $_.language -ceq 'js' -and $_.version -ceq $version })
-        foreach ($job in $jobs) {
-            if ($job.sourceRevision -cne $jsPatches[$version] -or $job.fixtureSourceRevision -cne $jsPatches['0.5.3']) {
-                throw "Check the published source and fixture revisions for js $version on $($job.target)."
-            }
-            Invoke-Gate $job ($otherLines + $passLine)
-            $message = "Client $version must pass large-result exactly once."
-            Assert-GateRejected $job $otherLines $message
-            Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
+    # All accepted JavaScript clients use the updated fixture. The package
+    # revision and minimum server requirement still belong to each release.
+    foreach ($job in $committed.include) {
+        if ($job.language -cne 'js' -or $job.expectIncompatible) { continue }
+        $version = $job.version
+        if ($job.fixtureSourceRevision -cne $jsPatches['0.5.3']) {
+            throw "JavaScript $version on $($job.target) must use the 0.5.3 fixture."
         }
+        if ($job.requiredContract.major -ne 3 -or $job.requiredContract.minimumRevision -ne 0) {
+            throw "JavaScript $version on $($job.target) must retain its published 3.0 minimum."
+        }
+        if ($jsPatches.Contains($version) -and $job.sourceRevision -cne $jsPatches[$version]) {
+            throw "Check the published source revision for js $version on $($job.target)."
+        }
+        Invoke-Gate $job ($otherLines + $passLine)
+        $message = "Client $version must pass large-result exactly once."
+        Assert-GateRejected $job $otherLines $message
+        Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
     }
     # #450: a soak run repeats one accepted job of the committed plan, unchanged, once per
     # iteration, optionally narrowed to one scenario that the job runs.
