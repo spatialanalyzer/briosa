@@ -278,11 +278,15 @@ try {
 
     # The committed inventory. Its release plan must be exactly these jobs, so dropping or
     # changing a committed entry fails here. Update the expected table with every change to
-    # compatibility/retained-clients.json. The JavaScript client alone published 0.5.2.
+    # compatibility/retained-clients.json. Only JavaScript has two additional patch releases in this plan.
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
-    $committed = Get-RetainedClientMatrix -Path (Join-Path $repositoryRoot 'compatibility/retained-clients.json') -ServerVersion '0.12.0' -RepositoryRoot $repositoryRoot
-    $expectedJobs = @(foreach ($version in @('0.4.0', '0.5.0', '0.5.1', '0.5.2')) {
-            foreach ($language in @(if ($version -ceq '0.5.2') { 'js' } else { $languages })) {
+    $committed = Get-RetainedClientMatrix -Path (Join-Path $repositoryRoot 'compatibility/retained-clients.json') -ServerVersion '0.13.1' -RepositoryRoot $repositoryRoot
+    $jsPatches = [ordered]@{
+        '0.5.2' = 'a4c3af8928db200f1912459362f6cfa6c0e67a96'
+        '0.5.3' = '092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a'
+    }
+    $expectedJobs = @(foreach ($version in @('0.4.0', '0.5.0', '0.5.1') + $jsPatches.Keys) {
+            foreach ($language in @(if ($jsPatches.Contains($version)) { 'js' } else { $languages })) {
                 foreach ($target in $targets) {
                     $rejected = $version -ceq '0.4.0'
                     '{0} {1} {2} published=True {3} requires={4}' -f $language, $target, $version,
@@ -307,19 +311,24 @@ try {
         Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
         Assert-GateRejected $job @() "Client $($job.version) must pass large-result exactly once."
     }
-    # The published js 0.5.2 packages run on the fixture at their own v0.5.2 tag, which is the
-    # current js fixture. The loop above shows the floor covers them; a 0.5.2 job also passes
-    # only with exactly one large-result pass line, so a job that skipped the scenario fails.
-    $js052Revision = 'a4c3af8928db200f1912459362f6cfa6c0e67a96'
-    $js052 = @($committed.include | Where-Object { $_.language -ceq 'js' -and $_.version -ceq '0.5.2' })
-    if ($js052.Count -ne 2 -or
-        @($js052 | Where-Object { $_.sourceRevision -cne $js052Revision -or $_.fixtureSourceRevision -cne $js052Revision -or $_.expectIncompatible }).Count -ne 0) {
-        throw 'The published js 0.5.2 packages must be accepted jobs on the fixture at their own tag.'
-    }
-    foreach ($job in $js052) {
+    # All accepted JavaScript clients use the updated fixture. The package
+    # revision and minimum server requirement still belong to each release.
+    foreach ($job in $committed.include) {
+        if ($job.language -cne 'js' -or $job.expectIncompatible) { continue }
+        $version = $job.version
+        if ($job.fixtureSourceRevision -cne $jsPatches['0.5.3']) {
+            throw "JavaScript $version on $($job.target) must use the 0.5.3 fixture."
+        }
+        if ($job.requiredContract.major -ne 3 -or $job.requiredContract.minimumRevision -ne 0) {
+            throw "JavaScript $version on $($job.target) must retain its published 3.0 minimum."
+        }
+        if ($jsPatches.Contains($version) -and $job.sourceRevision -cne $jsPatches[$version]) {
+            throw "Check the published source revision for js $version on $($job.target)."
+        }
         Invoke-Gate $job ($otherLines + $passLine)
-        Assert-GateRejected $job $otherLines 'Client 0.5.2 must pass large-result exactly once.'
-        Assert-GateRejected $job ($otherLines + $passLine + $passLine) 'Client 0.5.2 must pass large-result exactly once.'
+        $message = "Client $version must pass large-result exactly once."
+        Assert-GateRejected $job $otherLines $message
+        Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
     }
     # #450: a soak run repeats one accepted job of the committed plan, unchanged, once per
     # iteration, optionally narrowed to one scenario that the job runs.

@@ -308,6 +308,16 @@ passed with all three installed, and all 20 passed after removing 0.13.0. The
 compatible 0.5.x clients selected 0.13.0, then fell back to 0.12.0 after
 removal. The 0.4.0 clients selected 0.9.2 at both stages. [Signed-draft acceptance record](https://github.com/spatialanalyzer/briosa/issues/539#issuecomment-7501123484)
 
+The [JavaScript 0.5.3 packages](https://github.com/spatialanalyzer/briosa-js/actions/runs/49175781042)
+from `092f7334` join the next server check on both targets. Each npm tarball
+matches the corresponding release build byte for byte. The JavaScript
+`0.5.x` jobs now use the fixture at `092f7334`. The conformance scripts and
+scenarios are unchanged. The fixture install picks up the
+[updated dependency lock](https://github.com/spatialanalyzer/briosa-js/issues/69).
+Each job must pass `large-result` exactly once. The earlier fixture at
+`a4c3af89` remains in `historicalFixtureSources` with its scenario list so
+earlier reports stay verifiable.
+
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
 installation/startup rejection only. Its success flag must never be described as operation compatibility.
