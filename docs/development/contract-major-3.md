@@ -14,8 +14,11 @@ Both targets declare [revision 3](#revision-3) starting with
 [Server 0.12.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.12.0),
 published on 2026-12-04, and continuing in
 [Server 0.13.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.0),
-published on 2026-12-08. See the [Server 0.12.0 record](#server-0120) and the
-[Server 0.13.0 record](#server-0130).
+published on 2026-12-08, and
+[Server 0.13.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.1),
+published on 2026-12-14. See the [Server 0.12.0 record](#server-0120),
+the [Server 0.13.0 record](#server-0130) and the
+[Server 0.13.1 record](#server-0131).
 [Server 0.10.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.10.0)
 was published on 2026-11-21 at 03:03 UTC (tag `v0.10.0` at
 `ee16784d9fdaf67ce7d7bb0b68609a98fe403e1c`), with the first-party clients at
@@ -228,8 +231,8 @@ published 0.4.0 clients require major 2 and remain incompatible.
 
 The [compatibility matrix](../../compatibility/matrix.json) kept recording 3.2
 until the Server 0.12.0 release evidence was recorded; it now records 3.3. See
-the Server 0.12.0 and Server 0.13.0 release records below for the published
-packages and retained-client results.
+the Server 0.12.0, Server 0.13.0 and Server 0.13.1 release records below for
+the published packages and retained-client results.
 
 ### Server 0.12.0
 
@@ -361,6 +364,165 @@ confirms the format and meaning of the `SA Version` text.
 | --- | --- | --- | --- | --- |
 | 2026.1.0529.7 | `dd5127583648179d3145afa065894601fa59540f6edc4b9f8cf7a6a1c0790b9a` | `8c4e05d586b1f9a62f2746e7f29da1d0dd8f278cbcaf8898fff6b9c54be4a359` | `42af65f3ed5a5b21bb82a4d66ac7ff6b160c8e39990e4d8d8a367ecf4e596902` | `087741893e8b309d28f48f54d84d800edc77ae1b02c9a9cdaee7cd7649a0ea6e` |
 | 2024.1.0508.5 | `9e925575f85394bc890f762c1bc2caa339e1e81bb8314e0e0e5ac2698f62cfdf` | `058929acfddedd7a2453d583b237b32ca62d65a79f5ebcc0c108fa9e223cb0de` | `b516530f1bd4d46d3a21f3e5cea250027e8b5810b357f6e262e9e8491a4965c4` | `954e17bf5d9f608b8d9ec70c11c4af73cecb615becbae923ed88838a8f0512a5` |
+
+### Server 0.13.1
+
+[Server 0.13.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.1)
+was published on 2026-12-14 (tag `v0.13.1` at
+`26f80ca4dee0f377ad52ff68c27f2a089bf878c2`) for SpatialAnalyzer 2024.1.0508.5
+and 2026.1.0529.7. Both exact targets keep `major` 3 and `revision` 3 in
+`compatibility.json`. The published 0.5.x clients work unchanged, and
+published 0.4.0 clients still use Server 0.9.x. For a new installation,
+choose .NET 0.5.2, Python 0.5.3 or JavaScript/TypeScript 0.5.3 for the same
+SpatialAnalyzer release. The JavaScript/TypeScript issue with a missing reply
+after a large response remains open
+([#450](https://github.com/spatialanalyzer/briosa/issues/450)).
+
+On both targets, the RPCs, messages, fields and enum values match Server
+0.13.0, and `conformance/client/v1/` is byte-identical to Server 0.13.0.
+Comments changed in `operation_outcomes.proto`, `relationship_operations.proto`
+and `view_control.proto`, so each target's `descriptor/briosa.protoset` has a
+new SHA-256. Bindings generated for Server 0.13.0 keep working.
+
+The private protocol between the server and its worker moved from version 27
+to version 28. Upgrade the server and worker together from the same package,
+and update any override of `Briosa:Worker:ExecutablePath`.
+
+The release changes these inputs and defaults.
+
+- For `SetRelationshipAssociatedData`, supply one to four nonempty lists ([#556](https://github.com/spatialanalyzer/briosa/issues/556)).
+  On SA 2026.1.0529.7, `ExtractGeometryFromPointClouds` accepts omitted
+  bounding points
+  ([#557](https://github.com/spatialanalyzer/briosa/issues/557)). The server
+  skips the SDK setter for each omitted list. To omit these inputs,
+  use .NET 0.5.2 or Python 0.5.2 or 0.5.3. JavaScript/TypeScript 0.5.3 still
+  requires all of them. See the
+  [relationship list guide](argument-defaults-migration.md#relationship-lists).
+- Omitted general mesh sizes use 0.05 for the maximum triangle size and 0.25
+  for the smallest hole diameter
+  ([#552](https://github.com/spatialanalyzer/briosa/issues/552)). Server 0.13.0
+  sent zero for either omitted size. `GenerateGeneralMesh` now rejects
+  `json_file.embedded_file = true` before dispatch with `SUPPORTED_CHOICE`
+  on `json_file.embedded_file`. Server 0.13.0 passed the path to
+  SpatialAnalyzer as an external file even when the flag was true.
+- Six operations now send the type chosen for each item in a list
+  ([#550](https://github.com/spatialanalyzer/briosa/issues/550)).
+  These are `FeatureInspectionAutoFilter`, `EvaluateFeatureChecks`,
+  `GenerateFeatureCheckSummary`, `DeleteFeatureChecks`,
+  `AutoMeasureBatchOfFeatures` and `GenerateGeometryRelationshipSummary`.
+  Server 0.13.0 sent `ITEM_TYPE_ANY` for every entry. Check the types in
+  existing requests. The affected GD&T references also preserve the
+  supplied object type.
+- Omitting `criteria` or `points_to_objects_map_name` in the affected
+  relationship operations sends an empty string in place of the word
+  `Empty` ([#553](https://github.com/spatialanalyzer/briosa/issues/553)).
+  On SA 2026.1.0529.7, the same change applies to `measurement_mode` and
+  `surface_face_list`. On that target, omitting
+  `non_geom_rel_vg_default_prefix` now sends `Auto Vectors:` followed by one
+  space. Supply `Auto Vectors:` explicitly to keep the old spelling.
+- The default relationship watch window colors are blue text on white with
+  red highlighting. The default ellipsoid color is magenta
+  ([#560](https://github.com/spatialanalyzer/briosa/issues/560)). Server
+  0.13.0 used red for all four defaults.
+- Ambiguous joined names and blank delete names fail before dispatch
+  ([#558](https://github.com/spatialanalyzer/briosa/issues/558)).
+  For `GetDatumMeasurements` and `SetDatumMeasurements`, omitting
+  `datum.item_type` selects `ITEM_TYPE_ANY`. Explicit zero
+  (`ITEM_TYPE_UNSPECIFIED`) still fails. The `ItemType` name without its
+  prefix must now also exist in `ObjectType`. For a plane, use
+  `ITEM_TYPE_PLANE` (26). The number 17 for `OBJECT_TYPE_PLANE` means
+  `ITEM_TYPE_ELLIPSE` in this field. `ITEM_TYPE_EVENT` now fails with
+  `InvalidArgument` and `SUPPORTED_CHOICE` on `datum.item_type`.
+
+It also changes these results and diagnostics.
+
+- Single-object selection returns the selected object's own type
+  ([#543](https://github.com/spatialanalyzer/briosa/issues/543)). ZXZ and ZYZ
+  decomposition verifies that its three angles rebuild the input rotation
+  ([#554](https://github.com/spatialanalyzer/briosa/issues/554)).
+- For Highlight Objects and Highlight Relationships, send names and set the
+  corresponding flag to `true` to highlight them. A false or omitted flag
+  removes the named highlights. With no names and a false or omitted flag,
+  the worker skips the list setter. That sequence cleared both visible
+  highlights for each operation in each target's licensed check
+  ([#555](https://github.com/spatialanalyzer/briosa/issues/555)).
+- Invalid configuration ends server startup with exit status 2, and an
+  endpoint bind failure ends it with 3
+  ([#564](https://github.com/spatialanalyzer/briosa/issues/564)).
+- A queued or later MP request refused with `sdk-recovery-required` did
+  not start ([#563](https://github.com/spatialanalyzer/briosa/issues/563)).
+  When recovery is available for that request's SDK generation, Server
+  0.13.1 reports this code in cases where Server 0.13.0 could report
+  `worker-not-ready` or `worker-execution-queue-closed`.
+  Check the interrupted call's disposition separately. Its outcome can
+  remain unknown. Never replay it automatically. CLI and MCP
+  failures keep watchdog and readiness codes
+  ([#565](https://github.com/spatialanalyzer/briosa/issues/565)), and CLI input
+  errors keep positions in the original file
+  ([#566](https://github.com/spatialanalyzer/briosa/issues/566)).
+- Requests abandoned before the worker takes them release their queue slots
+  and reserved bytes
+  ([#562](https://github.com/spatialanalyzer/briosa/issues/562)). Output
+  retrieval diagnostics name selected nested fields by full path, including
+  `metrics.first_pass_minimum_error`
+  ([#559](https://github.com/spatialanalyzer/briosa/issues/559)).
+  The relationship read still reports `point_groups` for that list.
+- Control Center keeps lifecycle actions tied to the reviewed server and SDK
+  generation ([#567](https://github.com/spatialanalyzer/briosa/issues/567)),
+  and a fallback version in Connection setup needs four numeric components
+  ([#568](https://github.com/spatialanalyzer/briosa/issues/568)).
+
+In the [release gate](https://github.com/spatialanalyzer/briosa/actions/runs/49251458364),
+all 33 checks that run before signing passed, including the 26 jobs of the
+retained-client gate. That gate produced
+[26 reports](../../compatibility/evidence/2026-12-14/) for the
+[compatibility matrix](../../compatibility/matrix.json). The 20 accepted
+client packages passed 320 fake-SDK scenario runs, and six published 0.4.0
+client packages rejected Server 0.13.1 before launch. A rejection proves
+installation/startup rejection only. This is the first server release gate
+to include .NET and Python 0.5.2 and JavaScript/TypeScript 0.5.3.
+
+Licensed checks on 2026-12-13 covered both targets with a pre-release build
+([SA 2024 record](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md),
+[SA 2026 record](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-6-2026.1.0529.7-2026-12-13.md),
+[#573](https://github.com/spatialanalyzer/briosa/issues/573)). These limits
+remain.
+
+- The checks verified the Euler calculation in a test program and the
+  highlight sequence in the worker. Portable tests exercised the revised
+  public RPCs with a simulated SDK. The revised Euler and highlight RPCs still
+  need licensed confirmation on each target.
+- On a fresh fit on each release, the worker retrieved the relationship
+  type and individual points. The three remaining list getters refused.
+  For this pattern, `GetRelationshipAssociatedData` reports `DataLoss`,
+  `Completed` and `sdk-output-retrieval-failed`. If the worker also reports a
+  per-call SDK getter fault, the call reports `sdk-output-getter-faulted`.
+  A refused sibling keeps
+  `sdk-output-retrieval-failed` in its own row. Neither case returns a
+  partial result. A refusal does not mean the list was empty. Do not
+  repeat the call to recover missing lists. If the worker exits before
+  replying after dispatch, completion can be unknown. Follow the returned
+  recovery and replay guidance.
+- The checks did not establish whether SpatialAnalyzer preserves or clears
+  the associations of an omitted relationship list.
+- Left-handed frame copies use unsigned axis names
+  ([#551](https://github.com/spatialanalyzer/briosa/issues/551)). The checks
+  did not confirm the requested axis reversal, and radial projection still
+  needs verification.
+- Frame-set import and export keep their existing layout choices. On SA
+  2026.1.0529.7, an import stopped with unknown completion and was never
+  repeated. On SA 2024.1.0508.5, that import was excluded.
+- Reading the connected SpatialAnalyzer version stays **Provisional** on both
+  targets until the vendor confirms the format and meaning of the
+  `SA Version` text.
+
+The SHA-256 values below identify the published ZIPs and the descriptor
+inside each protocol ZIP.
+
+| SpatialAnalyzer target | Windows server ZIP SHA-256 | Protocol ZIP SHA-256 | Client conformance ZIP SHA-256 | `descriptor/briosa.protoset` SHA-256 |
+| --- | --- | --- | --- | --- |
+| 2026.1.0529.7 | `5d232a3b9ca1145e0f96e93a96d20d85c6ab5efef959e799dedca2d51cb1c8ff` | `90fadc56b83c6ebfe73553cd829c132b6089bb04649bb82bbf9ae4e5f0d8b884` | `7420cffbdb01ade0ee9e91210dd9d71ce99ae5a0664e03c54355e7de090a2a9e` | `4fe8e929046e5e1bff968273819b1736b6c7ba74cd18ec5fd317f28ece98569b` |
+| 2024.1.0508.5 | `28aa2924c2b3d8da098d7f574453fd5b42eae2cef2ae1de7fd43f15af37182f0` | `ba78af047939d6cbacd76cd01e3a6c439823908d4bf97a95b55586bd3d5b2a83` | `3e9ec82d8de3683ac2cbcd3deb7cb392c53f06c4fe4117c79edb25818c8e23a3` | `f61f27cff5e9e88c74044c544097f6d30e96bd130997ed74aeec53f47bf6ab8f` |
 
 ## Protocol checkpoint
 

@@ -48,6 +48,14 @@
         "size": 92631056,
         "sha256": "d645539a39b3a286d60eb18c5e55f2c0e58da0985bb9538d018d387d0f71d9fc"
       }
+    },
+    {
+      "version": "0.4.2",
+      "artifact": {
+        "path": "packages/installer/0.4.2/briosa-installer-0.4.2-win-x64-setup.exe",
+        "size": 92636160,
+        "sha256": "53fd6a31ed23e5c8de979bf7a21f13bfc5ad7318848fed66d2791348f8d228e0"
+      }
     }
   ]
 }
