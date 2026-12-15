@@ -52,7 +52,7 @@ internal static partial class ProbeCatalog
     public static TimeSpan WorkerStallClientTimeout { get; } = TimeSpan.FromSeconds(60);
 
     public static IReadOnlyList<string> ProbeNumbers { get; } =
-        [.. Enumerable.Range(1, 59).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
+        [.. Enumerable.Range(1, 60).Select(static number => number.ToString(CultureInfo.InvariantCulture))];
 
     // Run only when --probe names them. Probes 26 to 28 each end their run with a planned
     // stall, and probe 29 needs another server setting, so none can join the default plan.
@@ -61,11 +61,12 @@ internal static partial class ProbeCatalog
     // prepare licensed session 5 (#546) and are opt-in for the same reasons. Probes 51 to 57
     // prepare licensed session 6 (#573). They need an operator's answers or selections, write
     // files or require a separate scratch job (the associated data check and the single-object
-    // runtime select). The two axis checks (58 and 59) each need their own fresh job.
+    // runtime select). The two axis checks (58 and 59) and the public associated data read (60)
+    // each need their own fresh job.
     public static IReadOnlyList<string> OptInProbeNumbers { get; } =
     [
         "26", "27", "28", "29", "34", "35", "36", "37",
-        .. Enumerable.Range(38, 22).Select(static number => number.ToString(CultureInfo.InvariantCulture))
+        .. Enumerable.Range(38, 23).Select(static number => number.ToString(CultureInfo.InvariantCulture))
     ];
 
     // Probe 34: the point counts of the harness's result-size ladder, ascending, so that a

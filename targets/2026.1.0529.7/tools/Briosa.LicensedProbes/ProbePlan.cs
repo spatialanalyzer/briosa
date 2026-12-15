@@ -125,8 +125,8 @@ internal sealed class ProbePlan
         [.. Steps.Select(static step => step.Operation.FullyQualifiedMethod).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The usual public plan includes device operations. The isolated
-    /// single-object check needs only the standard profile and one override.
+    /// The usual public plan includes device operations. The isolated public
+    /// checks need only the standard profile and any override their steps require.
     /// </summary>
     public const string ServerAdmissionProfile = "device";
 
@@ -140,7 +140,8 @@ internal sealed class ProbePlan
     /// </summary>
     public IReadOnlyList<string> ServerAdmissionArguments => CreateServerAdmissionArguments(
         [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))],
-        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe)
+        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe)
             ? OperationAdmissionProfile.Standard.Name
             : ServerAdmissionProfile);
 
@@ -179,9 +180,17 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("Run each axis check alone on a fresh scratch job.");
         }
 
+        var partialRead = selected.Contains(60);
+        if (partialRead && selected.Count != 1)
+        {
+            throw new ProbeUsageException("Run the public associated data read alone (--probe 60) on a fresh scratch job.");
+        }
+
         var catalog = SelectSteps(phase, axisCheck
             ? ProbeCatalog.CreateAxisCheck(phase)
-            : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
+            : partialRead && phase == ProbePhase.PublicApi
+                ? ProbeCatalog.CreateAssociatedDataPartialRead()
+                : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
         Validate(phase, catalog);
 
         // The stall leaves no step to restore another mode afterwards, and #313 asks for SA in Manual.
@@ -509,6 +518,11 @@ internal sealed class ProbePlan
         if (steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
         {
             ProbeCatalog.ValidateAxisCheck(phase, steps);
+        }
+
+        if (steps.Any(static step => step.Probe == ProbeCatalog.AssociatedDataPartialReadProbe))
+        {
+            ProbeCatalog.ValidateAssociatedDataPartialRead(phase, steps);
         }
 
         // A stall step ends its run on purpose (#313): it is the plan's only stall and its
@@ -1029,7 +1043,8 @@ internal sealed class ProbePlan
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
         }
 
-        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
+        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe))
         {
             text.Append(CultureInfo.InvariantCulture,
                 $"Run alone on a fresh disposable job. Never dismiss a dialog. In the output directory, create " +

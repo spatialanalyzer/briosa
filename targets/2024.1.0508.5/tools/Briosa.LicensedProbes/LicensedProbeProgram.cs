@@ -21,10 +21,11 @@ internal static class LicensedProbeProgram
           Optional: --activated-sdk-attestation-reference <id> --harness-revision <sha>
               --step-timeout-seconds <5-600> --operator-timeout-seconds <30-1800>
               --exclude-probe <n> (repeatable; a probe number of the selected phase, e.g. 12)
-              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 59 need it; 45 and 48 are 2026 only; 50 is not prepared)
+              --probe <n> (repeatable; run only these probes of the selected phase; opt-in probes 26 to 29 and 34 to 60 need it; 45 and 48 are 2026 only; 50 is not prepared)
               Run the associated data check alone with --phase worker --probe 56.
               Run the single-object runtime select check alone with --phase public-api --probe 57.
               Run each axis check alone on a fresh job, --phase public-api --probe 58 or --phase worker --probe 59.
+              Run the opted-in public associated data read alone on a fresh job, --phase public-api --probe 60.
           A licensed run pauses at operator checkpoints; answer each by writing its response file
           in the checkpoints folder of the output directory.
           To stop a licensed run, leave SpatialAnalyzer untouched and use one method only.

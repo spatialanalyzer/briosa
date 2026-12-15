@@ -643,7 +643,7 @@ public sealed class SessionSixProbeTests
         var numbers = SessionSixProbes.Select(static probe => probe.ToString(CultureInfo.InvariantCulture)).ToList();
         Assert.Equal(numbers, ProbeCatalog.OptInProbeNumbers.Intersect(numbers));
         Assert.Equal(numbers, ProbeCatalog.ProbeNumbers.Intersect(numbers));
-        Assert.DoesNotContain("60", ProbeCatalog.ProbeNumbers);
+        Assert.DoesNotContain("61", ProbeCatalog.ProbeNumbers);
         foreach (var phase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
         {
             var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest());

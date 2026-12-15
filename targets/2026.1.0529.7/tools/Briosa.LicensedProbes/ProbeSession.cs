@@ -397,7 +397,8 @@ internal static class ProbeSession
                 outcome = AxisEvidence.Observe(step, outcome);
             }
 
-            if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe)
+            if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe or
+                ProbeCatalog.AssociatedDataPartialReadProbe)
             {
                 // These runs record getter categories, or the two match flags of a selection,
                 // without the size of the returned data.
