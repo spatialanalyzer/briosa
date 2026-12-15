@@ -26,9 +26,50 @@ public sealed class NestedValuePresenceGrpcTests
 
     [Theory]
     [MemberData(nameof(Rejected))]
-    public async Task AnUnsetMemberFailsBeforeDispatchAndNamesItsPath(string name)
+    public Task AnUnsetMemberFailsBeforeDispatchAndNamesItsPath(string name) =>
+        AssertRejectedAsync(RejectedRequests()[name]);
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("y")]
+    [InlineData("z")]
+    public Task MissingCoordinateNamesTheAxis(string axis)
     {
-        var (operation, call, path, constraint) = RejectedRequests()[name];
+        var coordinates = new Api.Vector { X = 0, Y = 1.5, Z = 1.5 };
+        Api.Vector.Descriptor.FindFieldByName(axis).Accessor.Clear(coordinates);
+        return AssertRejectedAsync(new(ConstructPointInWorkingCoordinatesOperation.Descriptor,
+            channel => Construction(channel).ConstructPointInWorkingCoordinatesAsync(new()
+            {
+                PointName = new() { TargetName = "P" },
+                WorkingCoordinates = coordinates
+            }).ResponseAsync,
+            $"working_coordinates.{axis}", Api.RequestFieldConstraint.Required));
+    }
+
+    [Theory]
+    [InlineData("surface_inclusion_proximity")]
+    [InlineData("edge_exclusion_proximity")]
+    [InlineData("planar_inclusion_proximity")]
+    [InlineData("planar_exclusion_proximity")]
+    [InlineData("radial_inclusion_proximity")]
+    [InlineData("geometry_extraction_tolerance")]
+    [InlineData("surface_proximity_mode")]
+    [InlineData("planar_proximity_mode")]
+    [InlineData("radial_proximity_mode")]
+    [InlineData("project_to_plane")]
+    [InlineData("assert_plane_boundaries")]
+    public Task MissingProximitySettingNamesTheMember(string member)
+    {
+        var settings = Proximity(value =>
+            Api.FilterProximitySettings.Descriptor.FindFieldByName(member).Accessor.Clear(value));
+        return AssertRejectedAsync(new(AutoFilterPointsToNominalGeometry3DOperation.Descriptor,
+            channel => Relationship(channel).AutoFilterPointsToNominalGeometry3DAsync(AutoFilter(settings)).ResponseAsync,
+            $"filter_proximity_settings_3d.{member}", Api.RequestFieldConstraint.Required));
+    }
+
+    private static async Task AssertRejectedAsync(Case rejected)
+    {
+        var (operation, call, path, constraint) = rejected;
         var worker = new RecordingWorker();
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
@@ -125,13 +166,6 @@ public sealed class NestedValuePresenceGrpcTests
 
     private static Dictionary<string, Case> RejectedRequests() => new(StringComparer.Ordinal)
     {
-        ["vector coordinate"] = new(ConstructPointInWorkingCoordinatesOperation.Descriptor,
-            channel => Construction(channel).ConstructPointInWorkingCoordinatesAsync(new()
-            {
-                PointName = new() { TargetName = "P" },
-                WorkingCoordinates = new() { Y = 1.5, Z = 1.5 }
-            }).ResponseAsync,
-            "working_coordinates.x", Api.RequestFieldConstraint.Required),
         ["robot link vector coordinate"] = new(SetRobotMachineModelLinkParametersOperation.Descriptor,
             channel => Robot(channel).SetRobotMachineModelLinkParametersAsync(
                 Accepted<Api.SetRobotMachineModelLinkParametersRequest>(
@@ -269,18 +303,6 @@ public sealed class NestedValuePresenceGrpcTests
                 Accepted<Api.ConstructFrameAtRobotLinkRequest>(ConstructFrameAtRobotLinkOperation.Descriptor,
                     request => request.MachineId.ClearMachineId())).ResponseAsync,
             "machine_id.machine_id", Api.RequestFieldConstraint.Required),
-        ["proximity distance"] = new(AutoFilterPointsToNominalGeometry3DOperation.Descriptor,
-            channel => Relationship(channel).AutoFilterPointsToNominalGeometry3DAsync(
-                AutoFilter(Proximity(settings => settings.ClearPlanarExclusionProximity()))).ResponseAsync,
-            "filter_proximity_settings_3d.planar_exclusion_proximity", Api.RequestFieldConstraint.Required),
-        ["proximity flag"] = new(AutoFilterPointsToNominalGeometry3DOperation.Descriptor,
-            channel => Relationship(channel).AutoFilterPointsToNominalGeometry3DAsync(
-                AutoFilter(Proximity(settings => settings.ClearAssertPlaneBoundaries()))).ResponseAsync,
-            "filter_proximity_settings_3d.assert_plane_boundaries", Api.RequestFieldConstraint.Required),
-        ["proximity mode"] = new(AutoFilterPointsToNominalGeometry3DOperation.Descriptor,
-            channel => Relationship(channel).AutoFilterPointsToNominalGeometry3DAsync(
-                AutoFilter(Proximity(settings => settings.ClearSurfaceProximityMode()))).ResponseAsync,
-            "filter_proximity_settings_3d.surface_proximity_mode", Api.RequestFieldConstraint.Required),
         ["unspecified proximity mode"] = new(AutoFilterPointsToNominalGeometry3DOperation.Descriptor,
             channel => Relationship(channel).AutoFilterPointsToNominalGeometry3DAsync(AutoFilter(Proximity(
                 settings => settings.SurfaceProximityMode = Api.OffsetDirectionType.Unspecified))).ResponseAsync,
