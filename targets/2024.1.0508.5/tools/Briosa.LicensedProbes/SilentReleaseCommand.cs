@@ -122,18 +122,30 @@ internal static class SilentReleaseCommand
             // presence is required, and any additional entry is a stop signal until recording.
             var marker = Path.Combine(folder, Marker);
             using var claim = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromMinutes(15));
             clock ??= TimeProvider.System;
+            var budget = TimeSpan.FromMinutes(15);
             var started = clock.GetTimestamp();
+            using var deadline = new CancellationTokenSource(budget, clock);
+            using var session = new CancellationTokenSource();
+            // Capture the origin before cancelling an in-flight call. A later signal
+            // cannot change which interruption the session first observed.
+            var interruption = 0;
+            void Interrupt(SilentReleaseStop source)
+            {
+                if (Interlocked.CompareExchange(ref interruption, (int)source + 1, 0) == 0)
+                    session.Cancel();
+            }
+
+            using var onDeadline = deadline.Token.Register(() => Interrupt(SilentReleaseStop.SessionDeadline));
+            using var onCancel = cancellationToken.Register(() => Interrupt(SilentReleaseStop.Cancelled));
             listEvidence ??= Directory.EnumerateFileSystemEntries;
             SilentReleaseStop? reason = null;
             bool Stop() => (reason ??= Observe()) is not null;
             SilentReleaseStop? TimeOrCancellation()
             {
-                if (cancellationToken.IsCancellationRequested) return SilentReleaseStop.Cancelled;
-                return deadline.IsCancellationRequested || clock.GetElapsedTime(started) >= TimeSpan.FromMinutes(15)
-                    ? SilentReleaseStop.SessionDeadline : null;
+                var source = Volatile.Read(ref interruption);
+                if (source != 0) return (SilentReleaseStop)(source - 1);
+                return clock.GetElapsedTime(started) >= budget ? SilentReleaseStop.SessionDeadline : null;
             }
 
             SilentReleaseStop? Observe()
@@ -166,12 +178,11 @@ internal static class SilentReleaseCommand
                 ? new SilentReleaseResult("preflight", null, null, SilentRegressionDecision.NotReached, true, reason)
                 : await connect(expected, Stop, record =>
                     output.WriteLine(FormattableString.Invariant($"{record.Step.Position} {record.Step.OperationId} {record.Decision}")),
-                    deadline.Token).ConfigureAwait(false);
+                    session.Token).ConfigureAwait(false);
 
-            // The first observed stop precedes the session's failure category. A later
-            // observation can veto a pass but cannot replace a failure or a received reply.
-            // A cancelled token can end the session's last check before it calls Stop.
-            reason ??= result.Reason == SilentReleaseStop.FinalCheck
+            // Resolve a cancellation seen inside the session. The final observation
+            // can veto a pass but cannot revise an earlier failure or a received reply.
+            reason ??= result.Reason == SilentReleaseStop.Cancelled
                 ? TimeOrCancellation() ?? result.Reason : result.Reason;
             if (Stop())
                 result = result with { Stopped = true, Reason = reason };

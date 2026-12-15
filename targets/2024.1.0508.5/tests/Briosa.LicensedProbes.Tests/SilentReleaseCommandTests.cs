@@ -186,9 +186,14 @@ public sealed class SilentReleaseCommandTests
     {
         public string? Missing { get; set; }
         public bool Unreadable { get; set; }
-        public int Count(string processName) => Unreadable
-            ? throw new InvalidOperationException(Private)
-            : processName == Missing ? 0 : 1;
+        public List<string> Observed { get; } = [];
+
+        public int Count(string processName)
+        {
+            Observed.Add(processName);
+            if (Unreadable) throw new InvalidOperationException(Private);
+            return processName == Missing ? 0 : 1;
+        }
     }
 
     private sealed class SessionClock : TimeProvider
@@ -196,6 +201,119 @@ public sealed class SilentReleaseCommandTests
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public TimeSpan Elapsed { get; set; }
         public override long GetTimestamp() => Elapsed.Ticks;
+
+        private Action? _trigger;
+        public void Expire()
+        {
+            Elapsed = TimeSpan.FromMinutes(15);
+            _trigger?.Invoke();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime != TimeSpan.FromMinutes(15) || period != Timeout.InfiniteTimeSpan || _trigger is not null)
+                throw new InvalidOperationException();
+            _trigger = () => callback(state);
+            return new ManualTimer();
+        }
+
+        private sealed class ManualTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task OneObservationAfterTheRestoreReplyChecksEveryProcessExactlyOnce()
+    {
+        using var fixture = new Folder();
+        var census = new FinalCensus();
+        var peer = new SilentReleaseSessionPeer();
+        var observations = 0;
+        var afterReply = false;
+        peer.Alter = (call, _) =>
+        {
+            if (call.Method != SilentReleaseSessionPeer.Restore) return;
+            afterReply = true;
+            census.Observed.Clear();
+        };
+        IEnumerable<string> List(string folder)
+        {
+            if (afterReply) observations++;
+            return Directory.EnumerateFileSystemEntries(folder);
+        }
+        Task<SilentReleaseResult> Run(SilentReleaseConnection expected, Func<bool> stop,
+            Action<SilentRegressionRecord> progress, CancellationToken token) =>
+            new SilentReleaseSession(peer,
+                expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, progress, token).RunAsync();
+
+        Assert.Equal(0, await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null,
+            Run, census, List));
+        Assert.True(afterReply);
+        Assert.Equal(1, peer.RestoreCalls);
+        Assert.Equal(1, observations);
+        Assert.Equal(["Spatial Analyzer64", "Briosa.Server", "Briosa.Worker", "SpatialAnalyzerSDK"], census.Observed);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AnInterruptionKeepsItsCauseAtEveryCall(bool timedOut, bool answered)
+    {
+        // Take the actual call sequence, including every read within each fixed step.
+        var control = new SilentReleaseSessionPeer();
+        using (var healthy = new Folder())
+        {
+            Assert.Equal(0, await healthy.LaunchAsync(healthy.Options, (expected, stop, progress, token) =>
+                new SilentReleaseSession(control,
+                    expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                    stop, progress, token).RunAsync()));
+        }
+        Assert.Equal(1, control.RestoreCalls);
+
+        foreach (var interrupted in control.Calls)
+        {
+            using var fixture = new Folder();
+            using var cancellation = new CancellationTokenSource();
+            var clock = new SessionClock();
+            var peer = new SilentReleaseSessionPeer
+            {
+                Fail = call =>
+                {
+                    if (call.Index != interrupted.Index) return null;
+                    if (timedOut) clock.Expire();
+                    else cancellation.Cancel();
+                    return answered ? null : SilentRegressionFailures.Untyped(Grpc.Core.StatusCode.Cancelled);
+                }
+            };
+            async Task<SilentReleaseResult> Run(SilentReleaseConnection expected, Func<bool> stop,
+                Action<SilentRegressionRecord> progress, CancellationToken token)
+            {
+                var result = await new SilentReleaseSession(peer,
+                    expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                    stop, progress, token).RunAsync();
+                if (timedOut) await cancellation.CancelAsync();
+                return result;
+            }
+
+            var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null, Run,
+                new Counts("", 1), clock: clock, cancellationToken: cancellation.Token);
+            Assert.Equal(3, exit);
+            Assert.Equal(interrupted.Index + 1, peer.Calls.Count);
+            Assert.Equal(interrupted.Method, peer.Calls[^1].Method);
+            Assert.True(peer.Calls[^1].Options.CancellationToken.IsCancellationRequested);
+            using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+            Assert.False(saved.RootElement.GetProperty("passed").GetBoolean());
+            Assert.Equal(timedOut ? "SessionDeadline" : "Cancelled", saved.RootElement.GetProperty("stop_reason").GetString());
+            var restore = interrupted.Method == SilentReleaseSessionPeer.Restore
+                ? answered ? "Accepted" : "OutcomeUnknown" : "NotReached";
+            Assert.Equal(restore, saved.RootElement.GetProperty("restore").GetString());
+        }
     }
 
     [Theory]
@@ -296,7 +414,8 @@ public sealed class SilentReleaseCommandTests
                 connection with { Package = connection.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
                 stop, record =>
                 {
-                    if (record.Step.Position != 1) return;
+                    if (record.Step.Position != 1 || record.Decision != SilentRegressionDecision.Started || submitted != 0)
+                        return;
                     submitted = peer.Calls.Count;
                     if (fault == "process") census.Missing = "Briosa.Worker";
                     if (fault == "clock") clock.Elapsed = TimeSpan.FromMinutes(15);
@@ -309,7 +428,7 @@ public sealed class SilentReleaseCommandTests
         var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null, Run,
             census, List, clock, cancellation.Token);
         Assert.True(returned);
-        Assert.True(submitted > 0);
+        Assert.Equal(SilentReleaseSessionPeer.IdentityReads.Count, submitted);
         Assert.Equal(submitted, peer.Calls.Count);
         Assert.Equal(0, peer.RestoreCalls);
         Assert.Equal(3, exit);

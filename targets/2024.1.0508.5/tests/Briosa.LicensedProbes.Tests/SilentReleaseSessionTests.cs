@@ -690,7 +690,7 @@ public sealed class SilentReleaseSessionTests
         var checks = 0;
         Assert.True((await RunAsync(new(), stop: () => ++checks < 0)).Passed);
         var phases = new HashSet<string>(StringComparer.Ordinal);
-        var (withheld, late) = (0, 0);
+        var withheld = 0;
         for (var index = 1; index <= checks; index++)
         {
             var (raised, asked, sent) = (index, 0, -1);
@@ -710,13 +710,8 @@ public sealed class SilentReleaseSessionTests
             Assert.Equal(sent, peer.Calls.Count);
             Assert.False(result.Passed);
             phases.Add(result.Phase);
-            if (peer.RestoreCalls > 0)
-            {
-                // The mode was set before the stop was seen, and the result still says so.
-                late++;
-                Assert.Equal(("restore", SilentRegressionDecision.Accepted), (result.Phase, result.Restore));
-            }
-            else if (result.Phase == "restore")
+            Assert.Equal(0, peer.RestoreCalls);
+            if (result.Phase == "restore")
             {
                 withheld++;
                 Assert.Equal(throws ? SilentRegressionDecision.StopCheckFailed : SilentRegressionDecision.StopRequested, result.Restore);
@@ -728,7 +723,7 @@ public sealed class SilentReleaseSessionTests
         }
 
         Assert.Equal(["before-restore", "preflight", "restore", "sweep"], phases.Order(StringComparer.Ordinal));
-        Assert.Equal((1, 1), (withheld, late));
+        Assert.Equal(1, withheld);
     }
 
     [Fact]
@@ -767,6 +762,7 @@ public sealed class SilentReleaseSessionTests
 
             Assert.Equal(last + 1, peer.Calls.Count);
             Assert.False(result.Passed);
+            Assert.Equal(SilentReleaseStop.Cancelled, result.Reason);
             Assert.Equal((last == total - 1, answered) switch
             {
                 (false, _) => SilentRegressionDecision.NotReached,

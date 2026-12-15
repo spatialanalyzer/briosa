@@ -17,7 +17,7 @@ internal sealed record SilentReleaseConnection(
 internal enum SilentReleaseStop
 {
     Cancelled, SessionDeadline, EvidenceDirectoryChanged, ApplicationCount, ServerCount, WorkerCount, SdkCount,
-    InvalidSettings, Discovery, Admission, ApplicationState, WorkerState, SessionChanged, Sweep, Restore, FinalCheck,
+    InvalidSettings, Discovery, Admission, ApplicationState, WorkerState, SessionChanged, Sweep, Restore,
     ProcessCheckFailed
 }
 
@@ -117,9 +117,9 @@ internal sealed class SilentReleaseSession(
                 return Result(true);
             }
 
-            reason = SilentReleaseStop.FinalCheck;
-            if (_caller.StopDecision() is not null)
-                return Result(true);
+            // The launcher owns the final directory and process observation.
+            // Keep a cancellation that arrived with the reply and the reply itself.
+            if (cancellationToken.IsCancellationRequested) return Result(true);
             phase = "complete";
             return Result(false);
         }
@@ -128,7 +128,11 @@ internal sealed class SilentReleaseSession(
             return Result(true);
         }
 
-        SilentReleaseResult Result(bool stopped) => new(phase, sdk, sweep, restore, stopped, stopped ? reason : null);
+        SilentReleaseResult Result(bool stopped)
+        {
+            if (stopped && cancellationToken.IsCancellationRequested) reason = SilentReleaseStop.Cancelled;
+            return new(phase, sdk, sweep, restore, stopped, stopped ? reason : null);
+        }
     }
 
     private async Task<Api.RuntimeIdentityEvidenceSource?> CheckServerAsync(Action<SilentReleaseStop> checking)
