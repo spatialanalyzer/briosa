@@ -341,15 +341,15 @@ required. SA 2024.1.0508.5 has no such operation. See the
 [relationship list migration](../development/argument-defaults-migration.md#relationship-lists)
 for server version requirements.
 
-`FilterProximitySettings`, which the three Auto Filter operations take, is a
-named case: every first-party client requires all eleven of its members, with
-no client defaults. The server rejects an absent proximity mode, so the rule
-above already covers the three modes. It reads the six distances and the two
-Booleans without checking presence, so an absent one would reach
-SpatialAnalyzer as 0 or false, and a default distance would mean a different
-length depending on the job's units. The case doesn't extend the rule to other
-inputs that the server reads without a presence check; broader requiredness is
-[left out of major 3](../development/contract-major-3.md#what-major-3-leaves-out).
+The three Auto Filter operations take `FilterProximitySettings`. Each
+first-party client requires all eleven members. Supply each distance in
+the job's units. Server 0.14.0 [checks every member before dispatch](#required-nested-request-members-in-server-0140).
+An explicit zero distance or false flag keeps its value.
+
+On [compatibility major 3](../development/contract-major-3.md#what-major-3-leaves-out),
+the server rejected an absent mode but read a missing distance as zero
+and a missing Boolean as false. Raw gRPC callers moving from that line
+must supply the intended values explicitly.
 
 ## Asynchronous calls and caller controls
 
