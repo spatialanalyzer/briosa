@@ -122,7 +122,7 @@ internal static class SilentRegressionFaults
             ["plane point is too large to be checked"] = (47, Plane(static r => r.PointOnPlane = Position(9.5, 4503599627370500, -2251799813685239.25))),
             ["a tilted normal hides a plane point beside the plane"] = (47, Plane(static r => Tilt(r, besideThePlane: true))),
             ["a tilted normal moves the plane off the points"] = (47, Plane(static r => Tilt(r, besideThePlane: false))),
-            ["fit leaves another plane"] = (48, Objects(2, static names => names.Add(new Api.CollectionObjectName { ObjectName = Other }))),
+            ["wildcard returns an unexpected plane"] = (48, Objects(2, static names => names.Add(new Api.CollectionObjectName { ObjectName = Other }))),
             ["plane filter returns the point group type"] = (48, Objects(2, static names => names[0].ObjectType = Api.ObjectType.PointGroup)),
 
             ["origin reads the bottom row"] = (49, Decomposed(static r => r.Origin = new Api.Vector { X = 0, Y = 0, Z = 0 })),

@@ -31,6 +31,7 @@ public sealed class SilentReleaseSessionTests
         var result = await RunAsync(peer, mode);
 
         Assert.True(result.Passed);
+        Assert.Null(result.Reason);
         Assert.Equal(Api.RuntimeIdentityEvidenceSource.RuntimeVerification, result.SdkEvidence);
         Assert.Equal(SilentRegressionDecision.Accepted, result.Restore);
         Assert.Equal(SilentRegressionSweep.Steps, result.Sweep!.Records.Select(static record => record.Step));
@@ -502,7 +503,15 @@ public sealed class SilentReleaseSessionTests
                     }
                 };
 
-                AssertRefusedAt(round, peer, await RunAsync(peer), read + 1);
+                var refused = await RunAsync(peer);
+                AssertRefusedAt(round, peer, refused, read + 1);
+                Assert.Equal(read switch
+                {
+                    0 => SilentReleaseStop.Discovery,
+                    1 => SilentReleaseStop.Admission,
+                    2 => SilentReleaseStop.ApplicationState,
+                    _ => SilentReleaseStop.WorkerState
+                }, refused.Reason);
             }
         }
     }
@@ -844,7 +853,8 @@ public sealed class SilentReleaseSessionTests
 
     private static void AssertRefused(Peer peer, SilentReleaseResult result, int reads)
     {
-        Assert.Equal(new SilentReleaseResult("preflight", null, null, SilentRegressionDecision.NotReached, true), result);
+        Assert.NotNull(result.Reason);
+        Assert.Equal(new SilentReleaseResult("preflight", null, null, SilentRegressionDecision.NotReached, true, result.Reason), result);
         Assert.Equal(Peer.IdentityReads.Take(reads), peer.Calls.Select(static call => call.Method));
     }
 

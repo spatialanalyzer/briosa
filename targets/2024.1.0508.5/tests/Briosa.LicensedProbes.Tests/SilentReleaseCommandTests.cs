@@ -75,6 +75,113 @@ public sealed class SilentReleaseCommandTests
         Assert.DoesNotContain(Private, errors.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(@"\\host\share\entry")]
+    [InlineData("//host/share/entry")]
+    [InlineData(@"\\?\UNC\host\share\entry")]
+    [InlineData(@"\\?\C:\entry")]
+    [InlineData(@"\\.\pipe\device")]
+    public void RefusesNonDrivePathsWithoutOpeningThem(string path)
+    {
+        var local = Path.GetFullPath(".");
+        var digest = new string('A', 64);
+        Assert.Null(Command.Parse(Arguments(path, local, digest)));
+        Assert.Null(Command.Parse(Arguments(local, path, digest)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisplayAfterRecordingCannotReverseTheFinalDecision(bool cancelOnDisplay)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        using var output = new FailedDisplay(cancellation, cancelOnDisplay);
+        using var error = new StringWriter(CultureInfo.InvariantCulture);
+        var code = await Command.RunReservedAsync(fixture.Options, output, error,
+            (_, _, _, _) => Task.FromResult(Complete()), cancellation.Token);
+
+        Assert.True(output.Attempted);
+        Assert.Equal(cancelOnDisplay, cancellation.IsCancellationRequested);
+        Assert.Equal(0, code);
+        using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.True(saved.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("Accepted", saved.RootElement.GetProperty("restore").GetString());
+        Assert.Contains("saved", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Private, error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("interrupted", error.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed class FailedDisplay(CancellationTokenSource cancellation, bool cancelOnDisplay)
+        : StringWriter(CultureInfo.InvariantCulture)
+    {
+        public bool Attempted { get; private set; }
+
+        public override async Task WriteLineAsync(string? value)
+        {
+            Attempted = true;
+            if (cancelOnDisplay) await cancellation.CancelAsync();
+            throw new IOException(Private);
+        }
+    }
+
+    [Fact]
+    public void RejectsMappedDrivesAndReparsePointsBeforeProbingAnyChild()
+    {
+        const string path = @"Q:\scratch\release\file.zip";
+        var visited = new List<string>();
+        FileAttributes Visit(string item)
+        {
+            visited.Add(item);
+            return FileAttributes.Normal;
+        }
+
+        Assert.False(Command.LocalPath(path, static _ => DriveType.Network, Visit));
+        Assert.Empty(visited);
+        Assert.True(Command.LocalPath(path, static _ => DriveType.Fixed, Visit));
+        Assert.Equal([@"Q:\", @"Q:\scratch", @"Q:\scratch\release", path], visited);
+        for (var i = 0; i < visited.Count; i++)
+        {
+            var reads = new List<string>();
+            Assert.False(Command.LocalPath(path, static _ => DriveType.Fixed, item =>
+            {
+                reads.Add(item);
+                return item == visited[i] ? FileAttributes.ReparsePoint : FileAttributes.Normal;
+            }));
+            Assert.Equal(visited.Take(i + 1), reads);
+        }
+    }
+
+    [Fact]
+    public void CountsDistinguishAMissingOrDuplicateProcessFromAnOperatorStop()
+    {
+        (string Process, SilentReleaseStop Reason)[] checks =
+        [
+            ("Spatial Analyzer64", SilentReleaseStop.ApplicationCount),
+            ("Briosa.Server", SilentReleaseStop.ServerCount),
+            ("Briosa.Worker", SilentReleaseStop.WorkerCount),
+            ("SpatialAnalyzerSDK", SilentReleaseStop.SdkCount)
+        ];
+        foreach (var (name, reason) in checks)
+        {
+            Assert.Null(Command.ProcessIssue(new Counts(name, 1)));
+            foreach (var count in new[] { 0, 2 })
+            {
+                var issue = Command.ProcessIssue(new Counts(name, count));
+                Assert.Equal(reason, issue);
+                var result = Complete() with { Reason = issue };
+                Assert.False(result.Passed);
+                using var json = JsonDocument.Parse(Command.Serialize(new(Private, Private), result));
+                Assert.Equal(reason.ToString(), json.RootElement.GetProperty("stop_reason").GetString());
+            }
+        }
+    }
+
+    private sealed class Counts(string process, int count) : IProcessCensus
+    {
+        public int Count(string processName) => processName == process ? count : 1;
+    }
+
     [Fact]
     public async Task ConsumesTheDirectoryOnceAndRecordsOnlyFixedDecisions()
     {
@@ -110,6 +217,7 @@ public sealed class SilentReleaseCommandTests
         using var document = JsonDocument.Parse(content);
         var record = document.RootElement;
         Assert.True(record.GetProperty("passed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, record.GetProperty("stop_reason").ValueKind);
         Assert.Equal(SilentReleasePackage.HarnessRevision, record.GetProperty("revision").GetString());
         Assert.Equal(SilentReleasePackage.Target, record.GetProperty("target").GetString());
         Assert.Equal(options.Digest, record.GetProperty("zip_sha256").GetString());
@@ -200,6 +308,8 @@ public sealed class SilentReleaseCommandTests
             {
                 using var document = JsonDocument.Parse(content);
                 Assert.False(document.RootElement.GetProperty("passed").GetBoolean());
+                Assert.Equal(reason == "signal" ? "EvidenceDirectoryChanged" : "Cancelled",
+                    document.RootElement.GetProperty("stop_reason").GetString());
                 Assert.Equal("Accepted", document.RootElement.GetProperty("restore").GetString());
             }
         }

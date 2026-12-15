@@ -76,7 +76,7 @@ public sealed class SilentRegressionOutcomeTests
     /// <summary>Kind, disposition, execution state (none is 0), MP code (none is 0) and the decision.</summary>
     public static TheoryData<OperationFailureKind, ExecutionDisposition, MpExecutionState, int, string> TypedFailures { get; } = new()
     {
-        // What the server reports.
+        // Synthetic combinations of server fields. Test complete producer envelopes separately.
         { OperationFailureKind.PolicyDenied, ExecutionDisposition.NotStarted, 0, 0, nameof(SilentRegressionDecision.NotStarted) },
         { OperationFailureKind.Overloaded, ExecutionDisposition.NotStarted, 0, 0, nameof(SilentRegressionDecision.NotStarted) },
         { OperationFailureKind.Validation, ExecutionDisposition.NotStarted, 0, 0, nameof(SilentRegressionDecision.NotStarted) },

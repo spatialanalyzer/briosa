@@ -1,7 +1,7 @@
 # Software verification strategy
 
-- Status: Current; live-observation ledger, fixed `Silent` regression sweep, and per-PR SDK call-sequence diff are planned follow-up work
-- Last reviewed: 2026-12-08
+- Status: The fixed `Silent` sweep has portable checks. Licensed verification is pending on each release. The live-observation ledger and per-PR SDK call-sequence diff remain planned.
+- Last reviewed: 2026-12-15
 
 This document defines how changes across Briosa and its companion repositories
 are verified during early `v0.x` development with a solo maintainer, a small
@@ -192,9 +192,11 @@ permission for the current task**. Blanket standing authorization for unprompted
 agent runs is intentionally rejected to protect unsaved SA work and machine-wide
 COM registration state.
 
-Once a maintainer explicitly triggers or authorizes a licensed validation
-session (passing `-ConfirmLicensedSpatialAnalyzerTest`), the **fixed,
-reviewed, non-interactive `Silent` regression sweep** runs end-to-end under that
+Once a maintainer explicitly authorizes the exact release, package and
+session, use the target-specific `--confirm-licensed-sa2024` or
+`--confirm-licensed-sa2026` argument with the other confirmations in
+the target runbook. The **fixed, reviewed, non-interactive `Silent`
+regression sweep** runs end-to-end under that
 single approval with no intermediate checkpoints, guarded by strict preflight
 and postflight state verification (`Test-LicensedRunnerState.ps1`). Exploratory
 or interactive probes keep the step-by-step runbook.

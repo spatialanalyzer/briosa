@@ -55,7 +55,7 @@ internal static class SilentReleaseCommand
             "--application-generation", var app, "--sdk-generation", var sdk,
             ProbeOptions.RestoreModeOption, var mode, ..] ||
             !(args.Count == 16 || (args.Count == 17 && args[16] == "--allow-attested-sdk")) ||
-            !Path.IsPathFullyQualified(archive) || !Path.IsPathFullyQualified(directory) ||
+            !DrivePath(archive) || !DrivePath(directory) ||
             digest.Length != 64 || !digest.All(char.IsAsciiHexDigit) ||
             !int.TryParse(app, NumberStyles.None, CultureInfo.InvariantCulture, out var appGeneration) || appGeneration < 1 ||
             !int.TryParse(sdk, NumberStyles.None, CultureInfo.InvariantCulture, out var sdkGeneration) || sdkGeneration < 1 ||
@@ -65,6 +65,31 @@ internal static class SilentReleaseCommand
         return new(archive, digest, directory, appGeneration, sdkGeneration, args.Count == 17,
             mode == "manual" ? SaInteractionMode.Manual : SaInteractionMode.Automatic);
     }
+
+    // Reject UNC and device forms before using any filesystem API on the supplied paths.
+    private static bool DrivePath(string path) =>
+        path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/' &&
+        !path.AsSpan(2).Contains(':');
+
+    internal static bool LocalPath(string path, Func<string, DriveType> drive, Func<string, FileAttributes> attributes)
+    {
+        if (!DrivePath(path)) return false;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var root = Path.GetPathRoot(full)!;
+        if (drive(root) != DriveType.Fixed) return false;
+        // Check parents first. Opening a child of a junction can already reach a remote share.
+        var current = root;
+        if ((attributes(current) & FileAttributes.ReparsePoint) != 0) return false;
+        foreach (var segment in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if ((attributes(current) & FileAttributes.ReparsePoint) != 0) return false;
+        }
+        return true;
+    }
+
+    private static bool LocalPath(string path) =>
+        LocalPath(path, static root => new DriveInfo(root).DriveType, File.GetAttributes);
 
     internal sealed record Launch(string Archive, string Digest, string Directory,
         int ApplicationGeneration, int SdkGeneration, bool AllowAttestedSdk, SaInteractionMode Restore);
@@ -79,12 +104,14 @@ internal static class SilentReleaseCommand
     {
         try
         {
+            if (!LocalPath(options.Directory) || !LocalPath(options.Archive))
+                throw new InvalidDataException();
             var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Directory));
             if (!Directory.Exists(folder) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0 ||
                 Directory.EnumerateFileSystemEntries(folder).Any() || cancellationToken.IsCancellationRequested)
                 throw new InvalidDataException();
 
-            using var input = File.Open(options.Archive, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var input = File.Open(Path.GetFullPath(options.Archive), FileMode.Open, FileAccess.Read, FileShare.Read);
             var package = SilentReleasePackage.Verify(input, options.Digest);
             if (package is null)
                 throw new InvalidDataException();
@@ -96,12 +123,18 @@ internal static class SilentReleaseCommand
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(15));
             var clock = Stopwatch.StartNew();
-            var stopped = false;
+            SilentReleaseStop? reason = null;
             bool Stop()
             {
-                stopped = stopped || deadline.IsCancellationRequested || clock.Elapsed >= TimeSpan.FromMinutes(15) ||
-                    !File.Exists(marker) || !Directory.EnumerateFileSystemEntries(folder).SequenceEqual([marker], StringComparer.OrdinalIgnoreCase);
-                return stopped;
+                if (reason is not null) return true;
+                if (cancellationToken.IsCancellationRequested)
+                    reason = SilentReleaseStop.Cancelled;
+                else if (deadline.IsCancellationRequested || clock.Elapsed >= TimeSpan.FromMinutes(15))
+                    reason = SilentReleaseStop.SessionDeadline;
+                else if (!File.Exists(marker) ||
+                    !Directory.EnumerateFileSystemEntries(folder).SequenceEqual([marker], StringComparer.OrdinalIgnoreCase))
+                    reason = SilentReleaseStop.EvidenceDirectoryChanged;
+                return reason is not null;
             }
 
             if (Stop())
@@ -112,8 +145,10 @@ internal static class SilentReleaseCommand
                 output.WriteLine(FormattableString.Invariant($"{record.Step.Position} {record.Step.OperationId} {record.Decision}")),
                 deadline.Token).ConfigureAwait(false);
 
+            // The verdict becomes final at this check, after the last reply and before recording.
+            // A later cancellation cannot undo a known restore or interrupt the evidence write.
             if (Stop())
-                result = result with { Stopped = true };
+                result = result with { Stopped = true, Reason = reason };
             var saved = await RecordFiles.TryWriteNewAsync(error, (Path.Combine(folder, RecordName),
                 Serialize(package, result))).ConfigureAwait(false);
             if (!saved || !result.Passed)
@@ -121,16 +156,38 @@ internal static class SilentReleaseCommand
                 await error.WriteLineAsync(Recovery).ConfigureAwait(false);
                 return 3;
             }
-
-            await output.WriteLineAsync("Fixed checks passed. Restore returned MP code 2. Verify the mode with the operator.")
-                .ConfigureAwait(false);
-            return 0;
         }
         catch (Exception)
         {
             await error.WriteLineAsync("Release sweep refused or interrupted. " + Recovery).ConfigureAwait(false);
             return 3;
         }
+
+        // Diagnostic output cannot reverse a completed, saved result.
+        try
+        {
+            await output.WriteLineAsync($"SA {SilentReleasePackage.Target} fixed checks passed. " +
+                "Restore returned MP code 2. Verify the mode with the operator.").ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                await error.WriteLineAsync("Passing result saved. Final message unavailable. Verify the mode with the operator.")
+                    .ConfigureAwait(false);
+            }
+            catch (Exception) { /* Both display streams are unavailable. The record is authoritative. */ }
+        }
+        return 0;
+    }
+
+    internal static SilentReleaseStop? ProcessIssue(IProcessCensus census)
+    {
+        if (census.Count(ProcessCensus.SpatialAnalyzer) != 1) return SilentReleaseStop.ApplicationCount;
+        if (census.Count(ProcessCensus.BriosaServer) != 1) return SilentReleaseStop.ServerCount;
+        if (census.Count(ProcessCensus.BriosaWorker) != 1) return SilentReleaseStop.WorkerCount;
+        if (census.Count(ProcessCensus.SpatialAnalyzerSdk) != 1) return SilentReleaseStop.SdkCount;
+        return null;
     }
 
     private static async Task<SilentReleaseResult> RunConnectedAsync(
@@ -138,17 +195,16 @@ internal static class SilentReleaseCommand
     {
         // The externally started server is the only owner of a worker and an SDK connection.
         // Never follow redirects, environment proxies or a caller-supplied endpoint.
-        var census = ProcessCensus.Instance;
-        bool Refuse() => stop() || census.Count(ProcessCensus.SpatialAnalyzer) != 1 ||
-            census.Count(ProcessCensus.BriosaServer) != 1 || census.Count(ProcessCensus.BriosaWorker) != 1 ||
-            census.Count(ProcessCensus.SpatialAnalyzerSdk) != 1;
+        SilentReleaseStop? issue = null;
+        bool Refuse() => stop() || (issue ??= ProcessIssue(ProcessCensus.Instance)) is not null;
         if (Refuse())
-            return new("preflight", null, null, SilentRegressionDecision.NotReached, true);
+            return new("preflight", null, null, SilentRegressionDecision.NotReached, true, issue);
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
         using var channel = GrpcChannel.ForAddress("http://127.0.0.1:50051",
             new GrpcChannelOptions { HttpHandler = handler, MaxRetryAttempts = 1 });
-        return await new SilentReleaseSession(channel.CreateCallInvoker(), expected, Refuse, progress, token)
+        var result = await new SilentReleaseSession(channel.CreateCallInvoker(), expected, Refuse, progress, token)
             .RunAsync().ConfigureAwait(false);
+        return issue is null ? result : result with { Stopped = true, Reason = issue };
     }
 
     // Record only the release identities and decisions from the fixed plan. No runtime data, timing,
@@ -163,6 +219,7 @@ internal static class SilentReleaseCommand
             zip_sha256 = package.Sha256,
             phase = result.Phase,
             passed = result.Passed,
+            stop_reason = result.Reason?.ToString(),
             activated_sdk = result.SdkEvidence?.ToString(),
             connected_sa = result.SdkEvidence is null ? null : "RuntimeVerification",
             configured_mode = result.SdkEvidence is null ? null : "Silent",

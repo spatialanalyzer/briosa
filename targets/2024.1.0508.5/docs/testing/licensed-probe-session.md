@@ -882,6 +882,14 @@ establish them:
 
 ### When a session stops
 
+For the [fixed release sweep](silent-regression.md), use its own stop
+and new-attempt rules. The numbered-probe rerun instructions below do
+not apply. Connect may have set Silent, which persists across restarts.
+If the restore was never submitted, establish the current state with
+the operator and agree a separate recovery plan before restoring the
+recorded mode. Use `InteractionMode=Unchanged` on a recovery server.
+If the restore outcome is uncertain, never repeat it to obtain evidence.
+
 For session 4, follow [Session 4 postflight](#session-4-postflight) now and skip the
 remaining instructions in this section, including `stop-sdk`.
 

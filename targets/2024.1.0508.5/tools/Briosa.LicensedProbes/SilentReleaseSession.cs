@@ -13,12 +13,19 @@ internal sealed record SilentReleaseConnection(
     SilentReleasePackage Package, int ApplicationGeneration, int SdkGeneration,
     bool AllowAttestedSdk, Api.SaInteractionMode RestoreMode);
 
+/// <summary>Fixed check categories only. A failed observation does not diagnose a process or SDK fault.</summary>
+internal enum SilentReleaseStop
+{
+    Cancelled, SessionDeadline, EvidenceDirectoryChanged, ApplicationCount, ServerCount, WorkerCount, SdkCount,
+    InvalidSettings, Discovery, Admission, ApplicationState, WorkerState, SessionChanged, Sweep, Restore, FinalCheck
+}
+
 /// <summary>Only a verified result of the final MP can establish that the requested mode was set.</summary>
 internal sealed record SilentReleaseResult(
     string Phase, Api.RuntimeIdentityEvidenceSource? SdkEvidence, SilentRegressionReport? Sweep,
-    SilentRegressionDecision Restore, bool Stopped)
+    SilentRegressionDecision Restore, bool Stopped, SilentReleaseStop? Reason = null)
 {
-    public bool Passed => Phase == "complete" && !Stopped &&
+    public bool Passed => Phase == "complete" && !Stopped && Reason is null &&
         SdkEvidence is Api.RuntimeIdentityEvidenceSource.RuntimeVerification or Api.RuntimeIdentityEvidenceSource.OperatorAttestation &&
         Sweep is { Status: SilentRegressionStatus.Passed, SpatialAnalyzerTarget: SilentReleasePackage.Target } &&
         Restore == SilentRegressionDecision.Accepted &&
@@ -60,6 +67,8 @@ internal sealed class SilentReleaseSession(
     public async Task<SilentReleaseResult> RunAsync()
     {
         var phase = "preflight";
+        var reason = SilentReleaseStop.InvalidSettings;
+        void Checking(SilentReleaseStop next) => reason = next;
         var restore = SilentRegressionDecision.NotReached;
         SilentRegressionReport? sweep = null;
         Api.RuntimeIdentityEvidenceSource? sdk = null;
@@ -67,11 +76,12 @@ internal sealed class SilentReleaseSession(
         {
             if (expected.ApplicationGeneration <= 0 || expected.SdkGeneration <= 0 ||
                 expected.RestoreMode is not (Api.SaInteractionMode.Manual or Api.SaInteractionMode.Automatic) ||
-                await CheckServerAsync().ConfigureAwait(false) is not { } observed)
+                await CheckServerAsync(Checking).ConfigureAwait(false) is not { } observed)
                 return Result(true);
             sdk = observed;
 
             phase = "sweep";
+            reason = SilentReleaseStop.Sweep;
             sweep = await SilentRegressionSweep.RunAsync(invoker, CallTimeout, stopRequested, progress, cancellationToken)
                 .ConfigureAwait(false);
             if (sweep.Status != SilentRegressionStatus.Passed ||
@@ -79,12 +89,16 @@ internal sealed class SilentReleaseSession(
                 sweep.Records.Any(static record => record.Decision != SilentRegressionDecision.Accepted))
                 return Result(true);
 
-            // A prior success cannot authorize an extra mutation on a replacement worker or job.
+            // A prior success cannot authorize an extra mutation on a replacement worker or application generation.
             phase = "before-restore";
-            if (await CheckServerAsync().ConfigureAwait(false) != sdk || _caller.StopDecision() is not null)
+            var current = await CheckServerAsync(Checking).ConfigureAwait(false);
+            if (current is null) return Result(true);
+            reason = SilentReleaseStop.SessionChanged;
+            if (current != sdk || _caller.StopDecision() is not null)
                 return Result(true);
 
             phase = "restore";
+            reason = SilentReleaseStop.Restore;
             restore = SilentRegressionDecision.OutcomeUnknown;
             try
             {
@@ -102,6 +116,7 @@ internal sealed class SilentReleaseSession(
                 return Result(true);
             }
 
+            reason = SilentReleaseStop.FinalCheck;
             if (_caller.StopDecision() is not null)
                 return Result(true);
             phase = "complete";
@@ -112,11 +127,12 @@ internal sealed class SilentReleaseSession(
             return Result(true);
         }
 
-        SilentReleaseResult Result(bool stopped) => new(phase, sdk, sweep, restore, stopped);
+        SilentReleaseResult Result(bool stopped) => new(phase, sdk, sweep, restore, stopped, stopped ? reason : null);
     }
 
-    private async Task<Api.RuntimeIdentityEvidenceSource?> CheckServerAsync()
+    private async Task<Api.RuntimeIdentityEvidenceSource?> CheckServerAsync(Action<SilentReleaseStop> checking)
     {
+        checking(SilentReleaseStop.Discovery);
         var discovery = new Api.DiscoveryService.DiscoveryServiceClient(invoker);
         var application = new Api.SpatialAnalyzerLifecycle.SpatialAnalyzerLifecycleClient(invoker);
         var worker = new Api.SpatialAnalyzerSdkLifecycle.SpatialAnalyzerSdkLifecycleClient(invoker);
@@ -128,11 +144,13 @@ internal sealed class SilentReleaseSession(
         if (!Matches(info) || _caller.StopDecision() is not null)
             return null;
 
+        checking(SilentReleaseStop.Admission);
         var capabilities = await ReadAsync(discovery.ListCapabilitiesAsync(new Api.ListCapabilitiesRequest(),
             deadline: deadline, cancellationToken: cancellationToken)).ConfigureAwait(false);
         if (!AdmitsPlan(capabilities) || _caller.StopDecision() is not null)
             return null;
 
+        checking(SilentReleaseStop.ApplicationState);
         var app = await ReadAsync(application.GetSpatialAnalyzerStateAsync(new Api.GetSpatialAnalyzerStateRequest(),
             deadline: deadline, cancellationToken: cancellationToken)).ConfigureAwait(false);
         if (app.State is not
@@ -144,6 +162,7 @@ internal sealed class SilentReleaseSession(
             app.State.ApplicationGeneration != expected.ApplicationGeneration || _caller.StopDecision() is not null)
             return null;
 
+        checking(SilentReleaseStop.WorkerState);
         var response = await ReadAsync(worker.GetSpatialAnalyzerSdkStateAsync(new Api.GetSpatialAnalyzerSdkStateRequest(),
             deadline: deadline, cancellationToken: cancellationToken)).ConfigureAwait(false);
         if (response.State is not
