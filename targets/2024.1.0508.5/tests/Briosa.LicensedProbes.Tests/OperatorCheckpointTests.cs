@@ -233,29 +233,38 @@ public sealed class OperatorCheckpointTests : IDisposable
     [InlineData(61)]
     public async Task ScratchJobConfirmationIsSpecificToTheRequestEvenAcrossRuns(int probe)
     {
-        var step = ScratchPlan(probe).Steps[0];
-        var prefix = $"001-{step.Id}-before";
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var plan = ScratchPlan(probe);
+        var seen = new HashSet<Guid>();
         foreach (var folder in new[] { "first", "second" })
         {
             var directory = Path.Combine(_root, folder);
             using var output = new StringWriter();
-            var clock = new BetweenPolls(() =>
+            var sequence = plan.Steps.SelectMany(static step =>
+                new[] { (step, timing: OperatorCheckpoint.Before), (step, timing: OperatorCheckpoint.After) }).ToArray();
+            var actions = sequence.Select((item, index) => (Func<bool>)(() =>
             {
+                var prefix = FormattableString.Invariant($"{index + 1:D3}-{item.step.Id}-{FileOperatorConsole.TimingName(item.timing)}");
                 var response = RequestedResponse(Path.Combine(directory, prefix));
                 var name = Path.GetFileName(response);
                 Assert.Equal(directory, Path.GetDirectoryName(response));
                 Assert.StartsWith(prefix + "-", name, StringComparison.Ordinal);
                 Assert.EndsWith(FileOperatorConsole.ResponseSuffix, name, StringComparison.Ordinal);
-                Assert.True(Guid.TryParseExact(name[(prefix.Length + 1)..^FileOperatorConsole.ResponseSuffix.Length], "N", out _));
-                Assert.True(seen.Add(name));
+                Assert.True(Guid.TryParseExact(name[(prefix.Length + 1)..^FileOperatorConsole.ResponseSuffix.Length], "N", out var id));
+                Assert.NotEqual(Guid.Empty, id);
+                Assert.True(seen.Add(id));
                 Assert.Contains(name, output.ToString(), StringComparison.Ordinal);
-                File.WriteAllText(response, "NONE\r\n");
+                var temporary = Path.Combine(directory, "response.tmp");
+                File.WriteAllText(temporary, "NONE\r\n");
+                File.Move(temporary, response);
                 return true;
-            });
+            })).ToArray();
+            var clock = new BetweenPolls(actions);
             var console = new FileOperatorConsole(directory, output, TimeSpan.FromSeconds(2), clock, TimeSpan.FromMilliseconds(10));
-            Assert.Equal("none", await console.CheckpointAsync(step, OperatorCheckpoint.Before, CancellationToken.None));
+            foreach (var (step, timing) in sequence)
+                Assert.Equal("none", await console.CheckpointAsync(step, timing, CancellationToken.None));
             clock.AssertAllActionsCompleted();
+            Assert.Contains("close the temporary file", output.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("Write one line to ", output.ToString(), StringComparison.Ordinal);
         }
     }
 

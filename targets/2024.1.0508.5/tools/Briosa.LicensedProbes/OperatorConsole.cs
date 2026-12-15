@@ -129,8 +129,10 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             return null;
         }
 
-        Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. " +
-            $"Write one line to {responseName}: {(step.ChecksScratchJob || ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.");
+        var instruction = scratch
+            ? $"Follow the request, close the temporary file and rename it to {responseName}."
+            : $"Write one line to {responseName}: {(ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.";
+        Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. {instruction}");
         var deadline = _clock.GetUtcNow() + _timeout;
         var refused = 0;
         while (true)
