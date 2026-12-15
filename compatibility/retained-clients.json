@@ -669,7 +669,7 @@
     },
     {
       "language": "py",
-      "sourceRevision": "90c958d1cf925c736c9b92ac83fa60916f2b377a",
+      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
       "optionalScenarios": [
         "large-result"
       ]
@@ -833,7 +833,7 @@
       "repository": "spatialanalyzer/briosa-py",
       "target": "2024.1.0508.5",
       "version": "0.6.0",
-      "sourceRevision": "90c958d1cf925c736c9b92ac83fa60916f2b377a",
+      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
@@ -844,7 +844,7 @@
       "repository": "spatialanalyzer/briosa-py",
       "target": "2026.1.0529.7",
       "version": "0.6.0",
-      "sourceRevision": "90c958d1cf925c736c9b92ac83fa60916f2b377a",
+      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0

@@ -316,7 +316,7 @@ try {
     $candidates = @{
         dotnet = @{ Version = '0.7.0'; Revision = '7ea430e0b76b36e6b4f59f48cd0512bab21914c6' }
         js = @{ Version = '0.7.0'; Revision = 'e44f46e9a69b2666d9076a6b5702df3c4d9939e7' }
-        py = @{ Version = '0.6.0'; Revision = '90c958d1cf925c736c9b92ac83fa60916f2b377a' }
+        py = @{ Version = '0.6.0'; Revision = 'db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6' }
     }
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
     $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
