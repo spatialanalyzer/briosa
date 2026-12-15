@@ -116,7 +116,7 @@ internal static partial class ProbeOperations
         execution is { State: Api.MpExecutionState.Succeeded, MpResultCode: 2 } &&
         execution.OutputRetrievals.Count == expected.Count &&
         expected.All(field => execution.OutputRetrievals.Count(item =>
-            item.FieldName == field.FieldName && item.State == Api.OutputRetrievalState.Retrieved) == 1);
+            item.FieldName == field.FieldName && item.State == Api.OutputRetrievalState.Retrieved && !item.HasDiagnosticCode) == 1);
 
     private static bool Retrieved(IReadOnlyList<WorkerMpOutputValue> outputs, IReadOnlyList<OperationOutputContract> expected) =>
         outputs.Count == expected.Count && outputs.Zip(expected).All(pair =>

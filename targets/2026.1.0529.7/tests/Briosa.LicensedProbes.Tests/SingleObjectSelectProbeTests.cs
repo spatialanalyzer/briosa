@@ -145,7 +145,7 @@ public sealed class SingleObjectSelectProbeTests
     {
         Assert.Contains("57", ProbeCatalog.ProbeNumbers);
         Assert.Contains("57", ProbeCatalog.OptInProbeNumbers);
-        Assert.DoesNotContain("60", ProbeCatalog.ProbeNumbers);
+        Assert.DoesNotContain("62", ProbeCatalog.ProbeNumbers);
         foreach (var phase in new[] { ProbePhase.PublicApi, ProbePhase.Worker })
         {
             var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest());
@@ -228,7 +228,7 @@ public sealed class SingleObjectSelectProbeTests
     [InlineData("cannot be combined", "--phase", "public-api", "--dry-run", "--probe", "57", "--exclude-probe", "2")]
     [InlineData("names an opt-in probe", "--phase", "public-api", "--dry-run", "--exclude-probe", "57")]
     [InlineData("selected more than once", "--phase", "public-api", "--dry-run", "--probe", "57", "--probe", "57")]
-    [InlineData("a probe that is not in the approved list (1 to 59)", "--phase", "public-api", "--dry-run", "--probe", "60")]
+    [InlineData("a probe that is not in the approved list (1 to 61)", "--phase", "public-api", "--dry-run", "--probe", "62")]
     public async Task EveryOtherFormOfTheSelectionIsAUsageErrorBeforeAnyTransport(string message, params string[] arguments)
     {
         var (exit, output, error) = await Program(arguments);
@@ -838,7 +838,7 @@ public sealed class SingleObjectSelectProbeTests
     [Fact]
     public void TheUsageTextNamesTheCheckAndItsOwnRun()
     {
-        Assert.Contains("opt-in probes 26 to 29 and 34 to 59 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
+        Assert.Contains("opt-in probes 26 to 29 and 34 to 61 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("--phase public-api --probe 57", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("In session 6 (probes 51 to 57) no dialog is dismissed", LicensedProbeProgram.Usage, StringComparison.Ordinal);
     }

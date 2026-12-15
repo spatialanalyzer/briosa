@@ -482,7 +482,7 @@ internal static class ProbeRecorder
         if (record.SelectedProbes.Count > 0)
         {
             text.Append(CultureInfo.InvariantCulture, $"**{ProbePlan.SelectionStatement(record.SelectedProbes)}.** ")
-                .Append("Guard steps and the shared fixture setup steps always run. The two projection surface setup steps run only when probe 38 or 46 is selected and the manifest asks for construction.\n\n");
+                .Append("The JSON record identifies each guard and setup step. The table below lists probes and checks. Projection surface setup for probe 38 or 46 depends on the selection and the fixture manifest.\n\n");
         }
 
         if (record.MissingFixtures.Count > 0)
@@ -678,11 +678,20 @@ internal static class ProbeRecorder
         if (identity.ConnectedSpatialAnalyzerAttestedVersion is { } attested)
             connected += $" The operator supplied a connected SpatialAnalyzer attestation of `{attested}` (reference `{identity.ConnectedSpatialAnalyzerAttestationReference}`).";
         var server = identity.ServerVersion is null ? string.Empty : $" Server `{identity.ServerVersion}` from `{identity.ServerSourceRevision ?? "unknown"}`.";
+        // Probe 61 keeps its object names and its collection count out of every record.
+        var retained = record.SelectedProbes is [60]
+            ? "The plan creates a collection, four points and one plane fit. It destroys nothing. " +
+              "It records guard decisions, step outcomes and read categories without collection counts or returned names. "
+            : record.SelectedProbes is [61]
+            ? "The plan uses its own fixtures in a new collection and destroys nothing. " +
+              "Only structural results were retained: setter, `ExecuteStep`, and `GetMPStepResult` dispositions, MP result codes, " +
+              "output retrieval, and which computed place each point matched. "
+            : $"The plan uses fixtures in the new collection `{FixtureNames.Collection}` and destroys points only in its own disposable clouds. " +
+              "Only structural results were retained: setter, `ExecuteStep`, and `GetMPStepResult` dispositions, MP result codes, " +
+              "output retrieval, and counts of harness-created objects. ";
         return $"A maintainer-authorized, bounded probe session used {client}. " +
             $"The configured SpatialAnalyzer target was `{ProbeTarget.SpatialAnalyzerTarget}`. {sdk}.{connected}{server} " +
-            $"The plan uses fixtures in the new collection `{FixtureNames.Collection}` and destroys points only in its own disposable clouds. " +
-            "Only structural results were retained: setter, `ExecuteStep`, and `GetMPStepResult` dispositions, MP result codes, " +
-            "output retrieval, and counts of harness-created objects. No application values, paths, or license data were retained.";
+            retained + "No application values, paths, or license data were retained.";
     }
 
     private static string? ConnectedRuntimeVersion(SessionIdentity identity) =>
