@@ -288,6 +288,7 @@ try {
             '0.5.0' = 'bc72244454c436441cabbaad1ae4e8ca519a5a9e'
             '0.5.1' = 'f03d2c8c5da9f434acb0001ef841a1ade6c9b924'
             '0.5.2' = 'aa206056fd192cde52ed9459007539af653c9a01'
+            '0.6.0' = 'c9235668a67d69c56d00354a42ef2e5ba141b0ce'
         }
         js = [ordered]@{
             '0.4.0' = '3f8c87c6a9ce643e7945c5d49ea52469eba32263'
@@ -295,6 +296,7 @@ try {
             '0.5.1' = '4e5ab1ce03d3f5de77fc88e165e3f57a17d93e8e'
             '0.5.2' = 'a4c3af8928db200f1912459362f6cfa6c0e67a96'
             '0.5.3' = '092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a'
+            '0.6.0' = '9a261b2402d01fb58a9428cf3aa016b6bedb95cb'
         }
         py = [ordered]@{
             '0.4.0' = '6289610ae5f016e560d4cec6e40a2e30500999dc'
@@ -308,6 +310,14 @@ try {
         dotnet = 'e6df2cabc02d3f175f8242646a43972b5648cb1f'
         js = 'd67ba80f98e21313992dd1b27c4161b2500c704b'
         py = '6ee825e425eea8ed91dc4de3eaae87718c978c73'
+    }
+    # The releases whose revision was the current fixture of its language until a newer release
+    # replaced it. Add a release here when its fixture pin moves: its fixture must stay in
+    # historicalFixtureSources, unchanged, with the optional scenarios it requested.
+    $replacedFixtureReleases = [ordered]@{
+        dotnet = @('0.5.1', '0.5.2')
+        js = @('0.5.1', '0.5.2', '0.5.3')
+        py = @('0.5.1', '0.5.2')
     }
     $jobFormat = '{0} {1} {2} source={3} fixture={4} minimum={5} published={6} {7} requires={8}'
     $expectedJobs = @(foreach ($language in $releases.Keys) {
@@ -350,6 +360,16 @@ try {
             Assert-GateRejected $job $otherLines $message
             Assert-GateRejected $job ($otherLines + $passLine + $passLine) $message
             Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
+        }
+    }
+    $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
+    foreach ($language in $replacedFixtureReleases.Keys) {
+        foreach ($version in $replacedFixtureReleases[$language]) {
+            $kept = @($inventory.historicalFixtureSources | Where-Object { $_.language -ceq $language -and $_.sourceRevision -ceq $releases[$language][$version] })
+            if ($kept.Count -ne 1 -or $kept[0].PSObject.Properties.Name -cnotcontains 'optionalScenarios' -or
+                (ConvertTo-Json -InputObject @($kept[0].optionalScenarios) -Compress) -cne '["large-result"]') {
+                throw "The committed inventory must keep the $language $version fixture $($releases[$language][$version]) in historicalFixtureSources with large-result."
+            }
         }
     }
     $acceptedCount = @($committed.include | Where-Object { -not $_.expectIncompatible }).Count
