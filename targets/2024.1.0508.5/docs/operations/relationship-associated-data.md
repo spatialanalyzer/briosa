@@ -79,8 +79,8 @@ Pair the CLI and MCP server with the matching Briosa Server release. The
 when the value is `false`. Omit the field with those tools. On the strict
 refusal they report `outputs_incomplete` (CLI exit 9). A raw gRPC server
 that predates the field can ignore it and return the same failure. The
-0.14.0 clients and tools check compatibility before sending an operation
-and cannot use a 0.13.x server. Never retry to recover the lists.
+matching clients and tools for Server 0.14.0 check compatibility before
+sending an operation and cannot use a 0.13.x server. Never retry to recover the lists.
 
 With the proposed CLI and MCP changes, only an opted-in request can accept the incomplete result. They report `succeeded` (CLI exit 0) with `output-getters-refused`. MCP names the three undelivered lists and sets `do_not_retry` to `true`. Check the warning and rows even when the result goes to a file. An unexpected incomplete `OK` for a strict request conflicts with the call and gives `completion_evidence_unavailable` (CLI exit 10) with `result-execution-contract-violation`.
 

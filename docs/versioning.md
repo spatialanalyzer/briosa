@@ -2,6 +2,16 @@
 
 Briosa server releases and first-party client libraries (.NET, JavaScript/TypeScript, and Python) are versioned independently. Each server and client package is also built for one exact SpatialAnalyzer release (`2026.1.0529.7` or `2024.1.0508.5`). Choose the client package and server package for the same SpatialAnalyzer release.
 
+## Server 0.14.0 in development
+
+Use the [contract 4.0 upgrade guide](development/contract-major-4.md) for
+the planned .NET and JavaScript/TypeScript 0.7.0 and Python 0.6.0 clients.
+The major changes because required nested fields now need explicit values
+and worker refusals give different recovery instructions. The new clients
+require major 4, minimum revision 0. The released clients in the section
+below require earlier contracts. Select the same SpatialAnalyzer release
+on both sides.
+
 ## Compatible server and client versions
 
 For Server 0.13.1, use the latest client package for the same exact SpatialAnalyzer release. [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060), [JavaScript/TypeScript 0.6.0](https://github.com/spatialanalyzer/briosa-js/blob/9a261b2402d01fb58a9428cf3aa016b6bedb95cb/README.md#changes-in-client-060), and [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3) are available for both targets. Both 0.6.0 clients work with Servers 0.10.0 through 0.13.1 and keep 0.10.0 as their minimum. Earlier 0.5.x clients remain supported.

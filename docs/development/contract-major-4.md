@@ -1,0 +1,107 @@
+# Upgrading to Server 0.14.0
+
+This development line changes request validation and recovery advice. Use it
+with a matching development client for the same exact SpatialAnalyzer release.
+For a published installation, keep the **Server 0.13.1** combination below.
+Simulator results cover the fake SDK only.
+
+| Server | Compatibility | .NET | JavaScript and TypeScript | Python |
+| --- | --- | --- | --- | --- |
+| 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
+| 0.14.0, in development | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
+
+The version numbers in the second row identify the planned package lines.
+Use the CLI and MCP executable from the server package you selected.
+
+## Change the server and client together
+
+A package targets either `2024.1.0508.5` or `2026.1.0529.7`. Keep the target
+fixed through installation selection, discovery and execution. You can
+install both server lines side by side. Automatic selection filters for the
+right contract before choosing a version. An explicit version pin cannot
+override that check. Installation selection rejects a mismatched major
+before launch. When attaching to an existing endpoint, check its identity
+and compatibility before submitting an operation.
+
+The protobuf package remains `briosa`. The two numbers in the compatibility
+field are a major and a revision. Major 4 starts at revision zero with the
+features available in 3.3, including caller restrictions, typed policy denial
+details and lifecycle bounds. A higher revision on another major does not
+qualify. The new CLI stops at `GetServerInfo` on an older server and exits
+with code 5. A tool call against that server leaves a new MCP session
+unattached.
+
+## Send every required member
+
+Older servers could substitute zero, false or unit scale for missing members.
+On Server 0.14.0 a missing required member produces `InvalidArgument`,
+`REQUIRED` and `NotStarted` before worker dispatch. Read the dotted
+`request_validation.field_path` to find the member. A repeated field uses
+its schema path, for example `instruments.instrument_id`. Check each entry
+in the list.
+
+| Supplied value | What to check before sending |
+| --- | --- |
+| `Vector` | Set `x`, `y` and `z`, including zero coordinates. This includes the robot link's `segment_cg_in_segment`. |
+| `CollectionInstrumentId` or `CollectionMachineId` | Supply a nonblank `collection_name` and the numeric `instrument_id` or `machine_id` on every entry. An explicit ID of zero is present. |
+| `FilterProximitySettings` | Supply all six distances, all three supported modes and both flags. Set a false flag explicitly. |
+| `WorldTransform` | Supply the transform and `scale_factor`. Send `1.0` for unit scale. |
+
+For example, a vector at the origin has all three fields.
+
+```json
+{ "x": 0, "y": 0, "z": 0 }
+```
+
+A supplied blank instrument or machine collection name fails with
+`NOT_BLANK`. An explicitly unspecified proximity mode fails with
+`SUPPORTED_CHOICE`. Other constraints on the operation still apply.
+Optional outer arguments remain optional. Object, item, point, group,
+vector group and vector name references keep their optional collection
+names. Rebuild .NET callers with an explicit `CollectionMachineId.MachineId`
+and include that member in serialized input.
+
+## Decide whether a relationship read can use incomplete data
+
+Keep the usual strict call if you need all five outputs. On
+`GetRelationshipAssociatedData`, omitting `allow_partial_results` or setting
+it to `false` keeps a getter refusal after MP success as `DataLoss`, with
+no partial result. Setting the field to `true` applies to one read only.
+
+The only accepted incomplete result has MP code 2, a nonblank relationship
+type, one or more individual points with nonblank target names, and refusals
+from the point group, point cloud and object getters. Inspect all five
+retrieval rows. Each refused list is unavailable. A retrieved empty list
+is known to be empty. A getter fault still fails the call. Loss of the
+worker before its reply can leave completion unknown.
+
+The observation came from a plane fit on each release. The proposed
+handling still needs its own licensed validation. See the exact examples
+for [SA 2024](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)
+and [SA 2026](../../targets/2026.1.0529.7/docs/operations/relationship-associated-data.md).
+
+## Recover without replaying an interrupted call
+
+Read `GetSpatialAnalyzerSdkState` for the affected generation. A later
+call refused before dispatch has its own disposition and replay guidance.
+
+| State | Later refusal | Next action |
+| --- | --- | --- |
+| `RECOVERY_AVAILABLE` | `WORKER_UNAVAILABLE`, `sdk-recovery-required`, `WORKER_REPLACEMENT` | The lifecycle owner can request generation-checked recovery without replay, then reconnect. |
+| `OPERATOR_ACTION_REQUIRED` | `OPERATOR_INTERVENTION_REQUIRED` | Inspect the station. A cleanup hold before the first connection carries `sdk-operator-action-required`. |
+| Never started, stopped or disconnected | `WAIT_FOR_READINESS` | Have the lifecycle owner start or connect the SDK as needed. |
+
+The refused call's `NOT_STARTED` and `MAY_REPLAY` apply only to that call.
+Preserve the earlier interrupted call's own evidence, including any
+`STARTED_OUTCOME_UNKNOWN`. Never repeat it automatically. The CLI can
+decline a recovery request when an incident requires operator attention.
+See [the recovery rules](../architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
+
+## Evidence and release status
+
+The [retained client inventory](../../compatibility/README.md) distinguishes
+the candidate checks from historical release reports. Source candidates can
+exercise the development server. Release validation requires a compatible
+published client for each language on each exact target. The
+[compatibility matrix](../../compatibility/matrix.json) records results only
+for pairs that have their own evidence.

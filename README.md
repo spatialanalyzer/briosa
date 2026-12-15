@@ -6,6 +6,11 @@ Briosa is an open-source gRPC bridge around the Hexagon SpatialAnalyzer SDK. Thi
 
 Briosa does not include SpatialAnalyzer, its SDK, or a license. Install and license the matching SpatialAnalyzer separately. SpatialAnalyzer must be running before the SDK connects.
 
+> **Development branch.** Server 0.14.0 requires new clients for contract
+> 4.0. See [upgrading to Server 0.14.0](docs/development/contract-major-4.md)
+> for the package combinations, required inputs and recovery behavior.
+> The latest published server remains 0.13.1.
+
 ## Supported targets
 
 | SpatialAnalyzer target | Product source | Public protobuf package | Generated C# namespace |
