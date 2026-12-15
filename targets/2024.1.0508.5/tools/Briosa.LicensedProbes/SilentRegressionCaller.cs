@@ -177,7 +177,7 @@ internal sealed class SilentRegressionCaller(
             ProbeOutcomeKind.MpFailed => (SilentRegressionDecision.MpFailed,
                 execution is { State: MpExecutionState.Failed, HasMpResultCode: true } and not { MpResultCode: MpSuccess }),
             ProbeOutcomeKind.OutputRetrievalFailed => (SilentRegressionDecision.OutputNotRetrieved,
-                execution is { State: MpExecutionState.Succeeded or MpExecutionState.PartialSuccess }),
+                status == StatusCode.DataLoss && ConfirmsMissingOutput(error, outputs)),
             // The shared classification leaves every internal failure unknown. For this one the server
             // reports the complete record of the MP, so it is no longer unknown whether the MP ran.
             ProbeOutcomeKind.Indeterminate when IsResultMappingFailure(error) => (SilentRegressionDecision.ResultNotMapped,
@@ -185,6 +185,39 @@ internal sealed class SilentRegressionCaller(
             _ => (SilentRegressionDecision.OutcomeUnknown, true)
         };
         return agrees && error.OperationId == operationId ? decision : SilentRegressionDecision.OutcomeUnknown;
+    }
+
+    private static bool ConfirmsMissingOutput(OperationError error, IReadOnlyList<string> outputs)
+    {
+        var execution = error.MpExecution;
+        if (outputs.Count == 0 || !IsCompletedMp(execution) || string.IsNullOrWhiteSpace(error.DiagnosticCode) ||
+            !execution.OutputRetrievals.Select(static row => row.FieldName).SequenceEqual(outputs, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        var rows = execution.OutputRetrievals;
+        // A rejected response frame retains the MP code but no per-getter diagnostic.
+        if (error is { Kind: OperationFailureKind.OutputRetrievalFailure, DiagnosticCode: "worker-output-encoding-rejected" } &&
+            rows.All(static row => row is { State: OutputRetrievalState.Failed, HasDiagnosticCode: false }))
+        {
+            return true;
+        }
+
+        var fault = error.Kind == OperationFailureKind.SdkCallFaulted;
+        if (fault && error.DiagnosticCode != "sdk-output-getter-faulted")
+        {
+            return false;
+        }
+
+        return rows.Any(static row => row.State == OutputRetrievalState.Failed) && rows.All(row => row.State switch
+        {
+            OutputRetrievalState.Retrieved => !row.HasDiagnosticCode,
+            OutputRetrievalState.Failed when fault => row.DiagnosticCode is
+                "sdk-output-getter-faulted" or "sdk-output-retrieval-failed" or "worker-output-encoding-rejected",
+            OutputRetrievalState.Failed => row.DiagnosticCode == error.DiagnosticCode,
+            _ => false
+        });
     }
 
     private static bool IsCompletedMp([NotNullWhen(true)] MpExecutionDetails? execution) => execution

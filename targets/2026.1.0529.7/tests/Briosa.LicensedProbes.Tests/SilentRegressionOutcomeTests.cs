@@ -84,8 +84,7 @@ public sealed class SilentRegressionOutcomeTests
         { OperationFailureKind.SdkArgumentRejected, ExecutionDisposition.NotStarted, MpExecutionState.ArgumentRejected, 0, nameof(SilentRegressionDecision.ArgumentRejected) },
         { OperationFailureKind.MpFailure, ExecutionDisposition.Completed, MpExecutionState.Failed, 3, nameof(SilentRegressionDecision.MpFailed) },
         { OperationFailureKind.MpFailure, ExecutionDisposition.Completed, MpExecutionState.Failed, -1, nameof(SilentRegressionDecision.MpFailed) },
-        { OperationFailureKind.OutputRetrievalFailure, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 2, nameof(SilentRegressionDecision.OutputNotRetrieved) },
-        { OperationFailureKind.SdkCallFaulted, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 2, nameof(SilentRegressionDecision.OutputNotRetrieved) },
+
         { OperationFailureKind.ExecuteStepRejected, ExecutionDisposition.StartedOutcomeUnknown, MpExecutionState.ExecuteStepRejected, 0, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.MpResultRetrievalFailure, ExecutionDisposition.StartedOutcomeUnknown, MpExecutionState.ResultUnavailable, 0, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.WorkerWatchdogTimeout, ExecutionDisposition.StartedOutcomeUnknown, 0, 0, nameof(SilentRegressionDecision.OutcomeUnknown) },
@@ -99,6 +98,9 @@ public sealed class SilentRegressionOutcomeTests
         { OperationFailureKind.MpFailure, ExecutionDisposition.Completed, MpExecutionState.Failed, 0, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.MpFailure, ExecutionDisposition.Completed, MpExecutionState.Failed, 2, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.MpFailure, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 3, nameof(SilentRegressionDecision.OutcomeUnknown) },
+        // Construct Collection has no output whose retrieval could fail.
+        { OperationFailureKind.OutputRetrievalFailure, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 2, nameof(SilentRegressionDecision.OutcomeUnknown) },
+        { OperationFailureKind.SdkCallFaulted, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 2, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.OutputRetrievalFailure, ExecutionDisposition.Completed, 0, 0, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.OutputRetrievalFailure, ExecutionDisposition.Completed, MpExecutionState.Failed, 3, nameof(SilentRegressionDecision.OutcomeUnknown) },
         { OperationFailureKind.Internal, ExecutionDisposition.Completed, MpExecutionState.Succeeded, 2, nameof(SilentRegressionDecision.OutcomeUnknown) },
@@ -144,6 +146,67 @@ public sealed class SilentRegressionOutcomeTests
     private static int FirstPointRead { get; } =
         StepOfEachCall.TakeWhile(static step => step.Category != SilentRegressionCategory.PointCoordinates).Count();
 
+    [Theory]
+    [InlineData("getter", 2)]
+    [InlineData("getter", 4)]
+    [InlineData("fault", 2)]
+    [InlineData("fault", 4)]
+    [InlineData("encoding", 2)]
+    [InlineData("encoding", 4)]
+    [InlineData("wrong status", 2)]
+    [InlineData("wrong code", 3)]
+    [InlineData("wrong order", 2)]
+    [InlineData("missing row", 2)]
+    [InlineData("diagnostic on retrieved row", 2)]
+    [InlineData("failed row without diagnostic", 2)]
+    [InlineData("all retrieved", 2)]
+    public async Task AGetterFailureNeedsEvidenceOnTheExpectedOutput(string example, int code)
+    {
+        var report = await StopAtAsync(FirstPointRead, call =>
+        {
+            var diagnostic = example switch
+            {
+                "fault" => "sdk-output-getter-faulted",
+                "encoding" => "worker-output-encoding-rejected",
+                _ => "sdk-output-retrieval-failed"
+            };
+            var execution = SilentRegressionShipped.Succeeded(call.Method);
+            execution.State = code == 4 ? MpExecutionState.PartialSuccess : MpExecutionState.Succeeded;
+            execution.MpResultCode = code;
+            var rows = execution.OutputRetrievals;
+            Assert.Equal(4, rows.Count);
+            if (example == "encoding")
+            {
+                foreach (var row in rows)
+                    row.State = OutputRetrievalState.Failed;
+            }
+            else if (example != "all retrieved")
+            {
+                rows[1].State = OutputRetrievalState.Failed;
+                rows[1].DiagnosticCode = diagnostic;
+            }
+            switch (example)
+            {
+                case "wrong order": SilentRegressionFaults.Replace(rows, rows.Reverse()); break;
+                case "missing row": rows.RemoveAt(3); break;
+                case "diagnostic on retrieved row": rows[0].DiagnosticCode = diagnostic; break;
+                case "failed row without diagnostic": rows[1].ClearDiagnosticCode(); break;
+            }
+            return SilentRegressionFailures.Trailer(example == "wrong status" ? StatusCode.FailedPrecondition : StatusCode.DataLoss,
+                new OperationError
+                {
+                    Kind = example == "fault" ? OperationFailureKind.SdkCallFaulted : OperationFailureKind.OutputRetrievalFailure,
+                    OperationId = call.OperationId,
+                    DiagnosticCode = diagnostic,
+                    ExecutionDisposition = ExecutionDisposition.Completed,
+                    MpExecution = execution
+                }.ToByteArray());
+        });
+
+        SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[FirstPointRead].Position,
+            example is "getter" or "fault" or "encoding" ? SilentRegressionDecision.OutputNotRetrieved : SilentRegressionDecision.OutcomeUnknown);
+    }
+
     /// <summary>MP state and code that the server can report with a result it could not map.</summary>
     [Theory]
     [InlineData(MpExecutionState.Succeeded, 2)]
@@ -168,7 +231,7 @@ public sealed class SilentRegressionOutcomeTests
     /// <summary>One difference from the failure that the server reports for a result it could not map.</summary>
     public static TheoryData<string> MappingContradictions =>
     [
-        "another status", "another diagnostic code", "another kind", "another operation", "not started", "outcome unknown", "unspecified disposition",
+        "another status", "another diagnostic code", "another kind", "no failed retrieval", "another operation", "not started", "outcome unknown", "unspecified disposition",
         "no execution", "failed", "another MP code", "no MP code", "code of a partial success", "row missing", "row twice", "rows reordered",
         "row not retrieved", "row with a diagnostic code", "another output"
     ];
@@ -188,6 +251,7 @@ public sealed class SilentRegressionOutcomeTests
                 case "another status": status = StatusCode.Internal; break;
                 case "another diagnostic code": error.DiagnosticCode = "worker-output-shape-invalid"; break;
                 case "another kind": error.Kind = OperationFailureKind.WorkerFailure; break;
+                case "no failed retrieval": error.Kind = OperationFailureKind.OutputRetrievalFailure; break;
                 case "another operation": error.OperationId = "analysis_operations.get_number_of_collections"; break;
                 case "not started": error.ExecutionDisposition = ExecutionDisposition.NotStarted; break;
                 case "outcome unknown": error.ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown; break;

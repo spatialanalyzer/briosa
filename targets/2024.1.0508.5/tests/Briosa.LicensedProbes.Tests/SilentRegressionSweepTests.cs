@@ -206,6 +206,25 @@ public sealed partial class SilentRegressionSweepTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task ReadsNoFurtherPointAfterAnIncorrectCoordinate(int occurrence)
+    {
+        var fake = new SilentRegressionFakeServer();
+        SilentRegressionFaults.Reply<Api.GetPointCoordinateResult>(occurrence, static reply => reply.VectorRepresentation.Z += 1e-4)(fake);
+
+        var report = await RunAsync(fake);
+
+        AssertStoppedAt(report, 36, SilentRegressionDecision.ObservationContradictory);
+        Assert.Equal(occurrence, fake.Calls.Count(static call => call.Request is Api.GetPointCoordinateRequest));
+        var read = Assert.IsType<Api.GetPointCoordinateRequest>(fake.Calls[^1].Request);
+        Assert.Equal(SilentRegressionFixture.Points[occurrence - 1].Target, read.PointName.TargetName);
+    }
+
+    [Theory]
     [MemberData(nameof(FaultNames))]
     public async Task StopsAtTheStepThatSeesAWrongBehavior(string fault)
     {
@@ -377,11 +396,30 @@ public sealed partial class SilentRegressionSweepTests
         var read = (await CallsAsync()).Single(static call => call.Request is Api.MakeCollectionItemNameRefListWildcardSelectionRequest);
 
         var (items, calls) = Execute(read, label, SdkGetter.DeliversList("SILENTG::SILENTPLANE::Plane"));
+        Assert.Equal(
+            ["SetStringArg(\"Collection Wildcard Criteria\", \"SILENTG\")", "SetStringArg(\"Item Wildcard Criteria\", \"SILENTPLANE\")",
+                "SetStringArg(\"Item Type\", \"Plane\")"],
+            calls.Where(static call => call.StartsWith("SetStringArg(", StringComparison.Ordinal)));
         Assert.Contains($"GetCollectionObjectNameRefListArg(\"{label}\")", calls);
         Assert.Equal([new WorkerCollectionItemNameValue("SILENTG", "SILENTPLANE", WorkerItemTypeValue.Plane)],
             Assert.IsType<WorkerCollectionItemNameListValue>(items.ReadValue()).Values);
 
         Assert.False(Execute(read, label, SdkGetter.DeliversList("SILENTG::SILENTPLANE")).Output.Retrieved);
+    }
+
+    [Fact]
+    public async Task TheSecondGroupReachesBothPointSetters()
+    {
+        var calls = await CallsAsync();
+        foreach (var call in new[]
+        {
+            calls.Last(static c => c.Request is Api.ConstructPointInWorkingCoordinatesRequest),
+            calls.Last(static c => c.Request is Api.GetPointCoordinateRequest)
+        })
+        {
+            var setters = ProductionWorkerAdapterRecorder.Record(SilentRegressionShipped.CreateCommand(call.Method, call.Request));
+            Assert.Contains("SetPointNameArg(\"Point Name\", \"SILENTA\", \"SILENTMORE\", \"P1\")", setters);
+        }
     }
 
     [Fact]
