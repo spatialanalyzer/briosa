@@ -184,6 +184,7 @@ public sealed class SilentReleaseCommandTests
 
     private sealed class FinalCensus : IProcessCensus
     {
+        public Action<string>? OnRead { get; set; }
         public string? Missing { get; set; }
         public bool Unreadable { get; set; }
         public List<string> Observed { get; } = [];
@@ -191,6 +192,7 @@ public sealed class SilentReleaseCommandTests
         public int Count(string processName)
         {
             Observed.Add(processName);
+            OnRead?.Invoke(processName);
             if (Unreadable) throw new InvalidOperationException(Private);
             return processName == Missing ? 0 : 1;
         }
@@ -223,6 +225,113 @@ public sealed class SilentReleaseCommandTests
             public void Dispose() { }
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
+    }
+
+    [Theory]
+    [InlineData("directory", false)]
+    [InlineData("directory", true)]
+    [InlineData("listing", false)]
+    [InlineData("listing", true)]
+    [InlineData("worker", false)]
+    [InlineData("worker", true)]
+    [InlineData("census", false)]
+    [InlineData("census", true)]
+    [InlineData("last-count", false)]
+    [InlineData("last-count", true)]
+    public async Task InterruptionDuringTheFinalObservationPrecedesItsResult(string when, bool timeout)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        var clock = new SessionClock();
+        var census = new FinalCensus();
+        var peer = new SilentReleaseSessionPeer();
+        var finished = false;
+        var signals = 0;
+        void Interrupt()
+        {
+            signals++;
+            if (timeout) clock.Expire();
+            else cancellation.Cancel();
+        }
+        IEnumerable<string> List(string folder)
+        {
+            if (!finished || when is not ("listing" or "directory")) return Directory.EnumerateFileSystemEntries(folder);
+            Interrupt();
+            if (when == "listing") throw new IOException(Private);
+            return [];
+        }
+        peer.Alter = (call, _) =>
+        {
+            if (call.Method != SilentReleaseSessionPeer.Restore) return;
+            finished = true;
+            if (when == "worker") census.Missing = "Briosa.Worker";
+            census.OnRead = name =>
+            {
+                if (name == "SpatialAnalyzerSDK" && when == "last-count") Interrupt();
+                if (name != "Briosa.Worker" || when is not ("worker" or "census")) return;
+                Interrupt();
+                if (when == "census") throw new InvalidOperationException(Private);
+            };
+        };
+        Task<SilentReleaseResult> Run(SilentReleaseConnection expected, Func<bool> stop,
+            Action<SilentRegressionRecord> progress, CancellationToken token) =>
+            new SilentReleaseSession(peer,
+                expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, progress, token).RunAsync();
+
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null,
+            Run, census, List, clock, cancellation.Token);
+        Assert.Equal(1, signals);
+        Assert.Equal(1, peer.RestoreCalls);
+        Assert.Equal(3, exit);
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.False(record.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("Accepted", record.RootElement.GetProperty("restore").GetString());
+        Assert.Equal(timeout ? "SessionDeadline" : "Cancelled", record.RootElement.GetProperty("stop_reason").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailureBeforeProgressOutputPrecedesAnInterruptionWhileWriting(bool timeout)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        var clock = new SessionClock();
+        var peer = new SilentReleaseSessionPeer
+        {
+            Fail = call => call.Index != SilentReleaseSessionPeer.IdentityReads.Count ? null :
+                SilentRegressionFailures.Typed(SilentRegressionShipped.OperationId(call.Method),
+                    OperationFailureKind.MpFailure, ExecutionDisposition.Completed,
+                    new MpExecutionDetails { State = MpExecutionState.Failed, MpResultCode = 3 })
+        };
+        var reported = 0;
+        Task<SilentReleaseResult> Run(SilentReleaseConnection expected, Func<bool> stop,
+            Action<SilentRegressionRecord> progress, CancellationToken token) =>
+            new SilentReleaseSession(peer,
+                expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, record =>
+                {
+                    if (record.Decision == SilentRegressionDecision.MpFailed)
+                    {
+                        reported++;
+                        if (timeout) clock.Expire();
+                        else cancellation.Cancel();
+                    }
+                    progress(record);
+                }, token).RunAsync();
+
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null,
+            Run, new Counts("", 1), clock: clock, cancellationToken: cancellation.Token);
+        Assert.Equal(3, exit);
+        Assert.Equal(1, reported);
+        Assert.Equal(SilentReleaseSessionPeer.IdentityReads.Count + 1, peer.Calls.Count);
+        Assert.Equal(0, peer.RestoreCalls);
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.False(record.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("MpFailed", record.RootElement.GetProperty("sweep").GetString());
+        Assert.Equal("NotReached", record.RootElement.GetProperty("restore").GetString());
+        Assert.Equal("Sweep", record.RootElement.GetProperty("stop_reason").GetString());
     }
 
     [Fact]
@@ -298,6 +407,7 @@ public sealed class SilentReleaseCommandTests
                     expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
                     stop, progress, token).RunAsync();
                 if (timedOut) await cancellation.CancelAsync();
+                else clock.Expire();
                 return result;
             }
 

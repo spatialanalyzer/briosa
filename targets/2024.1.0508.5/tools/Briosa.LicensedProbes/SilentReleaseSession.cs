@@ -70,6 +70,7 @@ internal sealed class SilentReleaseSession(
         var phase = "preflight";
         var reason = SilentReleaseStop.InvalidSettings;
         void Checking(SilentReleaseStop next) => reason = next;
+        SilentReleaseStop? firstFailure = null;
         var restore = SilentRegressionDecision.NotReached;
         SilentRegressionReport? sweep = null;
         Api.RuntimeIdentityEvidenceSource? sdk = null;
@@ -83,7 +84,7 @@ internal sealed class SilentReleaseSession(
 
             phase = "sweep";
             reason = SilentReleaseStop.Sweep;
-            sweep = await SilentRegressionSweep.RunAsync(invoker, CallTimeout, stopRequested, progress, cancellationToken)
+            sweep = await SilentRegressionSweep.RunAsync(invoker, CallTimeout, stopRequested, Report, cancellationToken)
                 .ConfigureAwait(false);
             if (sweep.Status != SilentRegressionStatus.Passed ||
                 !sweep.Records.Select(static record => record.Step).SequenceEqual(SilentRegressionSweep.Steps) ||
@@ -128,11 +129,19 @@ internal sealed class SilentReleaseSession(
             return Result(true);
         }
 
-        SilentReleaseResult Result(bool stopped)
+        SilentReleaseStop ObservedReason() =>
+            cancellationToken.IsCancellationRequested ? SilentReleaseStop.Cancelled : reason;
+
+        void Report(SilentRegressionRecord record)
         {
-            if (stopped && cancellationToken.IsCancellationRequested) reason = SilentReleaseStop.Cancelled;
-            return new(phase, sdk, sweep, restore, stopped, stopped ? reason : null);
+            // Output can block. Preserve the cause before handing a failed step to the writer.
+            if (record.Decision is not (SilentRegressionDecision.Started or SilentRegressionDecision.Accepted))
+                firstFailure ??= ObservedReason();
+            progress(record);
         }
+
+        SilentReleaseResult Result(bool stopped) =>
+            new(phase, sdk, sweep, restore, stopped, stopped ? firstFailure ?? ObservedReason() : null);
     }
 
     private async Task<Api.RuntimeIdentityEvidenceSource?> CheckServerAsync(Action<SilentReleaseStop> checking)

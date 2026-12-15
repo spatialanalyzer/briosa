@@ -143,14 +143,23 @@ internal static class SilentReleaseCommand
             bool Stop() => (reason ??= Observe()) is not null;
             SilentReleaseStop? TimeOrCancellation()
             {
+                var expired = clock.GetElapsedTime(started) >= budget;
                 var source = Volatile.Read(ref interruption);
                 if (source != 0) return (SilentReleaseStop)(source - 1);
-                return clock.GetElapsedTime(started) >= budget ? SilentReleaseStop.SessionDeadline : null;
+                return expired ? SilentReleaseStop.SessionDeadline : null;
             }
 
             SilentReleaseStop? Observe()
             {
                 if (TimeOrCancellation() is { } interrupted) return interrupted;
+                var issue = CheckEnvironment();
+                // An interruption recorded while a read was in progress precedes
+                // the result of that read, including a failed observation.
+                return TimeOrCancellation() ?? issue;
+            }
+
+            SilentReleaseStop? CheckEnvironment()
+            {
                 try
                 {
                     if (!File.Exists(marker) ||
@@ -164,7 +173,7 @@ internal static class SilentReleaseCommand
 
                 try
                 {
-                    return ProcessIssue(census) ?? TimeOrCancellation();
+                    return ProcessIssue(census);
                 }
                 catch (Exception)
                 {
