@@ -152,6 +152,42 @@ public sealed class NestedValuePresenceGrpcTests
                 DeltaTransform = new() { Transform = Identity(), ScaleFactor = 1 }
             }).ResponseAsync,
             "instruments.instrument_id", Api.RequestFieldConstraint.Required),
+        ["missing instrument collection"] = new(GetInstrumentTransformOperation.Descriptor,
+            channel => Instrument(channel).GetInstrumentTransformAsync(new()
+            {
+                Instrument = new() { InstrumentId = 1 },
+                ReferenceFrame = new() { ObjectName = "F" }
+            }).ResponseAsync,
+            "instrument.collection_name", Api.RequestFieldConstraint.Required),
+        ["empty instrument collection"] = new(GetInstrumentTransformOperation.Descriptor,
+            channel => Instrument(channel).GetInstrumentTransformAsync(new()
+            {
+                Instrument = Instrument(string.Empty, 1),
+                ReferenceFrame = new() { ObjectName = "F" }
+            }).ResponseAsync,
+            "instrument.collection_name", Api.RequestFieldConstraint.NotBlank),
+        ["blank instrument collection"] = new(GetInstrumentTransformOperation.Descriptor,
+            channel => Instrument(channel).GetInstrumentTransformAsync(new()
+            {
+                Instrument = Instrument(" ", 1),
+                ReferenceFrame = new() { ObjectName = "F" }
+            }).ResponseAsync,
+            "instrument.collection_name", Api.RequestFieldConstraint.NotBlank),
+        ["missing instrument collection in a later list element"] = new(
+            TransformMultipleInstrumentsByDeltaOperation.Descriptor,
+            channel => Instrument(channel).TransformMultipleInstrumentsByDeltaAsync(new()
+            {
+                Instruments = { Instrument("A", 0), new Api.CollectionInstrumentId { InstrumentId = 1 } },
+                DeltaTransform = new() { Transform = Identity(), ScaleFactor = 1 }
+            }).ResponseAsync,
+            "instruments.collection_name", Api.RequestFieldConstraint.Required),
+        ["empty instrument collection in a list"] = new(TransformMultipleInstrumentsByDeltaOperation.Descriptor,
+            channel => Instrument(channel).TransformMultipleInstrumentsByDeltaAsync(new()
+            {
+                Instruments = { Instrument("A", 0), Instrument(string.Empty, 1) },
+                DeltaTransform = new() { Transform = Identity(), ScaleFactor = 1 }
+            }).ResponseAsync,
+            "instruments.collection_name", Api.RequestFieldConstraint.NotBlank),
         ["blank instrument collection in a list"] = new(TransformMultipleInstrumentsByDeltaOperation.Descriptor,
             channel => Instrument(channel).TransformMultipleInstrumentsByDeltaAsync(new()
             {
@@ -167,6 +203,24 @@ public sealed class NestedValuePresenceGrpcTests
                 NewCollectionName = new() { Name = "C" }
             }).ResponseAsync,
             "instrument_id.instrument_id", Api.RequestFieldConstraint.Required),
+        ["missing instrument collection where the operation read it directly"] = new(
+            StartStopRelationshipTrappingOperation.Descriptor,
+            channel => Relationship(channel).StartStopRelationshipTrappingAsync(new()
+            {
+                RelationshipName = new() { ItemName = "R" },
+                InstrumentId = new() { InstrumentId = 1 },
+                StartTrapping = true
+            }).ResponseAsync,
+            "instrument_id.collection_name", Api.RequestFieldConstraint.Required),
+        ["empty instrument collection where the operation read it directly"] = new(
+            CopyGroupsExcludingObscuredPointsOperation.Descriptor,
+            channel => Construction(channel).CopyGroupsExcludingObscuredPointsAsync(new()
+            {
+                InstrumentId = Instrument(string.Empty, 1),
+                GroupNames = { new Api.CollectionObjectName { ObjectName = "G" } },
+                NewCollectionName = new() { Name = "C" }
+            }).ResponseAsync,
+            "instrument_id.collection_name", Api.RequestFieldConstraint.NotBlank),
         ["blank instrument collection where the operation read it directly"] = new(
             StartStopRelationshipTrappingOperation.Descriptor,
             channel => Relationship(channel).StartStopRelationshipTrappingAsync(new()
@@ -182,6 +236,34 @@ public sealed class NestedValuePresenceGrpcTests
                 MachineId = new() { CollectionName = "Robot" }
             }).ResponseAsync,
             "machine_id.machine_id", Api.RequestFieldConstraint.Required),
+        ["missing machine collection"] = new(DeleteRobotMachineOperation.Descriptor,
+            channel => Robot(channel).DeleteRobotMachineAsync(new()
+            {
+                MachineId = new() { MachineId = 7 }
+            }).ResponseAsync,
+            "machine_id.collection_name", Api.RequestFieldConstraint.Required),
+        ["empty machine collection"] = new(DeleteRobotMachineOperation.Descriptor,
+            channel => Robot(channel).DeleteRobotMachineAsync(new()
+            {
+                MachineId = new() { CollectionName = string.Empty, MachineId = 7 }
+            }).ResponseAsync,
+            "machine_id.collection_name", Api.RequestFieldConstraint.NotBlank),
+        ["blank machine collection"] = new(DeleteRobotMachineOperation.Descriptor,
+            channel => Robot(channel).DeleteRobotMachineAsync(new()
+            {
+                MachineId = new() { CollectionName = " ", MachineId = 7 }
+            }).ResponseAsync,
+            "machine_id.collection_name", Api.RequestFieldConstraint.NotBlank),
+        ["missing machine collection in a construction operation"] = new(ConstructFrameAtRobotLinkOperation.Descriptor,
+            channel => Construction(channel).ConstructFrameAtRobotLinkAsync(
+                Accepted<Api.ConstructFrameAtRobotLinkRequest>(ConstructFrameAtRobotLinkOperation.Descriptor,
+                    request => request.MachineId.ClearCollectionName())).ResponseAsync,
+            "machine_id.collection_name", Api.RequestFieldConstraint.Required),
+        ["blank machine collection in a construction operation"] = new(ConstructFrameAtRobotLinkOperation.Descriptor,
+            channel => Construction(channel).ConstructFrameAtRobotLinkAsync(
+                Accepted<Api.ConstructFrameAtRobotLinkRequest>(ConstructFrameAtRobotLinkOperation.Descriptor,
+                    request => request.MachineId.CollectionName = " ")).ResponseAsync,
+            "machine_id.collection_name", Api.RequestFieldConstraint.NotBlank),
         ["machine ID in a construction operation"] = new(ConstructFrameAtRobotLinkOperation.Descriptor,
             channel => Construction(channel).ConstructFrameAtRobotLinkAsync(
                 Accepted<Api.ConstructFrameAtRobotLinkRequest>(ConstructFrameAtRobotLinkOperation.Descriptor,

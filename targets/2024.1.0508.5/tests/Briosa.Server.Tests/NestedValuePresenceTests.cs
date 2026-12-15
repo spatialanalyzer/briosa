@@ -168,11 +168,9 @@ public sealed class NestedValuePresenceTests(ITestOutputHelper output)
                         }
                     }
 
-                    // A mapper that does not check a collection name's presence reads an unset
-                    // name as an empty one, so it fails as a blank name there.
-                    Expect("absent", holder => field.Accessor.Clear(holder), field.FieldType == FieldType.String
-                        ? [Api.RequestFieldConstraint.Required, Api.RequestFieldConstraint.NotBlank]
-                        : [Api.RequestFieldConstraint.Required]);
+                    // An unset member is missing, never blank or zero. That holds for a collection
+                    // name too, which no mapper may read as an empty one.
+                    Expect("absent", holder => field.Accessor.Clear(holder), Api.RequestFieldConstraint.Required);
                     switch (field.FieldType)
                     {
                         case FieldType.String:
@@ -294,18 +292,22 @@ public sealed class NestedValuePresenceTests(ITestOutputHelper output)
     [Fact]
     public void AnInstrumentRequiresANonBlankCollectionNameAndAnInstrumentId()
     {
-        foreach (var (required, absentName) in new (Func<Api.CollectionInstrumentId?, string, WorkerCollectionInstrumentIdValue>,
-                     Api.RequestFieldConstraint)[]
+        foreach (var required in new Func<Api.CollectionInstrumentId?, string, WorkerCollectionInstrumentIdValue>[]
                  {
-                     (InstrumentIdMapper.Required, Api.RequestFieldConstraint.NotBlank),
-                     (CollectionInstrumentIdMapper.Required, Api.RequestFieldConstraint.Required)
+                     InstrumentIdMapper.Required, CollectionInstrumentIdMapper.Required
                  })
         {
             AssertViolation("instrument", Api.RequestFieldConstraint.Required, () => required(null, "instrument"));
             AssertViolation("instrument.instrument_id", Api.RequestFieldConstraint.Required,
                 () => required(new() { CollectionName = "A" }, "instrument"));
-            AssertViolation("instrument.collection_name", absentName,
+            // An unset name is missing. Only a name that was sent can be blank.
+            AssertViolation("instrument.collection_name", Api.RequestFieldConstraint.Required,
                 () => required(new() { InstrumentId = 1 }, "instrument"));
+            // The name is checked before the ID.
+            AssertViolation("instrument.collection_name", Api.RequestFieldConstraint.Required,
+                () => required(new(), "instrument"));
+            AssertViolation("instrument.collection_name", Api.RequestFieldConstraint.NotBlank,
+                () => required(new() { CollectionName = string.Empty }, "instrument"));
             AssertViolation("instrument.collection_name", Api.RequestFieldConstraint.NotBlank,
                 () => required(new() { CollectionName = string.Empty, InstrumentId = 1 }, "instrument"));
             AssertViolation("instrument.collection_name", Api.RequestFieldConstraint.NotBlank,
@@ -318,20 +320,19 @@ public sealed class NestedValuePresenceTests(ITestOutputHelper output)
     [Fact]
     public void AnInstrumentListRequiresBothMembersOfEveryElement()
     {
-        foreach (var (required, absentName) in new (
-                     Func<IReadOnlyList<Api.CollectionInstrumentId>, string, WorkerCollectionInstrumentIdListValue>,
-                     Api.RequestFieldConstraint)[]
+        foreach (var required in new Func<IReadOnlyList<Api.CollectionInstrumentId>, string, WorkerCollectionInstrumentIdListValue>[]
                  {
-                     (InstrumentIdMapper.RequiredList, Api.RequestFieldConstraint.NotBlank),
-                     (CollectionInstrumentIdMapper.RequiredList, Api.RequestFieldConstraint.Required)
+                     InstrumentIdMapper.RequiredList, CollectionInstrumentIdMapper.RequiredList
                  })
         {
             Api.CollectionInstrumentId valid = new() { CollectionName = "A", InstrumentId = 0 };
             AssertViolation("instruments", Api.RequestFieldConstraint.NotEmpty, () => required([], "instruments"));
             AssertViolation("instruments.instrument_id", Api.RequestFieldConstraint.Required,
                 () => required([valid, new() { CollectionName = "A" }], "instruments"));
-            AssertViolation("instruments.collection_name", absentName,
+            AssertViolation("instruments.collection_name", Api.RequestFieldConstraint.Required,
                 () => required([valid, new() { InstrumentId = 2 }], "instruments"));
+            AssertViolation("instruments.collection_name", Api.RequestFieldConstraint.NotBlank,
+                () => required([valid, new() { CollectionName = string.Empty, InstrumentId = 2 }], "instruments"));
             AssertViolation("instruments.collection_name", Api.RequestFieldConstraint.NotBlank,
                 () => required([valid, new() { CollectionName = " ", InstrumentId = 2 }], "instruments"));
             AssertViolation("instruments.collection_name", Api.RequestFieldConstraint.SupportedChoice,
@@ -404,8 +405,16 @@ public sealed class NestedValuePresenceTests(ITestOutputHelper output)
             () => DeleteRobotMachineOperation.CreateCommand(new()));
         AssertViolation("machine_id.machine_id", Api.RequestFieldConstraint.Required,
             () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() { CollectionName = "Robot" } }));
-        AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.NotBlank,
+        // An unset name is missing. Only a name that was sent can be blank.
+        AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.Required,
             () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() { MachineId = 7 } }));
+        // The name is checked before the ID.
+        AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.Required,
+            () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() }));
+        AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.NotBlank,
+            () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() { CollectionName = string.Empty } }));
+        AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.NotBlank,
+            () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() { CollectionName = string.Empty, MachineId = 7 } }));
         AssertViolation("machine_id.collection_name", Api.RequestFieldConstraint.NotBlank,
             () => DeleteRobotMachineOperation.CreateCommand(new() { MachineId = new() { CollectionName = " ", MachineId = 7 } }));
 

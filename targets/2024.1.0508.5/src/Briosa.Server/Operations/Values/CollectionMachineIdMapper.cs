@@ -5,17 +5,20 @@ namespace Briosa.Server.Operations.Values;
 
 internal static class CollectionMachineIdMapper
 {
-    // A machine reference needs a non-blank collection name and a present machine ID.
-    // A present ID of 0 is sent as given.
+    // A machine reference needs a collection name that is present and not blank, then a
+    // present machine ID. A present ID of 0 is sent as given.
     public static WorkerCollectionMachineIdValue Required(Api.CollectionMachineId? value, string fieldName)
     {
         if (value is null)
             throw RequestFieldViolation.Required(fieldName);
-        if (string.IsNullOrWhiteSpace(value.CollectionName))
-            throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "collection_name"));
+
+        var collectionName = RequiredValueMapper.NonEmptyText(
+            value.HasCollectionName,
+            value.CollectionName,
+            RequestFieldViolation.Path(fieldName, "collection_name")).Value;
         if (!value.HasMachineId)
             throw RequestFieldViolation.Required(RequestFieldViolation.Path(fieldName, "machine_id"));
 
-        return new(value.CollectionName, value.MachineId);
+        return new(collectionName, value.MachineId);
     }
 }
