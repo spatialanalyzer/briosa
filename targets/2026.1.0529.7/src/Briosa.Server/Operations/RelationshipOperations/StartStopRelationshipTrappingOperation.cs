@@ -21,14 +21,13 @@ internal static class StartStopRelationshipTrappingOperation
         ArgumentNullException.ThrowIfNull(request);
         var relationship = CollectionItemNameMapper.Required(
             request.RelationshipName, "relationship_name", WorkerItemTypeValue.Relationship);
-        var instrument = request.InstrumentId ??
-            throw RequestFieldViolation.Required("instrument_id");
+        var instrument = InstrumentIdMapper.Required(request.InstrumentId, "instrument_id");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Relationship Name", WorkerMpValueKind.CollectionItemName,
                     relationship, "SetCollectionObjectNameArg2"),
                 new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
-                    new WorkerCollectionInstrumentIdValue(instrument.CollectionName, instrument.InstrumentId), "SetColInstIdArg"),
+                    instrument, "SetColInstIdArg"),
                 new("Start Trapping (FALSE = Stop)", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.HasStartTrapping && request.StartTrapping), "SetBoolArg")
             ], []);

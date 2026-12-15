@@ -15,13 +15,24 @@ internal static class RelationshipOperationValueMapper
         if (value is null)
             throw RequestFieldViolation.Required(field);
 
-        return new(value.SurfaceInclusionProximity, value.EdgeExclusionProximity,
-            value.PlanarInclusionProximity, value.PlanarExclusionProximity,
-            value.RadialInclusionProximity, value.GeometryExtractionTolerance,
-            OffsetMode(value.SurfaceProximityMode, RequestFieldViolation.Path(field, "surface_proximity_mode")),
-            OffsetMode(value.PlanarProximityMode, RequestFieldViolation.Path(field, "planar_proximity_mode")),
-            OffsetMode(value.RadialProximityMode, RequestFieldViolation.Path(field, "radial_proximity_mode")),
-            value.ProjectToPlane, value.AssertPlaneBoundaries);
+        // Every member is required. A present 0 or false is sent as given.
+        T Member<T>(bool present, T member, string name) =>
+            present ? member : throw RequestFieldViolation.Required(RequestFieldViolation.Path(field, name));
+        int Mode(bool present, Api.OffsetDirectionType mode, string name) =>
+            OffsetMode(Member(present, mode, name), RequestFieldViolation.Path(field, name));
+
+        return new(
+            Member(value.HasSurfaceInclusionProximity, value.SurfaceInclusionProximity, "surface_inclusion_proximity"),
+            Member(value.HasEdgeExclusionProximity, value.EdgeExclusionProximity, "edge_exclusion_proximity"),
+            Member(value.HasPlanarInclusionProximity, value.PlanarInclusionProximity, "planar_inclusion_proximity"),
+            Member(value.HasPlanarExclusionProximity, value.PlanarExclusionProximity, "planar_exclusion_proximity"),
+            Member(value.HasRadialInclusionProximity, value.RadialInclusionProximity, "radial_inclusion_proximity"),
+            Member(value.HasGeometryExtractionTolerance, value.GeometryExtractionTolerance, "geometry_extraction_tolerance"),
+            Mode(value.HasSurfaceProximityMode, value.SurfaceProximityMode, "surface_proximity_mode"),
+            Mode(value.HasPlanarProximityMode, value.PlanarProximityMode, "planar_proximity_mode"),
+            Mode(value.HasRadialProximityMode, value.RadialProximityMode, "radial_proximity_mode"),
+            Member(value.HasProjectToPlane, value.ProjectToPlane, "project_to_plane"),
+            Member(value.HasAssertPlaneBoundaries, value.AssertPlaneBoundaries, "assert_plane_boundaries"));
     }
 
     public static WorkerMpValue RequiredOffsetDirection(Api.OffsetDirectionType? value, string field)

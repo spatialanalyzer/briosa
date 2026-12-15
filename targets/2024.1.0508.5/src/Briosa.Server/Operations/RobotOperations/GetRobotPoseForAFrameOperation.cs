@@ -19,16 +19,13 @@ internal static class GetRobotPoseForAFrameOperation
     public static WorkerMpCommand CreateCommand(Api.GetRobotPoseForAFrameRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
+        var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
 
         var arraySize = request.HasGoalPoseCount ? request.GoalPoseCount : (int?)null;
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Machine ID", WorkerMpValueKind.CollectionMachineId,
-                    new WorkerCollectionMachineIdValue(request.MachineId.CollectionName, request.MachineId.MachineId),
+                    machineId,
                     "SetColMachineIdArg"),
                 new("Goal Frame", WorkerMpValueKind.CollectionObjectName,
                     CollectionObjectNameMapper.Required(request.GoalFrame, "goal_frame", WorkerObjectTypeValue.Frame),

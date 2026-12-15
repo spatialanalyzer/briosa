@@ -173,7 +173,7 @@ public sealed class TypedFrameConstructionOperationTests
     {
         var known = ConstructFrameKnownOriginObjectDirectionObjectDirectionOperation.CreateCommand(new()
         {
-            KnownPoint = Point("P"), KnownPointValueInNewFrame = new Api.Vector { X = 1 },
+            KnownPoint = Point("P"), KnownPointValueInNewFrame = new Api.Vector { X = 1, Y = 0, Z = 0 },
             PrimaryAxisObject = Frame("X"), PrimaryAxisDefinesWhichAxis = (Api.AxisIdentifier)1,
             SecondaryAxisObject = Frame("Y"), SecondaryAxisDefinesWhichAxis = (Api.AxisIdentifier)3
         });

@@ -17,10 +17,7 @@ internal static class SetRobotMachineBaseTransformOperation
     public static WorkerMpCommand CreateCommand(Api.SetRobotMachineBaseTransformRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
+        var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
         if (request.ReferenceFrame is null)
             throw RequestFieldViolation.Required("reference_frame");
         if (string.IsNullOrWhiteSpace(request.ReferenceFrame.ObjectName))
@@ -35,7 +32,7 @@ internal static class SetRobotMachineBaseTransformOperation
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Machine ID", WorkerMpValueKind.CollectionMachineId,
-                    new WorkerCollectionMachineIdValue(request.MachineId.CollectionName, request.MachineId.MachineId),
+                    machineId,
                     "SetColMachineIdArg"),
                 new("Destination Transform", WorkerMpValueKind.Transform,
                     TransformMapper.Required(request.DestinationTransform, "destination_transform"), "SetTransformArg"),
