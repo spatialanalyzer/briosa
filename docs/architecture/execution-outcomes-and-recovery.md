@@ -425,10 +425,13 @@ cleanup evidence for the refusal as for the lifecycle state. No connection
 identity is inferred. A queue reservation from an older generation inherits
 neither a replacement's connection nor its recovery guidance.
 
-Server 0.13.1 already reports `sdk-recovery-required` for the same refused
-calls. It pairs the code with `WaitForReadiness` and with the failure kind
-`SpatialAnalyzerUnavailable` or `WorkerUnavailable`, so a client of Server
-0.13.1 learns from the diagnostic code alone that recovery is required.
+Server 0.13.1 reports `sdk-recovery-required` when the supervisor refuses a
+call because its generation needs replacement. It pairs that code with
+`WaitForReadiness` and either `SpatialAnalyzerUnavailable` or
+`WorkerUnavailable`. If recovery closes the queue while a call waits for
+the execution gate, that call can instead receive `worker-supervisor-stopping`
+and `WaitForReadiness`. Check `GetSpatialAnalyzerSdkState` before deciding
+whether to request recovery.
 
 ## Replay safety
 

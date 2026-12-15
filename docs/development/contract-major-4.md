@@ -96,8 +96,10 @@ The refused call's `NOT_STARTED` and `MAY_REPLAY` apply only to that call.
 Preserve the earlier interrupted call's own evidence, including any
 `STARTED_OUTCOME_UNKNOWN`. Never repeat it automatically. The CLI can
 decline a recovery request when an incident requires operator attention.
-For a cleanup hold, the lifecycle owner can use an explicit stop or
-recovery to retry a failed cleanup after inspecting the station. See
+During a cleanup hold, the CLI and MCP refuse both stop and recovery with
+`lifecycle-operator-action-required`. After inspecting the station, the
+lifecycle owner can retry cleanup through the server's `StopSpatialAnalyzerSdk`
+or `RecoverSpatialAnalyzerSdk` RPC using the observed generation. See
 [process ownership](../architecture/runtime-boundary-and-lifecycle.md#process-and-com-ownership)
 and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 
