@@ -130,6 +130,12 @@ try {
     Assert-Condition `
         -Condition ($manifest.spatial_analyzer_target -eq "2026.1.0529.7") `
         -Message "The protocol exact SA target is incorrect."
+    $declared = Get-Content -LiteralPath (Join-Path $repositoryRoot "compatibility.json") -Raw | ConvertFrom-Json
+    $bundled = Get-Content -LiteralPath (Join-Path $bundleRoot "compatibility/contract.json") -Raw | ConvertFrom-Json
+    Assert-Condition -Condition ($bundled.schemaVersion -eq $declared.schemaVersion -and
+        $bundled.major -eq $declared.major -and $bundled.revision -eq $declared.revision -and
+        $manifest.compatibility.major -eq $declared.major -and $manifest.compatibility.revision -eq $declared.revision) `
+        -Message "The protocol compatibility declaration differs from the target."
     Assert-Condition -Condition ($manifest.protocol_package -eq "briosa") `
         -Message "The protocol package is incorrect."
     Assert-Condition `

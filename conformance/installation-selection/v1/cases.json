@@ -801,6 +801,262 @@
       ],
       "selectedId": null,
       "error": "server-installation-incompatible"
+    },
+    {
+      "name": "new-client-selects-current-sa-2024",
+      "target": "2024.1.0508.5",
+      "requiredMajor": 4,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        },
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": "current"
+    },
+    {
+      "name": "previous-client-skips-breaking-update-sa-2024",
+      "target": "2024.1.0508.5",
+      "requiredMajor": 3,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        },
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": "previous"
+    },
+    {
+      "name": "new-client-rejects-previous-pin-sa-2024",
+      "target": "2024.1.0508.5",
+      "requiredMajor": 4,
+      "minimumRevision": 0,
+      "options": {
+        "installationId": "previous"
+      },
+      "candidates": [
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        },
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": null,
+      "error": "server-installation-incompatible"
+    },
+    {
+      "name": "previous-client-rejects-current-only-sa-2024",
+      "target": "2024.1.0508.5",
+      "requiredMajor": 3,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2024.1.0508.5",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": null,
+      "error": "server-installation-incompatible"
+    },
+    {
+      "name": "new-client-selects-current-sa-2026",
+      "target": "2026.1.0529.7",
+      "requiredMajor": 4,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        },
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": "current"
+    },
+    {
+      "name": "previous-client-skips-breaking-update-sa-2026",
+      "target": "2026.1.0529.7",
+      "requiredMajor": 3,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        },
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": "previous"
+    },
+    {
+      "name": "new-client-rejects-previous-pin-sa-2026",
+      "target": "2026.1.0529.7",
+      "requiredMajor": 4,
+      "minimumRevision": 0,
+      "options": {
+        "installationId": "previous"
+      },
+      "candidates": [
+        {
+          "id": "previous",
+          "version": "0.13.1",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 3,
+          "revision": 3,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/previous/Briosa.Server.exe"
+        },
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": null,
+      "error": "server-installation-incompatible"
+    },
+    {
+      "name": "previous-client-rejects-current-only-sa-2026",
+      "target": "2026.1.0529.7",
+      "requiredMajor": 3,
+      "minimumRevision": 0,
+      "options": {},
+      "candidates": [
+        {
+          "id": "current",
+          "version": "0.14.0",
+          "target": "2026.1.0529.7",
+          "rid": "win-x64",
+          "major": 4,
+          "revision": 0,
+          "sourceRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "scope": "user",
+          "path": "C:/Briosa/current/Briosa.Server.exe"
+        }
+      ],
+      "selectedId": null,
+      "error": "server-installation-incompatible"
     }
   ]
 }

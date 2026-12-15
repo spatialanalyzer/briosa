@@ -865,6 +865,8 @@ message FilterGeometryRelationshipOutlierCloudPointsResult {
   MpExecutionDetails execution = 1000;
 }
 
+// Supply all eleven fields in a request, including zero distances and false flags.
+// Each proximity mode must name a supported choice.
 message FilterProximitySettings {
   optional double surface_inclusion_proximity = 1;
   optional double edge_exclusion_proximity = 2;

@@ -74,7 +74,13 @@ Other relationship shapes are open. Earlier licensed reads of relationships that
 
 ## Older CLI and MCP builds
 
-Earlier CLI, MCP and thin clients omit the option, so a server with this change still returns the strict output failure. CLI and MCP report `outputs_incomplete` (CLI exit 9). An older server can ignore the new field and return the same failure even for an opted-in client. Never retry to recover the lists.
+Pair the CLI and MCP server with the matching Briosa Server release. The
+0.13.x tools reject `allow_partial_results` as an unknown input, even
+when the value is `false`. Omit the field with those tools. On the strict
+refusal they report `outputs_incomplete` (CLI exit 9). A raw gRPC server
+that predates the field can ignore it and return the same failure. The
+0.14.0 clients and tools check compatibility before sending an operation
+and cannot use a 0.13.x server. Never retry to recover the lists.
 
 With the proposed CLI and MCP changes, only an opted-in request can accept the incomplete result. They report `succeeded` (CLI exit 0) with `output-getters-refused`. MCP names the three undelivered lists and sets `do_not_retry` to `true`. Check the warning and rows even when the result goes to a file. An unexpected incomplete `OK` for a strict request conflicts with the call and gives `completion_evidence_unavailable` (CLI exit 10) with `result-execution-contract-violation`.
 
