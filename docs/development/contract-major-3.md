@@ -506,9 +506,17 @@ remain.
 - The checks did not establish whether SpatialAnalyzer preserves or clears
   the associations of an omitted relationship list.
 - Left-handed frame copies use unsigned axis names
-  ([#551](https://github.com/spatialanalyzer/briosa/issues/551)). The checks
-  did not confirm the requested axis reversal, and radial projection still
-  needs verification.
+  ([#551](https://github.com/spatialanalyzer/briosa/issues/551)). The
+  pre-release transform checks did not establish which coordinate reversed.
+  In separate checks on [SA 2024.1.0508.5](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-7-2024.1.0508.5-2026-12-15.md)
+  and [SA 2026.1.0529.7](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-7-2026.1.0529.7-2026-12-15.md),
+  four points read through each published server showed only the requested
+  reversal and an unchanged origin for each copy. This finding applies to
+  the tested fixtures. Both radial checks stopped with an unknown outcome
+  on the first shipped positive X trial. An axis error dialog appeared on
+  each target. No unsigned radial trial ran. Both projection bindings
+  remain unchanged. The [follow-up](https://github.com/spatialanalyzer/briosa/issues/614)
+  concerns radial projection only.
 - Frame-set import and export keep their existing layout choices. On SA
   2026.1.0529.7, an import stopped with unknown completion and was never
   repeated. On SA 2024.1.0508.5, that import was excluded.
