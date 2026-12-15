@@ -4,8 +4,8 @@
 
 On this fixture, each unsigned frame copy reversed just the requested
 coordinate and left the origin unchanged. The radial check stopped during
-the first signed X trial. Its outcome is unknown. Keep the parallel and
-radial projection bindings unchanged.
+the first shipped positive X trial. Its outcome is unknown. Keep the
+parallel and radial projection bindings unchanged.
 
 ## Scope and identity
 
@@ -30,6 +30,10 @@ on December 15, 2026.
   version. The connection reported readiness for MP work. The frame
   record contains no runtime version reading for the activated SDK.
   The worker check verified the activated SDK version at runtime.
+
+A local monitor checked application windows and process state.
+Its labels describe what it could verify. `attention-required` called
+for a window check. It did not identify the cause of the alert.
 
 The startup monitor reported `attention-required` before preflight in both
 jobs. Each stop record and signal was preserved. After each job loaded,
@@ -103,11 +107,16 @@ supplies no MP code. The destination read, the other five trials and
 their five reads were never sent. No signed and unsigned pair was
 compared. It is unknown whether the interrupted call created a point.
 
-The immediate count found the application and an SDK process. Postflight
-failed because the SDK was still present. The SDK exited on its own before
-the job was discarded without saving. The final observation at 01:25:21
-found no remaining application, SDK or bridge processes. The interval
-after the stop was spent on recovery. No further trial ran.
+The immediate count found the application and an SDK process.
+The operator acknowledged the axis error dialog under the maintainer's
+recovery instructions. Postflight failed because the SDK was still present.
+It exited on its own. During recovery at 01:24:33 a count confirmed
+that only the scratch application remained. The operator discarded the
+job without saving.
+
+The 300-second observation began at 01:25:21 after the application
+closed. The first count found no remaining application, SDK or bridge
+processes, so observation ended in the same second. No further trial ran.
 
 SDK registration remained unchanged. Do not repeat the interrupted trial
 to recover a result. A different radial check would need separate approval

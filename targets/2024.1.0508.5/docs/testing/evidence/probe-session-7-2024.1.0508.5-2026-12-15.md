@@ -14,6 +14,10 @@ Each used its own disposable job and had a ten-minute run limit. The
 separate process observation after exit allowed up to five minutes. All
 times are UTC on December 15, 2026.
 
+At 02:09:49 the operator verified the original registration for
+`2026.1.0529.7`. At 02:10:24 the operator verified the temporary
+registration for `2024.1.0508.5` before starting the first job.
+
 - The [harness](https://github.com/spatialanalyzer/briosa/commit/fcaedec3027f722620ea63cde82e4ef0e6f472e7)
   has the same tree as [the merged revision](https://github.com/spatialanalyzer/briosa/commit/dab842d694096c09c2e04cc0e959a6334558b146).
 - The frame check used the public API on
@@ -28,6 +32,11 @@ times are UTC on December 15, 2026.
   version and reported readiness for MP work. The frame record contains
   no runtime version reading for the activated SDK. The worker check
   verified the activated SDK version at runtime.
+
+A local monitor checked window responsiveness and process ownership.
+Its labels describe what it could verify. The maintainer authorized
+routine recovery, including checking each untouched job before its
+first preflight and discarding it without saving after a stop.
 
 The startup monitor signaled `unresponsive` for the frame job and
 `attention-required` for the radial job. Both stops preceded preflight
@@ -95,8 +104,8 @@ At 02:15:28 the monitor reported `wrong-owner`. Its progress stream
 still showed step nine pending. The harness recorded a successful
 surface check at step nine and a dispatch at step ten, the first shipped
 positive X trial. These records do not establish the order of the signal
-and that dispatch. The monitor category alone does not establish that
-another owner was present.
+and that dispatch. The monitor could not confirm ownership. That
+does not establish that another owner was present.
 
 The harness record ended at 02:15:59 with an operator stop. Step ten
 was indeterminate. An axis error dialog was visible during recovery.
@@ -106,15 +115,22 @@ and unsigned pair was compared. Whether the trial created a point
 is unknown. Do not repeat it to recover a result.
 
 The immediate count found the application and one SDK process.
-Postflight failed because the SDK was still present. A fresh count
-confirmed it. The job closed without saving. The five-minute observation
-ended at 02:22:30 with no application or bridge processes and one SDK
+The operator acknowledged the axis error dialog. Postflight
+failed because the SDK was still present. A fresh count confirmed
+it. The job closed without saving.
+
+The 300-second observation began at 02:17:29. The observer waited
+500 ms between counts. The last poll finished 480 ms beyond the window, at
+02:22:30, with no application or bridge processes and one SDK
 process still listed. The SDK exited without intervention. A separate
 count at 02:27:44 found no application, SDK or bridge processes. This
 later count leaves the failed postflight and elapsed window on record.
 
-The temporary registration still matched this target at the separate
-clear count. Restoring the original SDK registration was unresolved
-when the first elevation request ended. No further trial ran.
+The first elevation request timed out without changing the registration.
+At 02:30:07 the SDK was still registered to this target. After a second
+request, the original SDK registration was restored and verified at
+02:47:51. No application, SDK or bridge processes remained. No further
+trial ran.
+
 [Further radial investigation](https://github.com/spatialanalyzer/briosa/issues/614)
 would require a different plan and separate approval before any new run.
