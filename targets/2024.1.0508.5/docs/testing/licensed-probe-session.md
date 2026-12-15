@@ -567,9 +567,14 @@ prompt or dialog at a checkpoint, or if SA does not respond, touch nothing
 and create `checkpoints\operator-stop.signal` instead of answering. See
 [Stopping a run without touching SpatialAnalyzer](#stopping-a-run-without-touching-spatialanalyzer).
 
-For probes 60 and 61, wait for each new request file. Confirm that the
-reserved scratch job is still active, SpatialAnalyzer responds and no
-dialog or prompt appeared. Only then write `none`, with no detail words.
+For probes 60 and 61, wait for each new request file. Read the unique
+response filename at the end of that request. Confirm that the reserved
+scratch job is still active, SpatialAnalyzer responds and no dialog or
+prompt appeared. Only then write `none` as a single UTF-8 line with no
+spaces or extra lines. Close the temporary file in the same folder and
+rename it to the requested filename. Allow time for the harness to read
+it before the deadline. A late, unreadable or malformed response stops
+the run. Never reuse an answer from another checkpoint.
 Use `license-prompt-abort` or the license signal for a license prompt.
 For any other prompt, a different or uncertain job, or an unresponsive
 application, use `checkpoints\operator-stop.signal`. Leave SpatialAnalyzer
