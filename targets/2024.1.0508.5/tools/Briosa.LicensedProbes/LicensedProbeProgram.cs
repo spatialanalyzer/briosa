@@ -25,6 +25,7 @@ internal static class LicensedProbeProgram
               Run the associated data check alone with --phase worker --probe 56.
               Run the single-object runtime select check alone with --phase public-api --probe 57.
               Run each axis check alone on a fresh job, --phase public-api --probe 58 or --phase worker --probe 59.
+              Run the opt-in unsigned radial check alone on a fresh job with --phase worker --probe 61.
           A licensed run pauses at operator checkpoints; answer each by writing its response file
           in the checkpoints folder of the output directory.
           To stop a licensed run, leave SpatialAnalyzer untouched and use one method only.

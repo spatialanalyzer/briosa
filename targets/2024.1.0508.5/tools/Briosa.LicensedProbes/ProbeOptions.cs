@@ -232,7 +232,7 @@ internal sealed record ProbeOptions
             !string.Equals(number.ToString(CultureInfo.InvariantCulture), text, StringComparison.Ordinal))
             throw new ProbeUsageException($"{option} takes one probe number from the approved list, for example 12.");
         if (!ProbeCatalog.ProbeNumbers.Contains(text, StringComparer.Ordinal))
-            throw new ProbeUsageException($"{option} named a probe that is not in the approved list (1 to {ProbeCatalog.ProbeNumbers.Count}).");
+            throw new ProbeUsageException($"{option} named a probe that is not in the approved list (1 to 59 and 61).");
         if (ProbeCatalog.RetiredProbeNumbers.Contains(text, StringComparer.Ordinal))
             throw new ProbeUsageException($"{option} named a retired probe; its operation was removed and the plan no longer sends it.");
         if (ProbeCatalog.NotPreparedProbes.TryGetValue(text, out var notPrepared))

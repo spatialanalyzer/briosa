@@ -228,7 +228,7 @@ public sealed class SingleObjectSelectProbeTests
     [InlineData("cannot be combined", "--phase", "public-api", "--dry-run", "--probe", "57", "--exclude-probe", "2")]
     [InlineData("names an opt-in probe", "--phase", "public-api", "--dry-run", "--exclude-probe", "57")]
     [InlineData("selected more than once", "--phase", "public-api", "--dry-run", "--probe", "57", "--probe", "57")]
-    [InlineData("a probe that is not in the approved list (1 to 59)", "--phase", "public-api", "--dry-run", "--probe", "60")]
+    [InlineData("a probe that is not in the approved list (1 to 59 and 61)", "--phase", "public-api", "--dry-run", "--probe", "60")]
     public async Task EveryOtherFormOfTheSelectionIsAUsageErrorBeforeAnyTransport(string message, params string[] arguments)
     {
         var (exit, output, error) = await Program(arguments);

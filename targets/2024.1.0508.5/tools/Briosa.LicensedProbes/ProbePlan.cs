@@ -179,7 +179,13 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("Run each axis check alone on a fresh scratch job.");
         }
 
-        var catalog = SelectSteps(phase, axisCheck
+        var unsignedRadialCheck = selected.Contains(61);
+        if (unsignedRadialCheck && selected.Count != 1)
+        {
+            throw new ProbeUsageException($"Run the unsigned radial check alone (--probe {ProbeCatalog.UnsignedRadialProbe}) on a fresh scratch job.");
+        }
+
+        var catalog = SelectSteps(phase, unsignedRadialCheck ? ProbeCatalog.CreateUnsignedRadialCheck(phase) : axisCheck
             ? ProbeCatalog.CreateAxisCheck(phase)
             : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
         Validate(phase, catalog);
@@ -511,6 +517,11 @@ internal sealed class ProbePlan
             ProbeCatalog.ValidateAxisCheck(phase, steps);
         }
 
+        if (steps.Any(static step => step.Probe == ProbeCatalog.UnsignedRadialProbe))
+        {
+            ProbeCatalog.ValidateUnsignedRadialCheck(phase, steps);
+        }
+
         // A stall step ends its run on purpose (#313): it is the plan's only stall and its
         // last step, so nothing can ever be sent after a stall.
         Require(steps.Count(static step => step.ExpectedStall is not null) <= 1 && steps.Take(steps.Count - 1).All(static step => step.ExpectedStall is null),
@@ -665,15 +676,18 @@ internal sealed class ProbePlan
             // two reviewed operations and labels, and only after the shipped sequence of the same
             // operation, with the same axis, ran in the same plan as its control. Applying the
             // variant above already refused a shipped axis that is not of the other family.
+            // Probe 61 sends no signed name at all: the check of its whole plan above replaces
+            // that control.
             if (step.Variant.SentAxisNameFamily is { } sentFamily)
             {
                 Require(AxisNameVariationApproved(command.OperationId, step.Variant),
                     $"Step '{step.Id}' sends another axis name outside the reviewed operations and labels.");
                 var shippedAxis = CommandVariant.AxisNameOf(step.ShippedCommand, step.Variant.ArgumentLabel!);
                 Require(shippedAxis is { } shipped && shipped.Family != sentFamily &&
+                    (step.Probe == ProbeCatalog.UnsignedRadialProbe ||
                     step.Prerequisites.Any(prerequisite => byId[prerequisite].Variant.Kind == VariantKind.Shipped &&
                         string.Equals(byId[prerequisite].ShippedCommand.OperationId, command.OperationId, StringComparison.Ordinal) &&
-                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis),
+                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis)),
                     $"Step '{step.Id}' sends another axis name without the shipped sequence of the same operation and axis as an earlier control.");
             }
 
@@ -1029,7 +1043,7 @@ internal sealed class ProbePlan
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
         }
 
-        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
+        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe or ProbeCatalog.UnsignedRadialProbe))
         {
             text.Append(CultureInfo.InvariantCulture,
                 $"Run alone on a fresh disposable job. Never dismiss a dialog. In the output directory, create " +

@@ -299,7 +299,7 @@ internal static class ProbeSession
         {
             // A failed control can leave a healthy worker. Once this standalone
             // run has stopped, disposal must not send it a graceful Stop.
-            if (record.StopReason is not null && plan.Phase == ProbePhase.Worker && plan.SelectedProbes is [59])
+            if (record.StopReason is not null && plan.Phase == ProbePhase.Worker && plan.SelectedProbes is [59 or 61])
                 transport.Abandon();
 
             return WithLicensePrecedence(WithOperatorStop(Describe(record, plan), operatorStop, transport), licenseAbort, transport);
@@ -319,6 +319,7 @@ internal static class ProbeSession
         }
 
         var startingFrame = plan.Steps.Any(static step => step.Probe == ProbeCatalog.FramePointProbe) ? new StartingFrame() : null;
+        var unsignedRadial = plan.Steps.Any(static step => step.Probe == ProbeCatalog.UnsignedRadialProbe) ? new UnsignedRadialRun() : null;
         var history = new Dictionary<string, ProbeOutcome>(StringComparer.Ordinal);
         var created = new HashSet<string>(StringComparer.Ordinal);
         string? stoppedAt = null;
@@ -395,6 +396,11 @@ internal static class ProbeSession
             if (step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe)
             {
                 outcome = AxisEvidence.Observe(step, outcome);
+            }
+
+            if (unsignedRadial is not null)
+            {
+                outcome = unsignedRadial.Observe(step, outcome);
             }
 
             if (step.Probe is ProbeCatalog.AssociatedDataReadProbe or ProbeCatalog.SingleObjectSelectProbe)
