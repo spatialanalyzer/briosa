@@ -76,7 +76,9 @@ is known to be empty. A getter fault still fails the call. Loss of the
 worker before its reply can leave completion unknown.
 
 The observation came from a plane fit on each release. The proposed
-handling still needs its own licensed validation. See the exact examples
+handling still needs its own licensed validation. Discovery reports
+`FIXTURE_PENDING` for the operation, so validated-only searches omit
+both modes. Admission is unchanged. See the exact examples
 for [SA 2024](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)
 and [SA 2026](../../targets/2026.1.0529.7/docs/operations/relationship-associated-data.md).
 

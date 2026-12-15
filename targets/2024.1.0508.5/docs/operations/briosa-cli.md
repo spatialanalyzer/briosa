@@ -94,10 +94,13 @@ refuses earlier releases with the outcome `server_incompatible`. For Servers
 0.7.0 through 0.13.1 the diagnostic is `server-compatibility-major-unsupported`.
 Releases before 0.7.0 omit the compatibility field, so the diagnostic is
 `server-compatibility-missing`. The envelope's `server` member still
-carries the claims that release made, and `guidance` says
-to use the `Briosa.Cli.exe` from the server's own package. A grant does not
-change the refusal. A lifecycle command given `--allow` ends after the same
-discovery read, before any lifecycle request.
+carries the claims that release made. A grant does not change the refusal.
+A lifecycle command given `--allow` ends after the same discovery read,
+before any lifecycle request.
+
+As `guidance` explains, a bundled `Briosa.Cli.exe` works with the server in
+its own package. For SpatialAnalyzer `2024.1.0508.5`, the first package
+with a CLI was Server 0.13.0. Earlier packages have no bundled CLI.
 
 This CLI refuses Server 0.13.1 before sending an operation. With the CLI
 bundled with 0.13.1, omit `allow_partial_results`. Both `true` and `false`
