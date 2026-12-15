@@ -2870,11 +2870,13 @@ transfer one target's observations to the other target.
 
 ## Frame and radial checks
 
-Each check needs separate approval and a fresh disposable job. The
-[session 7 record](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md)
-holds this target's licensed results from 15 December 2026 UTC. The frame
-check completed. The radial check stopped at its first trial and leaves its
-comparison unanswered. In session 6 the unsigned frame copies returned MP code 2
+Each check needs separate approval and a fresh disposable job.
+In [session 7](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md),
+the point readings showed the requested reversal for all three copies
+on this target. The first radial trial stopped with unknown completion.
+Do not repeat that trial to recover a result.
+
+In session 6 the unsigned frame copies returned MP code 2
 but the transforms did not identify the reversal. The signed copies failed.
 The monitor reported `attention-required` while the parallel step was pending.
 That step returned MP code 2. The trigger is unknown. The run stopped before
