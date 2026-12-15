@@ -31,7 +31,7 @@ public sealed class DiagnosticVocabularyTests
         Assert.Equal(watchdog ? 11 : 6, run.ExitCode);
         Assert.Equal(outcome, run.Outcome);
         Assert.Equal(code, run.DiagnosticCode);
-        Assert.Equal(FailureKind(watchdog), run.Envelope["failure"]!["kind"]!.GetValue<string>());
+        Assert.Equal(FailureKind(code, watchdog), run.Envelope["failure"]!["kind"]!.GetValue<string>());
         Assert.Equal(Disposition(watchdog), run.Execution["disposition"]!.GetValue<string>());
         Assert.Equal(Recovery(code, watchdog), run.Execution["recovery_guidance"]!.GetValue<string>());
         Assert.Equal(watchdog, CallOutcomeTests.Warnings(run).Contains("outcome-unknown"));
@@ -57,7 +57,7 @@ public sealed class DiagnosticVocabularyTests
         McpQueryOutcomeTests.AssertResult(result, outcome, isError: !watchdog, doNotRetry: watchdog);
         Assert.Null(result.Data["result_file"]);
         Assert.Equal(code, ordinary.DiagnosticCode);
-        Assert.Equal(FailureKind(watchdog), result.Structured["failure"]!["kind"]!.GetValue<string>());
+        Assert.Equal(FailureKind(code, watchdog), result.Structured["failure"]!["kind"]!.GetValue<string>());
         Assert.Equal(Disposition(watchdog), result.Execution["disposition"]!.GetValue<string>());
         Assert.Equal(Recovery(code, watchdog), result.Execution["recovery_guidance"]!.GetValue<string>());
         Assert.Equal(watchdog, result.Warnings.Contains("outcome-unknown"));
@@ -136,9 +136,13 @@ public sealed class DiagnosticVocabularyTests
         return FakeReply.FromRpcException(reply!.Error!);
     }
 
-    private static string FailureKind(bool watchdog) => watchdog
-        ? "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT"
-        : "OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE";
+    // A retired generation is the worker's failure, whatever its last connection reported.
+    private static string FailureKind(string code, bool watchdog) => (code, watchdog) switch
+    {
+        (_, true) => "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT",
+        ("sdk-recovery-required", _) => "OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE",
+        _ => "OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE"
+    };
 
     private static string Disposition(bool watchdog) => watchdog
         ? "EXECUTION_DISPOSITION_STARTED_OUTCOME_UNKNOWN"
@@ -147,7 +151,7 @@ public sealed class DiagnosticVocabularyTests
     private static string Recovery(string code, bool watchdog) => (code, watchdog) switch
     {
         ("sa-modal-dialog-open", _) => "RECOVERY_GUIDANCE_OPERATOR_INTERVENTION_REQUIRED",
-        (_, true) => "RECOVERY_GUIDANCE_WORKER_REPLACEMENT",
+        (_, true) or ("sdk-recovery-required", _) => "RECOVERY_GUIDANCE_WORKER_REPLACEMENT",
         _ => "RECOVERY_GUIDANCE_WAIT_FOR_READINESS"
     };
 }

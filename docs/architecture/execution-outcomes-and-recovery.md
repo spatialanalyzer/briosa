@@ -306,6 +306,67 @@ dialogs become an immediate MP failure on both targets, while operator prompts
 still worked. SpatialAnalyzer keeps the mode across restarts and has no getter
 for it. See each target's Windows package guide.
 
+### Calls refused on a retired generation
+
+> **Proposed for Server 0.14.0.** This subsection describes a change that is
+> not in a published release. Server 0.13.1 behavior is stated in its last
+> paragraph.
+
+A watchdog expiry, a worker failure, or a failed start can retire a generation,
+and nothing restarts a retired generation. The supervisor refuses every later
+MP call on that generation before dispatch, and it refuses a call that was
+queued behind an interrupted one in the same way. `GetSpatialAnalyzerSdkState`
+reports `sdk_state` `FAULTED` and `recovery_state` `RECOVERY_AVAILABLE` for as
+long as explicit recovery can replace the generation. In that state the refusal
+is one fixed combination.
+
+| Field | Value |
+| --- | --- |
+| gRPC status | `Unavailable` |
+| Failure kind | `WorkerUnavailable` |
+| Diagnostic code | `sdk-recovery-required` |
+| Execution disposition | `NotStarted` |
+| Recovery guidance | `WorkerReplacement` |
+| Replay guidance | `MayReplay` |
+| Worker generation | The retired generation |
+
+`WorkerReplacement` names the action that clears the refusal. Waiting does not
+clear it, because readiness cannot return on a retired generation. The lifecycle
+owner reads the lifecycle state and sends `RecoverSpatialAnalyzerSdk` with the
+reported generation and mode `REPLACE_WITHOUT_REPLAY`. A request that names
+another generation fails with `Aborted` and `sdk-generation-stale` and changes
+nothing. The replacement generation starts disconnected, so a call sent before
+the next Connect is refused with `WaitForReadiness`, as after any start.
+
+`NotStarted` and `MayReplay` describe the refused call only. That call never
+reached the worker, so its caller may send it again once a replacement
+generation is ready. A call that was interrupted when the generation was
+retired keeps its own `StartedOutcomeUnknown` outcome and its own replay
+guidance. Recovery never sends it again, and `last_incident` in the lifecycle
+state keeps its record after the replacement. First-party clients send neither
+call again automatically.
+
+The pairing holds in both directions. An MP refusal carries
+`sdk-recovery-required` only in this combination, and a call that did not start
+names `WorkerReplacement` only with this diagnostic. The failure kind is
+`WorkerUnavailable` whatever connection state the retired generation last
+reported, because the refusal is no finding about SpatialAnalyzer.
+
+A refusal that recovery cannot clear keeps the guidance it has in Server
+0.13.1. Each row below is `Unavailable` with `NotStarted` and `MayReplay`.
+
+| State | Lifecycle `recovery_state` | MP refusal |
+| --- | --- | --- |
+| Never started, or stopped | `NOT_REQUIRED` | `WorkerUnavailable` with `WaitForReadiness` |
+| Started and disconnected | `NOT_REQUIRED` | `SpatialAnalyzerUnavailable` with `WaitForReadiness` |
+| Operator hold on the connection, such as a quarantined target | `OPERATOR_ACTION_REQUIRED` | `SpatialAnalyzerUnavailable` with `OperatorInterventionRequired` |
+| Worker exit unconfirmed, or resources unreleased | `OPERATOR_ACTION_REQUIRED` | Unchanged, and never `WorkerReplacement` |
+
+Server 0.13.1 already reports `sdk-recovery-required` for the same refused
+calls. It pairs the code with `WaitForReadiness` and with the failure kind
+`SpatialAnalyzerUnavailable` or `WorkerUnavailable`, so a client of Server
+0.13.1 learns from the diagnostic code alone that recovery is required.
+
 ## Replay safety
 
 Every handwritten operation has an explicit exact-target replay-safety
