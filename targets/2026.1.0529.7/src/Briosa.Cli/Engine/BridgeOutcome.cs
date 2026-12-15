@@ -7,7 +7,10 @@ namespace Briosa.Cli.Engine;
 /// </summary>
 internal enum BridgeOutcome
 {
-    /// <summary>The command did what it was asked; for <c>call</c>, MP code 2 with every output retrieved.</summary>
+    /// <summary>
+    /// The command did what it was asked; for <c>call</c>, MP code 2 with every output retrieved, or the one
+    /// reviewed reply whose refused getters the <c>output-getters-refused</c> warning names.
+    /// </summary>
     Succeeded,
 
     /// <summary>The command line could not be read. Nothing was sent.</summary>

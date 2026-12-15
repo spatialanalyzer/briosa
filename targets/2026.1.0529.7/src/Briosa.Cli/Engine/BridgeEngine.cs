@@ -449,7 +449,8 @@ internal sealed partial class BridgeEngine
         // that serves mutating operations must keep this true for them.
         var call = new MpCallContext(request.OperationId, capability.FullyQualifiedMethod,
             BridgeContract.ReadOnlyCallerRestriction, method.OutputType, capability.ReplaySafety,
-            CodeFourMayBeFailure: tier != BridgeTier.ReadOnly);
+            CodeFourMayBeFailure: tier != BridgeTier.ReadOnly,
+            AllowPartialResults: parsed.Message is GetRelationshipAssociatedDataRequest { AllowPartialResults: true });
         return await SendAsync(envelope, connection, call, method, parsed.Message!, request, output, data,
             cancellationToken).ConfigureAwait(false);
     }

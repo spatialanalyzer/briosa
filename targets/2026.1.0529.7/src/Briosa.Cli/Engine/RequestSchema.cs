@@ -93,6 +93,14 @@ internal static class RequestSchema
         var note = field.RealContainingOneof is { } oneof
             ? "Member of oneof " + oneof.Name + ": set at most one of its fields."
             : field.HasPresence && field.FieldType != FieldType.Message ? PresenceDescription : null;
+        if (ReferenceEquals(field.ContainingType, GetRelationshipAssociatedDataRequest.Descriptor) &&
+            field.FieldNumber == GetRelationshipAssociatedDataRequest.AllowPartialResultsFieldNumber)
+        {
+            note = "Briosa result handling only. Omit or set false to require every output. " +
+                "True also accepts MP code 2 with the type and individual points when the SDK refuses point_groups, " +
+                "point_clouds and objects. Their failed rows mean those lists are unknown. Do not retry.";
+        }
+
         if (note is not null)
         {
             schema["description"] = schema["description"] is { } existing

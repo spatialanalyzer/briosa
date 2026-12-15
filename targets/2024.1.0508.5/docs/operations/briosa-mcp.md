@@ -415,6 +415,20 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
+The proposed Server 0.14.0 change keeps relationship reads strict by default.
+Only for `relationship_operations.get_relationship_associated_data`, a caller
+can set `allow_partial_results` to `true` **inside the query's `request`**.
+See the [example request](relationship-associated-data.md#opting-in-for-one-read).
+The [CLI's evidence checks](briosa-cli.md#ok-results) apply to each query.
+Omitting the field or sending `false` keeps `outputs_incomplete` for three
+refused getters. An older server can return that failure even with opt-in.
+An unsolicited incomplete success gives `completion_evidence_unavailable`.
+
+An accepted incomplete read keeps all five output rows, the warning naming
+the three undelivered lists and `mcp.do_not_retry=true`, including when
+`keep_result_local` is set or the inline limit sends the result to a file.
+Treat those three lists as unknown. A retrieved empty list has a `RETRIEVED` row.
+
 The following table and notice rules cover the five original tools. Lifecycle
 outcomes and notices are described under [SDK lifecycle grant](#sdk-lifecycle-grant)
 and [application lifecycle grant](#application-lifecycle-grant).
@@ -425,7 +439,8 @@ when Briosa established that nothing ran:
 
 | `outcome` | `isError` | `mcp.do_not_retry` | The notice starts |
 | --- | --- | --- | --- |
-| `succeeded` | false | false | `Completed: …` for `briosa_query`, `Succeeded.` otherwise. For `briosa_query` the operation ran once and completed with MP code 2 and every output retrieved: its outcome is known, so `do_not_retry` is false. Calling it again runs it again. |
+| `succeeded` | false | false | `Completed: …` for an ordinary `briosa_query` with MP code 2 and all outputs retrieved, `Succeeded.` for discovery. Calling a query again runs it again. |
+| `succeeded` with `output-getters-refused` | false | true | `DO NOT RETRY. The operation completed with MP code 2, and the relationship type and the individual points were retrieved. …` The notice names the three lists the SDK did not deliver. See [relationship associated data](relationship-associated-data.md). |
 | `partial_success` | false | true | `DO NOT RETRY. The operation completed with MP code 4 (partial success) …` |
 | `outputs_incomplete` | false | true | `DO NOT RETRY. The operation completed, but at least one output … was not delivered …` |
 | `mp_failed` | false | true | `DO NOT RETRY. The operation ran in SpatialAnalyzer and did not succeed …` |
@@ -906,5 +921,8 @@ SDK advertises a `logging` capability; this server sends no log messages through
   read-only queries and lifecycle changes alike. It is a separate, separately
   authorized step. Until then, the tools are validated against fakes only; see
   [validation on this target](briosa-cli.md#validation-on-this-target).
+- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
+  through `briosa_query`. Until then that result is at-risk: its handling is
+  covered by portable tests only.
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.

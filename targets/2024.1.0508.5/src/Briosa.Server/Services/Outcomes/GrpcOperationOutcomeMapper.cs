@@ -37,7 +37,8 @@ internal static class GrpcOperationOutcomeMapper
         string operationId,
         ReplaySafety replaySafety,
         IReadOnlyList<OperationOutputContract> outputs,
-        bool callerDeadlineExceeded)
+        bool callerDeadlineExceeded,
+        bool allowPartialResults = false)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
@@ -176,6 +177,21 @@ internal static class GrpcOperationOutcomeMapper
         if (successfulDetails.OutputRetrievals.Any(detail =>
             detail.State == OutputRetrievalState.Failed))
         {
+            // One opted-in read returns what was retrieved. The refused getters stay
+            // reported as failed, under their own code (#556).
+            if (allowPartialResults &&
+                outcome.DiagnosticCode == ReviewedOutputGetterRefusals.RetrievalFailure &&
+                ReviewedOutputGetterRefusals.Accepts(operationId, outputs, execution))
+            {
+                foreach (var refused in successfulDetails.OutputRetrievals.Where(detail =>
+                    detail.State == OutputRetrievalState.Failed))
+                {
+                    refused.DiagnosticCode = ReviewedOutputGetterRefusals.DiagnosticCode;
+                }
+
+                return new SuccessfulOperationExecution(execution, successfulDetails);
+            }
+
             throw CreateFailure(
                 StatusCode.DataLoss,
                 operationId,

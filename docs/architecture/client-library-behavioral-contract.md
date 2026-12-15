@@ -234,6 +234,41 @@ never collapsed into one state.
 The language contracts own concrete domain-model, enum, named-result, optional,
 integer, iterable, and collection types.
 
+### Opting in to incomplete relationship data
+
+The proposed Server 0.14.0 contract keeps `GetRelationshipAssociatedData`
+strict by default. The .NET, JavaScript and Python 0.5.x results and completion
+observers cannot distinguish three refused getters from three retrieved empty
+lists. Existing calls keep their signatures, result types and failure behavior.
+Omitting `allow_partial_results` or sending `false` leaves the reviewed refusal
+case a typed `OutputRetrievalFailure` with no result. A strict call must treat
+an unexpected `OK` with failed rows as a protocol-contract failure.
+
+These rules apply to first-party clients offering incomplete reads.
+
+- Expose a distinct, explicit per-call opt-in. Only that call sends
+  `allow_partial_results = true`. This is a Briosa result handling option.
+  It changes no MP input and has no effect on MP code 4 or its observer.
+- Validate the five ordered output rows and the values against the
+  [reviewed pattern](execution-outcomes-and-recovery.md#refused-list-getters-on-one-reviewed-read).
+  An ordinary success has five `Retrieved` rows without diagnostics. The only
+  accepted incomplete result has MP code 2 and two `Retrieved` rows without
+  diagnostics for the nonblank type and a nonempty list of individual points.
+  Every point has a nonblank target name. The last three wire lists must be
+  empty with `Failed` rows carrying `sdk-output-getter-refused`. Reject
+  inconsistent evidence.
+- Return the retrieved values and expose each output's name, state and
+  diagnostic alongside them. Represent undelivered `point_groups`,
+  `point_clouds` and `objects` as unavailable in the opted-in result. Preserve
+  a retrieved list with no entries as an empty collection. Python uses
+  `None` for an unavailable list and `()` for an empty one. JavaScript uses
+  `undefined` and `[]` respectively. .NET uses `null` and an empty collection.
+  The CLI and MCP retain the wire result, the output rows and a warning
+  naming the undelivered lists.
+- An older server can ignore the field and return its normal typed failure.
+  Propagate that failure. Never retry, issue a fallback read or infer empty
+  lists from a refusal.
+
 ## Reviewed fixed defaults
 
 When the shared command contract declares a reviewed fixed MP default, every

@@ -4,6 +4,7 @@ using Briosa.Server.Services;
 using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
+using Microsoft.Extensions.Logging.Abstractions;
 using Api = global::Briosa;
 
 namespace Briosa.Server.Tests;
@@ -19,6 +20,10 @@ namespace Briosa.Server.Tests;
 /// <item>Get tells a list getter that returned false from one that returned a value the
 /// worker could not decode, in the private worker result only. Both still fail the public
 /// call: neither is reported as an empty list.</item>
+/// <item>One reviewed pattern can return a result on explicit opt-in. After MP code 2, with a relationship
+/// type and at least one individual point, the three object list getters each returned false.
+/// The result holds the type and the points, leaves the three lists empty and reports each
+/// of them as failed, with its own code. Every other pattern fails as before.</item>
 /// </list>
 /// </summary>
 public sealed class RelationshipAssociatedDataGrpcTests
@@ -27,6 +32,9 @@ public sealed class RelationshipAssociatedDataGrpcTests
     private const string GetterRefused = nameof(WorkerUnavailableOutputReason.GetterRefused);
     private const string ValueMalformed = nameof(WorkerUnavailableOutputReason.ValueMalformed);
     private const string SdkCallFaulted = nameof(WorkerUnavailableOutputReason.SdkCallFaulted);
+
+    // The code of each refused getter in the reviewed result, and of no failure.
+    private const string RefusedCode = "sdk-output-getter-refused";
 
     private static readonly string[] ListFields = ["individual_points", "point_groups", "point_clouds", "objects"];
 
@@ -212,8 +220,8 @@ public sealed class RelationshipAssociatedDataGrpcTests
             "objects.values.object_type", Api.RequestFieldConstraint.SupportedChoice).ConfigureAwait(true);
     }
 
+    // With Individual Points as the one list retrieved, this is the reviewed pattern (below).
     [Theory]
-    [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
@@ -270,7 +278,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
     {
         var refused = GetScript();
         var malformed = GetScript();
-        foreach (var label in ListLabels[1..])
+        foreach (var label in ListLabels)
         {
             refused.Getters[label] = SdkGetter.Refuses;
             malformed.Getters[label] = SdkGetter.Delivers(new object[] { 42 });
@@ -283,8 +291,308 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal(refusedFailure.StatusCode, malformedFailure.StatusCode);
         Assert.Equal(refusedFailure.Status.Detail, malformedFailure.Status.Detail);
         Assert.Equal(ErrorOf(refusedFailure), ErrorOf(malformedFailure));
-        Assert.Equal([null, null, GetterRefused, GetterRefused, GetterRefused], Reasons(refusedWorker));
-        Assert.Equal([null, null, ValueMalformed, ValueMalformed, ValueMalformed], Reasons(malformedWorker));
+        Assert.Equal([null, GetterRefused, GetterRefused, GetterRefused, GetterRefused], Reasons(refusedWorker));
+        Assert.Equal([null, ValueMalformed, ValueMalformed, ValueMalformed, ValueMalformed], Reasons(malformedWorker));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task GetWithoutOptInKeepsTheOutputFailureForThreeRefusedGetters(bool? allowPartialResults)
+    {
+        var (worker, exception) = await GetFailsAsync(ReviewedScript(), allowPartialResults).ConfigureAwait(true);
+
+        AssertOutputRetrievalFailure(exception, [true, true, false, false, false]);
+        Assert.Equal(Api.ReplayGuidance.DoNotReplay, ErrorOf(exception).ReplayGuidance);
+        Assert.Equal([null, null, GetterRefused, GetterRefused, GetterRefused], Reasons(worker));
+        AssertEveryGetterWasCalledOnce(worker);
+    }
+
+    [Fact]
+    public async Task OverlappingCallsBindTheirOwnChoiceBeforeDispatch()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new AdapterWorker(ReviewedScript(), release.Task);
+        var service = new RelationshipOperationsService(new OperationExecutor(worker,
+            new OperationAuditLogger(NullLogger<OperationAuditLogger>.Instance), TimeProvider.System));
+        var strict = GetRequest();
+        var optedIn = GetRequest(true);
+        Task<Api.GetRelationshipAssociatedDataResult> Read(Api.GetRelationshipAssociatedDataRequest request) =>
+            service.GetRelationshipAssociatedData(request, new InMemoryServerCallContext(
+                GetRelationshipAssociatedDataOperation.Descriptor.FullyQualifiedMethod, Deadline, CancellationToken.None));
+
+        // Hold both replies until the original requests say the opposite of what was sent.
+        var first = Read(strict);
+        var second = Read(optedIn);
+        Assert.Equal(2, worker.Commands.Count);
+        strict.AllowPartialResults = true;
+        optedIn.ClearAllowPartialResults();
+        release.SetResult();
+
+        var failure = await Assert.ThrowsAsync<RpcException>(() => first).ConfigureAwait(true);
+        AssertOutputRetrievalFailure(failure, [true, true, false, false, false]);
+        var result = await second.ConfigureAwait(true);
+        Assert.Equal(3, result.Execution.OutputRetrievals.Count(row => row.DiagnosticCode == RefusedCode));
+        Assert.Equal(worker.SdkCalls[0], worker.SdkCalls[1]);
+    }
+
+    [Fact]
+    public async Task GetWithOptInReturnsThePointsAndReportsTheThreeRefusedGetters()
+    {
+        var worker = new AdapterWorker(ReviewedScript());
+        var host = await StartAsync(worker).ConfigureAwait(true);
+        await using var running = host.ConfigureAwait(true);
+
+        var result = await Client(host).GetRelationshipAssociatedDataAsync(GetRequest(true), deadline: Deadline);
+
+        // What was retrieved is returned as it was.
+        Assert.Equal("Geometry Fit", result.AssociatedData.RelationshipType);
+        Assert.Equal(
+            [("Points", "Group A", "P2"), ("Points", "Group A", "P1")],
+            result.AssociatedData.IndividualPoints.Select(static point => (point.CollectionName, point.GroupName, point.TargetName)));
+
+        // The three lists are empty, and the details say that the SDK did not deliver them.
+        Assert.Empty(result.AssociatedData.PointGroups);
+        Assert.Empty(result.AssociatedData.PointClouds);
+        Assert.Empty(result.AssociatedData.Objects);
+        Assert.Equal((Api.MpExecutionState.Succeeded, 2), (result.Execution.State, result.Execution.MpResultCode));
+        Assert.Equal(
+            [
+                ("relationship_type", Api.OutputRetrievalState.Retrieved, false, string.Empty),
+                ("individual_points", Api.OutputRetrievalState.Retrieved, false, string.Empty),
+                ("point_groups", Api.OutputRetrievalState.Failed, true, RefusedCode),
+                ("point_clouds", Api.OutputRetrievalState.Failed, true, RefusedCode),
+                ("objects", Api.OutputRetrievalState.Failed, true, RefusedCode)
+            ],
+            result.Execution.OutputRetrievals.Select(static output =>
+                (output.FieldName, output.State, output.HasDiagnosticCode, output.DiagnosticCode)));
+
+        // One command, each getter called once, and the private result keeps the SDK's refusals.
+        Assert.Equal(GetRelationshipAssociatedDataOperation.Descriptor.OperationId, Assert.Single(worker.Commands).OperationId);
+        Assert.Equal([null, null, GetterRefused, GetterRefused, GetterRefused], Reasons(worker));
+        AssertEveryGetterWasCalledOnce(worker);
+    }
+
+    // Each case differs from the reviewed pattern in one respect.
+    public static TheoryData<string> PatternsBesideTheReviewedOne() =>
+    [
+        "mp-code-4",
+        "individual-points-empty", "individual-points-buffer-untouched", "individual-point-without-target",
+        "individual-points-refused", "individual-points-malformed",
+        "relationship-type-empty", "relationship-type-blank", "relationship-type-refused",
+        "point-groups-empty", "point-clouds-empty", "objects-empty",
+        "point-groups-with-entries", "point-clouds-with-entries", "objects-with-entries",
+        "point-groups-malformed", "point-clouds-malformed", "objects-malformed"
+    ];
+
+    [Theory]
+    [MemberData(nameof(PatternsBesideTheReviewedOne))]
+    public async Task GetWithAnyPatternBesideTheReviewedOneKeepsItsFailure(string pattern)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+        var script = ReviewedScript(pattern == "mp-code-4" ? 4 : 2);
+        bool[] retrieved = [true, true, false, false, false];
+        string?[] reasons = [null, null, GetterRefused, GetterRefused, GetterRefused];
+        void Change(int output, SdkGetter getter, bool isRetrieved, string? reason)
+        {
+            script.Getters[output == 0 ? "Relationship Type" : ListLabels[output - 1]] = getter;
+            retrieved[output] = isRetrieved;
+            reasons[output] = reason;
+        }
+
+        var list = pattern.StartsWith("point-groups", StringComparison.Ordinal) ? 2
+            : pattern.StartsWith("point-clouds", StringComparison.Ordinal) ? 3 : 4;
+        switch (pattern)
+        {
+            case "mp-code-4":
+                break;
+            case "individual-points-empty":
+                Change(1, SdkGetter.DeliversList(), true, null);
+                break;
+            case "individual-points-buffer-untouched":
+                Change(1, SdkGetter.LeavesBuffer, true, null);
+                break;
+            case "individual-point-without-target":
+                Change(1, SdkGetter.DeliversList("Points::Group A::P1", "Points::Group A::"), true, null);
+                break;
+            case "individual-points-refused":
+                Change(1, SdkGetter.Refuses, false, GetterRefused);
+                break;
+            case "individual-points-malformed":
+                Change(1, SdkGetter.DeliversList("Points::Group A"), false, ValueMalformed);
+                break;
+            case "relationship-type-empty":
+                Change(0, SdkGetter.Delivers(string.Empty), true, null);
+                break;
+            case "relationship-type-blank":
+                Change(0, SdkGetter.Delivers("  "), true, null);
+                break;
+            case "relationship-type-refused":
+                Change(0, SdkGetter.Refuses, false, "None");
+                break;
+            case "point-groups-empty" or "point-clouds-empty" or "objects-empty":
+                Change(list, SdkGetter.DeliversList(), true, null);
+                break;
+            case "point-groups-with-entries" or "point-clouds-with-entries" or "objects-with-entries":
+                Change(list, SdkGetter.DeliversList("Objects::O1::Sphere"), true, null);
+                break;
+            default:
+                Change(list, SdkGetter.Delivers(new object[] { 42 }), false, ValueMalformed);
+                break;
+        }
+
+        foreach (var allowPartialResults in new bool?[] { null, true })
+        {
+            var (worker, exception) = await GetFailsAsync(script, allowPartialResults).ConfigureAwait(true);
+
+            // No row carries the reviewed result's code, even with opt-in.
+            AssertOutputRetrievalFailure(exception, retrieved, pattern == "mp-code-4" ? 4 : 2);
+            Assert.Equal("SpatialAnalyzer did not return every requested output.", exception.Status.Detail);
+            Assert.Equal(Api.ReplayGuidance.DoNotReplay, ErrorOf(exception).ReplayGuidance);
+            Assert.Equal(reasons, Reasons(worker));
+            AssertEveryGetterWasCalledOnce(worker);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task GetWithAFaultedObjectListGetterBesideTwoRefusedStaysAnSdkCallFault(bool? allowPartialResults)
+    {
+        var script = ReviewedScript();
+        script.Getters["Objects"] = SdkGetter.Throws(ComFault());
+
+        var (worker, exception) = await GetFailsAsync(script, allowPartialResults).ConfigureAwait(true);
+
+        Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
+        var error = ErrorOf(exception);
+        Assert.Equal(
+            (Api.OperationFailureKind.SdkCallFaulted, "sdk-output-getter-faulted", Api.ExecutionDisposition.Completed),
+            (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
+        Assert.Equal(
+            [
+                ("relationship_type", Api.OutputRetrievalState.Retrieved, string.Empty),
+                ("individual_points", Api.OutputRetrievalState.Retrieved, string.Empty),
+                ("point_groups", Api.OutputRetrievalState.Failed, "sdk-output-retrieval-failed"),
+                ("point_clouds", Api.OutputRetrievalState.Failed, "sdk-output-retrieval-failed"),
+                ("objects", Api.OutputRetrievalState.Failed, "sdk-output-getter-faulted")
+            ],
+            error.MpExecution.OutputRetrievals.Select(static output => (output.FieldName, output.State, output.DiagnosticCode)));
+        Assert.Equal([null, null, GetterRefused, GetterRefused, SdkCallFaulted], Reasons(worker));
+    }
+
+    // Results the scripted SDK cannot produce, given to the mapper as the supervisor would
+    // receive them. Each is the reviewed result with one difference.
+    public static TheoryData<string> ResultsBesideTheReviewedOne() =>
+    [
+        "another-operation", "another-field-name", "outputs-withheld",
+        "reason-none", "reason-sdk-call-faulted", "reason-encoding-rejected", "reason-value-malformed",
+        "point-without-collection", "point-without-group"
+    ];
+
+    [Fact]
+    public void TheMapperReturnsTheReviewedResultWithTheRefusedGettersReportedAsFailed()
+    {
+        var completed = Map(GetRelationshipAssociatedDataOperation.Descriptor.OperationId,
+            GetRelationshipAssociatedDataOperation.OutputContracts, ReviewedResult(ReviewedOutputs()));
+        var result = GetRelationshipAssociatedDataOperation.CreateResult(completed);
+
+        Assert.Equal(
+            [
+                ("relationship_type", Api.OutputRetrievalState.Retrieved, string.Empty),
+                ("individual_points", Api.OutputRetrievalState.Retrieved, string.Empty),
+                ("point_groups", Api.OutputRetrievalState.Failed, RefusedCode),
+                ("point_clouds", Api.OutputRetrievalState.Failed, RefusedCode),
+                ("objects", Api.OutputRetrievalState.Failed, RefusedCode)
+            ],
+            result.Execution.OutputRetrievals.Select(static output => (output.FieldName, output.State, output.DiagnosticCode)));
+        Assert.Equal("P1", Assert.Single(result.AssociatedData.IndividualPoints).TargetName);
+        Assert.Empty(result.AssociatedData.PointGroups);
+        Assert.Empty(result.AssociatedData.PointClouds);
+        Assert.Empty(result.AssociatedData.Objects);
+    }
+
+    [Theory]
+    [InlineData("sdk-output-getter-faulted", null)]
+    [InlineData("worker-output-encoding-rejected", null)]
+    [InlineData("sdk-output-retrieval-failed", "worker-output-encoding-rejected")]
+    [InlineData("sdk-output-getter-faulted", "sdk-output-retrieval-failed")]
+    public void TheThreeRefusalsCannotMaskAContradictoryDiagnostic(string executionCode, string? responseCode)
+    {
+        var execution = new WorkerMpResultAvailable(2, 1, ReviewedOutputs(), executionCode);
+        var exception = Assert.Throws<RpcException>(() => Map(
+            GetRelationshipAssociatedDataOperation.Descriptor.OperationId,
+            GetRelationshipAssociatedDataOperation.OutputContracts, execution, responseCode));
+
+        Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
+        var error = ErrorOf(exception);
+        Assert.Equal(
+            (Api.OperationFailureKind.OutputRetrievalFailure, executionCode, Api.ExecutionDisposition.Completed),
+            (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
+        Assert.DoesNotContain(error.MpExecution.OutputRetrievals, static row => row.DiagnosticCode == RefusedCode);
+    }
+
+    [Theory]
+    [MemberData(nameof(ResultsBesideTheReviewedOne))]
+    public void TheMapperKeepsTheFailureOfEveryResultBesideTheReviewedOne(string difference)
+    {
+        var operationId = GetRelationshipAssociatedDataOperation.Descriptor.OperationId;
+        IReadOnlyList<OperationOutputContract> contracts = GetRelationshipAssociatedDataOperation.OutputContracts;
+        var outputs = ReviewedOutputs();
+        WorkerMpExecutionResult execution;
+        var code = "sdk-output-retrieval-failed";
+        WorkerMpOutputValue WithReason(WorkerUnavailableOutputReason reason) =>
+            new WorkerUnavailableOutput("Point Clouds", WorkerMpValueKind.CollectionObjectNameList, reason: reason);
+        WorkerMpOutputValue Points(string? collection, string? group) =>
+            new WorkerRetrievedOutput("Individual Points", WorkerMpValueKind.PointNameList,
+                new WorkerPointNameListValue([new WorkerPointNameValue(collection!, group!, "P1")]));
+        switch (difference)
+        {
+            case "another-operation":
+                operationId = GetPointsToPointsRelationshipAssociatedDataOperation.Descriptor.OperationId;
+                break;
+            case "another-field-name":
+                contracts = [.. contracts.Take(4), contracts[4] with { FieldName = "other_objects" }];
+                break;
+            case "reason-none":
+                outputs[3] = WithReason(WorkerUnavailableOutputReason.None);
+                break;
+            case "reason-sdk-call-faulted":
+                outputs[3] = WithReason(WorkerUnavailableOutputReason.SdkCallFaulted);
+                break;
+            case "reason-encoding-rejected":
+                outputs[3] = WithReason(WorkerUnavailableOutputReason.EncodingRejected);
+                break;
+            case "reason-value-malformed":
+                outputs[3] = WithReason(WorkerUnavailableOutputReason.ValueMalformed);
+                break;
+            case "point-without-collection":
+                outputs[1] = Points(null, "Group A");
+                break;
+            case "point-without-group":
+                outputs[1] = Points("Points", null);
+                break;
+        }
+
+        if (difference == "outputs-withheld")
+        {
+            execution = new WorkerMpOutputsUnavailable(2, 1, WorkerExecutionDelivery.OutputEncodingRejected);
+            code = "worker-output-encoding-rejected";
+        }
+        else
+        {
+            execution = ReviewedResult(outputs);
+        }
+
+        var exception = Assert.Throws<RpcException>(() => Map(operationId, contracts, execution));
+
+        Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
+        var error = ErrorOf(exception);
+        Assert.Equal(
+            (Api.OperationFailureKind.OutputRetrievalFailure, code, Api.ExecutionDisposition.Completed),
+            (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
+        Assert.DoesNotContain(error.MpExecution.OutputRetrievals, static output => output.DiagnosticCode == RefusedCode);
+        Assert.Contains(error.MpExecution.OutputRetrievals, static output => output.State == Api.OutputRetrievalState.Failed);
     }
 
     [Fact]
@@ -335,6 +643,37 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.IsType<WorkerSdkCallFaulted>(Assert.Single(worker.Results));
         Assert.Equal([null, SdkCallFaulted, GetterRefused, ValueMalformed, null], Reasons(worker));
         Assert.DoesNotContain("fault text", exception.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    [InlineData(true, 4)]
+    public async Task RetrievedEmptyObjectListsKeepFiveCleanRows(bool? allowPartialResults, int code)
+    {
+        var script = GetScript(code);
+        foreach (var label in ListLabels[1..])
+        {
+            script.Getters[label] = SdkGetter.DeliversList();
+        }
+
+        var worker = new AdapterWorker(script);
+        var host = await StartAsync(worker).ConfigureAwait(true);
+        await using var running = host.ConfigureAwait(true);
+
+        var result = await Client(host).GetRelationshipAssociatedDataAsync(GetRequest(allowPartialResults), deadline: Deadline);
+
+        Assert.NotEmpty(result.AssociatedData.IndividualPoints);
+        Assert.Empty(result.AssociatedData.PointGroups);
+        Assert.Empty(result.AssociatedData.PointClouds);
+        Assert.Empty(result.AssociatedData.Objects);
+        Assert.Equal(code, result.Execution.MpResultCode);
+        Assert.Equal(code == 4 ? Api.MpExecutionState.PartialSuccess : Api.MpExecutionState.Succeeded, result.Execution.State);
+        Assert.Equal(["relationship_type", .. ListFields], result.Execution.OutputRetrievals.Select(row => row.FieldName));
+        Assert.All(result.Execution.OutputRetrievals, row =>
+            Assert.Equal((Api.OutputRetrievalState.Retrieved, false), (row.State, row.HasDiagnosticCode)));
+        AssertEveryGetterWasCalledOnce(worker);
     }
 
     [Theory]
@@ -472,19 +811,21 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal([null, malformed ? ValueMalformed : GetterRefused], Reasons(worker));
     }
 
-    private static async Task<(AdapterWorker Worker, RpcException Exception)> GetFailsAsync(SdkScript script)
+    private static async Task<(AdapterWorker Worker, RpcException Exception)> GetFailsAsync(
+        SdkScript script, bool? allowPartialResults = null)
     {
         var worker = new AdapterWorker(script);
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
         var exception = await Assert.ThrowsAsync<RpcException>(
-            () => Client(host).GetRelationshipAssociatedDataAsync(GetRequest(), deadline: Deadline).ResponseAsync).ConfigureAwait(true);
+            () => Client(host).GetRelationshipAssociatedDataAsync(GetRequest(allowPartialResults), deadline: Deadline)
+                .ResponseAsync).ConfigureAwait(true);
         Assert.Equal(GetRelationshipAssociatedDataOperation.Descriptor.OperationId, Assert.Single(worker.Commands).OperationId);
         return (worker, exception);
     }
 
     // The public failure of a Get whose MP succeeded and at least one output was not retrieved.
-    private static void AssertOutputRetrievalFailure(RpcException exception, bool[] retrieved)
+    private static void AssertOutputRetrievalFailure(RpcException exception, bool[] retrieved, int mpResultCode = 2)
     {
         Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
         var error = ErrorOf(exception);
@@ -492,7 +833,9 @@ public sealed class RelationshipAssociatedDataGrpcTests
         Assert.Equal(
             (Api.OperationFailureKind.OutputRetrievalFailure, "sdk-output-retrieval-failed", Api.ExecutionDisposition.Completed),
             (error.Kind, error.DiagnosticCode, error.ExecutionDisposition));
-        Assert.Equal((Api.MpExecutionState.Succeeded, 2), (error.MpExecution.State, error.MpExecution.MpResultCode));
+        Assert.Equal(
+            (mpResultCode == 4 ? Api.MpExecutionState.PartialSuccess : Api.MpExecutionState.Succeeded, mpResultCode),
+            (error.MpExecution.State, error.MpExecution.MpResultCode));
         string[] fields = ["relationship_type", .. ListFields];
 
         // Every output that was not retrieved carries the one general code: the public
@@ -561,10 +904,54 @@ public sealed class RelationshipAssociatedDataGrpcTests
         return script;
     }
 
-    private static Api.GetRelationshipAssociatedDataRequest GetRequest() => new()
+    // The reviewed pattern: a type, individual points, and three refused object list getters.
+    private static SdkScript ReviewedScript(int mpResultCode = 2)
     {
-        RelationshipName = new() { CollectionName = "Relationships", ItemName = "R1" }
-    };
+        var script = GetScript(mpResultCode);
+        foreach (var label in ListLabels[1..])
+        {
+            script.Getters[label] = SdkGetter.Refuses;
+        }
+
+        return script;
+    }
+
+    private static WorkerMpOutputValue[] ReviewedOutputs() =>
+    [
+        new WorkerRetrievedOutput("Relationship Type", WorkerMpValueKind.Text, new WorkerTextValue("Geometry Fit")),
+        new WorkerRetrievedOutput("Individual Points", WorkerMpValueKind.PointNameList,
+            new WorkerPointNameListValue([new WorkerPointNameValue("Points", "Group A", "P1")])),
+        .. ListLabels[1..].Select(static label => new WorkerUnavailableOutput(
+            label, WorkerMpValueKind.CollectionObjectNameList, reason: WorkerUnavailableOutputReason.GetterRefused))
+    ];
+
+    private static WorkerMpResultAvailable ReviewedResult(WorkerMpOutputValue[] outputs) =>
+        new(2, 1, outputs, "sdk-output-retrieval-failed");
+
+    private static SuccessfulOperationExecution Map(
+        string operationId, IReadOnlyList<OperationOutputContract> contracts,
+        WorkerMpExecutionResult execution, string? responseCode = null) =>
+        GrpcOperationOutcomeMapper.RequireSuccess(
+            WorkerExecutionOutcome.FromWorkerResponse(new(
+                WorkerExecutionResponseStatus.Completed, execution,
+                new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
+                    null, 0, 1, "test", DateTimeOffset.UnixEpoch),
+                responseCode), 1, Guid.NewGuid()),
+            operationId, Api.ReplaySafety.Safe, contracts, callerDeadlineExceeded: false, allowPartialResults: true);
+
+    private static Api.GetRelationshipAssociatedDataRequest GetRequest(bool? allowPartialResults = null)
+    {
+        var request = new Api.GetRelationshipAssociatedDataRequest
+        {
+            RelationshipName = new() { CollectionName = "Relationships", ItemName = "R1" }
+        };
+        if (allowPartialResults is { } value)
+        {
+            request.AllowPartialResults = value;
+        }
+
+        return request;
+    }
 
     // Bit 0 holds Individual Points, bit 1 Point Groups, bit 2 Point Clouds, bit 3 Objects.
     private static Api.SetRelationshipAssociatedDataRequest SetRequest(int mask, bool? ignoreEmpty = null)
@@ -622,7 +1009,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
     /// worker adapter against the scripted SDK, and returns the adapter's result across the same
     /// frame, as the supervisor receives it.
     /// </summary>
-    private sealed class AdapterWorker(SdkScript script) : IWorkerCommandExecutor
+    private sealed class AdapterWorker(SdkScript script, Task? beforeReply = null) : IWorkerCommandExecutor
     {
         public List<WorkerMpCommand> Commands { get; } = [];
 
@@ -631,7 +1018,7 @@ public sealed class RelationshipAssociatedDataGrpcTests
         // Each execution result as it arrived on the host's side of the control frame.
         public List<WorkerMpExecutionResult> Results { get; } = [];
 
-        public Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command, CancellationToken cancellationToken = default)
+        public async Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command, CancellationToken cancellationToken = default)
         {
             var correlationId = Guid.NewGuid();
             var received = RoundTrip(WorkerControlMessage.Execute(correlationId, command)).Command
@@ -648,7 +1035,12 @@ public sealed class RelationshipAssociatedDataGrpcTests
                 result.DiagnosticCode))).ExecutionResponse
                 ?? throw new InvalidOperationException("The frame carried no execution response.");
             Results.Add(response.Execution ?? throw new InvalidOperationException("The response carried no execution."));
-            return Task.FromResult(WorkerExecutionOutcome.FromWorkerResponse(response, 1, correlationId));
+            if (beforeReply is not null)
+            {
+                await beforeReply.ConfigureAwait(true);
+            }
+
+            return WorkerExecutionOutcome.FromWorkerResponse(response, 1, correlationId);
         }
 
         private static WorkerControlMessage RoundTrip(WorkerControlMessage message)

@@ -188,7 +188,9 @@ internal static class EvidenceConsistency
     /// <summary>
     /// Null when the MP details of a gRPC OK result are what the server sends with a
     /// success: MP code 2 or 4 in its own state, every output retrieved, and output
-    /// rows that name, and cover, the result's own fields.
+    /// rows that name, and cover, the result's own fields. The one reviewed reply with
+    /// rows that are not retrieved does not pass here:
+    /// <see cref="ReviewedOutputGetterRefusals"/> decides it, with the result's values.
     /// </summary>
     public static string? CheckResult(MpExecutionDetails details, MessageDescriptor result)
     {
@@ -205,7 +207,15 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        return OutputsCovered(details, result) ? null : ResultOutputMissing;
+        if (!OutputsCovered(details, result))
+        {
+            return ResultOutputMissing;
+        }
+
+        return ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+            !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
+            ? ResultExecutionContractViolation
+            : null;
     }
 
     // A denial's detail carries exactly the fields its rule names, as the server's

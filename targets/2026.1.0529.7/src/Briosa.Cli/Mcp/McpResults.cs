@@ -18,8 +18,8 @@ namespace Briosa.Cli.Mcp;
 /// <c>isError</c> is true exactly when Briosa established that nothing ran: the call was
 /// refused before it was sent, or the server reported that it did not start. Every
 /// outcome after which the operation may have run, or did run, is <c>isError: false</c>,
-/// because hosts and models commonly retry a tool call that reports an error. The six
-/// after which it may have run without a plain success must not be repeated without
+/// because hosts and models commonly retry a tool call that reports an error. Calls
+/// that may have run without a plain success must not be repeated without
 /// checking SpatialAnalyzer first: their notice starts with <c>DO NOT RETRY</c>, and
 /// <c>mcp.do_not_retry</c> is true. A plain success has neither.
 /// </para>
@@ -53,6 +53,10 @@ internal static class McpResults
         BridgeOutcome.PartialSuccess or BridgeOutcome.OutputsIncomplete or BridgeOutcome.CompletionEvidenceUnavailable or
         BridgeOutcome.StartedOutcomeUnknown or BridgeOutcome.OutputWriteFailed or BridgeOutcome.LifecycleFailed or
         BridgeOutcome.LifecycleContinuing or BridgeOutcome.LifecycleOutcomeUnknown;
+
+    private static bool HasRefusedGetters(McpTool tool, BridgeEnvelope envelope) =>
+        tool == McpTool.Query && envelope.Outcome == BridgeOutcome.Succeeded &&
+        envelope.Warnings.Any(static warning => warning.Code == ReviewedOutputGetterRefusals.WarningCode);
 
     /// <summary>The diagnostic code of a call whose arguments break the tool's input schema.</summary>
     public const string ArgumentsInvalidCode = "tool-arguments-invalid";
@@ -96,7 +100,7 @@ internal static class McpResults
         {
             ["tool"] = McpTools.Name(tool),
             ["is_error"] = isError,
-            ["do_not_retry"] = DoNotRetry(envelope.Outcome),
+            ["do_not_retry"] = DoNotRetry(envelope.Outcome) || HasRefusedGetters(tool, envelope),
             ["notice"] = notice,
             ["argument_error"] = violation?.ToJson(),
             ["session"] = outcome.Session.ToJson()
@@ -316,6 +320,13 @@ internal static class McpResults
         var session = outcome.Session;
         return envelope.Outcome switch
         {
+            // The one success that does not hold every output: its notice names the
+            // lists that were not delivered instead of saying that all were retrieved.
+            BridgeOutcome.Succeeded when HasRefusedGetters(tool, envelope) =>
+                "DO NOT RETRY. The operation completed with MP code 2, and the relationship type and the individual points " +
+                "were retrieved. The SDK refused the getters of point_groups, point_clouds, and objects, so those " +
+                "three lists are empty in the result because they were not delivered. That does not show that the " +
+                "relationship has no such entries. Calling it again is a new call and is not known to deliver them.",
             BridgeOutcome.Succeeded => tool == McpTool.Query
                 ? "Completed: the operation returned MP code 2, and every output was retrieved."
                 : "Succeeded.",
