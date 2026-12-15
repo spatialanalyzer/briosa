@@ -82,8 +82,9 @@ and [SA 2026](../../targets/2026.1.0529.7/docs/operations/relationship-associate
 
 ## Recover without replaying an interrupted call
 
-Read `GetSpatialAnalyzerSdkState` for the affected generation. A later
-call refused before dispatch has its own disposition and replay guidance.
+Read `GetSpatialAnalyzerSdkState` for the affected generation. Each admitted call
+refused by the supervisor before dispatch has its own disposition and
+replay guidance.
 
 | State | Later refusal | Next action |
 | --- | --- | --- |
@@ -95,7 +96,10 @@ The refused call's `NOT_STARTED` and `MAY_REPLAY` apply only to that call.
 Preserve the earlier interrupted call's own evidence, including any
 `STARTED_OUTCOME_UNKNOWN`. Never repeat it automatically. The CLI can
 decline a recovery request when an incident requires operator attention.
-See [the recovery rules](../architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
+For a cleanup hold, the lifecycle owner can use an explicit stop or
+recovery to retry a failed cleanup after inspecting the station. See
+[process ownership](../architecture/runtime-boundary-and-lifecycle.md#process-and-com-ownership)
+and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 
 ## Evidence and release status
 

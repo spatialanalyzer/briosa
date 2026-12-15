@@ -1304,7 +1304,10 @@ public sealed partial class WorkerProcessSupervisorTests
     {
         private readonly TaskCompletionSource _dispatched = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        private int _resolutions;
+
         public Task Dispatched => _dispatched.Task;
+        public Action? FirstResolution { get; set; }
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -1314,6 +1317,10 @@ public sealed partial class WorkerProcessSupervisorTests
             Func<TState, Exception?, string> formatter)
         {
             if (eventId.Id == 1300) _dispatched.TrySetResult();
+            if (eventId.Id == 1301 && Interlocked.Increment(ref _resolutions) == 1)
+            {
+                FirstResolution?.Invoke();
+            }
         }
     }
 
@@ -1353,12 +1360,14 @@ public sealed partial class WorkerProcessSupervisorTests
         WorkerExecutionPolicy? executionPolicy = null,
         ExactTargetIdentityPolicy? identityPolicy = null,
         TimeProvider? timeProvider = null,
-        Func<IWorkerProcessFactory, IWorkerProcessFactory>? wrapFactory = null) =>
+        Func<IWorkerProcessFactory, IWorkerProcessFactory>? wrapFactory = null,
+        ILogger<WorkerProcessSupervisor>? logger = null) =>
         new(
             (wrapFactory ?? (factory => factory))(new NamedPipeWorkerProcessFactory(launchFactory)),
             policy,
             executionPolicy ?? CreateExecutionPolicy(),
             timeProvider,
+            logger,
             identityPolicy: identityPolicy ??
                 ExactTargetIdentityPolicy.CreateForTesting(
                     "2024.1.0508.5",
