@@ -79,14 +79,14 @@ internal static class McpTools
         "It is read-only and attach-only: it never starts, stops, connects, or recovers the server, the SDK, or SpatialAnalyzer.";
 
     private const string GrantedScope =
-        "The sdk-lifecycle grant enables SDK lifecycle changes on Server 0.10.2 or later for SA 2024.1.0508.5. " +
+        "The sdk-lifecycle grant enables SDK lifecycle changes on " + BridgeContract.ServerVersions + ". " +
         "Every program using this Briosa server shares the SDK and its SpatialAnalyzer attachment. Read " +
         "briosa_lifecycle_status first and use a generation shown by an earlier lifecycle result in this attachment. " +
         "When a lifecycle result says mcp.do_not_retry, read briosa_lifecycle_status before deciding what to do. " +
         "The operator starts and stops the Briosa server and manages the SpatialAnalyzer application.";
 
     private const string ApplicationScope =
-        "The application-lifecycle grant enables launch and close on Server 0.10.2 or later for SA 2024.1.0508.5. " +
+        "The application-lifecycle grant enables launch and close on " + BridgeContract.ServerVersions + ". " +
         "Use a station set aside for unattended launch. Close names an application generation shown by an earlier " +
         "lifecycle result in this attachment. After an unknown or continuing result, read briosa_lifecycle_status. " +
         "Do not send Close again on the strength of a state read alone.";
@@ -268,7 +268,7 @@ internal static class McpTools
                 DescribeSchema, true),
             McpTool.LifecycleStatus => ("Read Briosa lifecycle state",
                 "Reads the SDK and SpatialAnalyzer lifecycle states, their generations and revisions, identity " +
-                "evidence, readiness, and lifecycle bounds. Works with Server 0.10.0 or later for SA 2024.1.0508.5." +
+                "evidence, readiness, and lifecycle bounds. Works with " + BridgeContract.ServerVersions + "." +
                 ContentStatement, EmptySchema, true),
             McpTool.Query => ("Run a read-only Briosa operation",
                 "Runs one operation of the read_only tier in SpatialAnalyzer, once, and returns its outcome and " +

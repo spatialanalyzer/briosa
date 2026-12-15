@@ -216,7 +216,7 @@ internal sealed partial class BridgeEngine
         var envelope = new BridgeEnvelope("ops search", BridgeOutcome.Succeeded);
         using var lease = Connect();
         var connection = lease.Connection;
-        if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment ||
+        if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is null ||
             await ListAsync(envelope, connection, query.IncludeDenied, cancellationToken).ConfigureAwait(false) is not
                 { } capabilities)
         {
@@ -237,13 +237,6 @@ internal sealed partial class BridgeEngine
             ["next_offset"] = next < matches.Length ? next : null,
             ["operations"] = new JsonArray(page.Select(operation => (JsonNode)OperationSummary(operation)).ToArray())
         };
-        if (!assessment.ReportsMpStep)
-        {
-            envelope.Warn("mp-step-not-reported",
-                "This server does not report mp_step (Server 0.10.2 and later do), so a search cannot match MP " +
-                "command names.");
-        }
-
         return envelope;
     }
 
@@ -369,22 +362,12 @@ internal sealed partial class BridgeEngine
     {
         using var lease = Connect();
         var connection = lease.Connection;
-        if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is not { } assessment)
-        {
-            return envelope;
-        }
-
-        if (!assessment.SupportsExecution)
-        {
-            // An older server ignores the caller restriction, so the call would run
-            // under the server's configuration alone. It is never sent unrestricted.
-            envelope.Outcome = BridgeOutcome.ServerIncompatible;
-            envelope.Failure = Failure("cli", "server-revision-too-old-for-call");
-            return envelope;
-        }
-
-        if (await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
-            { } capabilities)
+        // Only a verified server gets past this point, and every verified server enforces
+        // the caller restriction, so the call is never sent to a server that would run it
+        // under its own configuration alone.
+        if (await AttachAsync(envelope, connection, cancellationToken).ConfigureAwait(false) is null ||
+            await ListAsync(envelope, connection, includeDenied: true, cancellationToken).ConfigureAwait(false) is not
+                { } capabilities)
         {
             return envelope;
         }
@@ -630,12 +613,15 @@ internal sealed partial class BridgeEngine
         envelope.Server = assessment.ToJson();
         if (!assessment.Verified)
         {
+            // This is the one gate of every command. A server for another target or
+            // package, or of another compatibility major, gets no listing, operation, or
+            // lifecycle request, whatever the caller granted.
             envelope.Outcome = BridgeOutcome.ServerIncompatible;
             envelope.Failure = Failure("cli", assessment.Problems[0]);
+            envelope.Guidance.Add(ServerAssessment.IncompatibleGuidance);
             return null;
         }
 
-        assessment.AddFeatureWarnings(envelope);
         return assessment;
     }
 
@@ -815,9 +801,12 @@ internal sealed partial class BridgeEngine
     {
         if (capability.RequestOptions is null)
         {
+            // Every server this build works with describes the options of each operation
+            // it lists, with an empty list when none apply. A row without the description
+            // is reported as it is and never read as "no options".
             envelope.Warn("request-options-not-described",
-                "This server does not describe request options (Server 0.10.1 and later do). A request field can " +
-                "still turn on operator UI or leave work running, and the server still decides each request.");
+                "The server did not describe this operation's request options. A request field can still turn on " +
+                "operator UI or leave work running, and the server still decides each request.");
             return new JsonObject { ["described"] = false, ["options"] = null };
         }
 

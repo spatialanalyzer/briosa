@@ -9,6 +9,14 @@ namespace Briosa.Cli.Engine;
 /// </summary>
 internal sealed class ServerAssessment
 {
+    /// <summary>
+    /// The guidance of a command that refused the server it reached. It names the
+    /// servers this build works with and is the same whichever check failed.
+    /// </summary>
+    public const string IncompatibleGuidance =
+        "The server that answered is not one this CLI works with, so nothing more was sent. This CLI needs " +
+        BridgeContract.ServerVersions + ". The Briosa.Cli.exe in a server package works with that package's server.";
+
     private ServerAssessment(GetServerInfoResponse info, IReadOnlyList<string> problems)
     {
         Info = info;
@@ -23,19 +31,12 @@ internal sealed class ServerAssessment
     /// <summary>The exact target, protocol package, and compatibility major all match.</summary>
     public bool Verified => Problems.Count == 0;
 
-    public uint Revision => Info.Compatibility?.Revision ?? 0;
-
     /// <summary>
-    /// The server enforces the caller restriction header, so an operation may be
-    /// sent with it. An older server ignores the header.
+    /// An operation may be sent with the caller restriction header. Every server of the
+    /// compatibility major this build requires enforces the header, so a verified
+    /// server is one. No other server is sent an operation or a lifecycle request.
     /// </summary>
-    public bool SupportsExecution => Verified && Revision >= BridgeContract.MinimumExecutionRevision;
-
-    /// <summary>Server 0.10.1 and later describe request options and denial detail.</summary>
-    public bool DescribesRequestOptions => Verified && Revision >= 1;
-
-    /// <summary>Server 0.10.2 and later report <c>mp_step</c> and request validation detail.</summary>
-    public bool ReportsMpStep => Verified && Revision >= 2;
+    public bool SupportsExecution => Verified;
 
     public static ServerAssessment Assess(GetServerInfoResponse info)
     {
@@ -57,6 +58,8 @@ internal sealed class ServerAssessment
         }
         else if (info.Compatibility.Major != BridgeContract.CompatibilityMajor)
         {
+            // Any revision of the required major is accepted. Another major is refused
+            // whichever way it differs, so an earlier server is never used in part.
             problems.Add("server-compatibility-major-unsupported");
         }
 
@@ -83,29 +86,5 @@ internal sealed class ServerAssessment
             ["verification_problems"] = new JsonArray(Problems.Select(problem => (JsonNode)problem).ToArray()),
             ["execution_supported"] = SupportsExecution
         };
-    }
-
-    /// <summary>What this server does not report, by revision, as fixed warnings.</summary>
-    public void AddFeatureWarnings(BridgeEnvelope envelope)
-    {
-        ArgumentNullException.ThrowIfNull(envelope);
-        if (!Verified)
-        {
-            return;
-        }
-
-        if (Revision < BridgeContract.MinimumExecutionRevision)
-        {
-            envelope.Warn("server-predates-caller-restriction",
-                "This server predates Server 0.10.2. It ignores the caller restriction header, so call refuses " +
-                "to execute operations against it, and it does not report mp_step or request validation detail.");
-        }
-
-        if (Revision < 1)
-        {
-            envelope.Warn("server-predates-request-options",
-                "This server predates Server 0.10.1. It does not describe request options, typed denial detail, " +
-                "lifecycle bounds, or its configured interaction mode.");
-        }
     }
 }

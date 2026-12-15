@@ -84,19 +84,9 @@ public sealed class CommandLineTests
             line!.GetValue<string>().StartsWith("  lifecycle status ", StringComparison.Ordinal));
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(Wire.Target, version.Data["spatial_analyzer_target"]!.GetValue<string>());
-        Assert.Equal(2, version.Data["minimum_revision_for_call"]!.GetValue<int>());
+        Assert.Equal(4, version.Data["compatibility_major"]!.GetValue<int>());
+        Assert.Equal(0, version.Data["minimum_revision_for_call"]!.GetValue<int>());
         Assert.Empty(version.StandardError);
-    }
-
-    [Theory]
-    [InlineData(0u, "0.10.0")]
-    [InlineData(1u, "0.10.1")]
-    [InlineData(2u, "0.10.2")]
-    [InlineData(3u, "0.12.0")]
-    [InlineData(4u, "0.12.0 or later")]
-    public void CompatibilityRevisionMapsToTheFirstServerVersion(uint revision, string version)
-    {
-        Assert.Equal(version, BridgeContract.ServerVersionForRevision(revision));
     }
 
     [Fact]

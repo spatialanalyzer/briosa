@@ -11,6 +11,24 @@ internal static class Wire
     public const string ReadOnlyRestriction = "profile=read-only; deny=interactive_ui";
     public const string OperationErrorTrailer = "briosa-operation-error-bin";
     public const string Target = "2026.1.0529.7";
+
+    /// <summary>The other SpatialAnalyzer release a Briosa server exists for.</summary>
+    public const string OtherTarget = "2024.1.0508.5";
+
+    /// <summary>The compatibility major a server must declare, which Server 0.14.0 is the first to declare.</summary>
+    public const uint CompatibilityMajor = 4;
+
+    /// <summary>How help, tool descriptions, and guidance name the servers this build works with.</summary>
+    public const string ServerVersions = "Server 0.14.0 or later for SA " + Target;
+
+    /// <summary>The diagnostic code of a server that declares any other compatibility major.</summary>
+    public const string UnsupportedMajorCode = "server-compatibility-major-unsupported";
+
+    /// <summary>The one guidance entry of a command that refused the server it reached.</summary>
+    public const string IncompatibleServerGuidance =
+        "The server that answered is not one this CLI works with, so nothing more was sent. This CLI needs " +
+        ServerVersions + ". The Briosa.Cli.exe in a server package works with that package's server.";
+
     public const int MaximumInputBytes = 262_144;
     public const int MaximumDepth = 32;
     public const int MaximumEncodedRequestBytes = 65_536;
@@ -20,8 +38,7 @@ internal static class Wire
         "This schema lists the exact protobuf field names and the JSON form of each value. It does not " +
         "describe which fields the server requires. Protobuf optional (explicit presence) does not mean " +
         "that a field may be omitted, and a field without it can still be required. When the server rejects " +
-        "a request, the failure names the first offending field and the constraint it did not meet " +
-        "(Server 0.10.2 and later).";
+        "a request, the failure names the first offending field and the constraint it did not meet.";
 }
 
 /// <summary>The public diagnostic codes the tests expect, as literals.</summary>

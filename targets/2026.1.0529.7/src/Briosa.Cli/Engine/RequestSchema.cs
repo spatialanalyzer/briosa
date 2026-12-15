@@ -16,8 +16,7 @@ internal static class RequestSchema
         "This schema lists the exact protobuf field names and the JSON form of each value. It does not " +
         "describe which fields the server requires. Protobuf optional (explicit presence) does not mean " +
         "that a field may be omitted, and a field without it can still be required. When the server rejects " +
-        "a request, the failure names the first offending field and the constraint it did not meet " +
-        "(Server 0.10.2 and later).";
+        "a request, the failure names the first offending field and the constraint it did not meet.";
 
     private const string PresenceDescription =
         "Explicit presence: omitting this field and sending its default value are different requests.";

@@ -53,7 +53,7 @@ public sealed class SpillDirectoryTests
     {
         using var environment = TestEnvironment.Create(new ReplacingFileSystem());
         await using var server = await FakeBriosaServer.StartAsync();
-        server.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision: 1);
+        server.ServerInfo = ServerCompatibilityTests.Release("0.13.1", 3, 3);
         var output = Path.Combine(environment.Root, "result.json");
 
         var run = await CliRun.RunAsync(CallOutcomeTests.CallArguments(server, "--output", output), environment.Environment);

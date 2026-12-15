@@ -102,11 +102,14 @@ $validationNotice = "Nothing ran: the server rejected the request before running
 $packagedTests = @(
     "ABrokenOrMissingErrorTrailerLeavesCompletionUnknown(trailer: `"undecodable`")",
     "ABrokenOrMissingErrorTrailerLeavesCompletionUnknown(trailer: `"missing`")",
-    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.0`", revision: 0, served: False)",
-    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.1`", revision: 1, served: False)",
-    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.10.2`", revision: 2, served: True)",
-    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.11.0`", revision: 2, served: True)",
-    "ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(version: `"0.12.0`", revision: 3, served: True)",
+    "AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(version: `"0.8.0`", major: 1, revision: 0)",
+    "AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(version: `"0.9.2`", major: 2, revision: 0)",
+    "AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(version: `"0.10.0`", major: 3, revision: 0)",
+    "AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(version: `"0.10.2`", major: 3, revision: 2)",
+    "AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(version: `"0.13.1`", major: 3, revision: 3)",
+    "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.14.0`", revision: 0)",
+    "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.14.1`", revision: 1)",
+    "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.99.0`", revision: 4294967295)",
     "HostileTextFromSpatialAnalyzerStaysData",
     "TheWorkingFrameIsDeliveredWholeThroughBothTransports",
     "ACancelledMcpQueryInvalidatesTheSessionAndOnlyReattachmentContinues")
@@ -1252,14 +1255,14 @@ function Test-ScenarioHarness {
     # A successful envelope without its server, at another endpoint, or from another
     # server; and standard error with an extra line.
     $script:endpoint = "http://127.0.0.1:1"
-    $script:package = [pscustomobject]@{ Version = "0.0.0-harness"; SourceRevision = "0" * 40; InteropFingerprint = "sha256:x"; Major = 3; Revision = 3 }
+    $script:package = [pscustomobject]@{ Version = "0.0.0-harness"; SourceRevision = "0" * 40; InteropFingerprint = "sha256:x"; Major = 4; Revision = 0 }
     $good = [ordered]@{}
     foreach ($member in $envelopeMembers) { $good[$member] = $null }
     $good.envelope_version = 1; $good.command = "ops search"; $good.outcome = "succeeded"; $good.exit_code = 0
     $good.endpoint = $script:endpoint
     $good.server = [ordered]@{ briosa_version = $script:package.Version; source_revision = $script:package.SourceRevision; protocol_package = "briosa"
-        spatial_analyzer_target = $targetVersion; interop_fingerprint = "sha256:x"; compatibility = [ordered]@{ major = 3; revision = 3 }
-        expected_spatial_analyzer_target = $targetVersion; expected_compatibility_major = 3
+        spatial_analyzer_target = $targetVersion; interop_fingerprint = "sha256:x"; compatibility = [ordered]@{ major = 4; revision = 0 }
+        expected_spatial_analyzer_target = $targetVersion; expected_compatibility_major = 4
         verified = $true; verification_problems = @(); execution_supported = $true }
     $good.transport = [ordered]@{ method = $discoveryMethod; status = "OK" }
     $good.warnings = @(); $good.guidance = @()
@@ -2465,7 +2468,7 @@ function Invoke-PackagedCliTests {
         }
         throw $failure
     }
-    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, older servers, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
+    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, earlier server releases refused and Server 0.14.0 on served, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Main ---------------------------------------------------------------------------
