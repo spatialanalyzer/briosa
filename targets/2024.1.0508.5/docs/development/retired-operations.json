@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "spatial_analyzer_target": "2024.1.0508.5",
-  "description": "Reviewed operation retirements. eng/Verify-Protocol.ps1 removes exactly these RPCs, and the request, result and enum types they alone use, from the baseline descriptor before the FILE breaking check. Every other protocol change keeps the normal rules. Tests require each retired operation to be absent from the registry, discovery, classification and generated protocol.",
+  "description": "Historical removals in Server 0.10.0. Only the exact earlier migration baselines may omit these operations in a comparison. Ordinary breaking checks compare the full baseline. Each operation must remain absent from the registry, discovery, classification and generated protocol.",
   "decision": "D2 point 5 (https://github.com/spatialanalyzer/briosa/issues/243#issuecomment-6107759671) as decided on #308 (https://github.com/spatialanalyzer/briosa/issues/308#issuecomment-6109883364), #310, and #307 (https://github.com/spatialanalyzer/briosa/issues/307#issuecomment-6113702460) (2026-10-11): delete operations whose NOT_SUPPORTED substitution does not work on the exact target; and on #309 (https://github.com/spatialanalyzer/briosa/issues/309#issuecomment-6404290445) and #350 (https://github.com/spatialanalyzer/briosa/issues/350#issuecomment-6404290753) (2026-10-25): delete operations that licensed session 2 showed cannot work on the exact target; and on #350 (https://github.com/spatialanalyzer/briosa/issues/350#issuecomment-6739535653) (2026-11-09): delete an operation whose selection no operator could complete on either exact target in licensed session 3, which leaves it unverified.",
   "retired_in_contract_major": 3,
   "operations": [

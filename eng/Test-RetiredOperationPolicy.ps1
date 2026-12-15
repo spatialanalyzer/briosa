@@ -4,12 +4,9 @@ param(
     [string]$BufPath = 'buf'
 )
 
-# Proves the reviewed operation-retirement exception (#308, #310, #307, #309, #350) is narrow. The
-# protocol check removes the RPCs listed in docs/development/retired-operations.json,
-# and the request, result and enum types only they use, from an ephemeral baseline.
-# This test synthesizes a baseline that still defines the listed operations, then
-# shows that the listed removals pass and that unlisted removals, other changes,
-# and every ledger mismatch still fail.
+# The historical retirements (#308, #310, #307, #309, #350) must not
+# authorize a deletion on any new baseline. The pinned migration fixtures
+# still use the original shape checks to replay their historical decisions.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -111,37 +108,54 @@ try {
     if ($operations.Count -eq 0) { throw 'The retirement ledger lists no operations.' }
     $first = $operations[0]
 
-    # The listed retirements pass, and only they are reported.
+    # A different baseline cannot inherit the old exceptions, even if the
+    # removed RPCs and all their types exactly match the historical record.
     $retiredBaseline = New-RetiredBaseline
-    Invoke-Checker $retiredBaseline 'allowed.log'
-    $allowed = Get-Content -LiteralPath (Join-Path $fixture 'allowed.log') -Raw
-    if (-not $allowed.Contains("Verified $($operations.Count) reviewed operation retirement(s)", [StringComparison]::Ordinal)) {
-        throw 'The listed retirements were not verified.'
-    }
+    Assert-Rejected 'expired removal exceptions' $retiredBaseline 'buf breaking'
 
     # Unlisted removals and other changes keep the FILE rules.
     Use-ProtoMutation 'unlisted RPC removal' '(?m)^  rpc ConstructCircle\(ConstructCircleRequest\) returns \(ConstructCircleResult\);\r?\n' '' {
-        Assert-Rejected 'unlisted RPC removal' $retiredBaseline 'buf breaking'
+        Assert-Rejected 'unlisted RPC removal' $currentPath 'buf breaking'
     }
     Use-ProtoMutation 'unlisted operation removal' '(?ms)^  rpc ConstructCircle\(ConstructCircleRequest\) returns \(ConstructCircleResult\);\r?\n(?<between>.*?)^message ConstructCircleRequest \{.*?^\}\r?\nmessage ConstructCircleResult \{.*?^\}\r?\n' '${between}' {
-        Assert-Rejected 'unlisted operation removal' $retiredBaseline 'buf breaking'
+        Assert-Rejected 'unlisted operation removal' $currentPath 'buf breaking'
     }
     Use-ProtoMutation 'retained field type change' '(?m)^  optional double circle_radius = 4;' '  optional string circle_radius = 4;' {
-        Assert-Rejected 'retained field type change' $retiredBaseline 'buf breaking'
+        Assert-Rejected 'retained field type change' $currentPath 'buf breaking'
+    }
+
+    # Exercise the historical helper separately. Only the pinned migrations
+    # can use this normalization in the product checks.
+    Import-Module (Join-Path $fixture 'eng/RetiredOperations.psm1') -Force
+    $reviewed = @(Remove-ReviewedOperationRetirement -Baseline (Read-Descriptor $retiredBaseline) `
+        -Current (Read-Descriptor $currentPath) -LedgerPath (Join-Path $fixture 'docs/development/retired-operations.json'))
+    if (Compare-Object $operations.operation_id $reviewed -CaseSensitive) {
+        throw 'The historical migration must match every reviewed retirement.'
     }
 
     # Ledger mismatches fail closed with their own diagnostics.
     Use-ProtoMutation 'reintroduced retired RPC' '(?m)^(service ConstructionOperations \{\r?\n)' "`${1}  rpc $($first.rpc)(ConstructCircleRequest) returns (ConstructCircleResult);`n" {
         Assert-Rejected 'reintroduced retired RPC' $retiredBaseline 'is still in the current protocol'
     }
-    Assert-Rejected 'retired RPC with another request' (New-RetiredBaseline {
+    function Assert-HistoricalMismatch([string]$Name, [string]$Baseline, [string]$Message) {
+        try {
+            $null = Remove-ReviewedOperationRetirement -Baseline (Read-Descriptor $Baseline) `
+                -Current (Read-Descriptor $currentPath) -LedgerPath (Join-Path $fixture 'docs/development/retired-operations.json')
+        }
+        catch {
+            if (-not $_.Exception.Message.Contains($Message, [StringComparison]::Ordinal)) { throw }
+            return
+        }
+        throw "Historical migration accepted $Name."
+    }
+    Assert-HistoricalMismatch 'retired RPC with another request' (New-RetiredBaseline {
             param($descriptor)
             $file = Get-ServiceFile $descriptor $first.service
             $method = @(@($file.service | Where-Object { "briosa.$($_.name)" -ceq $first.service })[0].method |
                     Where-Object { $_.name -ceq $first.rpc })[0]
             $method.inputType = '.briosa.ConstructCircleRequest'
         }) 'does not have the reviewed request and result'
-    Assert-Rejected 'retained message using a retired type' (New-RetiredBaseline {
+    Assert-HistoricalMismatch 'retained message using a retired type' (New-RetiredBaseline {
             param($descriptor)
             $file = Get-ServiceFile $descriptor $first.service
             $message = @($file.messageType | Where-Object { $_.name -ceq 'ConstructCircleRequest' })[0]
@@ -150,7 +164,7 @@ try {
                     typeName = ".$($first.result)"; jsonName = 'retiredResult'
                 })
         }) 'still uses the retired type'
-    Assert-Rejected 'retired types without the retired RPC' (New-RetiredBaseline {
+    Assert-HistoricalMismatch 'retired types without the retired RPC' (New-RetiredBaseline {
             param($descriptor)
             $file = Get-ServiceFile $descriptor $first.service
             $service = @($file.service | Where-Object { "briosa.$($_.name)" -ceq $first.service })[0]
@@ -159,11 +173,7 @@ try {
 
     # An already-retired baseline receives the ordinary strict check.
     Invoke-Checker $currentPath 'ordinary.log'
-    Use-ProtoMutation 'unlisted RPC removal after retirement' '(?m)^  rpc ConstructCircle\(ConstructCircleRequest\) returns \(ConstructCircleResult\);\r?\n' '' {
-        Assert-Rejected 'unlisted RPC removal after retirement' $currentPath 'buf breaking'
-    }
-
-    Write-Host "Verified operation retirement policy for $($ledger.spatial_analyzer_target): $($operations.Count) listed retirements pass; three unlisted changes and four ledger mismatches fail."
+    Write-Host "Verified $($ledger.spatial_analyzer_target). The $($operations.Count) historical retirements confer no new removal exceptions. All mutation checks passed."
     $global:LASTEXITCODE = 0
 }
 finally {

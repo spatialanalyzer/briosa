@@ -1,6 +1,6 @@
 # Operation retirement
 
-Status: at contract major 3, which is not released yet. Decided by D2 point 5 on
+Server 0.10.0 removed the operations listed below. The decisions are recorded on
 [#243](https://github.com/spatialanalyzer/briosa/issues/243#issuecomment-6107759671)
 and on [#308](https://github.com/spatialanalyzer/briosa/issues/308#issuecomment-6109883364)
 and [#310](https://github.com/spatialanalyzer/briosa/issues/310#issuecomment-6109883530),
@@ -14,13 +14,14 @@ and, after licensed session 3, on
 
 An operation is retired, meaning deleted as a complete vertical slice, when
 licensed evidence on the exact target shows that it cannot work through the SDK
-and no untried binding exists. Retiring is a breaking change, so it happens only
-in a contract major. Re-adding an operation later is an additive change. One
-operation was retired at the major-3 freeze for another reason: no operator
-could complete it on either target, so it would have shipped unverified, and
-removing it later would need contract major 4.
+and no untried binding exists. Retiring an operation requires a new
+compatibility major. Re-adding an operation later is an additive
+change. One operation was removed before Server 0.10.0 shipped because no
+operator could complete it on either target. It remained unverified.
 
-## Retired in contract major 3
+<a id="retired-in-contract-major-3"></a>
+
+## Retired in Server 0.10.0
 
 Each of the first eight failed on both exact targets in a licensed probe
 session, and the binding search before deleting found no other setter or getter
@@ -37,7 +38,7 @@ in the committed interop surface or the exact-target evidence of either target.
 - The ninth was decided after licensed session 3 (2026-11-09). SA never rejected
   the vector-name-list runtime select, but no operator could complete its
   selection on either target, so it is unverified rather than shown not to work.
-  It can return in a 3.x revision once a licensed session verifies it.
+  It can return in a later revision once a licensed session verifies it.
 
 | Operation | MP step | Probe | Observed on both targets | Why no other binding exists |
 | --- | --- | --- | --- | --- |
@@ -71,7 +72,7 @@ requested fixture. The others have not been observed on a licensed run.
 
 ### What callers do
 
-- Regenerate from the major-3 protocol artifact. The RPCs, their request and
+- Regenerate from the protocol artifact for the server you use. The RPCs, their request and
   result messages, and the `CircleLineMode`, `MirrorFramePlane` and
   `MeshOrientationType` enums are gone, so code that used them stops compiling
   instead of failing at run time.
@@ -92,40 +93,26 @@ requested fixture. The others have not been observed on a licensed run.
   the #307 re-probe (probe 24 in the session 2 records above): on both targets
   it removed the one point within range and left the sentinel cloud unchanged.
 
-## How the protocol check accepts exactly these removals
+<a id="how-the-protocol-check-accepts-exactly-these-removals"></a>
 
-`eng/Verify-Protocol.ps1 -AgainstRef <base>` runs Buf's `FILE` breaking rules
-against the base revision, both in pull requests and against the previous
-release. Each target's `docs/development/retired-operations.json` is a reviewed
-ledger. For each retired operation it lists the service, the RPC, its request
-and result messages, and any enums only that request uses, with the issue, the
-probes, and the target's probe record that is its evidence.
+## How the protocol check treats these removals
 
-Before the `FILE` comparison, `eng/RetiredOperations.psm1` removes the listed
-elements from an ephemeral copy of the baseline descriptor. Every other change
-keeps the normal rules. The step fails closed when:
+Server 0.14.0 starts a new compatibility line with no removal exceptions.
+`eng/Verify-Protocol.ps1 -AgainstRef <base>` applies Buf's `FILE` rules
+to the entire baseline in pull requests and against the previous release.
+Even a new baseline that contains exactly the nine old operations fails
+if they are missing from the proposed protocol.
 
-- the current protocol still defines a listed RPC, message, or enum;
-- the baseline RPC has a different request or result, or streams;
-- the baseline defines a listed message or enum without its RPC, or the RPC
-  without one of them; or
-- a retained baseline element still uses a removed type.
+Each target keeps its original `docs/development/retired-operations.json`
+as a historical record. Only the two earlier migration checks for MP
+argument names and robot IDs can omit these operations from a temporary
+descriptor. Each requires the exact SHA-256 of its original baseline.
+A changed request, result, streaming mode, missing type or reference from
+a retained element fails that check.
 
-A baseline that no longer contains the listed operations, such as any base after
-this change merges, gets the ordinary strict check. The reviewed MP
-argument-name and robot ID migrations apply the same step to their pinned
-baselines.
-
-`eng/Test-RetiredOperationPolicy.ps1` runs in CI for each target. It builds a
-baseline that still defines the listed operations and shows that their removal
-passes. It also shows that these still fail: an unlisted RPC removal, an
-unlisted operation removal, a field change, a reintroduced retired RPC, a
-changed RPC shape, a retained reference to a retired type, and a ledger that
-does not match the baseline. The portable `RetiredOperationTests` require each
-listed operation to be absent from the registry, classification, discovery,
-service overrides, and generated protocol. They also require the ledger's
-contract major to be the current major or the next one, and each entry's
-evidence record to exist in the target.
-
-Remove ledger entries once no checked baseline still contains them, at the
-latest when the next contract major is prepared.
+`eng/Test-RetiredOperationPolicy.ps1` verifies that an unpinned baseline
+gets no exception, exercises the historical helper separately and checks
+for reintroduced names. `RetiredOperationTests` ties each entry to its
+original release and exact target, checks that its evidence exists and
+requires the operation to remain absent from the registry, classification,
+discovery, service overrides and generated protocol.

@@ -9,9 +9,8 @@ namespace Briosa.Server.Tests;
 /// <summary>
 /// Operations retired by a reviewed decision (D2 point 5 on #243, decided on #308, #310 and
 /// #307, the 2026-10-25 decisions on #309 and #350, and the 2026-11-09 decision on #350) are
-/// removed as complete vertical slices. The reviewed ledger in
-/// docs/development/retired-operations.json is also what eng/Verify-Protocol.ps1 uses to
-/// accept exactly these protobuf removals, so these tests keep the ledger and the code in step.
+/// removed as complete vertical slices. The historical migration record identifies
+/// names that must stay absent. New baselines permit no removal exceptions.
 /// </summary>
 public sealed class RetiredOperationTests
 {
@@ -27,16 +26,15 @@ public sealed class RetiredOperationTests
     }
 
     [Fact]
-    public void LedgerIsReviewedForThisTargetAndThePendingContractMajor()
+    public void HistoricalRetirementsBelongToThisTargetAndThePreviousServerLine()
     {
         var ledger = LoadLedger();
         Assert.Equal(1, ledger.SchemaVersion);
         Assert.Equal(SpatialAnalyzerApi.TargetVersion, ledger.Target);
 
-        // A retirement is accepted only into the next contract major, or the current one
-        // once the freeze has bumped it. Older entries must be removed with that major.
-        var major = CompatibilityMajor();
-        Assert.InRange(ledger.RetiredInContractMajor, major, major + 1);
+        // Keep the original removal version even when the server advances.
+        Assert.Equal(3, ledger.RetiredInContractMajor);
+        Assert.True(ledger.RetiredInContractMajor < CompatibilityMajor());
 
         Assert.NotEmpty(ledger.Operations);
         AssertDistinct(ledger.Operations.Select(operation => operation.OperationId));
