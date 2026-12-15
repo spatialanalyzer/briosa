@@ -1,17 +1,19 @@
 # Upgrading to Server 0.14.0
 
-This development line changes request validation and recovery advice. Use it
-with a matching development client for the same exact SpatialAnalyzer release.
-For a published installation, keep the **Server 0.13.1** combination below.
-Simulator results cover the fake SDK only.
+Server 0.14.0 changes request validation and recovery advice. The matching
+clients are published for both SpatialAnalyzer releases. If you use
+**Server 0.13.1**, keep the client versions in its row until you can upgrade
+the server and client together.
 
 | Server | Compatibility | .NET | JavaScript and TypeScript | Python |
 | --- | --- | --- | --- | --- |
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
 | 0.14.0, in development | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
 
-The version numbers in the second row identify the planned package lines.
-Use the CLI and MCP executable from the server package you selected.
+For development builds such as `0.14.0-dev.2`, opt in to prerelease
+selection even when pinning an installation. Use the CLI and MCP
+executable from the same package as the server. The 0.13.1 tools also
+reject Server 0.14.0 at discovery.
 
 ## Change the server and client together
 
@@ -107,9 +109,8 @@ and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#call
 
 ## Evidence and release status
 
-The [retained client inventory](../../compatibility/README.md) distinguishes
-the candidate checks from historical release reports. Source candidates can
-exercise the development server. Release validation requires a compatible
-published client for each language on each exact target. The
-[compatibility matrix](../../compatibility/matrix.json) records results only
-for pairs that have their own evidence.
+The [retained client inventory](../../compatibility/README.md#development-checks-for-server-0140)
+pins the six matching registry packages. Their development checks used
+the simulated SDK. Release validation requires separate checks against
+each final server package. The [compatibility matrix](../../compatibility/matrix.json)
+records tested pairs only when they have their own evidence.

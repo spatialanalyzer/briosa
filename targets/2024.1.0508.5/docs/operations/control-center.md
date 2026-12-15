@@ -3,12 +3,18 @@
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2024.1.0508.5.
 
-For Briosa Server 0.13.x, choose the latest client for this SpatialAnalyzer
-release. Use [.NET 0.5.2](https://github.com/spatialanalyzer/briosa-dotnet/releases/tag/v0.5.2),
-[JavaScript/TypeScript 0.5.3](https://github.com/spatialanalyzer/briosa-js/releases/tag/v0.5.3),
+For Server 0.14.0, use .NET 0.7.0, JavaScript/TypeScript 0.7.0 or Python 0.6.0
+for this SpatialAnalyzer release. Enable prerelease selection for development
+builds, including when pinning a server.
+
+For Briosa Server 0.13.x, pin a client for this SpatialAnalyzer release.
+Use [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060),
+[JavaScript/TypeScript 0.6.0](https://github.com/spatialanalyzer/briosa-js/blob/9a261b2402d01fb58a9428cf3aa016b6bedb95cb/README.md#changes-in-client-060)
 or [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3).
-Earlier 0.5.x clients remain supported. JavaScript/TypeScript 0.5.3 keeps the
-larger HTTP/2 receive window. CommonJS callers must use dynamic `import()`.
+Earlier 0.5.x clients remain supported. Rebuild .NET applications when moving
+to 0.6.0 and check the supported Node.js versions before upgrading JavaScript.
+CommonJS callers on JavaScript 0.5.3 must use dynamic `import()`.
+The .NET and JavaScript 0.7.0 and Python 0.6.0 clients reject Server 0.13.x.
 
 **Upgrade the Python client from 0.5.0 or 0.5.1 to 0.5.3.**
 The earlier clients could silently send the wrong value for [eight enum choices](https://github.com/spatialanalyzer/briosa-py/blob/v0.5.3/targets/2024.1.0508.5/README.md#enum-corrections),
@@ -16,8 +22,8 @@ including `ObjectType.SURFACE`. Python 0.5.2 corrected those choices.
 Python 0.5.3 keeps the corrections and improves startup diagnostics.
 Check earlier results before deciding whether to repeat an operation.
 
-The .NET 0.5.2 client and Python clients 0.5.2 and 0.5.3 allow some inputs
-to be omitted.
+With Server 0.13.1, .NET 0.5.2 and 0.6.0, JavaScript/TypeScript 0.6.0,
+and Python 0.5.2 and 0.5.3 allow some inputs to be omitted.
 Server 0.13.1 accepts `SetRelationshipAssociatedData` with one to four nonempty lists.
 With Server 0.13.0, keep supplying all four lists to
 `SetRelationshipAssociatedData`.
