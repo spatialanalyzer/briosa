@@ -32,7 +32,7 @@ internal interface IProbeTransport : IAsyncDisposable
     /// <summary>
     /// Sends one step once. Transport failures become an indeterminate outcome.
     /// After an outcome whose completion is unknown the session sends no further
-    /// step, and a transport that owns a worker terminates it.
+    /// step. Probe 61 abandons the worker without intervening in a pending call.
     /// </summary>
     Task<ProbeOutcome> ExecuteAsync(ProbeStep step, CancellationToken cancellationToken);
 
@@ -180,12 +180,14 @@ internal sealed record ProbeSessionRecord(
     public string? SupersededStopReason { get; init; }
 
     /// <summary>
-    /// Every step that could be sent was observed as planned. Excluded and fixture-missing
-    /// steps, and steps whose prerequisite was not met, were never sent; the record lists them.
+    /// Probe 61 needs all fifteen steps, including each point read. Earlier plans
+    /// can include excluded steps, missing fixtures or unmet prerequisites.
     /// </summary>
-    public bool Completed => StopReason is null && !DryRun &&
-        Steps.All(static step => step.Classification is StepClassification.Observed or StepClassification.Excluded or
-            StepClassification.FixtureMissing or StepClassification.PrerequisiteNotMet);
+    public bool Completed => StopReason is null && !DryRun && (SelectedProbes is [61]
+        ? Steps.Count == 15 && Steps.All(static step => step is
+        { Classification: StepClassification.Observed, Outcome: not null, RequirementSatisfied: true })
+        : Steps.All(static step => step.Classification is StepClassification.Observed or StepClassification.Excluded or
+            StepClassification.FixtureMissing or StepClassification.PrerequisiteNotMet));
 
     /// <summary>The manifest keys whose absence kept steps from running, in step order.</summary>
     public IReadOnlyList<string> MissingFixtures =>
@@ -476,6 +478,10 @@ internal static class ProbeSession
                     !string.Equals(earlier.Fact(needed.Key), needed.Value, StringComparison.Ordinal)))
             {
                 records.Add(PrerequisiteNotMet(step));
+                // No branch is optional in the unsigned radial experiment. Missing
+                // the evidence for one axis rules out all later trials.
+                if (unsignedRadial is not null)
+                    (stoppedAt, stopReason) = (step.Id, RequirementStop);
                 continue;
             }
 

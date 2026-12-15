@@ -137,6 +137,105 @@ public sealed class WorkerTransportVerificationTests
         new(WorkerConnectionState.Connected, readiness, 0, 1, 1, "connect-ex-connected", DateTimeOffset.UnixEpoch,
             new WorkerRuntimeIdentitySnapshot(activatedSdk, connected));
 
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("lost")]
+    [InlineData("wrong-correlation")]
+    [InlineData("execute-rejected")]
+    [InlineData("result-unavailable")]
+    public async Task UnsignedRadialFaultAbandonsBeforeTerminationAndNeverSendsAgain(string fault)
+    {
+        var plan = ProbePlan.Create(ProbePhase.Worker, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [61]);
+        var step = Assert.Single(plan.Steps, item => item.Id == "p61-z");
+        var terminations = 0;
+        using var wire = new AnswerStream(fault);
+        await using (var transport = new WorkerTransport("unused", TimeSpan.FromSeconds(5), new NoProcesses()))
+        {
+            transport.OpenChannel(wire, () =>
+            {
+                terminations++;
+                return Task.CompletedTask;
+            });
+            var answer = await transport.ExecuteAsync(step, CancellationToken.None);
+
+            Assert.True(answer.CompletionUnknown);
+            if (fault is "execute-rejected" or "result-unavailable")
+                Assert.Equal(ProbeOutcome.StartedOutcomeUnknown, answer.ExecutionDisposition);
+            else
+                Assert.Null(answer.ExecutionDisposition);
+            Assert.Null(answer.MpResultCode);
+            Assert.Equal(fault switch
+            {
+                "timeout" => WorkerTransport.TimeoutDiagnosticCode,
+                "lost" or "wrong-correlation" => "worker-channel-lost",
+                "execute-rejected" => "execute-step-rejected",
+                _ => "sdk-mp-result-retrieval-failed"
+            }, answer.DiagnosticCode);
+            Assert.Equal(0, terminations);
+            var next = await transport.ExecuteAsync(plan.Steps[^1], CancellationToken.None);
+            Assert.Equal(ProbeOutcomeKind.RefusedByHarness, next.Kind);
+        }
+
+        Assert.Equal(0, terminations);
+        Assert.Equal(1, wire.Requests);
+    }
+
+    [Fact]
+    public async Task ATimeoutInAnOrdinaryWorkerPlanStillTerminatesTheWorker()
+    {
+        var plan = ProbePlan.Create(ProbePhase.Worker, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [34]);
+        var terminations = 0;
+        using var wire = new AnswerStream("timeout");
+        await using var transport = new WorkerTransport("unused", TimeSpan.FromSeconds(5), new NoProcesses());
+        transport.OpenChannel(wire, () =>
+        {
+            terminations++;
+            return Task.CompletedTask;
+        });
+        var answer = await transport.ExecuteAsync(plan.Steps[0], CancellationToken.None);
+        Assert.True(answer.CompletionUnknown);
+        Assert.Equal(1, terminations);
+        Assert.Equal(1, wire.Requests);
+    }
+
+    // Receive the real request frame and return a correlated worker response or a transport fault.
+    private sealed class AnswerStream(string fault) : MemoryStream
+    {
+        public int Requests { get; private set; }
+
+        public override Task FlushAsync(CancellationToken cancellationToken)
+        {
+            AnswerRequest();
+            return Task.CompletedTask;
+        }
+
+        // Use synchronous in-memory calls on the peer so its reply flush cannot reenter FlushAsync.
+        private void AnswerRequest()
+        {
+            Requests++;
+            Position = 0;
+            using var peer = new WorkerControlChannel(this, leaveOpen: true);
+            var request = peer.Receive();
+            Assert.Equal(WorkerControlMessageKind.Execute, request.Kind);
+            Assert.Equal(Length, Position);
+            if (fault == "timeout")
+                throw new TimeoutException();
+            if (fault == "lost")
+                throw new IOException();
+
+            var response = new WorkerExecutionResponse(WorkerExecutionResponseStatus.Completed,
+                fault == "result-unavailable"
+                    ? new WorkerMpResultUnavailable(1, "sdk-mp-result-retrieval-failed")
+                    : new WorkerExecuteRejected(1, "execute-step-rejected"),
+                new WorkerConnectionSnapshot(WorkerConnectionState.Connected, WorkerExecutionReadinessState.ExecutionReady,
+                    0, 1, 1, "connect-ex-connected", DateTimeOffset.UnixEpoch), null);
+            var offset = Position;
+            peer.Send(WorkerControlMessage.ExecutionResult(
+                fault == "wrong-correlation" ? Guid.NewGuid() : request.CorrelationId, response));
+            Position = offset;
+        }
+    }
+
     private sealed class NoProcesses : IProcessCensus
     {
         public int Count(string processName) => 0;

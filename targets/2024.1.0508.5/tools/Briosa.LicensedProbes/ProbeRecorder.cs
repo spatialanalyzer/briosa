@@ -482,7 +482,7 @@ internal static class ProbeRecorder
         if (record.SelectedProbes.Count > 0)
         {
             text.Append(CultureInfo.InvariantCulture, $"**{ProbePlan.SelectionStatement(record.SelectedProbes)}.** ")
-                .Append("The step table shows which guards and fixture setup steps ran. Projection surface setup for probe 38 or 46 depends on the selection and the fixture manifest.\n\n");
+                .Append("The JSON record identifies each guard and setup step. The table below lists probes and checks. Projection surface setup for probe 38 or 46 depends on the selection and the fixture manifest.\n\n");
         }
 
         if (record.MissingFixtures.Count > 0)

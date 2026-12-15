@@ -8,6 +8,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <WorkerUnderTestOutput>$(MSBuildProjectDirectory)\..\..\src\Briosa.Worker\bin\$(Configuration)\net10.0-windows\</WorkerUnderTestOutput>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,7 +20,17 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\tools\Briosa.LicensedProbes\Briosa.LicensedProbes.csproj" />
+    <!-- Use the same managed setter recorder as the server tests. The worker is never started. -->
+    <Compile Include="..\Briosa.Server.Tests\ProductionWorkerAdapterRecorder.cs" Link="ProductionWorkerAdapterRecorder.cs" />
+    <ProjectReference Include="..\..\src\Briosa.Worker\Briosa.Worker.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyWorkerForAdapterTests" AfterTargets="Build">
+    <ItemGroup>
+      <_WorkerFiles Include="$(WorkerUnderTestOutput)Briosa.Worker.dll;$(WorkerUnderTestOutput)Briosa.SpatialAnalyzer.Interop.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WorkerFiles)" DestinationFolder="$(OutDir)worker-under-test" SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <Using Include="Xunit" />

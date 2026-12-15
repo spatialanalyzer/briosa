@@ -224,6 +224,37 @@ public sealed class UnsignedRadialProbeTests
         }
     }
 
+    [Theory]
+    [InlineData("p61-z", "Z Axis")]
+    [InlineData("p61-y", "Y Axis")]
+    [InlineData("p61-x", "X Axis")]
+    public void TheWorkerAdapterSendsTheUnsignedNameToTheRadialSetter(string id, string name)
+    {
+        var step = Assert.Single(Plan().Steps, step => step.Id == id);
+        var calls = Server.Tests.ProductionWorkerAdapterRecorder.Record(step.Command);
+
+        Assert.Equal(MpStep, step.Command.StepName);
+        Assert.Equal($"SetAxisNameArg(\"Axis\", \"{name}\")",
+            Assert.Single(calls, call => call.StartsWith("SetAxisNameArg(", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task EveryStepMustHaveBeenObservedForTheRadialRecordToPass()
+    {
+        var record = await Run(Plan(), new World());
+        Assert.True(record.Completed);
+        foreach (var row in record.Steps)
+        {
+            Assert.False((record with { Steps = [.. record.Steps.Where(item => item != row)] }).Completed);
+            Assert.False((record with
+            {
+                Steps = [.. record.Steps.Select(item => item == row
+                    ? item with { Classification = StepClassification.PrerequisiteNotMet, Outcome = null }
+                    : item)]
+            }).Completed);
+        }
+    }
+
     // What a run does
 
     [Fact]

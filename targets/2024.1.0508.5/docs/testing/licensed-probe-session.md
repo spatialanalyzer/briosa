@@ -216,7 +216,7 @@ under Silent.
   steps, the plan refuses to end with Silent in effect, and a licensed run that
   includes probe 25 requires the operator's `--restore-sa-interaction-mode`. See
   [Probe 25](#probe-25-interaction-mode). The same holds for probes 26 to 29.
-- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 60 run only when
+- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 61 run only when
   `--probe` names them (see [Selecting probes](#selecting-probes)). A stall step (probes 26
   to 28) accepts only the stall it is planned to end in. The plan holds at most one
   stall step, and it is always the last step, so nothing is ever sent after a
@@ -258,7 +258,8 @@ under Silent.
   channel is recorded as an unknown outcome. After any outcome whose completion
   is unknown, including `ExecuteStep` returning false or `GetMPStepResult`
   returning false, no further step is sent and nothing is retried. In the worker
-  phase the harness also terminates its worker, as the server watchdog does.
+  phase the harness normally terminates its worker. It leaves the worker alone
+  after a stop signal or an unknown outcome in probe 61.
 - **Operator exclusions only remove probes.** `--exclude-probe` removes one
   probe's probe, variant, and check steps. It never removes a guard or fixture
   setup step, and the remaining plan must pass the same validation. See
@@ -268,9 +269,9 @@ under Silent.
   never a pass, and the dry run, the JSON record (`fixtures_missing`) and the
   markdown record each name the missing keys. A guard or setup step never needs a
   manual fixture.
-- **The harness ends only the worker it launched.** In the worker phase it ends its
-  own worker after an unknown outcome, that process only, never its tree; nothing
-  in the harness ends SpatialAnalyzer, a server or an SDK process, and
+- **The harness ends only the worker it launched.** A termination request targets
+  that process alone. The harness never ends SpatialAnalyzer, a server or an
+  SDK process. The command
   `--observe-processes` only reads the process list.
 - **No sensitive data.** Records hold labels, MP step text, dispositions, MP
   codes, output retrieval, counts of harness-created objects, and value-free
@@ -654,13 +655,13 @@ justified in the committed evidence**: name the earlier record that stopped (or
 the other reason), the step, and its stop reason, and state that the excluded
 probe remains unanswered by this record.
 
-`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 60, which the default
+`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 61, which the default
 plan never contains.
 
 ## Selecting probes
 
 `--probe <n>` runs only probe `n` of the selected phase. Repeat it to run several
-probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 60 (probe 50
+probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 61 (probe 50
 is not prepared), and the third session uses it so that it does not repeat the
 probes that earlier sessions answered.
 
@@ -673,8 +674,10 @@ refuses it with any other probe, and it has no worker steps.
 Run [probe 60](#public-relationship-read) alone in the public phase on a
 fresh scratch job. There is no worker variant.
 
-Run each of the [frame and radial checks](#frame-and-radial-checks) alone.
-Probes 58 and 59 use the collection guard and only the fixtures they need.
+Run the [unsigned radial check](#unsigned-radial-check) alone as worker
+probe 61. The [frame check](#frame-and-radial-checks) runs alone as public
+probe 58. Worker probes 51 and 59 are available only as historical dry runs.
+The signed radial trial they contain must never be repeated.
 Earlier plans keep every guard and shared fixture step. Session 5's two
 projection surface setup steps, `s-plane-PS38` and
 `s-surface-S38`, are not shared: they run only when probe 38 or 46 is selected and
@@ -1415,12 +1418,13 @@ checks it before it starts its transport, immediately before it launches the wor
 before each public call, after each frame to the worker is serialized and
 immediately before its first byte is written to the pipe, immediately before any
 fallback termination of its worker, and when it is disposed. An action whose check
-had already passed may still be sent or done, and anything already dispatched is
-not recalled: the harness waits for its answer until that step's own deadline. In
-the public phase, a call that reaches its deadline is ended by the gRPC client as any
-deadline is, and the server handles it as it handles any expired call. In the worker
-phase, the step is recorded as unknown and the worker is not terminated. From its
-next check on, the harness sends, launches and terminates nothing more, and the
+had already passed can still occur. The harness also polls during startup and
+while a step is pending. Once it detects either signal, it waits at most 30
+seconds for pending work, subject to any earlier timeout. It keeps a reply
+that arrives in time. Otherwise the step has unknown completion, recorded as
+`license-prompt-while-pending` or `operator-stop-while-pending`. The server
+can still finish the call or retire its worker. The harness itself sends,
+launches and terminates nothing further. For a license prompt the
 run's record names `license-prompt-operator-abort` as its stop reason, keeping any
 reason it took precedence over (for example an unknown outcome still being handled,
 or a Ctrl+C) as `superseded_stop_reason`.
@@ -2701,7 +2705,9 @@ S6-P1's harness command (Phase 1's step 5):
   --step-timeout-seconds 150
 ```
 
-S6-W1's harness command (Phase 2's step 3):
+S6-W1's harness command (historical only) included the signed radial trial. The harness
+now rejects that selection for a licensed run. Keep this example only to
+interpret the session record.
 
 ```powershell
 & $probe --phase worker --confirm-licensed-sa2024 `
@@ -2877,7 +2883,9 @@ The monitor reported `attention-required` while the parallel step was pending.
 That step returned MP code 2. The trigger is unknown. The run stopped before
 the point read and sent no radial request.
 
-Review the two dry plans separately.
+Review the two dry plans separately. The worker plan for probe 59 is now
+historical only. The harness refuses to run it against an installation.
+For the separate unsigned experiment, see [probe 61](#unsigned-radial-check).
 
 ```powershell
 & $probe --phase public-api --dry-run --probe 58
@@ -2887,7 +2895,7 @@ Review the two dry plans separately.
 | Probe | Steps | Server settings | Harness settings |
 | --- | --- | --- | --- |
 | 58 | 47 | `--Briosa:Security:Operations:Profile=standard`, `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged`, `--Briosa:Worker:ExecutionWatchdogTimeout=00:02:00` | `--phase public-api --probe 58 --step-timeout-seconds 150` |
-| 59 | 21 | No server | `--phase worker --probe 59 --step-timeout-seconds 120` |
+| 59 | 21 | No server | Historical only, `--phase worker --dry-run --probe 59` |
 
 1. Check the exact target and reviewed revision against each plan. Neither
    plan includes probe 51, a signed frame copy, parallel projection, file
@@ -2920,7 +2928,7 @@ After a stop, failed control or unknown completion, send no further MP
 steps, including restoration or cleanup. Never replay. Once the harness
 detects an operator or license signal, it sends no more requests and does
 not terminate processes.
-For an operator stop the harness waits up to 30 seconds for a pending step.
+After either signal the harness waits up to 30 seconds for a pending step.
 Keep a completed step's actual outcome. Do not infer cancellation from a
 timeout.
 
@@ -2929,7 +2937,7 @@ What happens to a pending step depends on the phase.
 - **58** uses a separate server. Its call can outlast the harness wait.
   The server's two-minute watchdog can retire the worker and leave the
   server degraded even after the harness has stopped.
-- **59** skips the graceful worker stop on every stopped run, including
+- **59** in the session 7 build skips the graceful worker stop on every stopped run, including
   a startup refusal. If a worker call has an unknown outcome before a
   signal is detected, the transport attempts to terminate its own worker.
   Releasing the transport closes the control pipe. The worker can exit
@@ -3023,6 +3031,9 @@ Review the plan without launching or connecting to anything.
    Start one matching server with `--Briosa:Security:Operations:Profile=standard`
    and `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged`. Confirm the activated
    SDK, connected application and execution readiness on that server.
+   The default server watchdog allows 30 seconds after dispatch for each of
+   these operations. It can terminate the worker and leave the server
+   degraded while the harness is still waiting or after it has stopped.
 2. Confirm the active scratch job before every call and responsiveness after
    each one. Monitor throughout startup, execution and shutdown. On a license
    prompt, create `checkpoints\license-prompt-abort.signal`. On any other
@@ -3055,6 +3066,59 @@ Report the package identities, execution, MP code, getter categories and
 limits for this target only. Keep raw tool replies, job data, names, counts
 and the collection guards' local records private. Discovery remains pending
 until the evidence for this release has been reviewed.
+
+## Unsigned radial check
+
+[Probe 61](https://github.com/spatialanalyzer/briosa/issues/614) asks whether
+the radial step accepts the unsigned axis names on SpatialAnalyzer `2024.1.0508.5`.
+It has no licensed result yet. The signed X trial in session 7 has an unknown
+outcome. Do not repeat it. Neither a frame copy nor a parallel projection
+establishes a radial binding.
+
+Review the plan offline.
+
+```powershell
+& $probe --phase worker --dry-run --probe 61
+```
+
+1. Obtain separate approval for this release, this plan and its time limit.
+   Follow the worker preflight with the reviewed package and harness. Record
+   their identities and confirm one matching SA instance, a fresh disposable
+   job, exclusive use and no server or other SDK client. Never reuse a job
+   from another probe. Leave the interaction mode unchanged.
+2. Use only `--phase worker --probe 61` with the matching confirmation flag,
+   worker path, fixture manifest, new output directory and harness revision.
+   Monitor startup, the fifteen steps and shutdown. For a license prompt
+   create `checkpoints\license-prompt-abort.signal`. For any other unexpected
+   prompt, dialog or hang create `checkpoints\operator-stop.signal`. Leave
+   SpatialAnalyzer untouched. Never dismiss a dialog.
+3. Require the collection count to increase by one. Check the source point
+   and the perpendicular foot and normal of the oblique plane surface before
+   the first trial. The plan uses a separate destination group for each axis.
+   It sends `Z Axis`, `Y Axis` and `X Axis` in that order, using the radial
+   step's `Axis` argument. It sends no signed name or parallel comparison.
+4. For each trial require successful setters, `ExecuteStep` true, successful
+   result retrieval and MP code 2. The flag `trial_succeeded=true` only
+   permits the next read. Require the destination point to match the computed
+   radial intersection for that axis. Its coordinate along the axis stays
+   fixed and the other two scale together until the point reaches the plane.
+   The check assumes the point keeps its source name. Failure to read that
+   name cannot establish that no point was made.
+
+Stop at the first failed control, missing prerequisite, unexpected answer,
+signal or unknown completion. The default step timeout is 120 seconds.
+After either signal the harness waits at most 30 seconds for pending work.
+Keep any returned outcome. A step still pending has unknown completion.
+No stopped step is repeated. On a stopped run the harness sends no worker
+stop and does not force termination. Closing the pipe or exiting the parent
+can still end the worker. Record residual processes and await the
+maintainer's decision before any intervention.
+
+Report each trial and its point read separately. Only a complete run with
+all three radial matches supports these unsigned choices on this fixture
+and release. Keep raw job data, names, coordinates and collection counts
+private. The experiment cannot establish why the signed trial stopped.
+Changing the shipped mapping needs separate compatibility review.
 
 ## Recorded sessions
 

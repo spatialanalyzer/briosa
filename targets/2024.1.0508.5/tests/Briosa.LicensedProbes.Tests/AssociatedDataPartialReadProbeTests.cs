@@ -111,7 +111,7 @@ public sealed class AssociatedDataPartialReadProbeTests
             ("point_groups", "getter-refused-no-data"), ("point_clouds", "getter-refused-no-data"), ("objects", "getter-refused-no-data")),
             outcome.Observations);
         Assert.Null(outcome.Size);
-        Assert.Contains("The step table shows which guards and fixture setup steps ran.",
+        Assert.Contains("The JSON record identifies each guard and setup step.",
             ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
         AssertPrivate(record);
     }

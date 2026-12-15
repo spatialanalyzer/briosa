@@ -989,6 +989,8 @@ internal sealed class ProbePlan
         if (SelectedProbes.Count > 0)
         {
             text.Append(SelectionStatement(SelectedProbes)).Append(".\n");
+            if (Phase == ProbePhase.Worker && SelectedProbes.Any(static number => number is 51 or 59))
+                text.Append("Historical dry run only. Never replay the interrupted signed radial trial.\n");
         }
 
         if (MissingFixtures.Count > 0)

@@ -51,7 +51,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         Write($"LICENSE PROMPT: if SpatialAnalyzer shows one at any time, create {DirectoryName}\\{LicenseAbortFileName} " +
             "inside the --output-directory folder. The harness stops at its next check of the signal, not when the file " +
             "appears: an action whose check had already passed may still be sent, and nothing already sent is recalled. " +
-            "After that check nothing more is sent, started or terminated, not even a graceful stop. Ctrl+C instead " +
+            "After that check nothing more is sent, started or terminated. The same bounded wait applies to both signals. Ctrl+C instead " +
             "cancels and lets the run clean up.");
 
         // The wait for a step in flight is never longer than the operator's own timeout.
@@ -61,7 +61,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             $"OPERATOR STOP: for other unexpected prompts, dialogs or hangs, do not click, type or " +
             $"dismiss anything and copy no text: create {DirectoryName}\\{OperatorStopFileName} inside the --output-directory folder. " +
             $"The harness looks for it while it starts, before each step is sent, while a step is pending, while a checkpoint waits and during shutdown. From then on " +
-            $"nothing more is sent, started or terminated. A step in flight is waited for at most {pendingWait.TotalSeconds:0.###} s: " +
+            $"nothing more is sent, started or terminated. After either signal the harness waits at most {pendingWait.TotalSeconds:0.###} s for pending startup or a step: " +
             $"if it returns, its own outcome is recorded; if not, its completion is recorded as unknown. It is never sent again."));
     }
 
@@ -288,7 +288,8 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 /// consult this one object at fixed points: before a transport starts, immediately before the
 /// worker is launched, before each public call, after a worker frame is serialized and
 /// immediately before its first byte is written, immediately before a fallback termination,
-/// and in disposal. The cutoff is the next such check, not the moment the file appears.
+/// and in disposal. The session also polls during startup and pending steps. After either
+/// signal it waits at most 30 seconds for pending work, subject to an earlier timeout.
 /// </summary>
 internal sealed class LicenseAbortSignal
 {

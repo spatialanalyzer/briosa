@@ -11,6 +11,18 @@ public sealed class ProbeOptionsTests
         "--worker-path", @"C:\package\Briosa.Worker.exe"
     ];
 
+    [Theory]
+    [InlineData("51")]
+    [InlineData("59")]
+    public void InterruptedSignedRadialPlansAreAvailableOnlyForHistoricalDryRuns(string number)
+    {
+        Assert.True(ProbeOptions.Parse(["--phase", "worker", "--dry-run", "--probe", number]).DryRun);
+        var refusal = Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. WorkerLicensed, "--probe", number]));
+        Assert.Contains("signed radial", refusal.Message, StringComparison.Ordinal);
+        Assert.Throws<ProbeUsageException>(() => ProbeOptions.Parse([.. WorkerLicensed, "--probe", "52", "--probe", number]));
+        Assert.False(ProbeOptions.Parse([.. WorkerLicensed, "--probe", "61"]).DryRun);
+    }
+
     private static readonly string[] WorkerWithAttestation =
     [
         .. WorkerLicensed,

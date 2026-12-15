@@ -9,8 +9,8 @@ namespace Briosa.LicensedProbes;
 internal static partial class ProbeCatalog
 {
     // Probe 61 (#614, worker): whether the radial projection accepts the unsigned axis names.
-    // Probe 59 stopped at its first signed trial with an unknown outcome, and no signed trial is
-    // ever sent again. This plan therefore has no signed control. It runs alone on a fresh
+    // Probe 59 stopped at its first signed trial with an unknown outcome. Worker probes 51 and
+    // 59 are now dry-run only. This plan has no signed control. It runs alone on a fresh
     // scratch job, sends one unsigned trial per axis and reads each trial's own destination
     // point. Every step needs the one before it to be verified; anything else ends the run.
     public const string UnsignedRadialProbe = "61";

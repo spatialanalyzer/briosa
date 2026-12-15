@@ -2893,7 +2893,7 @@ public sealed class SessionSixProbeTests
     ];
 
     [Fact]
-    public void TheRunbooksSessionSixCommandsAreAcceptedWithExactlyTheirProbes()
+    public void TheRunbooksSessionSixCommandsMatchTheirSelectionsAndTheSignedTrialIsDryRunOnly()
     {
         var section = RunbookSection();
         var lines = section.Split('\n');
@@ -2916,9 +2916,17 @@ public sealed class SessionSixProbeTests
         var firstPublic = Select(ProbePhase.PublicApi, 52, 54);
         foreach (var (name, phase, probes) in RunbookRuns)
         {
-            // The command is a licensed run of this target, with exactly the run's probes.
-            var options = Command(name);
-            Assert.Equal((phase, false, Selection(probes)), (options.Phase, options.DryRun, string.Join(' ', options.SelectedProbes)));
+            // Keep the historical command traceable, but never permit its signed radial trial.
+            var historical = name == "S6-W1";
+            if (historical)
+            {
+                Assert.Contains("S6-W1's harness command (historical only)", section, StringComparison.Ordinal);
+                var refusal = Assert.Throws<ProbeUsageException>(() => Command(name));
+                Assert.Contains("signed radial", refusal.Message, StringComparison.Ordinal);
+            }
+
+            var options = historical ? Assert.Single(dryRuns, run => run.SelectedProbes.Contains(51)) : Command(name);
+            Assert.Equal((phase, historical, Selection(probes)), (options.Phase, options.DryRun, string.Join(' ', options.SelectedProbes)));
             var plan = ProbePlan.Create(options.Phase, TestSupport.SentinelManifest(), [], options.InteractionMode, options.SelectedProbes);
             var row = Assert.Single(lines, line => line.StartsWith("| " + name + " |", StringComparison.Ordinal));
 
