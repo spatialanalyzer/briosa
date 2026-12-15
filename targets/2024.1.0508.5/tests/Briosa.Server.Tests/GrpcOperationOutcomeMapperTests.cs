@@ -371,6 +371,20 @@ public sealed class GrpcOperationOutcomeMapperTests
         Assert.Throws<ArgumentException>(() => Create("sdk-recovery-required"));
     }
 
+    [Fact]
+    public void AWorkerHoldWithoutAConnectionCanOnlyDescribeARefusalBeforeDispatch()
+    {
+        WorkerExecutionOutcome Create(WorkerExecutionDisposition disposition, WorkerConnectionSnapshot? connection) =>
+            new(WorkerExecutionStatus.Unavailable, disposition, null, connection, "sdk-operator-action-required", 3);
+
+        Assert.Throws<ArgumentException>(() => Create(WorkerExecutionDisposition.StartedOutcomeUnknown, null));
+        Assert.Throws<ArgumentException>(() => Create(WorkerExecutionDisposition.NotStarted,
+            Connection(WorkerConnectionState.Disconnected)));
+        var outcome = FromWorker(new WorkerExecutionResponse(WorkerExecutionResponseStatus.Unavailable, null,
+            Connection(WorkerConnectionState.Disconnected), "sdk-operator-action-required"));
+        Assert.Equal("sdk-connection-not-ready", outcome.DiagnosticCode);
+    }
+
     // Every other status keeps its own kind and guidance, whatever its diagnostic says.
     [Theory]
     [InlineData((int)WorkerExecutionStatus.WorkerFailure, (int)WorkerExecutionDisposition.StartedOutcomeUnknown,

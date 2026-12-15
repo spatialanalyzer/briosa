@@ -12,6 +12,7 @@ public sealed class DiagnosticVocabularyTests
         { "worker-execution-watchdog-timeout", "worker-execution-watchdog-timeout", true },
         { "sdk-connection-not-ready", "sdk-connection-not-ready", false },
         { "sdk-recovery-required", "sdk-recovery-required", false },
+        { "sdk-operator-action-required", "sdk-operator-action-required", false },
         { "runtime-identity-not-ready", "runtime-identity-not-ready", false },
         { "sa-modal-dialog-open", "sa-modal-dialog-open", true },
         { "worker-watchdog-timeout", "server-diagnostic", true },
@@ -93,7 +94,7 @@ public sealed class DiagnosticVocabularyTests
             ("Briosa.Server/Workers/WorkerProcessSupervisor.cs",
                 ["client-wait-cancelled", "operation-duration-unreviewed", "queued-request-abandoned",
                  "request-encoding-rejected", "runtime-identity-not-ready", "sa-modal-dialog-open",
-                 "sdk-connection-not-ready", "sdk-recovery-required", "worker-admission-full",
+                 "sdk-connection-not-ready", "sdk-recovery-required", "sdk-operator-action-required", "worker-admission-full",
                  "worker-execution-watchdog-timeout"]),
             ("Briosa.Worker.Control/Execution/WorkerSdkFaultDiagnosticCodes.cs",
                 ["sdk-call-faulted-before-execute", "sdk-execute-step-faulted",
@@ -122,7 +123,7 @@ public sealed class DiagnosticVocabularyTests
     private static FakeReply ExecutionFailure(string code, bool watchdog)
     {
         var operation = GenuineResponses.Operation(ServerMapperShapes.OperationId);
-        var connection = watchdog ? null : ServerMapperShapes.Disconnected() with
+        var connection = watchdog || code == "sdk-operator-action-required" ? null : ServerMapperShapes.Disconnected() with
         {
             State = code switch
             {
@@ -141,7 +142,7 @@ public sealed class DiagnosticVocabularyTests
     private static string FailureKind(string code, bool watchdog) => (code, watchdog) switch
     {
         (_, true) => "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT",
-        ("sdk-recovery-required", _) => "OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE",
+        ("sdk-recovery-required" or "sdk-operator-action-required", _) => "OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE",
         _ => "OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE"
     };
 
@@ -151,7 +152,7 @@ public sealed class DiagnosticVocabularyTests
 
     private static string Recovery(string code, bool watchdog) => (code, watchdog) switch
     {
-        ("sa-modal-dialog-open", _) => "RECOVERY_GUIDANCE_OPERATOR_INTERVENTION_REQUIRED",
+        ("sa-modal-dialog-open" or "sdk-operator-action-required", _) => "RECOVERY_GUIDANCE_OPERATOR_INTERVENTION_REQUIRED",
         (_, true) or ("sdk-recovery-required", _) => "RECOVERY_GUIDANCE_WORKER_REPLACEMENT",
         _ => "RECOVERY_GUIDANCE_WAIT_FOR_READINESS"
     };

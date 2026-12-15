@@ -29,12 +29,17 @@ internal sealed record WorkerExecutionOutcome
                 Execution is null && ExecutionDisposition != WorkerExecutionDisposition.Completed,
             _ => false
         };
-        // On an unavailable outcome the recovery diagnostic describes one refusal only,
-        // a call that never started with no operator hold on its connection.
-        var recoveryIsValid = Status != WorkerExecutionStatus.Unavailable ||
-            DiagnosticCode != WorkerProcessSupervisor.SdkRecoveryRequiredDiagnosticCode ||
-            ExecutionDisposition == WorkerExecutionDisposition.NotStarted &&
-            Connection?.ExecutionReadinessState != WorkerExecutionReadinessState.OperatorRecoveryRequired;
+        // These two refusals describe the supervisor's own generation before dispatch.
+        // If cleanup has a connection, its existing operator hold supplies the evidence.
+        var recoveryIsValid = Status != WorkerExecutionStatus.Unavailable || DiagnosticCode switch
+        {
+            WorkerProcessSupervisor.SdkRecoveryRequiredDiagnosticCode =>
+                ExecutionDisposition == WorkerExecutionDisposition.NotStarted &&
+                Connection?.ExecutionReadinessState != WorkerExecutionReadinessState.OperatorRecoveryRequired,
+            WorkerProcessSupervisor.SdkOperatorActionRequiredDiagnosticCode =>
+                ExecutionDisposition == WorkerExecutionDisposition.NotStarted && Connection is null,
+            _ => true
+        };
         // Every policy denial carries the structured record of the step that decided.
         if (!Enum.IsDefined(ExecutionDisposition) || Generation < 0 ||
             string.IsNullOrWhiteSpace(DiagnosticCode) || !shapeIsValid || !recoveryIsValid ||
@@ -73,6 +78,10 @@ internal sealed record WorkerExecutionOutcome
         Status == WorkerExecutionStatus.Unavailable &&
         DiagnosticCode == WorkerProcessSupervisor.SdkRecoveryRequiredDiagnosticCode;
 
+    public bool SdkOperatorActionRequired =>
+        Status == WorkerExecutionStatus.Unavailable &&
+        DiagnosticCode == WorkerProcessSupervisor.SdkOperatorActionRequiredDiagnosticCode;
+
     public WorkerExecutionOutcome WithGeneration(int generation) =>
         new(Status, ExecutionDisposition, Execution, Connection, DiagnosticCode,
             generation, CorrelationId, PolicyDenial);
@@ -90,8 +99,8 @@ internal sealed record WorkerExecutionOutcome
             response.Execution,
             response.Connection,
             // Both diagnostics are optional on the wire, so a blank one counts as absent
-            // and the fallback follows the reply's status. The recovery diagnostic is the
-            // supervisor's own, so a reply that states it counts as absent too.
+            // and the fallback follows the reply's status. A worker reply cannot establish
+            // that the supervisor refused this request before dispatch.
             ReplyCode(response.DiagnosticCode) ?? ReplyCode(response.Execution?.DiagnosticCode) ??
                 (completed ? "worker-execution-completed" : "sdk-connection-not-ready"),
             generation,
@@ -102,11 +111,12 @@ internal sealed record WorkerExecutionOutcome
     internal static WorkerExecutionDisposition DispositionFor(WorkerExecutionResponse response) =>
         response.Execution is null ? WorkerExecutionDisposition.NotStarted : DispositionFor(response.Execution);
 
+    internal static bool IsSupervisorRefusal(string? code) => code is
+        WorkerProcessSupervisor.SdkRecoveryRequiredDiagnosticCode or
+        WorkerProcessSupervisor.SdkOperatorActionRequiredDiagnosticCode;
+
     private static string? ReplyCode(string? diagnosticCode) =>
-        string.IsNullOrWhiteSpace(diagnosticCode) ||
-        diagnosticCode == WorkerProcessSupervisor.SdkRecoveryRequiredDiagnosticCode
-            ? null
-            : diagnosticCode;
+        string.IsNullOrWhiteSpace(diagnosticCode) || IsSupervisorRefusal(diagnosticCode) ? null : diagnosticCode;
 
     // An SDK call fault proves its phase: before ExecuteStep nothing started, and
     // only an output-getter fault follows a retrieved MP result.

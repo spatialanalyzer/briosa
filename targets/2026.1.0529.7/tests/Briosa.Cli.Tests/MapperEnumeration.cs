@@ -30,7 +30,7 @@ internal static class MapperEnumeration
     /// <summary>Each code the mapper writes itself, reads, or falls back to, and one ordinary worker code.</summary>
     public static IReadOnlyList<string> WorkerCodes { get; } =
     [
-        "probe-worker-code", "sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired,
+        "probe-worker-code", "sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired, ServerMapperShapes.OperatorActionRequired,
         "worker-output-shape-invalid", "request-violation-after-mapping",
         "result-mapping-failed", "request-validation-failed", "caller-restriction-invalid", "worker-execution-failed",
         "worker-result-missing", "internal-operation-failure", "operation-unsupported", "sdk-argument-rejected",
@@ -372,7 +372,8 @@ public sealed class MapperEnumerationTests(ITestOutputHelper output)
     private static string SourceKey(Produced produced)
     {
         var error = Parse(produced);
-        string[] fixedCodes = ["sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired, "request-validation-failed",
+        string[] fixedCodes = ["sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired, ServerMapperShapes.OperatorActionRequired,
+            "request-validation-failed",
             "worker-output-shape-invalid", "request-violation-after-mapping", "result-mapping-failed"];
         var code = fixedCodes.Contains(error.DiagnosticCode, StringComparer.Ordinal) ? error.DiagnosticCode : "*";
         error.DiagnosticCode = code;

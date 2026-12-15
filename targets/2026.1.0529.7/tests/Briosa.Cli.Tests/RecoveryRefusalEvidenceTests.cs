@@ -21,6 +21,14 @@ public sealed class RecoveryRefusalEvidenceTests
 
     private static readonly Dictionary<string, (string Shape, StatusCode? Status, Action<OperationError> Change)> Conflicts = new()
     {
+        ["worker hold with a wait"] = ("worker-unavailable-operator-hold", null,
+            error => error.RecoveryGuidance = RecoveryGuidance.WaitForReadiness),
+        ["worker hold with replacement"] = ("worker-unavailable-operator-hold", null,
+            error => error.RecoveryGuidance = RecoveryGuidance.WorkerReplacement),
+        ["worker hold on a lost response"] = ("worker-unavailable-unknown", null,
+            error => error.DiagnosticCode = ServerMapperShapes.OperatorActionRequired),
+        ["worker hold on a disconnected connection"] = ("sa-unavailable-not-started", null,
+            error => error.DiagnosticCode = ServerMapperShapes.OperatorActionRequired),
         ["recovery code that waits for readiness"] = (Shape, null,
             error => error.RecoveryGuidance = RecoveryGuidance.WaitForReadiness),
         ["recovery code that needs an operator"] = (Shape, null,

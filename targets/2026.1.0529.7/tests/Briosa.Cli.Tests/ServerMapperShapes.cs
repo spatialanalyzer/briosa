@@ -17,6 +17,8 @@ internal static class ServerMapperShapes
     /// <summary>The diagnostic code of a call refused on a retired generation that SDK recovery can replace.</summary>
     public const string RecoveryRequired = "sdk-recovery-required";
 
+    public const string OperatorActionRequired = "sdk-operator-action-required";
+
     /// <summary>The shape's label, its expected CLI outcome, and the server's exception.</summary>
     public static IReadOnlyList<(string Label, string Outcome, int ExitCode, RpcException Exception)> All { get; } = Build();
 
@@ -65,6 +67,8 @@ internal static class ServerMapperShapes
             ("worker-unavailable-not-started", "not_started", 6, Transport("Unavailable", "NotStarted", "worker-not-ready")),
             ("worker-unavailable-unknown", "started_outcome_unknown", 11,
                 Transport("Unavailable", "StartedOutcomeUnknown", "worker-response-lost")),
+            ("worker-unavailable-operator-hold", "not_started", 6,
+                Transport("Unavailable", "NotStarted", OperatorActionRequired)),
             ("worker-unavailable-recovery-required", "not_started", 6,
                 Transport("Unavailable", "NotStarted", RecoveryRequired, Retired())),
             ("sa-unavailable-not-started", "not_started", 6,

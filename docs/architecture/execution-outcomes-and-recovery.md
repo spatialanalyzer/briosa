@@ -405,15 +405,23 @@ names `WorkerReplacement` only with this diagnostic. The failure kind is
 `WorkerUnavailable` whatever connection state the retired generation last
 reported, because the refusal is no finding about SpatialAnalyzer.
 
-A refusal that recovery cannot clear keeps the guidance it has in Server
-0.13.1. Each row below is `Unavailable` with `NotStarted` and `MayReplay`.
+If explicit recovery is unavailable, use the lifecycle state to distinguish a
+wait from an operator hold. Each row below is `Unavailable` with `NotStarted`
+and `MayReplay`.
 
 | State | Lifecycle `recovery_state` | MP refusal |
 | --- | --- | --- |
 | Never started, or stopped | `NOT_REQUIRED` | `WorkerUnavailable` with `WaitForReadiness` |
 | Started and disconnected | `NOT_REQUIRED` | `SpatialAnalyzerUnavailable` with `WaitForReadiness` |
 | Operator hold on the connection, such as a quarantined target | `OPERATOR_ACTION_REQUIRED` | `SpatialAnalyzerUnavailable` with `OperatorInterventionRequired` |
-| Worker exit unconfirmed, or resources unreleased | `OPERATOR_ACTION_REQUIRED` | Unchanged, and never `WorkerReplacement` |
+| Exit unconfirmed or resources unreleased with a connection | `OPERATOR_ACTION_REQUIRED` | `SpatialAnalyzerUnavailable` with `OperatorInterventionRequired` |
+| Cleanup blocked before a connection was available | `OPERATOR_ACTION_REQUIRED` | `WorkerUnavailable` with `OperatorInterventionRequired` and `sdk-operator-action-required` |
+
+When a failed start leaves no connection, Server 0.13.1 can advise waiting
+even though the SDK reports an operator hold. Server 0.14.0 uses the same
+cleanup evidence for the refusal as for the lifecycle state. No connection
+identity is inferred. A queue reservation from an older generation inherits
+neither a replacement's connection nor its recovery guidance.
 
 Server 0.13.1 already reports `sdk-recovery-required` for the same refused
 calls. It pairs the code with `WaitForReadiness` and with the failure kind

@@ -188,6 +188,8 @@ public sealed partial class WorkerProcessSupervisorTests
         var recoverable = state.RecoveryState == SpatialAnalyzerSdkRecoveryState.RecoveryAvailable;
         Assert.Equal(recoverable, error.RecoveryGuidance == RecoveryGuidance.WorkerReplacement);
         Assert.Equal(recoverable, error.DiagnosticCode == RecoveryRequired);
+        Assert.Equal(state.RecoveryState == SpatialAnalyzerSdkRecoveryState.OperatorActionRequired,
+            error.RecoveryGuidance == RecoveryGuidance.OperatorInterventionRequired);
         if (state.HasSdkGeneration)
             Assert.Equal(state.SdkGeneration, error.WorkerGeneration);
     }

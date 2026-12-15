@@ -457,6 +457,19 @@ internal static class GrpcOperationOutcomeMapper
                 outcome.Generation,
                 mpExecution: null,
                 "The SpatialAnalyzer worker was retired and requires explicit recovery before another call."),
+            // Startup can fail before there is a connection to carry the operator hold.
+            WorkerExecutionStatus.Unavailable when outcome.SdkOperatorActionRequired => CreateFailure(
+                StatusCode.Unavailable,
+                operationId,
+                OperationFailureKind.WorkerUnavailable,
+                diagnosticCode,
+                ExecutionDisposition.NotStarted,
+                RecoveryGuidance.OperatorInterventionRequired,
+                ReplayGuidance.MayReplay,
+                replaySafety,
+                outcome.Generation,
+                mpExecution: null,
+                "Worker cleanup requires operator intervention before another call."),
             WorkerExecutionStatus.Unavailable when IsSpatialAnalyzerUnavailable(outcome) =>
                 CreateFailure(
                     StatusCode.Unavailable,
