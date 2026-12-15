@@ -393,12 +393,11 @@ from `9a261b24` retain the 3.0 minimum. Both clients support Server 0.10.0
 through 0.13.1 for the same SpatialAnalyzer release. See the
 [upgrade guidance](../docs/versioning.md) before changing client versions.
 
-The [current inventory](retained-clients.json) plans 32 jobs for pull
-requests and releases, 16 per target. The 26 compatible packages must each
-pass `large-result` exactly once. The six `0.4.0` packages must still reject
-the server before launch. The .NET and JavaScript/TypeScript jobs for
-`0.5.x` and `0.6.0` use the respective 0.6.0 fixtures. Both earlier fixture
-revisions, `aa206056` and `092f7334`, remain in `historicalFixtureSources`
+The final major 3 inventory planned 32 jobs, 16 per target. Each of the
+26 compatible packages had to pass `large-result` exactly once. The six
+`0.4.0` packages had to reject that server before launch. The .NET and
+JavaScript/TypeScript `0.5.x` and `0.6.0` jobs used the 0.6.0 fixtures.
+Both earlier fixture revisions, `aa206056` and `092f7334`, remain in `historicalFixtureSources`
 with their scenario lists.
 
 In a [separate check of the new fixtures](https://github.com/spatialanalyzer/briosa/issues/612#issuecomment-7715432346),
@@ -413,6 +412,28 @@ The 224 passes with earlier clients, 128 passes with the new clients and
 four expected rejections add no tested pairs. The 26 release reports for
 Server 0.13.1 remain unchanged. The matrix lists both 0.6.0 clients in
 `declaredCompatibility` and has no `testedPairs` entry for either version.
+
+## Development checks for Server 0.14.0
+
+The [current inventory](retained-clients.json) plans 32 jobs for pull
+requests, 16 per exact target. On each target, the .NET and JavaScript
+0.7.0 and Python 0.6.0 source candidates require contract 4.0 and run the
+full suite, including `large-result` exactly once. Each candidate is built
+from the same revision as its fixture.
+
+Each of the 26 published major 3 packages must reject the installation
+before launch. Its fixture remains pinned to the last release of that
+language on major 3, .NET and JavaScript 0.6.0 or Python 0.5.3. These
+three fixture revisions keep their scenario lists in
+`historicalFixtureSources`. The six 0.4.0 packages now belong to
+`retiredClients` because they require major 2.
+
+The release gate remains blocked until all six compatible packages are
+published and pinned. The plan adds no entries to `testedPairs`. See the
+[upgrade guide](../docs/development/contract-major-4.md) for the behavior
+changes and the distinction between published and development builds.
+
+## Reading the evidence
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
@@ -494,7 +515,7 @@ Inputs:
 | --- | --- | --- |
 | `language` | `js` | `js`, `dotnet` or `py` |
 | `target` | `2024.1.0508.5` | the exact SpatialAnalyzer target |
-| `client-version` | `0.5.1` | a version `retained-clients.json` lists for that language and target; the gate must accept it |
+| `client-version` | `0.7.0` | a version `retained-clients.json` lists for that language and target; the gate must accept it |
 | `iterations` | `20` | a whole number from 1 to 50 |
 | `scenario` | empty | one scenario the job runs, such as `capability-denied`; empty runs every scenario of the job |
 
@@ -505,7 +526,7 @@ To dispatch it from the command line:
 
 ```powershell
 gh workflow run conformance-soak.yml --repo spatialanalyzer/briosa --ref main `
-  -f language=js -f target=2024.1.0508.5 -f client-version=0.5.1 `
+  -f language=js -f target=2024.1.0508.5 -f client-version=0.7.0 `
   -f iterations=20 -f scenario=capability-denied
 ```
 

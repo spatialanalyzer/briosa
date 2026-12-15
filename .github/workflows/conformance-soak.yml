@@ -29,7 +29,7 @@ on:
         description: Retained client version, as compatibility/retained-clients.json lists it
         required: true
         type: string
-        default: '0.5.1'
+        default: '0.7.0'
       iterations:
         description: Number of runs, 1 to 50, each on its own runner
         required: true
@@ -78,7 +78,7 @@ jobs:
           if ($env:LANGUAGE -cnotmatch '\A(?:js|dotnet|py)\z') { throw 'The language input must be js, dotnet or py.' }
           if ($env:TARGET -cnotmatch '\A[0-9]+(?:\.[0-9]+){3}\z') { throw 'The target input must be an exact SpatialAnalyzer target.' }
           if ($env:CLIENT_VERSION -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?\z') {
-            throw 'The client-version input must be a version, such as 0.5.1.'
+            throw 'The client-version input must be a version, such as 0.7.0.'
           }
           if ($env:SOAK_SCENARIO -cnotmatch '\A(?:[a-z0-9]+(?:-[a-z0-9]+)*)?\z') {
             throw 'The scenario input must be empty or a scenario ID, such as capability-denied.'
