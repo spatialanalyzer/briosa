@@ -62,7 +62,7 @@ try {
     foreach ($target in $targets) {
         $directory = Join-Path $temporary "targets/$target"
         [IO.Directory]::CreateDirectory($directory) | Out-Null
-        # Mirrors the current servers: Server 0.12.0 declares 3.3, and clients requiring 3.0 still run.
+        # Model Server 0.12.0 at 3.3, where clients requiring 3.0 still run.
         '{"schemaVersion":1,"major":3,"revision":3}' | Set-Content (Join-Path $directory 'compatibility.json')
         [IO.Directory]::CreateDirectory((Join-Path $directory 'conformance/client/v1')) | Out-Null
         $offeredScenarios | Set-Content (Join-Path $directory 'conformance/client/v1/scenarios.json')
@@ -276,6 +276,7 @@ try {
         throw 'Retiring the previous-major clients must leave only the current-major release pairs.'
     }
 
+    # Update the release and candidate tables whenever the inventory changes.
     # The published clients of major 3 must reject this server, using the last fixture of
     # their own major. Keep every 0.4.0 identity off the live gate and in the evidence archive.
     $releases = [ordered]@{

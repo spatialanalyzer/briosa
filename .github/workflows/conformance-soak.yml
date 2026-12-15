@@ -26,7 +26,7 @@ on:
           - '2026.1.0529.7'
         default: '2024.1.0508.5'
       client-version:
-        description: Retained client version, as compatibility/retained-clients.json lists it
+        description: Client version (use 0.6.0 for Python and 0.7.0 for JavaScript or .NET)
         required: true
         type: string
         default: '0.7.0'

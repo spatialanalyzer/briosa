@@ -261,8 +261,8 @@ once the target's compatibility contract reaches that major, and it removes the
 field from the packaged contract. Retained clients for the current major never
 receive a scenario their fixture cannot know. `sdk-call-faulted` (#294),
 `mp-partial-success` (#351), and `lifecycle-cancellation` (#305) are defined
-with `minimum_contract_major: 3`. This target declares contract major 3, so
-its package includes all three, and major-3 client fixtures must support them.
+with `minimum_contract_major: 3`. This target declares contract major 4.
+Its package includes all three for compatible client fixtures.
 
 In `mp-partial-success`, the fake worker returns MP code 4 (PARTIAL SUCCESS)
 with the working directory for the first execution, code 2 for the second, and
@@ -382,7 +382,7 @@ The `capability-denied` scenario runs the packaged `standard` profile with one
 per-operation override that denies `file_operations.get_working_directory`.
 Fixtures for every contract major assert that the operation is absent from the
 admitted capability set and that calling it returns the typed policy denial.
-Major-3 fixtures also assert, through their public API, that the admission
+Fixtures for majors 3 and 4 also check through their API that the admission
 profile is `standard`, that every admitted capability carries a reviewed
 duration class and validation status, and that the diagnostic listing of denied
 operations (`include_denied`) reports `get_working_directory` as denied by an

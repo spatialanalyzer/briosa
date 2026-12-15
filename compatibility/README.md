@@ -515,12 +515,13 @@ Inputs:
 | --- | --- | --- |
 | `language` | `js` | `js`, `dotnet` or `py` |
 | `target` | `2024.1.0508.5` | the exact SpatialAnalyzer target |
-| `client-version` | `0.7.0` | a version `retained-clients.json` lists for that language and target; the gate must accept it |
+| `client-version` | `0.7.0` | Use `0.6.0` for Python. The default works for JavaScript and .NET on both targets. |
 | `iterations` | `20` | a whole number from 1 to 50 |
 | `scenario` | empty | one scenario the job runs, such as `capability-denied`; empty runs every scenario of the job |
 
-The workflow checks these inputs before it builds the package, and it plans
-the job exactly as the gate will.
+The selected version must have an accepted job in `retained-clients.json`
+for that language and target. The workflow checks these inputs before it
+builds the package and plans the job exactly as the gate will.
 
 To dispatch it from the command line:
 
