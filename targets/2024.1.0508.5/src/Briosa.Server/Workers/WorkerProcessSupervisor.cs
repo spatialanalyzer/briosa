@@ -993,14 +993,14 @@ internal sealed partial class WorkerProcessSupervisor :
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Shutdown and abandonment race for an item still waiting for the gate.
+            // Recovery also closes the old queue. A call waiting at the gate
+            // still belongs to the generation that accepted it.
             if (!item.TryClaim()) return null;
-            return Unavailable(
-                "worker-supervisor-stopping",
-                correlationId,
-                requestMayHaveStarted
-                    ? WorkerExecutionDisposition.StartedOutcomeUnknown
-                    : WorkerExecutionDisposition.NotStarted);
+            return requestMayHaveStarted
+                ? new WorkerExecutionOutcome(WorkerExecutionStatus.Unavailable,
+                    WorkerExecutionDisposition.StartedOutcomeUnknown, null, Current.Connection,
+                    "worker-supervisor-stopping", item.Generation, correlationId)
+                : RefusedBeforeDispatch(Current, item.Generation, correlationId, "worker-supervisor-stopping");
         }
         finally
         {
@@ -1034,19 +1034,6 @@ internal sealed partial class WorkerProcessSupervisor :
             Execution: null,
             Current.Connection,
             "client-wait-cancelled",
-            Current.Generation,
-            correlationId);
-
-    private WorkerExecutionOutcome Unavailable(
-        string diagnosticCode,
-        Guid correlationId,
-        WorkerExecutionDisposition disposition = WorkerExecutionDisposition.NotStarted) =>
-        new(
-            WorkerExecutionStatus.Unavailable,
-            disposition,
-            Execution: null,
-            Current.Connection,
-            diagnosticCode,
             Current.Generation,
             correlationId);
 

@@ -572,8 +572,8 @@ Execution disposition, recovery guidance, replay guidance, and replay safety mus
 not be collapsed into a `retryable` or `canRetry` Boolean. Applications remain
 responsible for reconciliation and any later caller-initiated replay.
 
-With Server 0.14.0, an MP request refused on a retired worker for which
-the SDK reports `RECOVERY_AVAILABLE` carries `WORKER_UNAVAILABLE`,
+With Server 0.14.0, an admitted MP request refused by the supervisor
+on a retired generation for which the SDK lifecycle reports `RECOVERY_AVAILABLE` carries `WORKER_UNAVAILABLE`,
 `sdk-recovery-required`, `NOT_STARTED`, `WORKER_REPLACEMENT` and
 `MAY_REPLAY`. Preserve those details for that request only. The earlier
 request that lost its reply can still have an unknown outcome. SDK recovery

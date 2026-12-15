@@ -135,6 +135,46 @@ public sealed partial class WorkerProcessSupervisorTests
         Assert.Equal(2, supervisor.ExecutionSnapshot.TerminalRequests);
     }
 
+    [Fact]
+    public async Task RecoveryClosingTheQueuePreservesTheRefusalForAnAdmittedCall()
+    {
+        var clock = new HeartbeatTestClock();
+        var events = new DispatchSignal();
+        var watchdog = TimeSpan.FromMilliseconds(150);
+        await using var supervisor = CreateSupervisor(
+            generation => CreateLaunch(generation == 1 ? "drop-execution-response" : "normal"),
+            CreatePolicy(heartbeatInterval: TimeSpan.FromSeconds(10)),
+            CreateExecutionPolicy(watchdogTimeout: watchdog, queueCapacity: 2),
+            timeProvider: clock, logger: events);
+        Assert.True((await StartWithinProcessBound(supervisor)).Succeeded, supervisor.Current.DiagnosticCode);
+
+        // The consumer has released the gate and retired generation 1, but has
+        // not read the next admitted item. Start recovery here to close the queue
+        // before that item tries to enter the gate. Never wait on the consumer.
+        Task<WorkerLifecycleResult>? recovery = null;
+        events.FirstResolution = () => recovery = supervisor.RecoverSdkAsync(1);
+        var active = supervisor.ExecuteAsync(CreateCommand("watchdog-active"));
+        await events.Dispatched.WaitAsync(ProcessBound);
+        var queued = supervisor.ExecuteAsync(CreateCommand("watchdog-queued"));
+        Assert.Equal(1, supervisor.ExecutionSnapshot.QueuedRequests);
+        await clock.FireNextAsync(watchdog);
+
+        var lost = await active.WaitAsync(ProcessBound);
+        Assert.NotNull(recovery);
+        var refused = await queued.WaitAsync(ProcessBound);
+        Assert.True((await recovery.WaitAsync(ProcessBound)).Succeeded, supervisor.Current.DiagnosticCode);
+        Assert.Equal(2, supervisor.Current.Generation);
+        Assert.Equal(WorkerExecutionDisposition.StartedOutcomeUnknown, lost.ExecutionDisposition);
+        Assert.Equal(WorkerExecutionStatus.WatchdogTimeout, lost.Status);
+        Assert.Equal(WorkerExecutionStatus.Unavailable, refused.Status);
+        var error = Assert.Throws<RpcException>(() => GrpcOperationOutcomeMapper.RequireSuccess(
+            refused, GetWorkingDirectoryOperationId, ReplaySafety.Unsafe, [], callerDeadlineExceeded: false));
+        AssertRecoverableRefusal(error.StatusCode, OperationError.Parser.ParseFrom(Assert.Single(
+            error.Trailers, entry => entry.Key == GrpcOperationOutcomeMapper.ErrorTrailerName).ValueBytes), 1);
+        Assert.Equal(2, supervisor.ExecutionSnapshot.AdmittedRequests);
+        Assert.Equal(2, supervisor.ExecutionSnapshot.TerminalRequests);
+    }
+
     private static async Task AssertRecoverableRefusalAsync(
         WorkerProcessSupervisor supervisor, WorkerExecutionOutcome queued)
     {

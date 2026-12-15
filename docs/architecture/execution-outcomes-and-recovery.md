@@ -365,13 +365,15 @@ for it. See each target's Windows package guide.
 > not in a published release. Server 0.13.1 behavior is stated in its last
 > paragraph.
 
-A watchdog expiry, a worker failure, or a failed start can retire a generation,
-and nothing restarts a retired generation. The supervisor refuses every later
-MP call on that generation before dispatch, and it refuses a call that was
-queued behind an interrupted one in the same way. `GetSpatialAnalyzerSdkState`
-reports `sdk_state` `FAULTED` and `recovery_state` `RECOVERY_AVAILABLE` for as
-long as explicit recovery can replace the generation. In that state the refusal
-is one fixed combination.
+A watchdog expiry, a worker failure, or a failed start can retire a generation.
+The supervisor refuses any later admitted MP call on that generation before
+dispatch. A call still queued behind the interrupted one receives the same
+refusal, even when explicit recovery closes the old queue. Requests rejected
+earlier by validation or admission policy keep their own errors.
+
+`GetSpatialAnalyzerSdkState` reports `sdk_state` `FAULTED` and `recovery_state`
+`RECOVERY_AVAILABLE` as long as explicit recovery can replace the generation.
+In that state the refusal is one fixed combination.
 
 | Field | Value |
 | --- | --- |
