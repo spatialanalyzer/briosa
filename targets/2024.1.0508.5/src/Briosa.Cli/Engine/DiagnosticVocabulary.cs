@@ -24,11 +24,12 @@ internal static class DiagnosticVocabulary
         "worker-admission-full", "queued-request-abandoned", "client-wait-cancelled", "mp-command-failed",
         "execute-step-rejected", "sdk-argument-rejected", "sdk-mp-result-retrieval-failed",
         "sdk-output-retrieval-failed", "sdk-call-faulted-before-execute", "sdk-execute-step-faulted",
-        "sdk-mp-result-retrieval-faulted", "sdk-output-getter-faulted", "worker-output-encoding-rejected",
+        "sdk-mp-result-retrieval-faulted", "sdk-output-getter-faulted", "sdk-output-getter-refused",
+        "worker-output-encoding-rejected",
         "worker-output-shape-invalid", "worker-result-missing", "result-mapping-failed",
         "request-violation-after-mapping", "internal-operation-failure", "worker-execution-failed",
         "worker-execution-watchdog-timeout", "sa-modal-dialog-open",
-        "sdk-connection-not-ready", "runtime-identity-not-ready", "sdk-recovery-required"
+        "sdk-connection-not-ready", "runtime-identity-not-ready", "sdk-recovery-required", "sdk-operator-action-required"
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> LifecycleCodes = new[]

@@ -14,6 +14,11 @@ internal static class ServerMapperShapes
 {
     public const string OperationId = "analysis_operations.get_ith_point_from_group";
 
+    /// <summary>The diagnostic code of a call refused on a retired generation that SDK recovery can replace.</summary>
+    public const string RecoveryRequired = "sdk-recovery-required";
+
+    public const string OperatorActionRequired = "sdk-operator-action-required";
+
     /// <summary>The shape's label, its expected CLI outcome, and the server's exception.</summary>
     public static IReadOnlyList<(string Label, string Outcome, int ExitCode, RpcException Exception)> All { get; } = Build();
 
@@ -62,6 +67,10 @@ internal static class ServerMapperShapes
             ("worker-unavailable-not-started", "not_started", 6, Transport("Unavailable", "NotStarted", "worker-not-ready")),
             ("worker-unavailable-unknown", "started_outcome_unknown", 11,
                 Transport("Unavailable", "StartedOutcomeUnknown", "worker-response-lost")),
+            ("worker-unavailable-operator-hold", "not_started", 6,
+                Transport("Unavailable", "NotStarted", OperatorActionRequired)),
+            ("worker-unavailable-recovery-required", "not_started", 6,
+                Transport("Unavailable", "NotStarted", RecoveryRequired, Retired())),
             ("sa-unavailable-not-started", "not_started", 6,
                 Transport("Unavailable", "NotStarted", "spatial-analyzer-disconnected", Disconnected())),
             ("sa-unavailable-unknown", "started_outcome_unknown", 11,
@@ -99,6 +108,11 @@ internal static class ServerMapperShapes
     internal static WorkerConnectionSnapshot Disconnected() => new(
         WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified, null, 1, 1,
         "spatial-analyzer-disconnected", DateTimeOffset.UnixEpoch);
+
+    /// <summary>The connection a generation keeps after a watchdog or a crash retired it.</summary>
+    internal static WorkerConnectionSnapshot Retired() => new(
+        WorkerConnectionState.Faulted, WorkerExecutionReadinessState.Unverified, null, 1, 1,
+        "worker-execution-watchdog-timeout", DateTimeOffset.UnixEpoch);
 
     internal static WorkerConnectionSnapshot OperatorRecovery() => new(
         WorkerConnectionState.Connected, WorkerExecutionReadinessState.OperatorRecoveryRequired, null, 1, 1,

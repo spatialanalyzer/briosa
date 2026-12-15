@@ -100,8 +100,8 @@ public sealed class DiscoveryServiceTests
         var response = service.CreateServerInfo();
 
         Assert.Equal("0.1.0-test", response.Version.BriosaVersion);
-        Assert.Equal(3U, response.Compatibility.Major);
-        Assert.Equal(3U, response.Compatibility.Revision);
+        Assert.Equal(4U, response.Compatibility.Major);
+        Assert.Equal(0U, response.Compatibility.Revision);
         Assert.Equal("briosa", response.Version.ProtocolPackage);
         Assert.Equal("2024.1.0508.5", response.Version.SpatialAnalyzerTarget);
         Assert.Equal(WorkerRuntimeState.Ready, response.WorkerState);
@@ -270,6 +270,9 @@ public sealed class DiscoveryServiceTests
     [InlineData("file_operations.get_working_directory", OperationAdmission.Admitted,
         OperationDurationClass.Quick, OperationValidationStatus.NoRecordedGap,
         new[] { OperationRiskFlag.FilesystemMetadata })]
+    [InlineData("relationship_operations.get_relationship_associated_data", OperationAdmission.Admitted,
+        OperationDurationClass.Quick, OperationValidationStatus.FixturePending,
+        new OperationRiskFlag[0])]
     [InlineData("analysis_operations.get_object_reporting_frame", OperationAdmission.Admitted,
         OperationDurationClass.Quick, OperationValidationStatus.FixturePending,
         new OperationRiskFlag[0])]

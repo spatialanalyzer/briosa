@@ -88,6 +88,9 @@ internal sealed class OperationExecutor(
         var rpcStatus = StatusCode.Internal;
         WorkerExecutionOutcome? outcome = null;
         OperationAuditSummary? failureSummary = null;
+        // Snapshot the caller's result handling choice before dispatch. It never
+        // becomes an MP argument, and the request can change while we await the worker.
+        var allowPartialResults = request is GetRelationshipAssociatedDataRequest { AllowPartialResults: true };
         var mapping = new RequestMappingAttempt<TRequest>(request, createCommand);
         try
         {
@@ -146,7 +149,8 @@ internal sealed class OperationExecutor(
                 outputContracts,
                 deadline is not null &&
                 deadline.Value != DateTime.MaxValue &&
-                deadline.Value <= _timeProvider.GetUtcNow().UtcDateTime);
+                deadline.Value <= _timeProvider.GetUtcNow().UtcDateTime,
+                allowPartialResults);
 
             TResponse result;
             try

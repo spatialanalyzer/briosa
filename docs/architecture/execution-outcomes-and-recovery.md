@@ -53,7 +53,8 @@ calls `GetMPStepResult`; its Boolean means that the numeric result was retrieved
 and result code `2` is the success state. Code `4` is a partial success (below).
 All other codes are retained as MP failure. Output getters run only after
 retrieved code `2` or `4`, and a failed getter is preserved separately rather
-than replaced with a default value.
+than replaced with a default value. A failed getter fails the RPC, with
+[one opt-in exception](#refused-list-getters-on-one-reviewed-read).
 
 ### Partial success (MP code 4)
 
@@ -107,6 +108,55 @@ They are listed on 2024 too, because a false success that discards the open job
 is worse than a false failure. Neither discovery nor the policy fingerprint
 changes: the fingerprint covers admission inputs only, and each call reports its
 own state.
+
+### Refused list getters on one reviewed read
+
+A getter that returns false does not say why. Briosa records a failed output.
+Under the proposed Server 0.14.0 contract for
+[`GetRelationshipAssociatedData`](https://github.com/spatialanalyzer/briosa/issues/556),
+omitting `allow_partial_results` or setting it to `false` keeps the strict
+response for the three refusals below. The caller receives `DataLoss` with
+`OutputRetrievalFailure`, `Completed`, `DoNotReplay` and no result. The error
+and each failed row retain `sdk-output-retrieval-failed`. An older server can
+ignore the field and return that same failure.
+
+Only `allow_partial_results = true` permits the following incomplete reply.
+Briosa binds this choice to the request before dispatch. It changes neither
+the MP arguments nor admission, worker execution or replay safety.
+
+- The operation is `GetRelationshipAssociatedData`, on either target. The MP
+  result is code `2`. `relationship_type` was retrieved and is not blank.
+  `individual_points` was retrieved with at least one point, and every point has
+  a nonblank target name. The getters of `point_groups`, `point_clouds` and
+  `objects` each returned false. Licensed runs on both targets returned this
+  pattern for a new plane fit made from one point group.
+- The result holds the type and the points. The three lists are empty in the
+  result message, which cannot mark a list as not delivered. Their output rows
+  are `Failed` with the diagnostic code `sdk-output-getter-refused`, and the
+  other two rows are `Retrieved`. A caller must read the rows before it treats
+  one of those lists as empty. A fully retrieved result has all five rows
+  in MP order, each `Retrieved` without a diagnostic, even for empty lists.
+- `execution.state` is `Succeeded` with code `2`, and the disposition is
+  `Completed`. Briosa calls no getter twice and does not run the step again. A
+  caller must not replay the call to recover the lists.
+- The opted-in incomplete read produces audit event 2004 (Information).
+  The strict failure retains event 2005 (Warning). The audit summary and the
+  execution log still record output retrieval as `failed`. The execution log
+  remains a warning.
+
+If a getter refuses this read, code `4`, no individual points, a missing or
+blank type, or a different combination of refusals still leads to
+`DataLoss`/`OutputRetrievalFailure`. A malformed list still fails the read.
+Every other operation keeps its own failure diagnostics. A getter that throws
+stays `SdkCallFaulted`. The worker's private result tells a getter that returned false
+from a value it could not decode. The public rows of a failure do not, so the
+reviewed result is the only place where a caller sees that a getter was refused.
+
+A refusal does not prove that a list has no entries. The corrected RPC has not
+been run against a licensed installation, and other relationship shapes remain
+open; see each target's relationship associated data guide
+([2026.1.0529.7](../../targets/2026.1.0529.7/docs/operations/relationship-associated-data.md),
+[2024.1.0508.5](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)).
 
 ### SDK call faults
 
@@ -175,7 +225,9 @@ disposition.
 
 Every strongly typed result contains `MpExecutionDetails execution = 1000`. On
 an `OK` result its state is `Succeeded` (code `2`) or `PartialSuccess` (code
-`4`). Successful scalar fields use protobuf presence when absence must remain distinct
+`4`), and every output row is `Retrieved`, except in the
+[one opted-in result](#refused-list-getters-on-one-reviewed-read) that reports
+three refused list getters as `Failed`. Successful scalar fields use protobuf presence when absence must remain distinct
 from an empty string, zero, or false. Output retrieval details identify the public
 field and distinguish `Retrieved`, `NotAttempted`, and `Failed` without containing
 the field value.
@@ -226,6 +278,7 @@ Missing or unspecified disposition is never interpreted as `NotStarted`.
 | Retrieved MP partial success (code `4`) | `Completed` | `OK` |
 | Retrieved MP failure, or code `4` from a listed operation | `Completed` | `FailedPrecondition` |
 | Output getter failed after MP success | `Completed` | `DataLoss` |
+| The [reviewed read](#refused-list-getters-on-one-reviewed-read) opted in and matched the three refusals after code `2` | `Completed` | `OK` |
 | Output getter faulted after MP success (`SdkCallFaulted`) | `Completed` | `DataLoss` |
 
 ## Cancellation, watchdogs, and replacement
@@ -306,6 +359,80 @@ dialogs become an immediate MP failure on both targets, while operator prompts
 still worked. SpatialAnalyzer keeps the mode across restarts and has no getter
 for it. See each target's Windows package guide.
 
+### Calls refused on a retired generation
+
+> **Proposed for Server 0.14.0.** This subsection describes a change that is
+> not in a published release. Server 0.13.1 behavior is stated in its last
+> paragraph.
+
+A watchdog expiry, a worker failure, or a failed start can retire a generation.
+The supervisor refuses any later admitted MP call on that generation before
+dispatch. A call still queued behind the interrupted one receives the same
+refusal, even when explicit recovery closes the old queue. Requests rejected
+earlier by validation or admission policy keep their own errors.
+
+`GetSpatialAnalyzerSdkState` reports `sdk_state` `FAULTED` and `recovery_state`
+`RECOVERY_AVAILABLE` as long as explicit recovery can replace the generation.
+In that state the refusal is one fixed combination.
+
+| Field | Value |
+| --- | --- |
+| gRPC status | `Unavailable` |
+| Failure kind | `WorkerUnavailable` |
+| Diagnostic code | `sdk-recovery-required` |
+| Execution disposition | `NotStarted` |
+| Recovery guidance | `WorkerReplacement` |
+| Replay guidance | `MayReplay` |
+| Worker generation | The retired generation |
+
+`WorkerReplacement` names the action that clears the refusal. Waiting does not
+clear it, because readiness cannot return on a retired generation. The lifecycle
+owner reads the lifecycle state and sends `RecoverSpatialAnalyzerSdk` with the
+reported generation and mode `REPLACE_WITHOUT_REPLAY`. A request that names
+another generation fails with `Aborted` and `sdk-generation-stale` and changes
+nothing. The replacement generation starts disconnected, so a call sent before
+the next Connect is refused with `WaitForReadiness`, as after any start.
+
+`NotStarted` and `MayReplay` describe the refused call only. That call never
+reached the worker, so its caller may send it again once a replacement
+generation is ready. A call that was interrupted when the generation was
+retired keeps its own `StartedOutcomeUnknown` outcome and its own replay
+guidance. Recovery never sends it again, and `last_incident` in the lifecycle
+state keeps its record after the replacement. First-party clients send neither
+call again automatically.
+
+The pairing holds in both directions. An MP refusal carries
+`sdk-recovery-required` only in this combination, and a call that did not start
+names `WorkerReplacement` only with this diagnostic. The failure kind is
+`WorkerUnavailable` whatever connection state the retired generation last
+reported, because the refusal is no finding about SpatialAnalyzer.
+
+If explicit recovery is unavailable, use the lifecycle state to distinguish a
+wait from an operator hold. Each row below is `Unavailable` with `NotStarted`
+and `MayReplay`.
+
+| State | Lifecycle `recovery_state` | MP refusal |
+| --- | --- | --- |
+| Never started, or stopped | `NOT_REQUIRED` | `WorkerUnavailable` with `WaitForReadiness` |
+| Started and disconnected | `NOT_REQUIRED` | `SpatialAnalyzerUnavailable` with `WaitForReadiness` |
+| Operator hold on the connection, such as a quarantined target | `OPERATOR_ACTION_REQUIRED` | `SpatialAnalyzerUnavailable` with `OperatorInterventionRequired` |
+| Exit unconfirmed or resources unreleased with a connection | `OPERATOR_ACTION_REQUIRED` | `SpatialAnalyzerUnavailable` with `OperatorInterventionRequired` |
+| Cleanup blocked before a connection was available | `OPERATOR_ACTION_REQUIRED` | `WorkerUnavailable` with `OperatorInterventionRequired` and `sdk-operator-action-required` |
+
+When a failed start leaves no connection, Server 0.13.1 can advise waiting
+even though the SDK reports an operator hold. Server 0.14.0 uses the same
+cleanup evidence for the refusal as for the lifecycle state. No connection
+identity is inferred. A queue reservation from an older generation inherits
+neither a replacement's connection nor its recovery guidance.
+
+Server 0.13.1 reports `sdk-recovery-required` when the supervisor refuses a
+call because its generation needs replacement. It pairs that code with
+`WaitForReadiness` and either `SpatialAnalyzerUnavailable` or
+`WorkerUnavailable`. If recovery closes the queue while a call waits for
+the execution gate, that call can instead receive `worker-supervisor-stopping`
+and `WaitForReadiness`. Check `GetSpatialAnalyzerSdkState` before deciding
+whether to request recovery.
+
 ## Replay safety
 
 Every handwritten operation has an explicit exact-target replay-safety
@@ -323,8 +450,9 @@ claim.
 Thin clients do not automatically replay `StartedOutcomeUnknown` operations by
 default. Recovery of worker availability and permission to replay are independent
 decisions. An output-getter failure after MP success never justifies replay merely
-to recover the missing output, and a partial success is never replayed to change
-its outcome.
+to recover the missing output, whether the RPC failed or returned the
+[reviewed result](#refused-list-getters-on-one-reviewed-read), and a partial
+success is never replayed to change its outcome.
 
 ## Global-state and workflow isolation
 

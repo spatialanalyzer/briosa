@@ -46,14 +46,6 @@ internal sealed partial class BridgeEngine
                 return envelope;
             }
 
-            if (info.Compatibility!.Revision < BridgeContract.MinimumExecutionRevision)
-            {
-                envelope.Outcome = BridgeOutcome.ServerIncompatible;
-                envelope.Failure = Failure("cli", "lifecycle-server-too-old");
-                envelope.Guidance.Add("Application lifecycle changes require Server 0.10.2 or later for SA 2024.1.0508.5.");
-                return envelope;
-            }
-
             if (request.GenerationShown is { } shown &&
                 !await shown(request.ExpectedGeneration, cancellationToken).ConfigureAwait(false))
             {

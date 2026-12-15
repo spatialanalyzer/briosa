@@ -95,7 +95,7 @@ function Get-CliLifecycleDiagnostic($Value) {
         'execution-readiness-probe-timeout', 'external-spatial-analyzer-unconfirmed',
         'lifecycle-application-not-identified', 'lifecycle-evidence-conflict', 'lifecycle-generation-not-read',
         'lifecycle-not-allowed', 'lifecycle-operator-action-required', 'lifecycle-read-failed',
-        'lifecycle-server-too-old', 'lifecycle-state-not-understood', 'mp-command-failed',
+        'lifecycle-state-not-understood', 'mp-command-failed',
         'operation-policy-denied', 'runtime-identity-not-ready', 'sa-modal-dialog-open',
         'sdk-already-active', 'sdk-already-connected', 'sdk-client-activation-failed',
         'sdk-connection-failed', 'sdk-connection-not-ready', 'sdk-generation-stale',

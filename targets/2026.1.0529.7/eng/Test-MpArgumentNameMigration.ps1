@@ -36,20 +36,10 @@ try {
     Invoke-Buf -Arguments @("build", "--exclude-source-info", "--as-file-descriptor-set", "-o", $currentPath)
     $baselineHash = (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($baselineHash -ne $ledger.baseline_descriptor_sha256) {
-        # An unrelated or already-migrated baseline receives the ordinary strict check.
-        # Only the reviewed operation retirements are removed from its ephemeral copy.
-        $baseline = Get-Content -LiteralPath $baselinePath -Raw | ConvertFrom-Json -AsHashtable
+        # The old retirements do not authorize a removal on any new baseline.
         $current = Get-Content -LiteralPath $currentPath -Raw | ConvertFrom-Json -AsHashtable
-        $retired = @(Remove-ReviewedOperationRetirement -Baseline $baseline -Current $current -LedgerPath $retirementLedger)
-        if ($retired.Count -eq 0) {
-            Invoke-Buf -Arguments @("breaking", "--against", $Against)
-            return
-        }
-
-        $retiredBaselinePath = Join-Path $temporaryRoot "baseline-without-retired.json"
-        [IO.File]::WriteAllText($retiredBaselinePath, ($baseline | ConvertTo-Json -Depth 100 -Compress))
-        Invoke-Buf -Arguments @("breaking", $currentPath, "--against", $retiredBaselinePath, "--config", (Join-Path $targetRoot "buf.yaml"))
-        Write-Host "Verified $($retired.Count) reviewed operation retirement(s); all remaining FILE checks passed."
+        $null = Get-HistoricalOperationRetirement -Current $current -LedgerPath $retirementLedger
+        Invoke-Buf -Arguments @("breaking", "--against", $Against)
         return
     }
 

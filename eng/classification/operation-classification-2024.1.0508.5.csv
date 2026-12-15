@@ -639,7 +639,7 @@ relationship_operations.get_pipe_relationship_weights,read_only,pure_read,,quick
 relationship_operations.get_point_to_point_relationship_statistics,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true
 relationship_operations.get_points_to_objects_relationship_statistics,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true
 relationship_operations.get_points_to_points_relationship_associated_data,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true
-relationship_operations.get_relationship_associated_data,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true
+relationship_operations.get_relationship_associated_data,read_only,pure_read,,quick,fixture_pending,admissible,fixture_validation_pending,true,true,true,true
 relationship_operations.get_relationship_fit_constraints_scalar_type,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true
 relationship_operations.get_relationship_outlier_rejection_scalar_type,read_only,pure_read,,quick,fixture_pending,admissible,fixture_validation_pending,true,true,true,true
 relationship_operations.get_relationship_projection_options,read_only,pure_read,,quick,no_recorded_gap,admissible,,true,true,true,true

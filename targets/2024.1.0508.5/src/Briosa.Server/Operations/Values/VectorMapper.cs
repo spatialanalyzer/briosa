@@ -12,7 +12,11 @@ internal static class VectorMapper
             throw RequestFieldViolation.Required(fieldName);
         }
 
-        return new(value.X, value.Y, value.Z);
+        // Each coordinate is required. A present 0 is sent as given.
+        return new(
+            RequiredValueMapper.Double(value.HasX, value.X, RequestFieldViolation.Path(fieldName, "x")).Value,
+            RequiredValueMapper.Double(value.HasY, value.Y, RequestFieldViolation.Path(fieldName, "y")).Value,
+            RequiredValueMapper.Double(value.HasZ, value.Z, RequestFieldViolation.Path(fieldName, "z")).Value);
     }
 
     public static Api.Vector ToProtocol(WorkerVectorValue value) => new() { X = value.X, Y = value.Y, Z = value.Z };

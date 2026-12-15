@@ -1,12 +1,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Reviewed operation retirements (docs/development/retired-operations.json).
-# The protocol checks call this on an ephemeral baseline descriptor before the
-# FILE breaking comparison. It removes exactly the listed RPCs and the request,
-# result, and enum types that only they use. It fails closed on any mismatch, so
-# every other removal or change still meets the normal breaking rules. See
-# docs/development/operation-retirement.md at the repository root.
+# Only the two hash-pinned historical migrations can normalize retired RPCs.
+# Ordinary comparisons check that these names are still absent, then compare
+# the whole baseline. See docs/development/operation-retirement.md.
 
 function Get-ProtocolIndex {
     param([Parameter(Mandatory)][hashtable]$Descriptor)
@@ -54,38 +51,21 @@ function Get-ReferencedTypeName {
     }
 }
 
-function Remove-ReviewedOperationRetirement {
-    <#
-    .SYNOPSIS
-    Removes the reviewed retired operations from a baseline descriptor in place.
-
-    .DESCRIPTION
-    For each ledger entry the current descriptor must not define the RPC or its
-    types. When the baseline defines the RPC, its request and result must be the
-    listed messages, the listed types must all exist, and they are removed with
-    the RPC. When the baseline does not define the RPC (already retired), it must
-    not define the listed types either. Afterwards no retained baseline element
-    may still reference a removed type. Returns the removed operation IDs.
-    #>
+function Get-HistoricalOperationRetirement {
     [CmdletBinding()]
-    [OutputType([string[]])]
     param(
-        [Parameter(Mandatory)][hashtable]$Baseline,
         [Parameter(Mandatory)][hashtable]$Current,
         [Parameter(Mandatory)][string]$LedgerPath
     )
 
     $ledger = Get-Content -LiteralPath $LedgerPath -Raw | ConvertFrom-Json -AsHashtable
     if ($ledger.schema_version -ne 1) { throw 'Unsupported operation retirement ledger.' }
+    if ($ledger.retired_in_contract_major -ne 3) { throw 'Unexpected historical retirement version.' }
     $entries = @($ledger.operations)
     if ($entries.Count -eq 0) { throw 'The operation retirement ledger lists no operations.' }
 
-    $baselineIndex = Get-ProtocolIndex $Baseline
     $currentIndex = Get-ProtocolIndex $Current
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $removedTypes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $removed = [Collections.Generic.List[string]]::new()
-
     foreach ($entry in $entries) {
         foreach ($key in @('operation_id', 'service', 'rpc', 'request', 'result')) {
             if ($entry[$key] -isnot [string] -or [string]::IsNullOrWhiteSpace($entry[$key])) {
@@ -107,7 +87,40 @@ function Remove-ReviewedOperationRetirement {
         if ($stillDefined.Count -gt 0) {
             throw "Retired operation $id is still in the current protocol ($($stillDefined -join ', ')). Remove its retirement entry before reintroducing it."
         }
+    }
 
+    $entries
+}
+
+function Remove-ReviewedOperationRetirement {
+    <#
+    .SYNOPSIS
+    Removes the reviewed retired operations from a baseline descriptor in place.
+
+    .DESCRIPTION
+    For each ledger entry the current descriptor must not define the RPC or its
+    types. When the baseline defines the RPC, its request and result must be the
+    listed messages, the listed types must all exist, and they are removed with
+    the RPC. When the baseline does not define the RPC (already retired), it must
+    not define the listed types either. Afterwards no retained baseline element
+    may still reference a removed type. Returns the removed operation IDs.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Baseline,
+        [Parameter(Mandatory)][hashtable]$Current,
+        [Parameter(Mandatory)][string]$LedgerPath
+    )
+
+    $entries = @(Get-HistoricalOperationRetirement -Current $Current -LedgerPath $LedgerPath)
+    $baselineIndex = Get-ProtocolIndex $Baseline
+    $removedTypes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $removed = [Collections.Generic.List[string]]::new()
+
+    foreach ($entry in $entries) {
+        $id = $entry.operation_id
+        $types = @($entry.request, $entry.result) + @($entry.enums)
         $method = Get-ProtocolMethod $baselineIndex $entry.service $entry.rpc
         $present = @($types | Where-Object { $baselineIndex.Types.ContainsKey($_) })
         if ($null -eq $method) {
@@ -157,4 +170,4 @@ function Remove-ReviewedOperationRetirement {
     $removed.ToArray()
 }
 
-Export-ModuleMember -Function Remove-ReviewedOperationRetirement
+Export-ModuleMember -Function Get-HistoricalOperationRetirement, Remove-ReviewedOperationRetirement

@@ -25,9 +25,11 @@ internal static class EvidenceConsistency
     public const string ResultOutputMissing = "result-output-missing";
     public const string ResultExecutionContractViolation = "result-execution-contract-violation";
 
-    // Codes the mapper writes itself, never taken from the worker.
+    // Codes the server writes itself, never taken from the worker.
     private const string ModalDialogOpen = "sa-modal-dialog-open";
     private const string RequestValidationFailed = "request-validation-failed";
+    private const string SdkRecoveryRequired = "sdk-recovery-required";
+    private const string SdkOperatorActionRequired = "sdk-operator-action-required";
 
     // For each failure kind, every combination the server's GrpcOperationOutcomeMapper
     // (and the executor that calls it) produces on this target.
@@ -46,18 +48,28 @@ internal static class EvidenceConsistency
                 new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion,
                     [Recovery.OperatorInterventionRequired], Code: ModalDialogOpen),
                 new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion,
-                    [Recovery.WorkerReplacement], NotCode: ModalDialogOpen)
+                    [Recovery.WorkerReplacement], ExcludedCodes: [ModalDialogOpen])
             ],
             [OperationFailureKind.WorkerFailure] =
             [
                 new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion,
                     [Recovery.WorkerReplacement])
             ],
-            // Operator recovery is required only when SpatialAnalyzer's own readiness
-            // says so, which always makes the failure SpatialAnalyzer's.
+            // A hold in the connection evidence is a SpatialAnalyzer refusal. A hold
+            // before the first connection belongs to the worker instead.
             [OperationFailureKind.SpatialAnalyzerUnavailable] =
                 Unavailable([Recovery.WaitForReadiness, Recovery.OperatorInterventionRequired]),
-            [OperationFailureKind.WorkerUnavailable] = Unavailable([Recovery.WaitForReadiness]),
+            // A call refused on a retired generation that SDK recovery can replace never
+            // started, and it is the only refusal that names worker replacement. Its code
+            // and that guidance appear together or not at all.
+            [OperationFailureKind.WorkerUnavailable] =
+            [
+                new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay,
+                    [Recovery.WorkerReplacement], Code: SdkRecoveryRequired),
+                new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay,
+                    [Recovery.OperatorInterventionRequired], Code: SdkOperatorActionRequired),
+                .. Unavailable([Recovery.WaitForReadiness])
+            ],
             [OperationFailureKind.SdkArgumentRejected] =
                 [new(StatusCode.FailedPrecondition, Disposition.NotStarted, Replay.DoNotReplay, Mp: Mp.ArgumentRejected)],
             [OperationFailureKind.ExecuteStepRejected] =
@@ -188,7 +200,9 @@ internal static class EvidenceConsistency
     /// <summary>
     /// Null when the MP details of a gRPC OK result are what the server sends with a
     /// success: MP code 2 or 4 in its own state, every output retrieved, and output
-    /// rows that name, and cover, the result's own fields.
+    /// rows that name, and cover, the result's own fields. The one reviewed reply with
+    /// rows that are not retrieved does not pass here:
+    /// <see cref="ReviewedOutputGetterRefusals"/> decides it, with the result's values.
     /// </summary>
     public static string? CheckResult(MpExecutionDetails details, MessageDescriptor result)
     {
@@ -205,7 +219,15 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        return OutputsCovered(details, result) ? null : ResultOutputMissing;
+        if (!OutputsCovered(details, result))
+        {
+            return ResultOutputMissing;
+        }
+
+        return ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+            !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
+            ? ResultExecutionContractViolation
+            : null;
     }
 
     // A denial's detail carries exactly the fields its rule names, as the server's
@@ -265,10 +287,13 @@ internal static class EvidenceConsistency
         new(status, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion)
     ];
 
+    // Ordinary readiness never carries either supervisor-only refusal code.
     private static Shape[] Unavailable(Recovery[] recoveries) =>
     [
-        new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay, recoveries),
-        new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion, recoveries)
+        new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay, recoveries,
+            ExcludedCodes: [SdkRecoveryRequired, SdkOperatorActionRequired]),
+        new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion, recoveries,
+            ExcludedCodes: [SdkRecoveryRequired, SdkOperatorActionRequired])
     ];
 
     // MP code 2 with SUCCEEDED, or 4 with PARTIAL_SUCCESS: the codes that permit outputs.
@@ -394,7 +419,7 @@ internal static class EvidenceConsistency
         Recovery[]? Recoveries = null,
         Mp Mp = Mp.None,
         string? Code = null,
-        string? NotCode = null)
+        string[]? ExcludedCodes = null)
     {
         public bool Matches(OperationError error, StatusCode status, MpCallContext call) =>
             status == Status &&
@@ -402,7 +427,7 @@ internal static class EvidenceConsistency
             (Recoveries ?? [Recovery.None]).Any(recovery => error.RecoveryGuidance == (RecoveryGuidance)recovery) &&
             error.ReplayGuidance == Expected(call.ReplaySafety) &&
             (Code is null || string.Equals(error.DiagnosticCode, Code, StringComparison.Ordinal)) &&
-            (NotCode is null || !string.Equals(error.DiagnosticCode, NotCode, StringComparison.Ordinal)) &&
+            (ExcludedCodes is null || !ExcludedCodes.Contains(error.DiagnosticCode, StringComparer.Ordinal)) &&
             MpMatches(error.MpExecution, call.CodeFourMayBeFailure);
 
         private ReplayGuidance Expected(ReplaySafety replaySafety) => Replay switch

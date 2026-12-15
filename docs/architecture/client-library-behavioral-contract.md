@@ -181,7 +181,7 @@ An MP that returns code `4` (PARTIAL SUCCESS) did its work. The server returns
 `OK` with its outputs, and `execution` reports state `PartialSuccess` and code
 `4` (see
 [execution outcomes](execution-outcomes-and-recovery.md#partial-success-mp-code-4)).
-At compatibility major 3, every first-party client:
+Starting with Server 0.10.0, every compatible first-party client must meet these requirements.
 
 1. Treats a partial success as a success. It returns the outputs under the
    cardinality rule above, never throws for it, and never retries it.
@@ -203,7 +203,7 @@ At compatibility major 3, every first-party client:
 5. Documents that a partial success did its work, where to read the
    indication, and the exception list.
 
-At compatibility major 3, every first-party client also checks the `execution`
+Every client for Server 0.10.0 or later also checks the `execution`
 of each successful MP call, whether or not the caller observes the completion.
 `execution` must be present, and its state and code must agree: `Succeeded`
 with code `2`, or `PartialSuccess` with code `4`. The code must be present too,
@@ -233,6 +233,61 @@ never collapsed into one state.
 
 The language contracts own concrete domain-model, enum, named-result, optional,
 integer, iterable, and collection types.
+
+### Required nested request members in Server 0.14.0
+
+When supplying any of these values, send every required member with
+protobuf presence. A supplied zero or false is a value. Omitting a required
+member fails request validation before dispatch. An optional outer argument
+may still be omitted when its operation permits that.
+
+- A vector needs all three coordinates, including a robot segment's center
+  of gravity. A world transform needs the transform and an explicit scale.
+  Use `1.0` for unit scale.
+- An instrument or machine reference needs a nonblank collection name and
+  its numeric ID, including references inside lists. This rule does not
+  require a collection name on object, item, point, group, vector group or
+  vector name references.
+- Filter proximity settings need six distances, three supported modes and
+  two Boolean flags. A missing mode fails with `REQUIRED`. An explicit
+  unspecified mode fails with `SUPPORTED_CHOICE`.
+
+### Opting in to incomplete relationship data
+
+The proposed Server 0.14.0 contract keeps `GetRelationshipAssociatedData`
+strict by default. The released 0.5.x clients and the .NET and JavaScript 0.6.0
+clients cannot distinguish three refused getters from three retrieved empty lists.
+Existing calls keep their signatures, result types and failure behavior.
+Omitting `allow_partial_results` or sending `false` leaves the reviewed refusal
+case a typed `OutputRetrievalFailure` with no result. A strict call must treat
+an unexpected `OK` with failed rows as a protocol-contract failure.
+
+These rules apply to first-party clients offering incomplete reads.
+
+- Expose a distinct, explicit per-call opt-in. Only that call sends
+  `allow_partial_results = true`. This is a Briosa result handling option.
+  It changes no MP input and has no effect on MP code 4 or its observer.
+- Validate the five ordered output rows and the values against the
+  [reviewed pattern](execution-outcomes-and-recovery.md#refused-list-getters-on-one-reviewed-read).
+  An ordinary success has five `Retrieved` rows without diagnostics. The only
+  accepted incomplete result has MP code 2 and two `Retrieved` rows without
+  diagnostics for the nonblank type and a nonempty list of individual points.
+  Every point has a nonblank target name. The last three wire lists must be
+  empty with `Failed` rows carrying `sdk-output-getter-refused`. Reject
+  inconsistent evidence.
+- Return the retrieved values and expose each output's name, state and
+  diagnostic alongside them. Represent undelivered `point_groups`,
+  `point_clouds` and `objects` as unavailable in the opted-in result. Preserve
+  a retrieved list with no entries as an empty collection. Python uses
+  `None` for an unavailable list and `()` for an empty one. JavaScript uses
+  `undefined` and `[]` respectively. .NET uses `null` and an empty collection.
+  The CLI and MCP retain the wire result, the output rows and a warning
+  naming the undelivered lists.
+- A raw gRPC request to an older server can receive the normal typed
+  failure if the server ignores the new field. Propagate that failure.
+  Never retry, issue a fallback read or infer empty lists from a refusal.
+  The new first-party packages require a compatible installation before
+  they can send the read.
 
 ## Reviewed fixed defaults
 
@@ -286,15 +341,15 @@ required. SA 2024.1.0508.5 has no such operation. See the
 [relationship list migration](../development/argument-defaults-migration.md#relationship-lists)
 for server version requirements.
 
-`FilterProximitySettings`, which the three Auto Filter operations take, is a
-named case: every first-party client requires all eleven of its members, with
-no client defaults. The server rejects an absent proximity mode, so the rule
-above already covers the three modes. It reads the six distances and the two
-Booleans without checking presence, so an absent one would reach
-SpatialAnalyzer as 0 or false, and a default distance would mean a different
-length depending on the job's units. The case doesn't extend the rule to other
-inputs that the server reads without a presence check; broader requiredness is
-[left out of major 3](../development/contract-major-3.md#what-major-3-leaves-out).
+The three Auto Filter operations take `FilterProximitySettings`. Each
+first-party client requires all eleven members. Supply each distance in
+the job's units. Server 0.14.0 [checks every member before dispatch](#required-nested-request-members-in-server-0140).
+An explicit zero distance or false flag keeps its value.
+
+On [compatibility major 3](../development/contract-major-3.md#what-major-3-leaves-out),
+the server rejected an absent mode but read a missing distance as zero
+and a missing Boolean as false. Raw gRPC callers moving from that line
+must supply the intended values explicitly.
 
 ## Asynchronous calls and caller controls
 
@@ -517,6 +572,14 @@ Execution disposition, recovery guidance, replay guidance, and replay safety mus
 not be collapsed into a `retryable` or `canRetry` Boolean. Applications remain
 responsible for reconciliation and any later caller-initiated replay.
 
+With Server 0.14.0, an admitted MP request refused by the supervisor
+on a retired generation for which the SDK lifecycle reports `RECOVERY_AVAILABLE` carries `WORKER_UNAVAILABLE`,
+`sdk-recovery-required`, `NOT_STARTED`, `WORKER_REPLACEMENT` and
+`MAY_REPLAY`. Preserve those details for that request only. The earlier
+request that lost its reply can still have an unknown outcome. SDK recovery
+requires a separate generation-checked request without replay. A hold for
+operator action still carries `OPERATOR_INTERVENTION_REQUIRED`.
+
 Low-level transport recovery is permitted only when the client can prove that the
 server did not observe the command. A client must not configure a transparent
 gRPC retry policy capable of resubmitting an accepted MP command.
@@ -595,11 +658,21 @@ the runtime behavioral major/minimum revision and exact target, then compares
 server build coordinates against the selected installation's manifest. Compatible
 servers need not equal the generation artifact's release or source revision.
 Only the documented exact 0.6.1 legacy entry permits absent contract metadata.
-Published exact-pinned clients retain their original checks. Published 0.5.x
-clients use minimum revision 0 for both installation selection and live
-discovery. Server 0.10.0 declares revision 0, Server 0.10.1 declares revision 1,
+Published exact-pinned clients retain their original checks. The 0.5.x clients
+and the .NET and JavaScript 0.6.0 clients require compatibility 3.0 or a
+later revision of major 3 in installation selection and live discovery. Server 0.10.0 declares revision 0,
+Server 0.10.1 declares revision 1,
 and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0, 0.13.0 and
 0.13.1 declare [revision 3](../development/contract-major-3.md#revision-3).
+
+The Server 0.14.0 development line starts at compatibility 4.0. Its clients
+require major 4 with minimum revision 0 for both installation selection and
+live discovery. Revisions are compared only within the same major. Revision
+zero on this line includes caller restrictions, typed denial detail, request
+options, lifecycle bounds and the connected application version check.
+A client for Server 0.13.1 must skip 0.14.0 during automatic selection.
+A client for 0.14.0 must reject an explicit pin to 0.13.1 before launch,
+even when a compatible installation is also present.
 
 The client captures the admitted capability set for each generation. Runtime
 policy may expose a supported subset, so startup does not infer that every RPC

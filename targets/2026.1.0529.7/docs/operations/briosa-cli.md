@@ -1,5 +1,10 @@
 # Briosa CLI
 
+> This guide covers the Server 0.14.0 development build. Use the CLI and
+> MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
+> See the [upgrade guide](../../../../docs/development/contract-major-4.md)
+> before changing versions.
+
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer
 session through a Briosa server that is already running on the same machine,
 without writing a program. It writes one JSON document per command to standard
@@ -24,8 +29,7 @@ require separate grants. What works depends on what is running:
   need `--allow sdk-lifecycle`. Those that launch SpatialAnalyzer or close the one the
   server launched (`lifecycle launch-spatial-analyzer` and
   `lifecycle close-owned-spatial-analyzer`) need `--allow application-lifecycle`.
-  `lifecycle status` works with Server 0.10.0 or later; the changing commands need
-  Server 0.10.2 or later.
+  Every lifecycle command works with Server 0.14.0 or later.
 - **MP work:** `call` runs an MP operation in SpatialAnalyzer, which needs a separately
   installed and licensed SpatialAnalyzer 2026.1.0529.7 that the Briosa server is connected
   to and ready for. Until it is, the server does not start the operation and says why.
@@ -75,21 +79,33 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 ## Server versions
 
 The table covers server-facing commands for SpatialAnalyzer `2026.1.0529.7`.
-The 0.10.2 and later row applies to releases that still pass this CLI's version
+The 0.14.0 and later row applies to releases that still pass this CLI's version
 and target checks. The CLI checks the server with `GetServerInfo` first. If the
 server version or target is unsupported by this CLI, it exits with code 5 after
 that discovery read and sends no further request.
 
 | Server | `status` and `ops` | `call` | `lifecycle status` | Lifecycle changes |
 | --- | --- | --- | --- | --- |
-| 0.10.2 and later | Full detail, including `mp_step` | Yes | Yes | Yes |
-| 0.10.1 | Works, but lack of `mp_step` means searches cannot match MP command names | Refused | Yes | Refused |
-| 0.10.0 | Works with no request options, typed denial detail, lifecycle bounds, or configured interaction mode | Refused | Yes | Refused |
+| 0.14.0 and later | Full detail, including `mp_step` | Yes | Yes | Yes |
+| 0.13.1 and earlier | Refused | Refused | Refused | Refused |
 
-`call` needs Server 0.10.2 or later because older servers ignore the caller
-restriction header. The CLI never sends a call to a server that would ignore its
-restriction; it fails closed with exit code 5 instead. The envelope carries a
-warning naming what an older server does not report.
+This CLI works with Server 0.14.0 or later for SpatialAnalyzer `2026.1.0529.7`. It
+refuses earlier releases with the outcome `server_incompatible`. For Servers
+0.7.0 through 0.13.1 the diagnostic is `server-compatibility-major-unsupported`.
+Releases before 0.7.0 omit the compatibility field, so the diagnostic is
+`server-compatibility-missing`. The envelope's `server` member still
+carries the claims that release made. A grant does not change the refusal.
+A lifecycle command given `--allow` ends after the same discovery read,
+before any lifecycle request.
+
+As `guidance` explains, a bundled `Briosa.Cli.exe` works with the server in
+its own package. For SpatialAnalyzer `2026.1.0529.7`, the first package
+with a CLI was Server 0.11.0. Earlier packages have no bundled CLI.
+
+This CLI refuses Server 0.13.1 before sending an operation. With the CLI
+bundled with 0.13.1, omit `allow_partial_results`. Both `true` and `false`
+are unknown inputs to that build. See
+[older CLI and MCP builds](relationship-associated-data.md#older-cli-and-mcp-builds).
 
 ## Commands
 
@@ -150,14 +166,14 @@ server describes them: the field, its effect (operator UI, or work left running)
 the condition that turns it on, and what the server decides for it alone. An
 option that turns on its effect when the field is omitted has
 `activates_when_omitted: true`, and the envelope carries the warning
-`option-activates-when-omitted`. On Server 0.10.0 the options are not described
-(`described: false`), which is not the same as "none apply".
+`option-activates-when-omitted`. If a server does not describe an operation's
+options, the envelope reports `described: false`, which is not the same as
+"none apply".
 
 ## SDK lifecycle commands
 
-`lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
-`2026.1.0529.7`. The changing commands require Server 0.10.2 or later for the
-same target. The SDK and application lifecycle commands first ship in the
+`lifecycle status` and the changing commands work with Server 0.14.0 or later
+for SpatialAnalyzer `2026.1.0529.7`. The SDK and application lifecycle commands first ship in the
 Briosa 0.12.0 Windows package for SpatialAnalyzer 2026.1.0529.7. Each of the
 five SDK changes below requires `--allow sdk-lifecycle`. Available
 grant values are fixed. An unknown or repeated value is a usage error. A
@@ -233,7 +249,7 @@ deadline can expire before a long or interactive MP call finishes.
 
 ## Application lifecycle commands
 
-Launch and Close require Server 0.10.2 or later for SpatialAnalyzer
+Launch and Close require Server 0.14.0 or later for SpatialAnalyzer
 `2026.1.0529.7` and the `--allow application-lifecycle` grant. The SDK grant
 is separate. Each command verifies the server with `GetServerInfo` and
 `ListCapabilities` before sending its changing request. The server checks
@@ -455,7 +471,7 @@ For example, a partial success, shortened:
 
 ```json
 {"envelope_version":1,"command":"call","outcome":"partial_success","exit_code":9,
- "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.10.2","verified":true,"execution_supported":true},
+ "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.14.0-dev.2","verified":true,"execution_supported":true},
  "transport":{"method":"/briosa.AnalysisOperations/GetIthPointFromGroup","status":"OK"},"failure":null,
  "execution":{"request_sent":true,"caller_restriction":"profile=read-only; deny=interactive_ui",
   "disposition":"EXECUTION_DISPOSITION_COMPLETED","disposition_source":"grpc_ok","completion_evidence":"available",
@@ -519,8 +535,10 @@ A typed error is evidence about the call only when all of the following hold:
    | `WORKER_WATCHDOG_TIMEOUT` | `UNAVAILABLE` | unknown: ambiguous | `OPERATOR_INTERVENTION_REQUIRED` | `sa-modal-dialog-open` | none |
    | `WORKER_WATCHDOG_TIMEOUT` | `UNAVAILABLE` | unknown: ambiguous | `WORKER_REPLACEMENT` | any but `sa-modal-dialog-open` | none |
    | `WORKER_FAILURE` | `UNAVAILABLE` | unknown: ambiguous | `WORKER_REPLACEMENT` | | none |
-   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY`; unknown: ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | | none |
-   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY`; unknown: ambiguous | `WAIT_FOR_READINESS` | | none |
+   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` or unknown, ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | excludes both reserved codes below | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` | `WORKER_REPLACEMENT` | `sdk-recovery-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` | `OPERATOR_INTERVENTION_REQUIRED` | `sdk-operator-action-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` or unknown, ambiguous | `WAIT_FOR_READINESS` | excludes both reserved codes above | none |
    | `SDK_ARGUMENT_REJECTED` | `FAILED_PRECONDITION` | not started: `DO_NOT_REPLAY` | | | `ARGUMENT_REJECTED`, no code, outputs not attempted |
    | `EXECUTE_STEP_REJECTED` | `FAILED_PRECONDITION` | unknown: ambiguous | | | `EXECUTE_STEP_REJECTED`, no code, outputs not attempted |
    | `MP_RESULT_RETRIEVAL_FAILURE` | `INTERNAL` | unknown: `RECONCILE_BEFORE_REPLAY` | | | `RESULT_UNAVAILABLE`, no code, outputs not attempted |
@@ -537,6 +555,18 @@ A typed error is evidence about the call only when all of the following hold:
    code 4. No disposition is ever unspecified. For an operation `call` serves, an
    `MP_FAILURE` never carries code 4 (see
    [what the CLI cannot tell apart](#what-the-cli-cannot-tell-apart)).
+
+   For an unavailable worker, `sdk-recovery-required` calls for explicit
+   replacement of the retired generation. If cleanup blocks before there is a
+   connection, `sdk-operator-action-required` calls for operator intervention.
+   Both refusals mean the call did not start (exit 6). Each code must match
+   its row. A different pairing is conflicting evidence. Neither refusal
+   tells you the outcome of any earlier call that lost its reply.
+
+   `call` never recovers the SDK. A lifecycle command still checks for
+   operator holds before it acts. In particular, an
+   incident with uncertain execution can prevent that command from proceeding.
+   See [calls refused on a retired generation](../../../../docs/architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 4. `worker_generation` is present and not negative. `request_validation` appears
    only on `VALIDATION`, with the diagnostic code `request-validation-failed`.
    `policy_denial` is present exactly on `POLICY_DENIED`, and carries exactly the
@@ -610,13 +640,50 @@ it.
 
 ### OK results
 
-A gRPC OK result is evidence of success only when it carries no
+An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
-`PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED` (the server answers
-OK only when every output was retrieved), and its rows name and cover the result.
-Otherwise: `ok-with-operation-error`, `result-execution-missing`,
+`PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
+and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
+
+Server 0.14.0 lets a caller accept one incomplete result
+from `relationship_operations.get_relationship_associated_data`. Omit
+`allow_partial_results` or set it to `false` to require every output. Three
+refused list getters then yield `outputs_incomplete` (exit 9) with no result.
+An unsolicited incomplete OK reply is conflicting evidence
+(`result-execution-contract-violation`, exit 10).
+
+To opt in for one read, use the
+[example request](relationship-associated-data.md#opting-in-for-one-read)
+with `--json` or `--input`. The CLI accepts an incomplete reply only under
+these conditions.
+
+- The parsed request for that operation and method sets `allow_partial_results` to `true`.
+- `execution` is `SUCCEEDED` with code 2.
+- The rows are exactly `relationship_type`, `individual_points`, `point_groups`,
+  `point_clouds` and `objects`, in that order.
+- The first two rows are `RETRIEVED` without a diagnostic code. The result
+  holds a nonblank relationship type and at least one individual point.
+  Every point has a nonblank target name.
+- The last three rows are `FAILED` with the diagnostic code
+  `sdk-output-getter-refused`, and those three lists are empty in the result.
+
+For an ordinary success on this read, the CLI also requires these exact five rows
+in order, all `RETRIEVED` without a diagnostic. An omitted list row or a
+retrieved row carrying a refusal code cannot establish complete retrieval.
+
+For the opted-in result with three refusals, the outcome is `succeeded`, exit
+code 0, with the `COMPLETED` disposition from `grpc_ok`.
+`execution.mp_execution` keeps the five rows. The warning
+`output-getters-refused` says that the three lists are empty because they were
+not delivered, which does not show that the relationship has no such entries.
+The rows and warning stay in the envelope with `--output` and automatic file delivery.
+Check for that warning, or for `FAILED` rows, before you read an empty list from
+this operation as "none". Calling the operation again is a new call and is not
+known to deliver the lists. Any other OK result with a row that is not
+`RETRIEVED`, including one that differs from this result in a single row or
+value, is `result-execution-contract-violation`.
 
 ### What the CLI cannot tell apart
 
@@ -627,8 +694,9 @@ operation `call` serves, an MP failure with code 4 is something the server never
 sends, and the CLI treats it as conflicting evidence. A test pins that none of the
 four is in the read-only tier, so this rule fails loudly if that ever changes.
 
-The CLI keeps no table of operations, so it cannot tell the four from the others
-outside the read-only tier. A later tier that serves mutating operations must
+Apart from the one reviewed result under [OK results](#ok-results), the CLI keeps
+no table of operations, so it cannot tell the four from the others outside the
+read-only tier. A later tier that serves mutating operations must
 accept code 4 in their MP failures again, and would then accept it for any of
 them, and a partial success of those four.
 
@@ -649,7 +717,7 @@ outputs, or whole result, the server could not deliver, for example
 
 | Exit code | `outcome` | Meaning |
 | ---: | --- | --- |
-| 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved. |
+| 0 | `succeeded` | The command did what it was asked. For `call`: MP code 2 with every output retrieved, or the one [reviewed result](#ok-results) whose warning `output-getters-refused` names three lists that were not delivered. |
 | 1 | `internal_error` | The CLI failed unexpectedly before sending any operation. |
 | 2 | `usage_error` | The command line could not be read. Nothing was sent. When present, `data.usage` shows the current `help` text. |
 | 3 | `rejected_locally` | The CLI refused before sending the operation: invalid input, unknown operation, a tier `call` does not serve, a non-loopback endpoint, an output file it cannot create, or cancellation before sending (including, starting with the CLI shipped in Server 0.13.0, cancellation during a lifecycle state read). Not started. Some of these are found before any RPC and some after the discovery requests; see [input rules](#input-rules). |
@@ -658,8 +726,8 @@ outputs, or whole result, the server could not deliver, for example
 | 6 | `not_started` | The server reported `NOT_STARTED` for a reason other than validation: a policy denial (including the CLI's own restriction), readiness, capacity, or a similar reason. |
 | 7 | `invalid_request` | The server reported `NOT_STARTED` because request validation failed. `failure.request_validation` names the first invalid field the server found, and the constraint it broke. When the server sent an empty field path, it names no field, only the constraint. When the server sent no validation detail at all, `failure.request_validation` is null: there is neither a field nor a constraint to report. The guidance names the field when the server named one, says that it named none when the path is empty, and otherwise only says to correct the request. When the server rejected the restriction header the CLI sent (`caller-restriction-invalid`), the guidance instead says that this is a defect in the CLI, not in the request, and not to retry. |
 | 8 | `mp_failed` | The server reported `COMPLETED` without success. Do not replay. |
-| 9 | `partial_success` or `outputs_incomplete` | MP code 4, or the server reported that the operation completed but at least one output, or its whole result, was not delivered. Completed; do not replay to change the outcome or to recover an output. |
-| 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved), or a blocked resend. The operation may have run. |
+| 9 | `partial_success` or `outputs_incomplete` | MP code 4, or a failure after completion left an output or the whole result undelivered. The [reviewed OK result](#ok-results) with three refused getters exits 0. Do not replay a completed operation to change the outcome or recover an output. |
+| 10 | `completion_evidence_unavailable` | Briosa began sending the request, and no trustworthy evidence of how it ended came back: cancellation, the `--deadline-seconds` deadline, a dropped connection, a missing or malformed error trailer, [conflicting evidence](#when-the-cli-relies-on-what-the-server-sent), an OK result whose MP details are missing or inconsistent (including an output that was not retrieved, other than in the one [reviewed result](#ok-results)), or a blocked resend. The operation may have run. |
 | 11 | `started_outcome_unknown` | The server reported `STARTED_OUTCOME_UNKNOWN`. The operation may have run. |
 | 12 | `output_write_failed` | The operation completed, as its own evidence established, but its result could not be delivered as requested: the `--output` file failed, even if a spill copy holds the result, or the [delivery state](#delivery-states) is not `inline` or `file`. When completion is not established and the write also fails, the outcome stays `completion_evidence_unavailable` (exit code 10), and `data.result_delivery_error` records the failed write. |
 
@@ -937,7 +1005,7 @@ the read-only tier with `operation-tier-not-served` or `operation-tier-excluded`
 ## What the read-only promise rests on
 
 Every call sends exactly one `briosa-caller-restriction` header with the value
-`profile=read-only; deny=interactive_ui`. Server 0.10.2 and later evaluate it in
+`profile=read-only; deny=interactive_ui`. The server evaluates it in
 the same policy step that decides every call, so even a server configured with a
 wider profile or with operator UI allowed denies a call that would change the job
 or open a dialog, including through a request option such as
@@ -1001,6 +1069,9 @@ and servers older than the one selected for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
+- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
+  through the corrected RPC, the CLI and the MCP server. Until then that result
+  is at-risk: its handling is covered by portable tests only.
 - Licensed validation of the remaining lifecycle gaps listed under
   [lifecycle validation](#lifecycle-validation) (including Reconnect, Recover,
   Launch and Close over MCP, and failure, dialog, contention, restart, and

@@ -63,8 +63,8 @@ public sealed class McpQueryOutcomeTests
         { "dropped", "completion_evidence_unavailable", false, true, 1 },
         { "no-trailer", "completion_evidence_unavailable", false, true, 1 },
         { "conflicting-evidence", "completion_evidence_unavailable", false, true, 1 },
-        { "revision-0", "server_incompatible", true, false, 0 },
-        { "revision-1", "server_incompatible", true, false, 0 },
+        { "server-0.10.1", "server_incompatible", true, false, 0 },
+        { "server-0.13.1", "server_incompatible", true, false, 0 },
         { "wrong-target", "server_incompatible", true, false, 0 },
         { "tier-not-served", "rejected_locally", true, false, 0 },
         { "strict-input", "rejected_locally", true, false, 0 }
@@ -131,8 +131,8 @@ public sealed class McpQueryOutcomeTests
                 Assert.Null(result.Execution["disposition"]);
                 Assert.Equal("unavailable", result.Execution["completion_evidence"]!.GetValue<string>());
                 break;
-            case "revision-0" or "revision-1":
-                Assert.Equal("server-revision-too-old-for-call", result.DiagnosticCode);
+            case "server-0.10.1" or "server-0.13.1":
+                Assert.Equal(Wire.UnsupportedMajorCode, result.DiagnosticCode);
                 Assert.Equal(["/briosa.DiscoveryService/GetServerInfo"], server.Calls.Select(call => call.Path).ToArray());
                 break;
             case "wrong-target":
@@ -146,11 +146,11 @@ public sealed class McpQueryOutcomeTests
         }
 
         // An attachment is made only when the server was verified in full, which includes
-        // its capability list; a server too old to list them, or for another target, is not
-        // attached.
+        // its capability list. A release before Server 0.14.0, or a server for another
+        // target, is not attached.
         Assert.Equal(label switch
         {
-            "wrong-target" or "revision-0" or "revision-1" => "unattached",
+            "wrong-target" or "server-0.10.1" or "server-0.13.1" => "unattached",
             "dropped" => "invalid",
             _ => "attached"
         }, result.SessionState);
@@ -400,11 +400,11 @@ public sealed class McpQueryOutcomeTests
                 server.Reply = _ => FakeReply.Error(StatusCode.Internal, CallOutcomeTests.Error(OperationFailureKind.Internal,
                     "internal-operation-failure", ExecutionDisposition.Unspecified, ReplayGuidance.Unspecified));
                 break;
-            case "revision-0":
-                server.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision: 0);
+            case "server-0.10.1":
+                server.ServerInfo = ServerCompatibilityTests.Release("0.10.1", 3, 1);
                 break;
-            case "revision-1":
-                server.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision: 1);
+            case "server-0.13.1":
+                server.ServerInfo = ServerCompatibilityTests.Release("0.13.1", 3, 3);
                 break;
             case "wrong-target":
                 var info = FakeBriosaServer.DefaultServerInfo();

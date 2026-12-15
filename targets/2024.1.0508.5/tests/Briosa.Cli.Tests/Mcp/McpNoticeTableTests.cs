@@ -43,6 +43,8 @@ public sealed class McpNoticeTableTests
             EndToEnd, "Nothing was sent: the arguments do not fit the input schema of briosa_search_operations. limit must " +
             "be from 1 to 25. Correct the arguments and call the tool again."),
         new("succeeded-query", "succeeded: MP code 2 and every output retrieved", EndToEnd, Completed),
+        new("succeeded-query-getters-refused", "succeeded with the output-getters-refused warning: the server's reviewed " +
+            "reply, whose three object list getters the SDK refused", EndToEnd, ReviewedOutputGetterRefusalsTests.Notice),
         new("succeeded-discovery", "succeeded, for a discovery tool", EndToEnd, "Succeeded."),
         new("partial-success", "partial_success: MP code 4", EndToEnd, McpQueryOutcomeTests.QueryNotices["partial_success"]),
         new("outputs-incomplete", "outputs_incomplete: completed, an output not delivered", EndToEnd,
@@ -177,6 +179,8 @@ public sealed class McpNoticeTableTests
         { "Nothing ran", "invalid-named", "evidence-unavailable" },
         { "Nothing ran", "unreportable-nothing-ran", "unreportable-do-not-retry" },
         { "every output was retrieved", "succeeded-query", "outputs-incomplete" },
+        { "every output was retrieved", "succeeded-query", "succeeded-query-getters-refused" },
+        { "were not delivered", "succeeded-query-getters-refused", "succeeded-query" },
         { "Briosa began sending the request", "evidence-unavailable", "internal-error" },
         { "its verified connection to the Briosa server ended", "refused-session-ended", "refused-session-abandoned" },
         { "failed inside Briosa", "refused-session-command-failed", "refused-session-bookkeeping" },
@@ -326,6 +330,10 @@ public sealed class McpNoticeTableTests
                 return Last(await RunAsync(_ => { }, calls: [("briosa_search_operations", """{"limit":26}""")]));
             case "succeeded-query":
                 return Last(await RunAsync(server => McpQueryOutcomeTests.Arrange("success", server)));
+            case "succeeded-query-getters-refused":
+                return Last(await RunAsync(
+                    server => server.Reply = _ => FakeReply.Ok(ReviewedOutputGetterRefusalsTests.Genuine()),
+                    calls: [("briosa_query", ReviewedOutputGetterRefusalsTests.QueryArguments)]));
             case "succeeded-discovery":
                 return Last(await RunAsync(_ => { }, calls: [("briosa_status", "{}")]));
             case "partial-success" or "outputs-incomplete" or "mp-failed" or "outcome-unknown" or "not-started":

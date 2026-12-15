@@ -68,8 +68,9 @@ internal static class GenuineResponses
 
     /// <summary>A completed worker outcome, mapped and turned into a result as the executor does.</summary>
     public static GenuineReply Map(GenuineOperation operation, WorkerMpExecutionResult execution,
-        ReplaySafety? replaySafety = null) =>
-        MapOutcome(operation, CompletedOutcome(execution), replaySafety ?? operation.ReplaySafety, deadline: false);
+        ReplaySafety? replaySafety = null, bool allowPartialResults = false) =>
+        MapOutcome(operation, CompletedOutcome(execution), replaySafety ?? operation.ReplaySafety, deadline: false,
+            allowPartialResults);
 
     /// <summary>
     /// A worker outcome that did not complete, mapped as the server maps it, or null when
@@ -109,12 +110,12 @@ internal static class GenuineResponses
         new(null, Invoke("CreateResultMappingFailure", operation.OperationId, replaySafety, 3, details));
 
     private static GenuineReply MapOutcome(GenuineOperation operation, object outcome, ReplaySafety replaySafety,
-        bool deadline)
+        bool deadline, bool allowPartialResults = false)
     {
         try
         {
             var completed = Mapper.GetMethod("RequireSuccess", BindingFlags.Public | BindingFlags.Static)!
-                .Invoke(null, [outcome, operation.OperationId, replaySafety, operation.ContractList, deadline])!;
+                .Invoke(null, [outcome, operation.OperationId, replaySafety, operation.ContractList, deadline, allowPartialResults])!;
             var details = (MpExecutionDetails)Successful.GetProperty("Details")!.GetValue(completed)!;
             try
             {
@@ -270,7 +271,7 @@ internal static class GenuineResponses
             try
             {
                 return Activator.CreateInstance(Outcome, Enum.Parse(Status, "Completed"), Enum.Parse(Disposition, name),
-                    execution, null, "completed", 3, Guid.Empty, null)!;
+                    execution, null, execution.DiagnosticCode ?? "completed", 3, Guid.Empty, null)!;
             }
             catch (TargetInvocationException exception) when (exception.InnerException is ArgumentException)
             {

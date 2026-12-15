@@ -328,16 +328,16 @@ public sealed class RuntimeFailureRegressionTests
         Assert.Equal(0, supervisor.ExecutionSnapshot.QueuedRequests);
         await WorkerProcessSupervisorTests.AssertMpRefusalAsync(supervisor,
             SpatialAnalyzerSdkRecoveryState.RecoveryAvailable, "sdk-recovery-required",
-            OperationFailureKind.SpatialAnalyzerUnavailable, RecoveryGuidance.WaitForReadiness);
+            OperationFailureKind.WorkerUnavailable, RecoveryGuidance.WorkerReplacement);
 
         var error = Assert.Throws<RpcException>(() => GrpcOperationOutcomeMapper.RequireSuccess(
             pending, "regression.plain", ReplaySafety.Safe, [], false));
         var detail = OperationError.Parser.ParseFrom(Assert.Single(error.Trailers).ValueBytes);
         Assert.Equal(StatusCode.Unavailable, error.StatusCode);
         Assert.Equal("sdk-recovery-required", detail.DiagnosticCode);
-        Assert.Equal(OperationFailureKind.SpatialAnalyzerUnavailable, detail.Kind);
+        Assert.Equal(OperationFailureKind.WorkerUnavailable, detail.Kind);
         Assert.Equal(ExecutionDisposition.NotStarted, detail.ExecutionDisposition);
-        Assert.Equal(RecoveryGuidance.WaitForReadiness, detail.RecoveryGuidance);
+        Assert.Equal(RecoveryGuidance.WorkerReplacement, detail.RecoveryGuidance);
         Assert.Equal(ReplayGuidance.MayReplay, detail.ReplayGuidance);
         Assert.Equal(pending.Generation, detail.WorkerGeneration);
     }
@@ -679,6 +679,7 @@ public sealed class RuntimeFailureRegressionTests
         Assert.Equal(WorkerExecutionDisposition.NotStarted, result.ExecutionDisposition);
         Assert.Equal(1, result.Generation);
         Assert.Equal(retireFirst ? "sdk-recovery-required" : "worker-execution-queue-closed", result.DiagnosticCode);
+        if (!retireFirst) Assert.Null(result.Connection);
         Assert.Equal(retireFirst ? 1 : 0, first.ExecuteCount);
         Assert.Equal(retireSuccessor ? 1 : 0, second.ExecuteCount);
         if (retireFirst || retireSuccessor) return;
@@ -889,11 +890,18 @@ public sealed class RuntimeFailureRegressionTests
     }
 
     // A caller that stopped waiting leaves startup to its bound (#305); when that bound
-    // expires and cleanup cannot confirm exit, the generation stays faulted.
-    [Fact]
-    public async Task DetachedStartupTimeoutWithUnconfirmedExitRemainsFaultedWithoutAConnectionSnapshot()
+    // expires before cleanup finishes, the generation stays faulted even without a connection.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachedStartupTimeoutWithBlockedCleanupRequiresAnOperatorWithoutAConnection(bool heldDisposal)
     {
-        var worker = new CoordinatedWorker { HoldStartup = true, HoldTermination = true };
+        var worker = new CoordinatedWorker
+        {
+            HoldStartup = true,
+            HoldTermination = !heldDisposal,
+            HoldDisposal = heldDisposal
+        };
         await using var workerScope = worker.ConfigureAwait(true);
         var clock = new HeartbeatTestClock();
         var supervisor = new WorkerProcessSupervisor(new Factory(worker),
@@ -916,7 +924,8 @@ public sealed class RuntimeFailureRegressionTests
                     await Task.Delay(TimeSpan.FromMilliseconds(5), timeout.Token);
             }
             Assert.Null(supervisor.Current.Connection);
-            Assert.Equal(WorkerCleanupStatus.ExitUnconfirmed, supervisor.Current.CleanupStatus);
+            Assert.Equal(heldDisposal ? WorkerCleanupStatus.ResourcesUnreleased : WorkerCleanupStatus.ExitUnconfirmed,
+                supervisor.Current.CleanupStatus);
             var projected = new SpatialAnalyzerSdkLifecycleStateProjection(supervisor).Current;
             Assert.Equal(global::Briosa.SpatialAnalyzerSdkState.Faulted, projected.SdkState);
             Assert.Equal(global::Briosa.SpatialAnalyzerSdkRecoveryState.OperatorActionRequired, projected.RecoveryState);
@@ -924,8 +933,8 @@ public sealed class RuntimeFailureRegressionTests
             // No connection was ever published. The lifecycle still holds the
             // generation for the operator and must not advertise SDK recovery.
             await WorkerProcessSupervisorTests.AssertMpRefusalAsync(supervisor,
-                SpatialAnalyzerSdkRecoveryState.OperatorActionRequired, "worker-not-ready",
-                OperationFailureKind.WorkerUnavailable, RecoveryGuidance.WaitForReadiness);
+                SpatialAnalyzerSdkRecoveryState.OperatorActionRequired, "sdk-operator-action-required",
+                OperationFailureKind.WorkerUnavailable, RecoveryGuidance.OperatorInterventionRequired);
             await Assert.ThrowsAsync<InvalidOperationException>(() => supervisor.StartAsync());
         }
         finally
@@ -1137,6 +1146,7 @@ public sealed class RuntimeFailureRegressionTests
         public bool HoldStartup { get; init; }
         public bool ReadyDisconnected { get; init; }
         public bool HoldTermination { get; init; }
+        public bool HoldDisposal { get; init; }
         public int TerminationCount { get; private set; }
         public TaskCompletionSource ReleaseTermination { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool HoldExecution { get; init; }
@@ -1229,7 +1239,7 @@ public sealed class RuntimeFailureRegressionTests
         public ValueTask DisposeAsync()
         {
             HasExited = true;
-            return ValueTask.CompletedTask;
+            return HoldDisposal ? new ValueTask(ReleaseTermination.Task) : ValueTask.CompletedTask;
         }
     }
 }

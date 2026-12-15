@@ -33,7 +33,7 @@ public sealed class TypedInstrumentWorldDeltaOperationTests
         var single = TransformInstrumentByDeltaOperation.CreateCommand(new()
         {
             Instrument = instrument,
-            DeltaTransform = new() { Transform = new() { Values = { TransformValues } } }
+            DeltaTransform = new() { Transform = new() { Values = { TransformValues } }, ScaleFactor = 1 }
         });
         var delta = single.InputArguments[1].RequireValue<WorkerWorldTransformValue>();
         Assert.Equal(TransformValues, delta.Transform.Values);
@@ -50,7 +50,7 @@ public sealed class TypedInstrumentWorldDeltaOperationTests
         Assert.Equal(2.5d, multiple.InputArguments[1].RequireValue<WorkerWorldTransformValue>().ScaleFactor);
         Assert.Throws<RequestFieldViolation>(() => TransformMultipleInstrumentsByDeltaOperation.CreateCommand(new()
         {
-            DeltaTransform = new() { Transform = new() { Values = { TransformValues } } }
+            DeltaTransform = new() { Transform = new() { Values = { TransformValues } }, ScaleFactor = 1 }
         }));
         Assert.Throws<RequestFieldViolation>(() => TransformInstrumentByDeltaOperation.CreateCommand(new() { Instrument = instrument }));
     }

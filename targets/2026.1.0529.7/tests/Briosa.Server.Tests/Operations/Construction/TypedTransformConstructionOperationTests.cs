@@ -89,7 +89,7 @@ public sealed class TypedTransformConstructionOperationTests
             axes.OutputArguments.Select(output => output.Name));
         Assert.Throws<RequestFieldViolation>(() => DecomposeWorldTransformOperatorIntoDoublesFixedXyzInWorldOperation
             .CreateCommand(new()));
-        var world = new Api.WorldTransform { Transform = matrix };
+        var world = new Api.WorldTransform { Transform = matrix, ScaleFactor = 1 };
         var worldDoubles = DecomposeWorldTransformOperatorIntoDoublesFixedXyzInWorldOperation.CreateCommand(new()
             { InputWorldTransformOperator = world });
         Assert.Equal("SetWorldTransformArg", Assert.Single(worldDoubles.InputArguments).SdkBinding);

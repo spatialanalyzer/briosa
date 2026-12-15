@@ -16,8 +16,7 @@ internal static class RequestSchema
         "This schema lists the exact protobuf field names and the JSON form of each value. It does not " +
         "describe which fields the server requires. Protobuf optional (explicit presence) does not mean " +
         "that a field may be omitted, and a field without it can still be required. When the server rejects " +
-        "a request, the failure names the first offending field and the constraint it did not meet " +
-        "(Server 0.10.2 and later).";
+        "a request, the failure names the first offending field and the constraint it did not meet.";
 
     private const string PresenceDescription =
         "Explicit presence: omitting this field and sending its default value are different requests.";
@@ -93,6 +92,14 @@ internal static class RequestSchema
         var note = field.RealContainingOneof is { } oneof
             ? "Member of oneof " + oneof.Name + ": set at most one of its fields."
             : field.HasPresence && field.FieldType != FieldType.Message ? PresenceDescription : null;
+        if (ReferenceEquals(field.ContainingType, GetRelationshipAssociatedDataRequest.Descriptor) &&
+            field.FieldNumber == GetRelationshipAssociatedDataRequest.AllowPartialResultsFieldNumber)
+        {
+            note = "Briosa result handling only. Omit or set false to require every output. " +
+                "True also accepts MP code 2 with the type and individual points when the SDK refuses point_groups, " +
+                "point_clouds and objects. Their failed rows mean those lists are unknown. Do not retry.";
+        }
+
         if (note is not null)
         {
             schema["description"] = schema["description"] is { } existing

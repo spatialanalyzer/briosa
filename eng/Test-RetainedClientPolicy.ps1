@@ -62,7 +62,7 @@ try {
     foreach ($target in $targets) {
         $directory = Join-Path $temporary "targets/$target"
         [IO.Directory]::CreateDirectory($directory) | Out-Null
-        # Mirrors the current servers: Server 0.12.0 declares 3.3, and clients requiring 3.0 still run.
+        # Model Server 0.12.0 at 3.3, where clients requiring 3.0 still run.
         '{"schemaVersion":1,"major":3,"revision":3}' | Set-Content (Join-Path $directory 'compatibility.json')
         [IO.Directory]::CreateDirectory((Join-Path $directory 'conformance/client/v1')) | Out-Null
         $offeredScenarios | Set-Content (Join-Path $directory 'conformance/client/v1/scenarios.json')
@@ -276,12 +276,9 @@ try {
         throw 'Retiring the previous-major clients must leave only the current-major release pairs.'
     }
 
-    # The committed inventory. A release and a pull request must both plan exactly these jobs,
-    # so dropping or changing a committed entry fails here. Update the table with every change
-    # to compatibility/retained-clients.json. It lists each published release with the source
-    # revision of its packages, oldest first. The accepted jobs of a language all run on the
-    # fixture of its newest release and keep their published 3.0 minimum. The rejected 0.4.0
-    # packages keep their 2.0 minimum and the fixture that tested them.
+    # Update the release and candidate tables whenever the inventory changes.
+    # The published clients of major 3 must reject this server, using the last fixture of
+    # their own major. Keep every 0.4.0 identity off the live gate and in the evidence archive.
     $releases = [ordered]@{
         dotnet = [ordered]@{
             '0.4.0' = '8f80e5052b60ff9eb26fee41b6a8274312988ff6'
@@ -306,36 +303,58 @@ try {
             '0.5.3' = '0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6'
         }
     }
-    $rejectedFixtures = @{
+    $retiredFixtures = @{
         dotnet = 'e6df2cabc02d3f175f8242646a43972b5648cb1f'
         js = 'd67ba80f98e21313992dd1b27c4161b2500c704b'
         py = '6ee825e425eea8ed91dc4de3eaae87718c978c73'
     }
-    # The releases whose revision was the current fixture of its language until a newer release
-    # replaced it. Add a release here when its fixture pin moves: its fixture must stay in
-    # historicalFixtureSources, unchanged, with the optional scenarios it requested.
+    # Keep the scenario requirements of every fixture that previously ran large-result.
     $replacedFixtureReleases = [ordered]@{
-        dotnet = @('0.5.1', '0.5.2')
-        js = @('0.5.1', '0.5.2', '0.5.3')
-        py = @('0.5.1', '0.5.2')
+        dotnet = @('0.5.1', '0.5.2', '0.6.0')
+        js = @('0.5.1', '0.5.2', '0.5.3', '0.6.0')
+        py = @('0.5.1', '0.5.2', '0.5.3')
     }
+    $candidates = @{
+        dotnet = @{ Version = '0.7.0'; Revision = '7ea430e0b76b36e6b4f59f48cd0512bab21914c6' }
+        js = @{ Version = '0.7.0'; Revision = 'e44f46e9a69b2666d9076a6b5702df3c4d9939e7' }
+        py = @{ Version = '0.6.0'; Revision = 'db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6' }
+    }
+    $repositoryRoot = Split-Path -Parent $PSScriptRoot
+    $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
+    $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
     $jobFormat = '{0} {1} {2} source={3} fixture={4} minimum={5} published={6} {7} requires={8}'
     $expectedJobs = @(foreach ($language in $releases.Keys) {
             $newestRelease = @($releases[$language].Values)[-1]
             foreach ($version in $releases[$language].Keys) {
                 foreach ($target in $targets) {
                     if ($version -ceq '0.4.0') {
-                        $jobFormat -f $language, $target, $version, $releases[$language][$version], $rejectedFixtures[$language], '2.0', $true, 'rejected', '[]'
+                        $retired = @($inventory.retiredClients | Where-Object {
+                            $_.language -ceq $language -and $_.version -ceq $version -and $_.target -ceq $target
+                        })
+                        if ($retired.Count -ne 1 -or $retired[0].sourceRevision -cne $releases[$language][$version] -or
+                            $retired[0].fixtureSourceRevision -cne $retiredFixtures[$language] -or
+                            $retired[0].requiredContract.major -ne 2 -or $retired[0].requiredContract.minimumRevision -ne 0) {
+                            throw "Keep the retired $language $version package and fixture for $target."
+                        }
+                        continue
                     }
-                    else {
-                        $jobFormat -f $language, $target, $version, $releases[$language][$version], $newestRelease, '3.0', $true, 'accepted', '["large-result"]'
-                    }
+                    $jobFormat -f $language, $target, $version, $releases[$language][$version], $newestRelease, '3.0', $true, 'rejected', '[]'
                 }
             }
+            $candidate = $candidates[$language]
+            foreach ($target in $targets) {
+                $jobFormat -f $language, $target, $candidate.Version, $candidate.Revision, $candidate.Revision, '4.0', $false, 'accepted', '["large-result"]'
+            }
         })
-    $repositoryRoot = Split-Path -Parent $PSScriptRoot
-    $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
-    $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.13.1' -RepositoryRoot $repositoryRoot
+    # Until there is a published major 4 package for every language and target, the release
+    # gate must refuse this inventory. A source candidate can prove development coverage only.
+    $failure = $null
+    try { Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot | Out-Null }
+    catch { $failure = $_.Exception.Message }
+    if ($failure -cne 'Server 0.14.0 cannot release until compatible clients are published for every language and target. Source candidates prove development compatibility only.') {
+        throw "Expected the published-client release gate to block Server 0.14.0. Observed '$failure'."
+    }
+    $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0-dev.2' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
     $pullRequest = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.2.0-ci' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
     foreach ($plan in @($committed, $pullRequest)) {
         $plannedJobs = @($plan.include | ForEach-Object {
@@ -362,7 +381,6 @@ try {
             Assert-GateRejected $job @() "The retained-client plan for accepted client $($job.version) must require large-result." -Json '[]'
         }
     }
-    $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
     foreach ($language in $replacedFixtureReleases.Keys) {
         foreach ($version in $replacedFixtureReleases[$language]) {
             $kept = @($inventory.historicalFixtureSources | Where-Object { $_.language -ceq $language -and $_.sourceRevision -ceq $releases[$language][$version] })
@@ -375,8 +393,8 @@ try {
     $acceptedCount = @($committed.include | Where-Object { -not $_.expectIncompatible }).Count
     # #450: a soak run repeats one accepted job of the committed plan, unchanged, once per
     # iteration, optionally narrowed to one scenario that the job runs.
-    $soakSource = @($committed.include | Where-Object { $_.language -ceq 'js' -and $_.target -ceq '2024.1.0508.5' -and $_.version -ceq '0.5.1' })
-    $soak = Get-RetainedClientSoakMatrix -Plan $committed -Client 'js/2024.1.0508.5/0.5.1' -Iterations 3 -Scenario 'capability-denied' -RepositoryRoot $repositoryRoot
+    $soakSource = @($committed.include | Where-Object { $_.language -ceq 'js' -and $_.target -ceq '2024.1.0508.5' -and $_.version -ceq '0.7.0' })
+    $soak = Get-RetainedClientSoakMatrix -Plan $committed -Client 'js/2024.1.0508.5/0.7.0' -Iterations 3 -Scenario 'capability-denied' -RepositoryRoot $repositoryRoot
     if ($soakSource.Count -ne 1 -or $soak.include.Count -ne 3 -or (@($soak.include | ForEach-Object { $_.iteration }) -join ',') -cne '1,2,3' -or
         @($soak.include | Where-Object { $_.soakScenario -cne 'capability-denied' }).Count -ne 0 -or
         @($soak.include | Where-Object {
@@ -386,19 +404,19 @@ try {
                     }).Count -ne 0 }).Count -ne 0) {
         throw 'A soak plan must repeat the committed job unchanged, once per iteration.'
     }
-    $whole = Get-RetainedClientSoakMatrix -Plan $committed -Client 'py/2026.1.0529.7/0.5.1' -Iterations 50 -RepositoryRoot $repositoryRoot
-    $optional = Get-RetainedClientSoakMatrix -Plan $committed -Client 'dotnet/2024.1.0508.5/0.5.0' -Iterations 1 -Scenario 'large-result' -RepositoryRoot $repositoryRoot
+    $whole = Get-RetainedClientSoakMatrix -Plan $committed -Client 'py/2026.1.0529.7/0.6.0' -Iterations 50 -RepositoryRoot $repositoryRoot
+    $optional = Get-RetainedClientSoakMatrix -Plan $committed -Client 'dotnet/2024.1.0508.5/0.7.0' -Iterations 1 -Scenario 'large-result' -RepositoryRoot $repositoryRoot
     if ($whole.include.Count -ne 50 -or @($whole.include | Where-Object { $_.soakScenario -cne '' }).Count -ne 0 -or $optional.include.Count -ne 1) {
         throw 'A soak plan must run every scenario of the job, or an optional scenario its fixture requests.'
     }
     foreach ($case in @(
-            @{ Client = 'js/2024.1.0508.5/0.5.1'; Iterations = 0; Message = 'A soak run takes 1 to 50 iterations.' },
-            @{ Client = 'js/2024.1.0508.5/0.5.1'; Iterations = 51; Message = 'A soak run takes 1 to 50 iterations.' },
+            @{ Client = 'js/2024.1.0508.5/0.7.0'; Iterations = 0; Message = 'A soak run takes 1 to 50 iterations.' },
+            @{ Client = 'js/2024.1.0508.5/0.7.0'; Iterations = 51; Message = 'A soak run takes 1 to 50 iterations.' },
             @{ Client = 'js/2024.1.0508.5'; Iterations = 1; Message = 'A soak run names one client as language/target/version.' },
             @{ Client = 'js/2024.1.0508.5/9.9.9'; Iterations = 1; Message = 'The retained-client plan has no job for client js/2024.1.0508.5/9.9.9.' },
-            @{ Client = 'js/2024.1.0508.5/0.4.0'; Iterations = 1; Message = 'A soak run repeats an accepted client; the gate expects js/2024.1.0508.5/0.4.0 to be rejected.' },
-            @{ Client = 'js/2024.1.0508.5/0.5.1'; Iterations = 1; Scenario = 'no-such-scenario'; Message = 'A soak run of js/2024.1.0508.5/0.5.1 can repeat only a scenario its job runs.' },
-            @{ Client = 'js/2024.1.0508.5/0.5.1'; Iterations = 1; Scenario = 'Capability-Denied'; Message = 'A soak run of js/2024.1.0508.5/0.5.1 can repeat only a scenario its job runs.' })) {
+            @{ Client = 'js/2024.1.0508.5/0.6.0'; Iterations = 1; Message = 'A soak run repeats an accepted client; the gate expects js/2024.1.0508.5/0.6.0 to be rejected.' },
+            @{ Client = 'js/2024.1.0508.5/0.7.0'; Iterations = 1; Scenario = 'no-such-scenario'; Message = 'A soak run of js/2024.1.0508.5/0.7.0 can repeat only a scenario its job runs.' },
+            @{ Client = 'js/2024.1.0508.5/0.7.0'; Iterations = 1; Scenario = 'Capability-Denied'; Message = 'A soak run of js/2024.1.0508.5/0.7.0 can repeat only a scenario its job runs.' })) {
         $failure = $null
         try {
             Get-RetainedClientSoakMatrix -Plan $committed -Client $case.Client -Iterations $case.Iterations `
@@ -466,11 +484,11 @@ try {
             throw "The soak workflow printed a rejected input for $Case."
         }
     }
-    $dispatch = @{ ITERATIONS = '20'; LANGUAGE = 'js'; TARGET = '2024.1.0508.5'; CLIENT_VERSION = '0.5.1'; SOAK_SCENARIO = '' }
+    $dispatch = @{ ITERATIONS = '20'; LANGUAGE = 'js'; TARGET = '2024.1.0508.5'; CLIENT_VERSION = '0.7.0'; SOAK_SCENARIO = '' }
     foreach ($case in @(
-            @{ Change = @{}; Runs = 'The soak will run 20 iterations of js/2024.1.0508.5/0.5.1.' },
-            @{ Change = @{ ITERATIONS = '1'; SOAK_SCENARIO = 'capability-denied' }; Runs = 'The soak will run 1 iterations of js/2024.1.0508.5/0.5.1.' },
-            @{ Change = @{ ITERATIONS = '50'; LANGUAGE = 'py'; TARGET = '2026.1.0529.7' }; Runs = 'The soak will run 50 iterations of py/2026.1.0529.7/0.5.1.' })) {
+            @{ Change = @{}; Runs = 'The soak will run 20 iterations of js/2024.1.0508.5/0.7.0.' },
+            @{ Change = @{ ITERATIONS = '1'; SOAK_SCENARIO = 'capability-denied' }; Runs = 'The soak will run 1 iterations of js/2024.1.0508.5/0.7.0.' },
+            @{ Change = @{ ITERATIONS = '50'; LANGUAGE = 'py'; TARGET = '2026.1.0529.7'; CLIENT_VERSION = '0.6.0' }; Runs = 'The soak will run 50 iterations of py/2026.1.0529.7/0.6.0.' })) {
         $environment = $dispatch.Clone()
         foreach ($name in $case.Change.Keys) { $environment[$name] = $case.Change[$name] }
         $result = Invoke-SoakStep $preflightPath $environment $repositoryRoot
@@ -491,12 +509,12 @@ try {
             @{ Change = @{ ITERATIONS = "20`n::error::injected-count" }; Message = $countMessage },
             @{ Change = @{ LANGUAGE = "js`n::error::injected-language" }; Message = 'The language input must be js, dotnet or py.' },
             @{ Change = @{ TARGET = '::error::injected-target' }; Message = 'The target input must be an exact SpatialAnalyzer target.' },
-            @{ Change = @{ CLIENT_VERSION = "0.5.1`n::error::injected-client-version" }; Message = 'The client-version input must be a version, such as 0.5.1.' },
-            @{ Change = @{ CLIENT_VERSION = '::error::injected-client-version' }; Message = 'The client-version input must be a version, such as 0.5.1.' },
+            @{ Change = @{ CLIENT_VERSION = "0.7.0`n::error::injected-client-version" }; Message = 'The client-version input must be a version, such as 0.7.0.' },
+            @{ Change = @{ CLIENT_VERSION = '::error::injected-client-version' }; Message = 'The client-version input must be a version, such as 0.7.0.' },
             @{ Change = @{ SOAK_SCENARIO = "capability-denied`n::error::injected-scenario" }; Message = 'The scenario input must be empty or a scenario ID, such as capability-denied.' },
             @{ Change = @{ CLIENT_VERSION = '9.9.9' }; Message = 'The retained-client plan has no job for client js/2024.1.0508.5/9.9.9.' },
-            @{ Change = @{ CLIENT_VERSION = '0.4.0' }; Message = 'A soak run repeats an accepted client; the gate expects js/2024.1.0508.5/0.4.0 to be rejected.' },
-            @{ Change = @{ SOAK_SCENARIO = 'no-such-scenario' }; Message = 'A soak run of js/2024.1.0508.5/0.5.1 can repeat only a scenario its job runs.' })) {
+            @{ Change = @{ CLIENT_VERSION = '0.6.0' }; Message = 'A soak run repeats an accepted client; the gate expects js/2024.1.0508.5/0.6.0 to be rejected.' },
+            @{ Change = @{ SOAK_SCENARIO = 'no-such-scenario' }; Message = 'A soak run of js/2024.1.0508.5/0.7.0 can repeat only a scenario its job runs.' })) {
         $environment = $dispatch.Clone()
         foreach ($name in $case.Change.Keys) { $environment[$name] = $case.Change[$name] }
         $label = ($case.Change.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value -replace '[^A-Za-z0-9.-]', '?')" }) -join ', '
@@ -507,7 +525,7 @@ try {
         Assert-NothingEchoed $result.Output "the preflight with $label"
     }
     # The summary of a soak whose preflight rejected its inputs: a fixed message only.
-    $summaryDispatch = @{ ITERATIONS = '20'; LANGUAGE = 'js'; TARGET = '2024.1.0508.5'; CLIENT_VERSION = '0.5.1'; SCENARIO = ''
+    $summaryDispatch = @{ ITERATIONS = '20'; LANGUAGE = 'js'; TARGET = '2024.1.0508.5'; CLIENT_VERSION = '0.7.0'; SCENARIO = ''
         SOAK_RESULT = 'skipped'; DOWNLOAD = 'failure' }
     foreach ($change in @(@{ SCENARIO = "capability-denied`n::error::injected-scenario" }, @{ CLIENT_VERSION = '::error::injected-client-version' },
             @{ ITERATIONS = '020' })) {
@@ -523,7 +541,7 @@ try {
         Assert-NothingEchoed ($result.Output + $written) 'the summary of a rejected dispatch'
     }
 
-    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs ($acceptedCount accepted, $($expectedJobs.Count - $acceptedCount) rejected) the committed inventory plans for a release and for a pull request, the soak plan, and the soak workflow's input checks."
+    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs ($acceptedCount accepted, $($expectedJobs.Count - $acceptedCount) rejected) the committed inventory plans for development and pull requests, the soak plan, and the soak workflow's input checks."
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($temporary)

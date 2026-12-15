@@ -12,7 +12,8 @@ internal static class GetRelationshipAssociatedDataOperation
         "relationship_operations.get_relationship_associated_data", "Get Relationship Associated Data",
         "briosa.RelationshipOperations", "GetRelationshipAssociatedData",
         "/briosa.RelationshipOperations/GetRelationshipAssociatedData",
-        "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe, []);
+        "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe,
+        ["fixture_validation_pending"]);
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [
@@ -48,9 +49,17 @@ internal static class GetRelationshipAssociatedDataOperation
             RelationshipType = outputs[0].RequireValue<WorkerTextValue>().Value
         };
         AddPoints(data.IndividualPoints, outputs[1]);
-        AddObjects(data.PointGroups, outputs[2]);
-        AddObjects(data.PointClouds, outputs[3]);
-        AddObjects(data.Objects, outputs[4]);
+
+        // In the one reviewed case the SDK refused the three object list getters (#556).
+        // Those lists stay empty and their rows in the execution details say they were
+        // not delivered. Any other missing output still fails the mapping below.
+        if (!ReviewedOutputGetterRefusals.Accepts(Descriptor.OperationId, OutputContracts, completed.Execution))
+        {
+            AddObjects(data.PointGroups, outputs[2]);
+            AddObjects(data.PointClouds, outputs[3]);
+            AddObjects(data.Objects, outputs[4]);
+        }
+
         return new() { AssociatedData = data, Execution = completed.Details };
     }
 

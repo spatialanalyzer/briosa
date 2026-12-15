@@ -12,15 +12,29 @@ internal static class BridgeContract
     /// <summary>The stable protobuf package of every Briosa target.</summary>
     public const string ProtocolPackage = "briosa";
 
-    /// <summary>The compatibility major this build understands.</summary>
-    public const uint CompatibilityMajor = 3;
+    /// <summary>
+    /// The compatibility major this build understands, which Server 0.14.0 is the first
+    /// to declare. A server that declares any other major is refused after the first
+    /// discovery read, before any listing, operation, or lifecycle request.
+    /// </summary>
+    public const uint CompatibilityMajor = 4;
 
     /// <summary>
-    /// The first revision whose server enforces the caller restriction header
-    /// (Server 0.10.2). An older server ignores the header, so the bridge never
-    /// executes an operation against it.
+    /// The lowest revision of that major whose server is sent an operation or a
+    /// lifecycle change, as <c>version</c> reports it. Every revision of the major
+    /// enforces the caller restriction header, reports <c>mp_step</c>, and describes
+    /// request options and denials, so it is the major's first revision and the major
+    /// check in <see cref="ServerAssessment"/> is the whole gate. A feature that needs a
+    /// later revision must be checked there.
     /// </summary>
-    public const uint MinimumExecutionRevision = 2;
+    public const uint MinimumExecutionRevision = 0;
+
+    /// <summary>
+    /// How help, tool descriptions, and guidance name the servers this build works with.
+    /// Server 0.14.0 is the first release that declares <see cref="CompatibilityMajor"/>
+    /// for this target.
+    /// </summary>
+    public const string ServerVersions = "Server 0.14.0 or later for SA " + SpatialAnalyzerTarget;
 
     /// <summary>The binary trailer that carries the typed <c>OperationError</c>.</summary>
     public const string OperationErrorTrailer = "briosa-operation-error-bin";
@@ -69,14 +83,4 @@ internal static class BridgeContract
 
     /// <summary>The bound on opening a TCP connection to the loopback endpoint.</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>The server versions that declare a given compatibility revision.</summary>
-    public static string ServerVersionForRevision(uint revision) => revision switch
-    {
-        0 => "0.10.0",
-        1 => "0.10.1",
-        2 => "0.10.2",
-        3 => "0.12.0",
-        _ => "0.12.0 or later"
-    };
 }

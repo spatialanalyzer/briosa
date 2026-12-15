@@ -340,8 +340,10 @@ internal static class PublicOutcomes
 }
 
 /// <summary>
-/// Classifies worker control responses into the same structural outcome and the
-/// same execution disposition that the shipped server reports for them.
+/// Records the worker's execution disposition and raw output retrieval outcome.
+/// A refused getter stays a worker output failure here, even if the public
+/// GetRelationshipAssociatedData mapper can return the other outputs. Probes
+/// 47 and 56 record list observations separately from this classification.
 /// </summary>
 internal static class WorkerOutcomes
 {

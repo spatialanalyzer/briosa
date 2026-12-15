@@ -5,27 +5,15 @@ namespace Briosa.Server.Operations.Values;
 
 internal static class InstrumentIdMapper
 {
-    public static WorkerCollectionInstrumentIdValue Required(Api.CollectionInstrumentId? value, string fieldName)
-    {
-        if (value is null)
-            throw RequestFieldViolation.Required(fieldName);
-        if (string.IsNullOrWhiteSpace(value.CollectionName))
-            throw RequestFieldViolation.NotBlank(RequestFieldViolation.Path(fieldName, "collection_name"));
-
-        return new(value.CollectionName, value.InstrumentId);
-    }
+    // Request validation of an instrument reference lives in CollectionInstrumentIdMapper,
+    // so every operation reports an unset or blank member the same way.
+    public static WorkerCollectionInstrumentIdValue Required(Api.CollectionInstrumentId? value, string fieldName) =>
+        CollectionInstrumentIdMapper.Required(value, fieldName);
 
     public static WorkerCollectionInstrumentIdListValue RequiredList(
         IReadOnlyList<Api.CollectionInstrumentId> values,
-        string fieldName)
-    {
-        if (values.Count == 0)
-            throw RequestFieldViolation.NotEmpty(fieldName);
-
-        return new(values.Select(value => new WorkerCollectionInstrumentIdValue(
-            JoinedReference.Component(value.CollectionName, fieldName, "collection_name"),
-            value.InstrumentId)).ToArray());
-    }
+        string fieldName) =>
+        CollectionInstrumentIdMapper.RequiredList(values, fieldName);
 
     public static Api.CollectionInstrumentId ToProtocol(WorkerCollectionInstrumentIdValue value) => new()
     {

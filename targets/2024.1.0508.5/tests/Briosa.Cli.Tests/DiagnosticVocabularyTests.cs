@@ -12,6 +12,7 @@ public sealed class DiagnosticVocabularyTests
         { "worker-execution-watchdog-timeout", "worker-execution-watchdog-timeout", true },
         { "sdk-connection-not-ready", "sdk-connection-not-ready", false },
         { "sdk-recovery-required", "sdk-recovery-required", false },
+        { "sdk-operator-action-required", "sdk-operator-action-required", false },
         { "runtime-identity-not-ready", "runtime-identity-not-ready", false },
         { "sa-modal-dialog-open", "sa-modal-dialog-open", true },
         { "worker-watchdog-timeout", "server-diagnostic", true },
@@ -31,7 +32,7 @@ public sealed class DiagnosticVocabularyTests
         Assert.Equal(watchdog ? 11 : 6, run.ExitCode);
         Assert.Equal(outcome, run.Outcome);
         Assert.Equal(code, run.DiagnosticCode);
-        Assert.Equal(FailureKind(watchdog), run.Envelope["failure"]!["kind"]!.GetValue<string>());
+        Assert.Equal(FailureKind(code, watchdog), run.Envelope["failure"]!["kind"]!.GetValue<string>());
         Assert.Equal(Disposition(watchdog), run.Execution["disposition"]!.GetValue<string>());
         Assert.Equal(Recovery(code, watchdog), run.Execution["recovery_guidance"]!.GetValue<string>());
         Assert.Equal(watchdog, CallOutcomeTests.Warnings(run).Contains("outcome-unknown"));
@@ -57,7 +58,7 @@ public sealed class DiagnosticVocabularyTests
         McpQueryOutcomeTests.AssertResult(result, outcome, isError: !watchdog, doNotRetry: watchdog);
         Assert.Null(result.Data["result_file"]);
         Assert.Equal(code, ordinary.DiagnosticCode);
-        Assert.Equal(FailureKind(watchdog), result.Structured["failure"]!["kind"]!.GetValue<string>());
+        Assert.Equal(FailureKind(code, watchdog), result.Structured["failure"]!["kind"]!.GetValue<string>());
         Assert.Equal(Disposition(watchdog), result.Execution["disposition"]!.GetValue<string>());
         Assert.Equal(Recovery(code, watchdog), result.Execution["recovery_guidance"]!.GetValue<string>());
         Assert.Equal(watchdog, result.Warnings.Contains("outcome-unknown"));
@@ -89,10 +90,11 @@ public sealed class DiagnosticVocabularyTests
                  "sdk-output-retrieval-failed", "worker-execution-failed", "worker-output-encoding-rejected",
                  "worker-output-shape-invalid", "worker-result-missing"]),
             ("Briosa.Server/Services/Outcomes/OperationExecutor.cs", ["request-violation-after-mapping"]),
+            ("Briosa.Server/Services/Outcomes/ReviewedOutputGetterRefusals.cs", ["sdk-output-getter-refused"]),
             ("Briosa.Server/Workers/WorkerProcessSupervisor.cs",
                 ["client-wait-cancelled", "operation-duration-unreviewed", "queued-request-abandoned",
                  "request-encoding-rejected", "runtime-identity-not-ready", "sa-modal-dialog-open",
-                 "sdk-connection-not-ready", "sdk-recovery-required", "worker-admission-full",
+                 "sdk-connection-not-ready", "sdk-recovery-required", "sdk-operator-action-required", "worker-admission-full",
                  "worker-execution-watchdog-timeout"]),
             ("Briosa.Worker.Control/Execution/WorkerSdkFaultDiagnosticCodes.cs",
                 ["sdk-call-faulted-before-execute", "sdk-execute-step-faulted",
@@ -121,7 +123,7 @@ public sealed class DiagnosticVocabularyTests
     private static FakeReply ExecutionFailure(string code, bool watchdog)
     {
         var operation = GenuineResponses.Operation(ServerMapperShapes.OperationId);
-        var connection = watchdog ? null : ServerMapperShapes.Disconnected() with
+        var connection = watchdog || code == "sdk-operator-action-required" ? null : ServerMapperShapes.Disconnected() with
         {
             State = code switch
             {
@@ -136,9 +138,13 @@ public sealed class DiagnosticVocabularyTests
         return FakeReply.FromRpcException(reply!.Error!);
     }
 
-    private static string FailureKind(bool watchdog) => watchdog
-        ? "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT"
-        : "OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE";
+    // A retired generation is the worker's failure, whatever its last connection reported.
+    private static string FailureKind(string code, bool watchdog) => (code, watchdog) switch
+    {
+        (_, true) => "OPERATION_FAILURE_KIND_WORKER_WATCHDOG_TIMEOUT",
+        ("sdk-recovery-required" or "sdk-operator-action-required", _) => "OPERATION_FAILURE_KIND_WORKER_UNAVAILABLE",
+        _ => "OPERATION_FAILURE_KIND_SPATIAL_ANALYZER_UNAVAILABLE"
+    };
 
     private static string Disposition(bool watchdog) => watchdog
         ? "EXECUTION_DISPOSITION_STARTED_OUTCOME_UNKNOWN"
@@ -146,8 +152,8 @@ public sealed class DiagnosticVocabularyTests
 
     private static string Recovery(string code, bool watchdog) => (code, watchdog) switch
     {
-        ("sa-modal-dialog-open", _) => "RECOVERY_GUIDANCE_OPERATOR_INTERVENTION_REQUIRED",
-        (_, true) => "RECOVERY_GUIDANCE_WORKER_REPLACEMENT",
+        ("sa-modal-dialog-open" or "sdk-operator-action-required", _) => "RECOVERY_GUIDANCE_OPERATOR_INTERVENTION_REQUIRED",
+        (_, true) or ("sdk-recovery-required", _) => "RECOVERY_GUIDANCE_WORKER_REPLACEMENT",
         _ => "RECOVERY_GUIDANCE_WAIT_FOR_READINESS"
     };
 }

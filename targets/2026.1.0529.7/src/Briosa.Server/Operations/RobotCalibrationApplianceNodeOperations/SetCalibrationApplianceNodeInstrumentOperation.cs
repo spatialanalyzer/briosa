@@ -1,3 +1,4 @@
+using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
@@ -14,15 +15,12 @@ internal static class SetCalibrationApplianceNodeInstrumentOperation
     public static WorkerMpCommand CreateCommand(Api.SetCalibrationApplianceNodeInstrumentRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Instrument is null)
-            throw RequestFieldViolation.Required("instrument");
-        if (string.IsNullOrWhiteSpace(request.Instrument.CollectionName))
-            throw RequestFieldViolation.NotBlank("instrument.collection_name");
+        var instrument = InstrumentIdMapper.Required(request.Instrument, "instrument");
 
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
             CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
-                new WorkerCollectionInstrumentIdValue(request.Instrument.CollectionName, request.Instrument.InstrumentId), "SetColInstIdArg"));
+                instrument, "SetColInstIdArg"));
     }
 
     public static Api.SetCalibrationApplianceNodeInstrumentResult CreateResult(SuccessfulOperationExecution completed) =>

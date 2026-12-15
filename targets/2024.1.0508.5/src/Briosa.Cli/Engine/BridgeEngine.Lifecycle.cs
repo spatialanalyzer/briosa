@@ -62,6 +62,9 @@ internal sealed partial class BridgeEngine
         [LifecycleRequestTimings.Member] = new JsonArray()
     };
 
+    // The same check as every other command, before any lifecycle read or change. A
+    // server this build does not work with gets nothing after the first discovery read,
+    // with or without a lifecycle grant.
     private static async Task<GetServerInfoResponse?> VerifyLifecycleServerAsync(BridgeEnvelope envelope, JsonObject data,
         BriosaConnection connection, CancellationToken cancellationToken)
     {

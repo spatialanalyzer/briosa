@@ -43,14 +43,6 @@ internal sealed partial class BridgeEngine
                 return envelope;
             }
 
-            if (info.Compatibility!.Revision < BridgeContract.MinimumExecutionRevision)
-            {
-                envelope.Outcome = BridgeOutcome.ServerIncompatible;
-                envelope.Failure = Failure("cli", "lifecycle-server-too-old");
-                envelope.Guidance.Add("SDK lifecycle changes require Server 0.10.2 or later for SA 2024.1.0508.5.");
-                return envelope;
-            }
-
             var lifecycle = new LifecycleTransport(connection);
             SpatialAnalyzerLifecycleState? application = null;
             if (SdkLifecycleActions.IsAttach(request.Action))

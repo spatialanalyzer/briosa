@@ -21,8 +21,7 @@ internal static class SetGeomRelationshipAutoMeasureNominalFeatureOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
-        var instrument = request.InstrumentId ??
-            throw RequestFieldViolation.Required("instrument_id");
+        var instrument = InstrumentIdMapper.Required(request.InstrumentId, "instrument_id");
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
@@ -31,7 +30,7 @@ internal static class SetGeomRelationshipAutoMeasureNominalFeatureOperation
                 new("Trap Clouds? (FALSE = Geometry)", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(!request.HasTrapClouds || request.TrapClouds), "SetBoolArg"),
                 new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
-                    new WorkerCollectionInstrumentIdValue(instrument.CollectionName, instrument.InstrumentId), "SetColInstIdArg"),
+                    instrument, "SetColInstIdArg"),
                 new("Measurement Mode", WorkerMpValueKind.Text,
                     new WorkerTextValue(request.HasMeasurementMode ? request.MeasurementMode : string.Empty), "SetStringArg")
             ], []);

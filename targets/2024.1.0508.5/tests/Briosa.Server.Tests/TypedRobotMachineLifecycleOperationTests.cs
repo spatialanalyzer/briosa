@@ -172,12 +172,12 @@ public sealed class TypedRobotMachineLifecycleOperationTests
         Assert.Throws<RequestFieldViolation>(() => SetRobotMachineModelLinkParametersOperation.CreateCommand(new()
         {
             MachineId = new() { CollectionName = "Robot", MachineId = 4 },
-            SegmentCgInSegment = new()
+            SegmentCgInSegment = new() { X = 0, Y = 0, Z = 0 }
         }));
         var defaults = SetRobotMachineModelLinkParametersOperation.CreateCommand(WithLinkParameters(new()
         {
             MachineId = new() { CollectionName = "Robot", MachineId = 4 },
-            SegmentCgInSegment = new()
+            SegmentCgInSegment = new() { X = 0, Y = 0, Z = 0 }
         }));
         Assert.Equal("DH", defaults.InputArguments[2].RequireValue<WorkerTextValue>().Value);
         Assert.Equal("NONE", defaults.InputArguments[16].RequireValue<WorkerTextValue>().Value);
@@ -185,7 +185,7 @@ public sealed class TypedRobotMachineLifecycleOperationTests
         {
             MachineId = new() { CollectionName = "Robot", MachineId = 4 },
             LinkType = Api.RobotModelLinkType.Unspecified,
-            SegmentCgInSegment = new()
+            SegmentCgInSegment = new() { X = 0, Y = 0, Z = 0 }
         })));
 
         var outputValues = GetRobotMachineModelLinkParametersOperation.OutputContracts
@@ -308,7 +308,7 @@ public sealed class TypedRobotMachineLifecycleOperationTests
         await client.SetRobotMachineModelLinkParametersAsync(WithLinkParameters(new()
         {
             MachineId = new() { CollectionName = "Robot", MachineId = 4 },
-            SegmentCgInSegment = new()
+            SegmentCgInSegment = new() { X = 0, Y = 0, Z = 0 }
         }), options);
         var modelLink = await client.GetRobotMachineModelLinkParametersAsync(new()
         {
