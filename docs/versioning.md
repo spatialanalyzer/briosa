@@ -4,8 +4,9 @@ Briosa server releases and first-party client libraries (.NET, JavaScript/TypeSc
 
 ## Server 0.14.0 in development
 
-Use the [contract 4.0 upgrade guide](development/contract-major-4.md) for
-the planned .NET and JavaScript/TypeScript 0.7.0 and Python 0.6.0 clients.
+The .NET and JavaScript/TypeScript 0.7.0 and Python 0.6.0 packages
+are available for both targets. See the
+[contract 4.0 upgrade guide](development/contract-major-4.md) before installing them.
 The major changes because required nested fields now need explicit values
 and worker refusals give different recovery instructions. The new clients
 require major 4, minimum revision 0. The released clients in the section
@@ -14,7 +15,7 @@ on both sides.
 
 ## Compatible server and client versions
 
-For Server 0.13.1, use the latest client package for the same exact SpatialAnalyzer release. [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060), [JavaScript/TypeScript 0.6.0](https://github.com/spatialanalyzer/briosa-js/blob/9a261b2402d01fb58a9428cf3aa016b6bedb95cb/README.md#changes-in-client-060), and [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3) are available for both targets. Both 0.6.0 clients work with Servers 0.10.0 through 0.13.1 and keep 0.10.0 as their minimum. Earlier 0.5.x clients remain supported.
+For Server 0.13.1, pin a compatible client for the same exact SpatialAnalyzer release. [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060), [JavaScript/TypeScript 0.6.0](https://github.com/spatialanalyzer/briosa-js/blob/9a261b2402d01fb58a9428cf3aa016b6bedb95cb/README.md#changes-in-client-060), and [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3) are available for both targets. Both 0.6.0 clients work with Servers 0.10.0 through 0.13.1 and keep 0.10.0 as their minimum. Earlier 0.5.x clients remain supported.
 
 **Upgrade the Python client from 0.5.0 or 0.5.1 to 0.5.3.** Python clients 0.5.0 and 0.5.1 could silently send the wrong value for eight enum choices, including `ObjectType.SURFACE`. Python 0.5.2 corrected those choices. Python 0.5.3 keeps the corrections and improves startup diagnostics. Check earlier results before deciding whether to repeat an operation.
 
