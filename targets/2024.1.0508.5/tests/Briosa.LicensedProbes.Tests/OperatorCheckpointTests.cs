@@ -251,11 +251,11 @@ public sealed class OperatorCheckpointTests : IDisposable
                 Assert.EndsWith(FileOperatorConsole.ResponseSuffix, name, StringComparison.Ordinal);
                 Assert.True(Guid.TryParseExact(name[(prefix.Length + 1)..^FileOperatorConsole.ResponseSuffix.Length], "N", out var id));
                 Assert.NotEqual(Guid.Empty, id);
-                Assert.True(seen.Add(id));
                 Assert.Contains(name, output.ToString(), StringComparison.Ordinal);
                 var temporary = Path.Combine(directory, "response.tmp");
                 File.WriteAllText(temporary, "NONE\r\n");
                 File.Move(temporary, response);
+                Assert.True(seen.Add(id));
                 return true;
             })).ToArray();
             var clock = new BetweenPolls(actions);
@@ -344,7 +344,11 @@ public sealed class OperatorCheckpointTests : IDisposable
     {
         private SafeFileHandle? _handle;
 
-        public void Hold(string path) => _handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        public void Hold(string path)
+        {
+            _handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            RandomAccess.Write(_handle, "none"u8, 0);
+        }
 
         public void Dispose() => _handle?.Dispose();
     }
@@ -373,7 +377,6 @@ public sealed class OperatorCheckpointTests : IDisposable
             }
             else
             {
-                File.WriteAllText(response, "none");
                 locked.Hold(response);
             }
 
@@ -436,6 +439,18 @@ public sealed class OperatorCheckpointTests : IDisposable
     private FileOperatorConsole NewConsole(StringWriter output, TimeSpan timeout, TimeProvider? clock = null) =>
         new(_root, output, timeout, clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(10));
 
+    [Fact]
+    public async Task ScriptedPollsMeasureOnlyRequestedDelays()
+    {
+        var clock = new BetweenPolls(() => true);
+        var start = clock.GetTimestamp();
+        Assert.Equal(TimeSpan.Zero, clock.GetElapsedTime(start));
+        var interval = TimeSpan.FromMilliseconds(10);
+        await Task.Delay(interval, clock);
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(interval, clock.GetElapsedTime(start));
+    }
+
     // The file console requests a delay after each unsuccessful poll. Apply the next
     // operator action here, after the file operations have returned and before the next poll.
     private sealed class BetweenPolls(params Func<bool>[] actions) : TimeProvider
@@ -445,6 +460,10 @@ public sealed class OperatorCheckpointTests : IDisposable
         private long _elapsed;
         private int _expireAt;
 
+        // Advance only by the scripted poll intervals. A slow file operation or
+        // a delayed continuation on a busy runner is not operator time.
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
         // Start the next poll at the deadline or cross it between the
         // samples bracketing the read. Leave the UTC clock unchanged.
         public void ExpireOnPoll(bool duringRead) => _expireAt = duringRead ? 2 : 1;
@@ -453,7 +472,7 @@ public sealed class OperatorCheckpointTests : IDisposable
         {
             if (_expireAt > 0 && --_expireAt == 0)
                 _elapsed += 30 * TimestampFrequency;
-            return base.GetTimestamp() + _elapsed;
+            return _elapsed;
         }
 
         public void AssertAllActionsCompleted() => Assert.Equal(actions.Length, _next);
@@ -475,6 +494,7 @@ public sealed class OperatorCheckpointTests : IDisposable
                 // The console's checkpoint deadline bounds both this wait and its own retries.
             }
 
+            _elapsed += dueTime.Ticks;
             return base.CreateTimer(callback, state, dueTime, period);
         }
     }
