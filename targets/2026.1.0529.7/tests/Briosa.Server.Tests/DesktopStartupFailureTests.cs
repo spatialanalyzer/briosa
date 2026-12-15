@@ -137,6 +137,164 @@ public sealed class DesktopStartupFailureTests
     }
 
     [Fact]
+    public async Task PipeTimeoutDuringOwnedStartupStillObservesTheRefusedExit()
+    {
+        int observations = 0;
+        int exitChecks = 0;
+        var failure = await Assert.ThrowsAsync<IOException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => ++exitChecks == 2,
+            _ =>
+            {
+                observations++;
+                return Task.FromException<bool>(new TimeoutException());
+            }, CancellationToken.None));
+
+        Assert.Equal("Server exited during startup.", failure.Message);
+        Assert.Equal(2, exitChecks);
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task PipeTimeoutDuringOwnedStartupAllowsAReadyObservationWithinTheSameBudget()
+    {
+        var tokens = new List<CancellationToken>();
+        await DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            token =>
+            {
+                tokens.Add(token);
+                return tokens.Count == 1 ? Task.FromException<bool>(new TimeoutException()) : Task.FromResult(true);
+            }, CancellationToken.None);
+
+        Assert.Equal(2, tokens.Count);
+        Assert.True(tokens[0].CanBeCanceled);
+        Assert.Equal(tokens[0], tokens[1]);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringATimedOutObservationEndsTheStartupWait()
+    {
+        using var cancellation = new CancellationTokenSource();
+        int observations = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            async token =>
+            {
+                observations++;
+                await cancellation.CancelAsync();
+                Assert.True(token.IsCancellationRequested);
+                throw new TimeoutException();
+            }, cancellation.Token));
+
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task CallerCancellationWinsWhenTheReadyObservationArrivesLate()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            async _ =>
+            {
+                await cancellation.CancelAsync();
+                return true;
+            }, cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task FinalObservationCannotHideARefusedExitOrExtendTheStartupBudget(bool exited, bool ready)
+    {
+        var clock = new HeartbeatTestClock();
+        int observations = 0;
+        var wait = DesktopSession.WaitForOwnedStartupAsync(
+            () => exited && observations == 2,
+            token =>
+            {
+                if (++observations == 1)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(10));
+                    return Task.FromException<bool>(new TimeoutException());
+                }
+
+                // The first observation and the polling interval used 10.15 seconds.
+                clock.Advance(TimeSpan.FromMilliseconds(9850));
+                Assert.True(token.IsCancellationRequested);
+                return ready ? Task.FromResult(true) : Task.FromCanceled<bool>(token);
+            }, CancellationToken.None, clock);
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+
+        if (exited) await Assert.ThrowsAsync<IOException>(() => wait);
+        else await Assert.ThrowsAsync<TimeoutException>(() => wait);
+        Assert.Equal(2, observations);
+        Assert.Equal(TimeSpan.FromSeconds(20), clock.GetElapsedTime(0));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupDeadlineDuringPollingDelayStillChecksTheProcess(bool exited)
+    {
+        var clock = new HeartbeatTestClock();
+        int observations = 0;
+        var wait = DesktopSession.WaitForOwnedStartupAsync(
+            () => exited && observations > 0,
+            _ =>
+            {
+                observations++;
+                clock.Advance(TimeSpan.FromMilliseconds(19900));
+                return Task.FromResult(false);
+            }, CancellationToken.None, clock);
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+
+        if (exited) await Assert.ThrowsAsync<IOException>(() => wait);
+        else await Assert.ThrowsAsync<TimeoutException>(() => wait);
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task AnOverdueTimerCallbackDoesNotAdmitALateStatus()
+    {
+        var clock = new DelayedTimerClock();
+        int observations = 0;
+        await Assert.ThrowsAsync<TimeoutException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            token =>
+            {
+                observations++;
+                clock.Elapsed += TimeSpan.FromSeconds(20);
+                Assert.False(token.IsCancellationRequested);
+                return Task.FromResult(true);
+            }, CancellationToken.None, clock));
+        Assert.Equal(1, observations);
+    }
+
+    // Advance the timestamp without firing timers, as when timer callbacks are queued.
+    private sealed class DelayedTimerClock : TimeProvider
+    {
+        private readonly HeartbeatTestClock _timers = new();
+        public TimeSpan Elapsed { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => TimeSpan.TicksPerMinute + Elapsed.Ticks;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _timers.CreateTimer(callback, state, dueTime, period);
+    }
+
+    [Fact]
+    public async Task UnexpectedObservationFailureDuringOwnedStartupPropagates()
+    {
+        var failure = new InvalidOperationException();
+        var caught = await Assert.ThrowsAsync<InvalidOperationException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false, _ => Task.FromException<bool>(failure), CancellationToken.None));
+
+        Assert.Same(failure, caught);
+    }
+
+    [Fact]
     public async Task OwnedStartUsesProcessExitCodeWhenConfigurationCannotProduceAMarker()
     {
         using var profile = TestProfile.Create();
@@ -247,7 +405,10 @@ public sealed class DesktopStartupFailureTests
         {
             var probe = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
             foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command",
                 "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)" })

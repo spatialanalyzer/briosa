@@ -390,6 +390,90 @@
         "minimumRevision": 0
       },
       "fixtureSourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb"
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2024.1.0508.5",
+      "version": "0.7.0",
+      "sourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2024.1.0508.5/0.7.0/briosa.2024.1.0508.5.0.7.0.nupkg",
+      "fileName": "briosa.2024.1.0508.5.0.7.0.nupkg",
+      "sha256": "967086a22d61f77b594d9f9a8df521a02d5dce61fc59181f05e71295cc2d308f",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2026.1.0529.7",
+      "version": "0.7.0",
+      "sourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2026.1.0529.7/0.7.0/briosa.2026.1.0529.7.0.7.0.nupkg",
+      "fileName": "briosa.2026.1.0529.7.0.7.0.nupkg",
+      "sha256": "8b137a017b74f07ca57977f980a214d774d875cf83305769125056a13340ae2a",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2024.1.0508.5",
+      "version": "0.7.0",
+      "sourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2024.1.0508.5/-/briosa-2024.1.0508.5-0.7.0.tgz",
+      "fileName": "briosa-2024.1.0508.5-0.7.0.tgz",
+      "sha256": "a51ef37991b540659fdbf3d6351bdeadb721210a50360bf6cba401c8147a2de6",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2026.1.0529.7",
+      "version": "0.7.0",
+      "sourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2026.1.0529.7/-/briosa-2026.1.0529.7-0.7.0.tgz",
+      "fileName": "briosa-2026.1.0529.7-0.7.0.tgz",
+      "sha256": "26547562d3bc2690a6491c1e9cfcfbce9e581c3d6e10922ce7f5c474cee8d37e",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2024.1.0508.5",
+      "version": "0.6.0",
+      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "url": "https://files.pythonhosted.org/packages/31/b5/33191dbc1020655ebb70f9d7830682d01c30722440ae9a639836b78e06ef/briosa_2024_1_0508_5-0.6.0-py3-none-any.whl",
+      "fileName": "briosa_2024_1_0508_5-0.6.0-py3-none-any.whl",
+      "sha256": "5f96b3a22ca36fac462fc58d87223af4416d86d619b4e77e90f49e4adc56c100",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2026.1.0529.7",
+      "version": "0.6.0",
+      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "url": "https://files.pythonhosted.org/packages/a3/32/df7a79f79037a7c51e7b9bc9ddc30b23299edbeb19af6c5918660a9e5e17/briosa_2026_1_0529_7-0.6.0-py3-none-any.whl",
+      "fileName": "briosa_2026_1_0529_7-0.6.0-py3-none-any.whl",
+      "sha256": "847353474f653a8024cb9058a1905307866a3b84c3dd6134ab4744838e7d1285",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      }
     }
   ],
   "retiredClients": [
@@ -655,21 +739,21 @@
   "fixtureSources": [
     {
       "language": "dotnet",
-      "sourceRevision": "7ea430e0b76b36e6b4f59f48cd0512bab21914c6",
+      "sourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
       "optionalScenarios": [
         "large-result"
       ]
     },
     {
       "language": "js",
-      "sourceRevision": "e44f46e9a69b2666d9076a6b5702df3c4d9939e7",
+      "sourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
       "optionalScenarios": [
         "large-result"
       ]
     },
     {
       "language": "py",
-      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
+      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
       "optionalScenarios": [
         "large-result"
       ]
@@ -783,72 +867,5 @@
       ]
     }
   ],
-  "candidates": [
-    {
-      "language": "dotnet",
-      "repository": "spatialanalyzer/briosa-dotnet",
-      "target": "2024.1.0508.5",
-      "version": "0.7.0",
-      "sourceRevision": "7ea430e0b76b36e6b4f59f48cd0512bab21914c6",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    },
-    {
-      "language": "dotnet",
-      "repository": "spatialanalyzer/briosa-dotnet",
-      "target": "2026.1.0529.7",
-      "version": "0.7.0",
-      "sourceRevision": "7ea430e0b76b36e6b4f59f48cd0512bab21914c6",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    },
-    {
-      "language": "js",
-      "repository": "spatialanalyzer/briosa-js",
-      "target": "2024.1.0508.5",
-      "version": "0.7.0",
-      "sourceRevision": "e44f46e9a69b2666d9076a6b5702df3c4d9939e7",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    },
-    {
-      "language": "js",
-      "repository": "spatialanalyzer/briosa-js",
-      "target": "2026.1.0529.7",
-      "version": "0.7.0",
-      "sourceRevision": "e44f46e9a69b2666d9076a6b5702df3c4d9939e7",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    },
-    {
-      "language": "py",
-      "repository": "spatialanalyzer/briosa-py",
-      "target": "2024.1.0508.5",
-      "version": "0.6.0",
-      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    },
-    {
-      "language": "py",
-      "repository": "spatialanalyzer/briosa-py",
-      "target": "2026.1.0529.7",
-      "version": "0.6.0",
-      "sourceRevision": "db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6",
-      "requiredContract": {
-        "major": 4,
-        "minimumRevision": 0
-      }
-    }
-  ]
+  "candidates": []
 }
