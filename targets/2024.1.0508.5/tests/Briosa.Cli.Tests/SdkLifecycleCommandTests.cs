@@ -215,21 +215,25 @@ public sealed class SdkLifecycleCommandTests
         Assert.Equal(2_000, LifecycleTransport.DeadlineMilliseconds(command with { Deadline = TimeSpan.FromSeconds(2) }, bounds));
     }
 
+    // Servers 0.10.0 and 0.10.1 could be read but not changed. Every release before
+    // Server 0.14.0 is now refused for both, before either lifecycle read is sent.
     [Theory]
-    [InlineData(0U)]
-    [InlineData(1U)]
-    public async Task OlderServersCanReadButCannotChangeLifecycle(uint revision)
+    [InlineData("0.10.0", 0U)]
+    [InlineData("0.10.1", 1U)]
+    [InlineData("0.13.1", 3U)]
+    public async Task EarlierServersCanNeitherReadNorChangeLifecycle(string version, uint revision)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        server.ServerInfo.Compatibility.Revision = revision;
+        server.ServerInfo = ServerCompatibilityTests.Release(version, 3, revision);
         server.Reply = call => call.Path == Read ? SdkRead(State()) : ApplicationRead();
         var status = await CliRun.RunAsync(["lifecycle", "status", "--endpoint", server.Endpoint]);
-        Assert.Equal(0, status.ExitCode);
+        Assert.Equal(5, status.ExitCode);
+        Assert.Equal(Wire.UnsupportedMajorCode, status.DiagnosticCode);
         var run = await CliRun.RunAsync(Arguments("stop-spatial-analyzer-sdk", server, 7));
         Assert.Equal(5, run.ExitCode);
         Assert.False(RequestSent(run));
-        Assert.Equal("lifecycle-server-too-old", run.DiagnosticCode);
-        Assert.Equal([Read, App], LifecyclePaths(server));
+        Assert.Equal(Wire.UnsupportedMajorCode, run.DiagnosticCode);
+        Assert.Empty(LifecyclePaths(server));
     }
 
     [Theory]

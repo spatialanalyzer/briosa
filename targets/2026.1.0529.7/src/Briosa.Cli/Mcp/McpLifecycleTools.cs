@@ -78,7 +78,7 @@ internal static class McpLifecycleTools
     public static (string Title, string Description) Describe(SdkLifecycleAction action)
     {
         const string attachment = " After a new attachment, inspect the working frame, active collection, and units again.";
-        const string scope = " Works with Server 0.10.2 or later for SA 2026.1.0529.7. " +
+        const string scope = " Works with " + BridgeContract.ServerVersions + ". " +
             "This request is sent once. Read briosa_lifecycle_status before any further change if mcp.do_not_retry is true.";
         var (title, description) = action switch
         {
@@ -103,7 +103,7 @@ internal static class McpLifecycleTools
 
     public static (string Title, string Description) Describe(ApplicationLifecycleAction action)
     {
-        const string scope = " Works with Server 0.10.2 or later for SA 2026.1.0529.7. This request is sent once.";
+        const string scope = " Works with " + BridgeContract.ServerVersions + ". This request is sent once.";
         var (title, description) = action switch
         {
             ApplicationLifecycleAction.Launch => ("Launch SpatialAnalyzer",

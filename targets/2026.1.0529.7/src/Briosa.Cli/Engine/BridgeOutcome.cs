@@ -22,7 +22,7 @@ internal enum BridgeOutcome
     /// <summary>The server could not be reached or did not answer discovery. No operation was sent.</summary>
     ServerUnreachable,
 
-    /// <summary>The server is not the exact target, compatibility major, or revision this command needs. No operation was sent.</summary>
+    /// <summary>The server answered but is not one this build can use, for example another target or another compatibility major. No operation or lifecycle request was sent.</summary>
     ServerIncompatible,
 
     /// <summary>The server reported <c>NOT_STARTED</c> for a reason other than request validation: policy, caller restriction, readiness, capacity, or similar.</summary>

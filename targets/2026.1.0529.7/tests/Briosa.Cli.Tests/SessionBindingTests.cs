@@ -20,7 +20,7 @@ public sealed class SessionBindingTests
         await first.DisposeAsync();
 
         await using var replacement = await FakeBriosaServer.StartAsync(parsed!.Port);
-        replacement.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision: 0);
+        replacement.ServerInfo = ServerCompatibilityTests.Release("0.13.1", 3, 3);
         var exception = await Assert.ThrowsAsync<RpcException>(() =>
             connection.ListCapabilitiesAsync(includeDenied: true, CancellationToken.None));
 

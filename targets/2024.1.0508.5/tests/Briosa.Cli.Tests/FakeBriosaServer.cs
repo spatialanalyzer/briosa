@@ -65,17 +65,21 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
     /// <summary>The distinct connections that carried at least one RPC.</summary>
     public int Connections => Calls.Select(call => call.ConnectionId).Distinct(StringComparer.Ordinal).Count();
 
-    public static GetServerInfoResponse DefaultServerInfo(uint revision = 2) => new()
+    /// <summary>
+    /// What Server 0.14.0 for this target says about itself. It is the first release the
+    /// CLI works with, at the first revision of the compatibility major the CLI requires.
+    /// </summary>
+    public static GetServerInfoResponse DefaultServerInfo(uint revision = 0) => new()
     {
         Version = new VersionCoordinates
         {
-            BriosaVersion = "0.10.2",
+            BriosaVersion = "0.14.0",
             ProtocolPackage = "briosa",
             SpatialAnalyzerTarget = Wire.Target,
             InteropFingerprint = "sha256:fake",
             SourceRevision = new string('a', 40)
         },
-        Compatibility = new CompatibilityContract { Major = 3, Revision = revision },
+        Compatibility = new CompatibilityContract { Major = Wire.CompatibilityMajor, Revision = revision },
         WorkerState = WorkerRuntimeState.Ready,
         SpatialAnalyzerConnectionState = SpatialAnalyzerConnectionState.Connected,
         SpatialAnalyzerExecutionReadinessState = SpatialAnalyzerExecutionReadinessState.ExecutionReady,

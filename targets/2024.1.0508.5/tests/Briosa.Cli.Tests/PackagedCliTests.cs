@@ -11,15 +11,15 @@ namespace Briosa.Cli.Tests;
 /// Runs the <c>Briosa.Cli.exe</c> of a built Windows server package as its own process,
 /// as a command line and as a stdio MCP server, against the fake server, for the cases
 /// only a server under test control can produce: malformed and missing error trailers,
-/// an older server's metadata, hostile text from SpatialAnalyzer, the working frame
-/// whole, and a cancelled MCP call. <c>eng/Test-CliScenarios.ps1</c> sets
+/// the metadata of earlier and later server releases, hostile text from SpatialAnalyzer,
+/// the working frame whole, and a cancelled MCP call. <c>eng/Test-CliScenarios.ps1</c> sets
 /// <c>BRIOSA_PACKAGED_CLI</c> to the extracted executable and
 /// <c>BRIOSA_PACKAGED_PROFILES</c> to a pool of profiles it created and probed below its
 /// own directory, and runs this class; without both, every test here is reported as
 /// skipped, never as passed. Each case claims one profile, so nothing it could write below
 /// <c>%LOCALAPPDATA%</c> reaches the real one, and every wait is bounded. Every CLI run
-/// and every tool result is checked for its whole envelope, the fake server's verified
-/// identity at its endpoint, and exact standard error.
+/// and every tool result is checked for its whole envelope, the fake server's identity
+/// at its endpoint with whether this build works with it, and exact standard error.
 /// </summary>
 public sealed class PackagedCliTests
 {
@@ -75,24 +75,105 @@ public sealed class PackagedCliTests
         Assert.All(server.MpCalls, call => Assert.Equal([Wire.ReadOnlyRestriction], call.RestrictionValues));
     }
 
-    public static TheoryData<string, uint, bool> ServerMetadata() => new()
+    public static TheoryData<string, uint, uint> EarlierReleases() => new()
     {
-        // Briosa version, compatibility revision, whether call may send its operation
-        { "0.10.0", 0u, false },
-        { "0.10.1", 1u, false },
-        { "0.10.2", 2u, true },
-        { "0.11.0", 2u, true },
-        { "0.12.0", 3u, true }
+        // A release before Server 0.14.0 at each compatibility major and revision one declared
+        { "0.8.0", 1u, 0u },
+        { "0.9.2", 2u, 0u },
+        { "0.10.0", 3u, 0u },
+        { "0.10.2", 3u, 2u },
+        { "0.13.1", 3u, 3u }
     };
 
     [PackagedCliTheory]
-    [MemberData(nameof(ServerMetadata))]
-    public async Task ServerAtOrAboveMinimumExecutionRevisionIsSentAnOperation(string version, uint revision, bool served)
+    [MemberData(nameof(EarlierReleases))]
+    public async Task AnEarlierServerReleaseIsRefusedAfterOneDiscoveryRead(string version, uint major, uint revision)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        var info = FakeBriosaServer.DefaultServerInfo(revision);
-        info.Version.BriosaVersion = version;
-        server.ServerInfo = info;
+        server.ServerInfo = ServerCompatibilityTests.Release(version, major, revision);
+        var profile = PackagedProfile.Claim();
+        // A read, a call, and a lifecycle read and change of each grant, each with what
+        // would let it send its request to a server the CLI works with.
+        string[][] commands =
+        [
+            ["status", "--endpoint", server.Endpoint],
+            CallOutcomeTests.CallArguments(server),
+            ["lifecycle", "status", "--endpoint", server.Endpoint],
+            SdkLifecycleCommandTests.Arguments("stop-spatial-analyzer-sdk", server, 7),
+            ApplicationLifecycleCommandTests.Arguments(ApplicationLifecycleCommandTests.LaunchCommand, server)
+        ];
+
+        foreach (var arguments in commands)
+        {
+            // RunAsync checks the whole server block, the earlier release's own claims
+            // beside what this build expects, and the one standard error line.
+            var run = await PackagedCli.RunAsync(profile, server, arguments);
+
+            Assert.Equal(5, run.ExitCode);
+            Assert.Equal("server_incompatible", run.Envelope["outcome"]!.GetValue<string>());
+            Assert.Equal(Wire.UnsupportedMajorCode, run.Envelope["failure"]!["diagnostic_code"]!.GetValue<string>());
+            Assert.Equal(ServerCompatibilityTests.GetServerInfo, run.Envelope["transport"]!["method"]!.GetValue<string>());
+            Assert.Empty(run.Envelope["warnings"]!.AsArray());
+            Assert.Equal([Wire.IncompatibleServerGuidance],
+                run.Envelope["guidance"]!.AsArray().Select(text => text!.GetValue<string>()));
+            if (run.Envelope["command"]!.GetValue<string>() == "call")
+            {
+                Assert.False(run.Envelope["execution"]!["request_sent"]!.GetValue<bool>());
+                Assert.Null(run.Envelope["execution"]!["caller_restriction"]);
+            }
+        }
+
+        (string Tool, string Arguments)[] tools =
+        [
+            ("briosa_status", "{}"),
+            ("briosa_query", Query),
+            ("briosa_lifecycle_status", "{}"),
+            ("briosa_stop_spatial_analyzer_sdk", """{"expected_sdk_generation":7}"""),
+            ("briosa_launch_spatial_analyzer", "{}")
+        ];
+        await using var mcp = PackagedMcp.Start(server, profile, "--allow", "sdk-lifecycle", "--allow", "application-lifecycle");
+        await mcp.InitializeAsync();
+        var id = 2;
+        foreach (var (tool, arguments) in tools)
+        {
+            // The earlier release is reported as it is, and the session never attaches to it.
+            var result = await mcp.ToolAsync(id++, tool, arguments, session: "unattached");
+
+            Assert.True(result.IsError);
+            Assert.Equal("server_incompatible", result.Structured["outcome"]!.GetValue<string>());
+            Assert.Equal(Wire.UnsupportedMajorCode, result.Structured["failure"]!["diagnostic_code"]!.GetValue<string>());
+            Assert.False(result.Structured["mcp"]!["do_not_retry"]!.GetValue<bool>());
+            Assert.Null(result.Session["attachment_id"]);
+            if (tool == "briosa_query")
+            {
+                Assert.StartsWith("No operation was submitted, and only discovery requests were sent", result.Notice,
+                    StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        mcp.AssertStandardError(tools.Select(entry =>
+            "briosa-cli mcp: " + entry.Tool + ": server_incompatible (" + Wire.UnsupportedMajorCode + ")").ToArray());
+        // One discovery read for each command and each tool call, and nothing else.
+        Assert.Equal(Enumerable.Repeat(ServerCompatibilityTests.GetServerInfo, commands.Length + tools.Length),
+            server.Calls.Select(call => call.Path));
+        Assert.Empty(server.MpCalls);
+    }
+
+    public static TheoryData<string, uint> SupportedReleases() => new()
+    {
+        // Server 0.14.0, and later revisions of the compatibility major it declares
+        { "0.14.0", 0u },
+        { "0.14.1", 1u },
+        { "0.99.0", uint.MaxValue }
+    };
+
+    [PackagedCliTheory]
+    [MemberData(nameof(SupportedReleases))]
+    public async Task AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(string version, uint revision)
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.ServerInfo = ServerCompatibilityTests.Release(version, Wire.CompatibilityMajor, revision);
         server.Reply = _ => FakeReply.Ok(CallOutcomeTests.Result(MpExecutionState.Succeeded, 2));
         var profile = PackagedProfile.Claim();
 
@@ -102,33 +183,24 @@ public sealed class PackagedCliTests
         Assert.Equal(0, status.ExitCode);
         Assert.Equal(version, status.Envelope["server"]!["briosa_version"]!.GetValue<string>());
         Assert.Equal(revision, status.Envelope["server"]!["compatibility"]!["revision"]!.GetValue<uint>());
-        Assert.Equal(served, status.Envelope["server"]!["execution_supported"]!.GetValue<bool>());
-        Assert.Equal(served ? 0 : 5, call.ExitCode);
-        Assert.Equal(served ? "succeeded" : "server_incompatible", call.Envelope["outcome"]!.GetValue<string>());
-        Assert.Equal(served, call.Envelope["execution"]!["request_sent"]!.GetValue<bool>());
-        if (!served)
-        {
-            Assert.Equal("server-revision-too-old-for-call", call.Envelope["failure"]!["diagnostic_code"]!.GetValue<string>());
-        }
+        Assert.True(status.Envelope["server"]!["execution_supported"]!.GetValue<bool>());
+        Assert.True(status.Envelope["data"]!["call_available"]!.GetValue<bool>());
+        Assert.Empty(status.Envelope["warnings"]!.AsArray());
+        Assert.Equal(0, call.ExitCode);
+        Assert.Equal("succeeded", call.Envelope["outcome"]!.GetValue<string>());
+        Assert.True(call.Envelope["execution"]!["request_sent"]!.GetValue<bool>());
+        Assert.Equal(Wire.ReadOnlyRestriction, call.Envelope["execution"]!["caller_restriction"]!.GetValue<string>());
 
         await using var mcp = PackagedMcp.Start(server, profile);
         await mcp.InitializeAsync();
-        // An older server is verified and reported, but the session never attaches to it.
-        var query = await mcp.ToolAsync(2, "briosa_query", Query, session: served ? "attached" : "unattached");
+        var query = await mcp.ToolAsync(2, "briosa_query", Query);
         Assert.Equal(0, await mcp.CloseAsync());
 
-        Assert.Equal(!served, query.IsError);
-        Assert.Equal(served ? "succeeded" : "server_incompatible", query.Structured["outcome"]!.GetValue<string>());
-        Assert.Equal(served ? 2 : 0, server.MpCalls.Count);
+        Assert.False(query.IsError);
+        Assert.Equal("succeeded", query.Structured["outcome"]!.GetValue<string>());
+        Assert.Equal(2, server.MpCalls.Count);
         Assert.All(server.MpCalls, received => Assert.Equal([Wire.ReadOnlyRestriction], received.RestrictionValues));
-        mcp.AssertStandardError(served
-            ? "briosa-cli mcp: attached"
-            : "briosa-cli mcp: briosa_query: server_incompatible (server-revision-too-old-for-call)");
-        if (!served)
-        {
-            Assert.StartsWith("No operation was submitted, and only discovery requests were sent", query.Notice,
-                StringComparison.Ordinal);
-        }
+        mcp.AssertStandardError("briosa-cli mcp: attached");
     }
 
     [PackagedCliFact]
@@ -447,10 +519,14 @@ internal static class PackagedCli
 /// <summary>The checks every packaged CLI run and tool result gets, as in Test-CliScenarios.ps1.</summary>
 internal static class PackagedChecks
 {
-    /// <summary>The fake server's verified identity, every member, at its endpoint.</summary>
+    /// <summary>
+    /// The fake server's identity as it states it, every member, at its endpoint. It is
+    /// verified, and the CLI works with it, only at the compatibility major this build needs.
+    /// </summary>
     public static void AssertServer(JsonObject envelope, FakeBriosaServer server)
     {
         var info = server.ServerInfo;
+        var supported = info.Compatibility.Major == Wire.CompatibilityMajor;
         var expected = new JsonObject
         {
             ["briosa_version"] = info.Version.BriosaVersion,
@@ -458,12 +534,16 @@ internal static class PackagedChecks
             ["protocol_package"] = "briosa",
             ["spatial_analyzer_target"] = Wire.Target,
             ["interop_fingerprint"] = info.Version.InteropFingerprint,
-            ["compatibility"] = new JsonObject { ["major"] = 3, ["revision"] = info.Compatibility.Revision },
+            ["compatibility"] = new JsonObject
+            {
+                ["major"] = info.Compatibility.Major,
+                ["revision"] = info.Compatibility.Revision
+            },
             ["expected_spatial_analyzer_target"] = Wire.Target,
-            ["expected_compatibility_major"] = 3,
-            ["verified"] = true,
-            ["verification_problems"] = new JsonArray(),
-            ["execution_supported"] = info.Compatibility.Revision >= 2
+            ["expected_compatibility_major"] = Wire.CompatibilityMajor,
+            ["verified"] = supported,
+            ["verification_problems"] = supported ? new JsonArray() : new JsonArray((JsonNode)Wire.UnsupportedMajorCode),
+            ["execution_supported"] = supported
         };
         Assert.Equal(expected.ToJsonString(), envelope["server"]?.ToJsonString());
         Assert.Equal(server.Endpoint, envelope["endpoint"]!.GetValue<string>());
@@ -611,10 +691,12 @@ internal sealed class PackagedMcp : IAsyncDisposable
         }
     }
 
-    public static PackagedMcp Start(FakeBriosaServer server, PackagedProfile profile)
+    /// <summary>Starts the MCP server at the fake's endpoint, with any further options, for example a grant.</summary>
+    public static PackagedMcp Start(FakeBriosaServer server, PackagedProfile profile, params string[] options)
     {
         ArgumentNullException.ThrowIfNull(server);
-        return new(Process.Start(PackagedCli.StartInfo(profile, ["mcp", "--endpoint", server.Endpoint]))!, server);
+        ArgumentNullException.ThrowIfNull(options);
+        return new(Process.Start(PackagedCli.StartInfo(profile, ["mcp", "--endpoint", server.Endpoint, .. options]))!, server);
     }
 
     /// <summary>Reads another process as an MCP server, for the harness's own tests; it has no server to check.</summary>

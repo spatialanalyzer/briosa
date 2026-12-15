@@ -26,7 +26,7 @@ internal static class CliApplication
         [
             "Briosa.Cli <command> [options]",
             "  status [--endpoint URL]",
-            "  lifecycle status [--endpoint URL] (Server 0.10.0 or later for SA 2024.1.0508.5)",
+            "  lifecycle status [--endpoint URL]",
             "  ops categories [--endpoint URL]",
             "  ops search [--query TEXT] [--category NAME] [--effect read_only|mutating|unknown]",
             "             [--risk-flag FLAG]... [--tier read_only|read_only_restricted|mutating|excluded]",
@@ -42,9 +42,9 @@ internal static class CliApplication
             "  lifecycle stop-spatial-analyzer-sdk --allow sdk-lifecycle --expected-sdk-generation N [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle launch-spatial-analyzer --allow application-lifecycle [--start-minimized] [--deadline-seconds N] [--endpoint URL]",
             "  lifecycle close-owned-spatial-analyzer --allow application-lifecycle --expected-application-generation N [--deadline-seconds N] [--endpoint URL]",
-            "Lifecycle changes work with Server 0.10.2 or later for SA 2024.1.0508.5.",
             "  version",
             "  help",
+            "Commands that contact a Briosa server work with " + BridgeContract.ServerVersions + ".",
             "The endpoint defaults to " + LoopbackEndpoint.DefaultText + " and must be an IP loopback address.",
             "Standard output is one JSON envelope; see docs/operations/briosa-cli.md for its members and exit codes.",
             "mcp runs a stdio MCP server instead; see docs/operations/briosa-mcp.md."

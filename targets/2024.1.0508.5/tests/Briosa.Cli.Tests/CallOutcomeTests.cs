@@ -397,19 +397,22 @@ public sealed class CallOutcomeTests
         AssertOneRestrictedMpCall(server);
     }
 
+    // Servers 0.10.0 and 0.10.1 ignore the caller restriction header. They, like every
+    // release before Server 0.14.0, are refused on their compatibility before a call is
+    // built. ServerCompatibilityTests covers every earlier release and every command.
     [Theory]
-    [InlineData(0u)]
-    [InlineData(1u)]
-    public async Task AServerThatIgnoresTheRestrictionIsNeverSentACall(uint revision)
+    [InlineData("0.10.0", 0u)]
+    [InlineData("0.10.1", 1u)]
+    public async Task AServerThatIgnoresTheRestrictionIsNeverSentACall(string version, uint revision)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        server.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision);
+        server.ServerInfo = ServerCompatibilityTests.Release(version, 3, revision);
 
         var run = await CliRun.RunAsync(CallArguments(server));
 
         Assert.Equal(5, run.ExitCode);
         Assert.Equal("server_incompatible", run.Outcome);
-        Assert.Equal("server-revision-too-old-for-call", run.DiagnosticCode);
+        Assert.Equal(Wire.UnsupportedMajorCode, run.DiagnosticCode);
         Assert.False(run.Execution["request_sent"]!.GetValue<bool>());
         Assert.Equal(["/briosa.DiscoveryService/GetServerInfo"], server.Calls.Select(call => call.Path).ToArray());
     }
@@ -434,7 +437,8 @@ public sealed class CallOutcomeTests
                 info.Version.SpatialAnalyzerTarget = "2026.1.0529.7";
                 break;
             case "major":
-                info.Compatibility.Major = 2;
+                // The major of Server 0.10.0 to 0.13.1, at their last revision.
+                info.Compatibility = new CompatibilityContract { Major = 3, Revision = 3 };
                 break;
             case "package":
                 info.Version.ProtocolPackage = "other";

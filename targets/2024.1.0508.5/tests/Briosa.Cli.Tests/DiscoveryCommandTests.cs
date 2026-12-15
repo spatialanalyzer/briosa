@@ -5,7 +5,7 @@ namespace Briosa.Cli.Tests;
 
 /// <summary>
 /// <c>status</c> and <c>ops</c> through the real CLI: they report what the server
-/// says, send only discovery RPCs, and say what an older server does not report.
+/// says, send only discovery RPCs, and refuse an earlier server release whole.
 /// </summary>
 public sealed class DiscoveryCommandTests
 {
@@ -113,13 +113,16 @@ public sealed class DiscoveryCommandTests
         Assert.False(run.Data["server_info"]!["ready_for_mp"]!.GetValue<bool>());
     }
 
+    // Servers 0.10.0 and 0.10.1 answered discovery in part, without mp_step and, on
+    // 0.10.0, without request options or denial detail. The CLI no longer reads them in
+    // part. It refuses them, like every release before Server 0.14.0, and lists nothing.
     [Theory]
-    [InlineData(0u)]
-    [InlineData(1u)]
-    public async Task OlderServersStillAnswerDiscoveryAndSayWhatIsMissing(uint revision)
+    [InlineData("0.10.0", 0u)]
+    [InlineData("0.10.1", 1u)]
+    public async Task ServersThatAnsweredDiscoveryInPartAreRefusedWhole(string version, uint revision)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        server.ServerInfo = FakeBriosaServer.DefaultServerInfo(revision);
+        server.ServerInfo = ServerCompatibilityTests.Release(version, 3, revision);
         var capabilities = ServerProjection.AllCapabilities;
         foreach (var operation in capabilities.Operations)
         {
@@ -138,18 +141,42 @@ public sealed class DiscoveryCommandTests
         var describe = await CliRun.RunAsync(["ops", "describe", "file_operations.get_working_directory",
             "--endpoint", server.Endpoint]);
 
-        Assert.Equal(0, status.ExitCode);
-        Assert.False(status.Data["call_available"]!.GetValue<bool>());
-        Assert.Contains("server-predates-caller-restriction", CallOutcomeTests.Warnings(status));
-        Assert.Equal(revision == 0, CallOutcomeTests.Warnings(status).Contains("server-predates-request-options"));
-        Assert.Equal(0, search.ExitCode);
-        Assert.Contains("mp-step-not-reported", CallOutcomeTests.Warnings(search));
-        Assert.All(search.Data["operations"]!.AsArray(), operation => Assert.Null(operation!["mp_step"]));
+        foreach (var run in new[] { status, search, describe })
+        {
+            Assert.Equal(5, run.ExitCode);
+            Assert.Equal(Wire.UnsupportedMajorCode, run.DiagnosticCode);
+            Assert.False(run.Envelope["server"]!["execution_supported"]!.GetValue<bool>());
+            Assert.Null(run.Envelope["data"]);
+            Assert.Empty(CallOutcomeTests.Warnings(run));
+        }
+
+        Assert.All(server.Calls, call => Assert.Equal("/briosa.DiscoveryService/GetServerInfo", call.Path));
+    }
+
+    // Every server the CLI works with describes the request options of each operation it
+    // lists, with an empty list when none apply. A row without them is still reported as
+    // it is, as not described, and never as an operation without options.
+    [Fact]
+    public async Task ARowWithoutRequestOptionsIsReportedAsNotDescribed()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var capabilities = ServerProjection.AllCapabilities;
+        capabilities.Operations.Single(operation => operation.OperationId == "file_operations.get_working_directory")
+            .RequestOptions = null;
+        server.AllCapabilities = capabilities;
+
+        var describe = await CliRun.RunAsync(["ops", "describe", "file_operations.get_working_directory",
+            "--endpoint", server.Endpoint]);
+
         Assert.Equal(0, describe.ExitCode);
-        Assert.False(describe.Data["operation"]!["served_by_call"]!.GetValue<bool>());
-        Assert.Equal(revision != 0, describe.Data["request_options"]!["described"]!.GetValue<bool>());
-        Assert.Equal(revision == 0, CallOutcomeTests.Warnings(describe).Contains("request-options-not-described"));
-        Assert.Empty(server.MpCalls);
+        Assert.False(describe.Data["request_options"]!["described"]!.GetValue<bool>());
+        Assert.Null(describe.Data["request_options"]!["options"]);
+        var warning = Assert.Single(describe.Envelope["warnings"]!.AsArray());
+        Assert.Equal("request-options-not-described", warning!["code"]!.GetValue<string>());
+        Assert.Equal("The server did not describe this operation's request options. A request field can still turn on " +
+            "operator UI or leave work running, and the server still decides each request.",
+            warning["message"]!.GetValue<string>());
+        Assert.True(describe.Data["operation"]!["served_by_call"]!.GetValue<bool>());
     }
 
     [Fact]
