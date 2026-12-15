@@ -5,9 +5,10 @@ using Ops = Briosa.Server.Operations;
 namespace Briosa.LicensedProbes;
 
 /// <summary>
-/// Every public RPC the Silent regression sweep may call, with the outputs each one must deliver. All
-/// of them are admitted by the <c>standard</c> profile, and none opens a dialog for the requests the
-/// plan sends.
+/// Every public RPC the Silent regression sweep may call, with the outputs each one must deliver. The
+/// <c>standard</c> profile admits all of them. None asks an operator to select something, but that does
+/// not prove that SpatialAnalyzer opens no dialog: outside Silent, a wildcard selection that matched
+/// nothing did.
 /// </summary>
 internal static class SilentRegressionOperations
 {
@@ -60,6 +61,11 @@ internal static class SilentRegressionOperations
         Ops.ConstructionOperations.MakeCollectionObjectNameRefListWildcardSelectionOperation.Descriptor,
         static (invoker, request, options) => Construction(invoker).MakeCollectionObjectNameRefListWildcardSelectionAsync(request, options),
         static result => result.Execution, "resultant_collection_object_name_ref_list");
+
+    public static SilentRegressionOperation<Api.MakeCollectionItemNameRefListWildcardSelectionRequest, Api.MakeCollectionItemNameRefListWildcardSelectionResult> MakeItemNameRefListWildcard { get; } = new(
+        Ops.ConstructionOperations.MakeCollectionItemNameRefListWildcardSelectionOperation.Descriptor,
+        static (invoker, request, options) => Construction(invoker).MakeCollectionItemNameRefListWildcardSelectionAsync(request, options),
+        static result => result.Execution, "resultant_collection_item_name_ref_list");
 
     public static SilentRegressionOperation<Api.FitGeometryToPointGroupRequest, Api.FitGeometryToPointGroupResult> FitGeometryToPointGroup { get; } = new(
         Ops.AnalysisOperations.FitGeometryToPointGroupOperation.Descriptor,
@@ -199,6 +205,16 @@ internal static class SilentRegressionOperations
     public static SilentRegressionOperation<Api.GetCollectionObjectRefListVariableRequest, Api.GetCollectionObjectRefListVariableResult> GetCollectionObjectRefListVariable { get; } = new(
         Ops.Variables.GetCollectionObjectRefListVariableOperation.Descriptor,
         static (invoker, request, options) => Variables(invoker).GetCollectionObjectRefListVariableAsync(request, options),
+        static result => result.Execution, "value");
+
+    public static SilentRegressionOperation<Api.SetCollectionObjectNameVariableRequest, Api.SetCollectionObjectNameVariableResult> SetCollectionObjectNameVariable { get; } = new(
+        Ops.Variables.SetCollectionObjectNameVariableOperation.Descriptor,
+        static (invoker, request, options) => Variables(invoker).SetCollectionObjectNameVariableAsync(request, options),
+        static result => result.Execution);
+
+    public static SilentRegressionOperation<Api.GetCollectionObjectNameVariableRequest, Api.GetCollectionObjectNameVariableResult> GetCollectionObjectNameVariable { get; } = new(
+        Ops.Variables.GetCollectionObjectNameVariableOperation.Descriptor,
+        static (invoker, request, options) => Variables(invoker).GetCollectionObjectNameVariableAsync(request, options),
         static result => result.Execution, "value");
 
     private static Api.AnalysisOperations.AnalysisOperationsClient Analysis(CallInvoker invoker) => new(invoker);

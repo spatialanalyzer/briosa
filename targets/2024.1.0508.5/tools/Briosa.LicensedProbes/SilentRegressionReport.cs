@@ -29,7 +29,9 @@ internal enum SilentRegressionCategory
     TransformDecomposition,
     PointNameVariable,
     PointNameListVariable,
-    ObjectNameListVariable
+    ObjectNameListVariable,
+    ItemNames,
+    ObjectNameVariable
 }
 
 /// <summary>The fixed words that say how a step, or the whole sweep, ended.</summary>
@@ -68,6 +70,12 @@ internal enum SilentRegressionDecision
     /// <summary>A typed error proves that the MP completed, but an output was not delivered.</summary>
     OutputNotRetrieved,
 
+    /// <summary>
+    /// A typed error proves that the MP completed and that every output was retrieved, but the server
+    /// could not map a value to the result.
+    /// </summary>
+    ResultNotMapped,
+
     /// <summary>The MP completed with partial success, which this sweep never accepts.</summary>
     PartialSuccess,
 
@@ -77,7 +85,10 @@ internal enum SilentRegressionDecision
     /// <summary>The MP completed, but the returned state is not the state the sweep set up.</summary>
     ObservationContradictory,
 
-    /// <summary>A successful reply whose execution record does not show a successful MP.</summary>
+    /// <summary>
+    /// A reply was delivered, but the status of its call, an error trailer or its execution record
+    /// contradicts a successful MP.
+    /// </summary>
     ExecutionContradictory,
 
     /// <summary>Whether the MP ran, or finished, is not known.</summary>
@@ -139,6 +150,7 @@ internal static class SilentRegressionDecisions
             SilentRegressionDecision.ArgumentRejected or
             SilentRegressionDecision.MpFailed or
             SilentRegressionDecision.OutputNotRetrieved or
+            SilentRegressionDecision.ResultNotMapped or
             SilentRegressionDecision.PartialSuccess or
             SilentRegressionDecision.OutputContradictory or
             SilentRegressionDecision.ObservationContradictory => SilentRegressionStatus.Failed,

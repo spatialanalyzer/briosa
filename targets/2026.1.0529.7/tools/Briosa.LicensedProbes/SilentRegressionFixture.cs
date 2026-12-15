@@ -11,32 +11,49 @@ internal sealed class SilentRegressionNames
     private readonly string _token = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
 
     /// <summary>
-    /// The scratch collection the sweep makes active. It stays empty and it is not the collection
-    /// constructed last, so a collection name that was dropped on the way is visible.
+    /// The scratch collection the sweep makes active. The sweep constructs only the second point group
+    /// in it, and it is not the collection constructed last, so a collection name that was dropped on
+    /// the way is visible.
     /// </summary>
     public string ActiveCollection => "SILENTA" + _token;
 
-    /// <summary>The scratch collection that holds every object the sweep constructs. It is never active.</summary>
+    /// <summary>The scratch collection that holds every other object the sweep constructs. It is never active.</summary>
     public string GeometryCollection => "SILENTG" + _token;
 
     public string Variable(string kind) => "SILENTV" + kind + _token;
 
-    public Api.CollectionObjectName PointGroup => Object("SILENTPOINTS", Api.ObjectType.PointGroup);
+    public Api.CollectionObjectName PointGroup => Object(GeometryCollection, "SILENTPOINTS", Api.ObjectType.PointGroup);
 
-    public Api.CollectionObjectName Plane => Object("SILENTPLANE", Api.ObjectType.Plane);
+    /// <summary>A group in the other scratch collection, so that a list can hold two collections and two groups.</summary>
+    public Api.CollectionObjectName SecondPointGroup => Object(ActiveCollection, "SILENTMORE", Api.ObjectType.PointGroup);
 
-    public Api.CollectionObjectName Frame => Object("SILENTFRAME", Api.ObjectType.Frame);
+    public Api.CollectionObjectName Plane => Object(GeometryCollection, "SILENTPLANE", Api.ObjectType.Plane);
 
-    public Api.PointName Point(string target) => new()
+    public Api.CollectionObjectName Frame => Object(GeometryCollection, "SILENTFRAME", Api.ObjectType.Frame);
+
+    /// <summary>The plane again, as the item it also is.</summary>
+    public Api.CollectionItemName PlaneItem => new()
     {
-        CollectionName = GeometryCollection,
-        GroupName = PointGroup.ObjectName,
+        CollectionName = Plane.CollectionName,
+        ItemName = Plane.ObjectName,
+        ItemType = Api.ItemType.Plane
+    };
+
+    public Api.PointName Point(string target) => Point(PointGroup, target);
+
+    /// <summary>The one point of the second group. Only its collection and its group tell it from the first point.</summary>
+    public Api.PointName SecondPoint => Point(SecondPointGroup, SilentRegressionFixture.Points[0].Target);
+
+    private static Api.PointName Point(Api.CollectionObjectName group, string target) => new()
+    {
+        CollectionName = group.CollectionName,
+        GroupName = group.ObjectName,
         TargetName = target
     };
 
-    private Api.CollectionObjectName Object(string name, Api.ObjectType type) => new()
+    private static Api.CollectionObjectName Object(string collection, string name, Api.ObjectType type) => new()
     {
-        CollectionName = GeometryCollection,
+        CollectionName = collection,
         ObjectName = name,
         ObjectType = type
     };
@@ -76,6 +93,13 @@ internal static class SilentRegressionFixture
     /// <summary>The most collections the disposable job may hold when the sweep starts.</summary>
     public const int MaximumInitialCollections = 8;
 
+    /// <summary>
+    /// The largest coordinate at which the plane equation is checked. There its rounding error is below
+    /// 1e-8. At much larger coordinates the sum can round to the right constant for a point that is not
+    /// in the plane.
+    /// </summary>
+    public const double MaximumPlaneCoordinate = 1e6;
+
     // A value with more digits than a single-precision number can hold.
     private const double DoublePrecision = 1234567.890625;
 
@@ -94,6 +118,9 @@ internal static class SilentRegressionFixture
         ("P4", new(-9.75, 12.5, 11)),
         ("P5", new(21.75, -6.5, 10))
     ];
+
+    /// <summary>The position of the second group's point. It is not in that plane.</summary>
+    public static SilentRegressionVector SecondPosition { get; } = new(-5.25, 8.5, 2.75);
 
     // The axes of both transforms. They are orthonormal and right-handed, and the matrix they form is
     // not symmetric, so a transposed transform is visible.
@@ -132,6 +159,11 @@ internal static class SilentRegressionFixture
 
     public static bool Near(IReadOnlyList<double> expected, IReadOnlyList<double>? actual) =>
         actual is not null && expected.Count == actual.Count && expected.Zip(actual, Near).All(static near => near);
+
+    /// <summary>Whether a point is in the plane 2x + 3y + 6z = 84, whose normal has the length 7.</summary>
+    public static bool IsInPlane(SilentRegressionVector point) =>
+        Math.Max(Math.Abs(point.X), Math.Max(Math.Abs(point.Y), Math.Abs(point.Z))) <= MaximumPlaneCoordinate &&
+        Math.Abs(2 * point.X + 3 * point.Y + 6 * point.Z - 84) <= 7 * FitTolerance;
 
     /// <summary>Whether two lists hold the same entries, each once, in any order.</summary>
     public static bool SameSet<T>(IReadOnlyCollection<T> expected, IReadOnlyCollection<T> actual) =>

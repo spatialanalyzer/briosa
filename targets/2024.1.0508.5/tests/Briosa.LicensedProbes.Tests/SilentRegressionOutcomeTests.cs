@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
+using System.Net;
 using Google.Protobuf;
 using Grpc.Core;
+using Grpc.Net.Client;
 using Api = global::Briosa;
 
 namespace Briosa.LicensedProbes.Tests;
@@ -31,6 +34,27 @@ public sealed class SilentRegressionOutcomeTests
             Assert.Equal(SilentRegressionStatus.Uncertain, report.Status);
             SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[failing].Position, SilentRegressionDecision.OutcomeUnknown);
         }
+    }
+
+    [Fact]
+    public async Task KeepsTheResultOfEachPointConstructedBeforeAStop()
+    {
+        var points = 0;
+        var fake = new SilentRegressionFakeServer
+        {
+            Fail = call => call.Request is Api.ConstructPointInWorkingCoordinatesRequest && ++points == 3
+                ? SilentRegressionFailures.Untyped(StatusCode.DeadlineExceeded) : null
+        };
+
+        var report = await SilentRegressionSweepTests.RunAsync(fake);
+
+        Assert.Equal(3, points);
+        Assert.Equal(
+            [
+                SilentRegressionDecision.Accepted, SilentRegressionDecision.Accepted, SilentRegressionDecision.OutcomeUnknown,
+                SilentRegressionDecision.NotReached, SilentRegressionDecision.NotReached, SilentRegressionDecision.NotReached
+            ],
+            report.Records.Where(static record => record.Step.Category == SilentRegressionCategory.PointConstruction).Select(static record => record.Decision));
     }
 
     [Theory]
@@ -116,6 +140,140 @@ public sealed class SilentRegressionOutcomeTests
             OperationFailureKind.PolicyDenied, ExecutionDisposition.NotStarted), SilentRegressionDecision.OutcomeUnknown);
     }
 
+    // The first call with several outputs, so that the rows of its record have an order.
+    private static int FirstPointRead { get; } =
+        StepOfEachCall.TakeWhile(static step => step.Category != SilentRegressionCategory.PointCoordinates).Count();
+
+    /// <summary>MP state and code that the server can report with a result it could not map.</summary>
+    [Theory]
+    [InlineData(MpExecutionState.Succeeded, 2)]
+    [InlineData(MpExecutionState.PartialSuccess, 4)]
+    public async Task KeepsAResultTheServerCouldNotMapApartFromAnUnknownOutcome(MpExecutionState state, int code)
+    {
+        foreach (var index in Enumerable.Range(0, StepOfEachCall.Count).Where(static index =>
+            SilentRegressionShipped.Outputs(StepOfEachCall[index].FullyQualifiedMethod).Count > 0))
+        {
+            var report = await StopAtAsync(index, call =>
+            {
+                var execution = SilentRegressionShipped.Succeeded(call.Method);
+                (execution.State, execution.MpResultCode) = (state, code);
+                return SilentRegressionShipped.ResultMappingFailure(call.Method, execution);
+            });
+
+            SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[index].Position, SilentRegressionDecision.ResultNotMapped);
+            Assert.Equal(SilentRegressionStatus.Failed, report.Status);
+        }
+    }
+
+    /// <summary>One difference from the failure that the server reports for a result it could not map.</summary>
+    public static TheoryData<string> MappingContradictions =>
+    [
+        "another status", "another diagnostic code", "another kind", "another operation", "not started", "outcome unknown", "unspecified disposition",
+        "no execution", "failed", "another MP code", "no MP code", "code of a partial success", "row missing", "row twice", "rows reordered",
+        "row not retrieved", "row with a diagnostic code", "another output"
+    ];
+
+    [Theory]
+    [MemberData(nameof(MappingContradictions))]
+    public async Task DoesNotTrustAMappingFailureThatContradictsItself(string contradiction)
+    {
+        var report = await StopAtAsync(FirstPointRead, call =>
+        {
+            var shipped = SilentRegressionShipped.ResultMappingFailure(call.Method, SilentRegressionShipped.Succeeded(call.Method));
+            var error = OperationError.Parser.ParseFrom(Assert.Single(shipped.Trailers).ValueBytes);
+            var rows = error.MpExecution.OutputRetrievals;
+            var status = shipped.StatusCode;
+            switch (contradiction)
+            {
+                case "another status": status = StatusCode.Internal; break;
+                case "another diagnostic code": error.DiagnosticCode = "worker-output-shape-invalid"; break;
+                case "another kind": error.Kind = OperationFailureKind.WorkerFailure; break;
+                case "another operation": error.OperationId = "analysis_operations.get_number_of_collections"; break;
+                case "not started": error.ExecutionDisposition = ExecutionDisposition.NotStarted; break;
+                case "outcome unknown": error.ExecutionDisposition = ExecutionDisposition.StartedOutcomeUnknown; break;
+                case "unspecified disposition": error.ExecutionDisposition = ExecutionDisposition.Unspecified; break;
+                case "no execution": error.MpExecution = null; break;
+                case "failed": error.MpExecution.State = MpExecutionState.Failed; break;
+                case "another MP code": error.MpExecution.MpResultCode = 3; break;
+                case "no MP code": error.MpExecution.ClearMpResultCode(); break;
+                case "code of a partial success": error.MpExecution.MpResultCode = 4; break;
+                case "row missing": rows.RemoveAt(3); break;
+                case "row twice": rows.Add(rows[3].Clone()); break;
+                case "rows reordered": SilentRegressionFaults.Replace(rows, rows.Reverse()); break;
+                case "row not retrieved": rows[1].State = OutputRetrievalState.Failed; break;
+                case "row with a diagnostic code": rows[1].DiagnosticCode = "sdk-output-retrieval-failed"; break;
+                default: rows[1].FieldName = "total_count"; break;
+            }
+
+            return SilentRegressionFailures.Trailer(status, error.ToByteArray());
+        });
+
+        SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[FirstPointRead].Position, SilentRegressionDecision.OutcomeUnknown);
+    }
+
+    [Theory]
+    [InlineData(StatusCode.Unknown)]
+    [InlineData(StatusCode.Cancelled)]
+    [InlineData(StatusCode.DataLoss)]
+    public async Task DoesNotAcceptAReplyWhoseCallDidNotEndWithOk(StatusCode status)
+    {
+        for (var index = 0; index < StepOfEachCall.Count; index++)
+        {
+            await AssertFinishEndsAsync(index, new Status(status, SilentRegressionFailures.PrivateText));
+        }
+    }
+
+    // The server adds this trailer only to a call that it fails.
+    [Fact]
+    public async Task DoesNotAcceptAReplyWithAnErrorTrailer()
+    {
+        byte[][] trailers =
+        [
+            [], [0x0A, 0xFF],
+            new OperationError { Kind = OperationFailureKind.MpFailure, ExecutionDisposition = ExecutionDisposition.Completed }.ToByteArray()
+        ];
+        for (var index = 0; index < StepOfEachCall.Count; index++)
+        {
+            await AssertFinishEndsAsync(index, Status.DefaultSuccess, trailers[index % trailers.Length]);
+        }
+
+        await AssertFinishEndsAsync(FirstChange, Status.DefaultSuccess, trailers);
+    }
+
+    [Fact]
+    public async Task AcceptsATrailerThatReportsNoError()
+    {
+        var fake = new SilentRegressionFakeServer { Finish = static _ => (Status.DefaultSuccess, [new("other-bin", new byte[] { 1 })]) };
+
+        Assert.Equal(SilentRegressionStatus.Passed, (await SilentRegressionSweepTests.RunAsync(fake)).Status);
+    }
+
+    // The fake has its status and trailers ready at any time. This is the client library itself, with a
+    // handler that answers in memory.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadsTheTrailersOfTheClientLibrary(bool hasError)
+    {
+        using var handler = new ReplyHandler(hasError);
+        using var channel = GrpcChannel.ForAddress("http://127.0.0.1", new GrpcChannelOptions { HttpHandler = handler });
+        var caller = new SilentRegressionCaller(channel.CreateCallInvoker(), Timeout, null, CancellationToken.None);
+
+        var call = caller.CallAsync(SilentRegressionOperations.GetNumberOfCollections, new Api.GetNumberOfCollectionsRequest());
+
+        if (hasError)
+        {
+            var stop = await Assert.ThrowsAsync<SilentRegressionStopException>(() => call);
+            Assert.Equal(SilentRegressionDecision.ExecutionContradictory, stop.Decision);
+        }
+        else
+        {
+            Assert.Equal(2, (await call).TotalCount);
+        }
+
+        Assert.Equal(1, handler.Requests);
+    }
+
     [Theory]
     [InlineData(MpExecutionState.PartialSuccess, 4, nameof(SilentRegressionDecision.PartialSuccess))]
     [InlineData(MpExecutionState.PartialSuccess, 2, nameof(SilentRegressionDecision.ExecutionContradictory))]
@@ -155,7 +313,8 @@ public sealed class SilentRegressionOutcomeTests
             SilentRegressionDecision.OutputContradictory);
 
     /// <summary>The ways in which one output of an otherwise successful reply can be missing.</summary>
-    public static TheoryData<string> OutputGaps => ["unreported", "reported twice", "renamed", "failed", "not attempted", "unspecified", "absent value"];
+    public static TheoryData<string> OutputGaps =>
+        ["unreported", "reported twice", "renamed", "failed", "not attempted", "unspecified", "with a diagnostic code", "absent value"];
 
     [Theory]
     [MemberData(nameof(OutputGaps))]
@@ -177,8 +336,25 @@ public sealed class SilentRegressionOutcomeTests
                         case "failed": retrieval.State = OutputRetrievalState.Failed; break;
                         case "not attempted": retrieval.State = OutputRetrievalState.NotAttempted; break;
                         case "unspecified": retrieval.State = OutputRetrievalState.Unspecified; break;
+                        case "with a diagnostic code": retrieval.DiagnosticCode = "sdk-output-retrieval-failed"; break;
                         default: reply.Descriptor.FindFieldByName(output).Accessor.Clear(reply); break;
                     }
+                }, SilentRegressionDecision.OutputContradictory);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task DoesNotAcceptOutputsInAnotherOrder()
+    {
+        for (var index = 0; index < StepOfEachCall.Count; index++)
+        {
+            if (SilentRegressionShipped.Outputs(StepOfEachCall[index].FullyQualifiedMethod).Count > 1)
+            {
+                await AssertReplyEndsAsync(index, static reply =>
+                {
+                    var rows = Execution(reply).OutputRetrievals;
+                    (rows[0], rows[1]) = (rows[1], rows[0]);
                 }, SilentRegressionDecision.OutputContradictory);
             }
         }
@@ -379,9 +555,59 @@ public sealed class SilentRegressionOutcomeTests
         SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[index].Position, expected);
     }
 
+    private static async Task<SilentRegressionReport> StopAtAsync(int index, Func<SilentRegressionCall, Exception> failure)
+    {
+        var fake = Failing(index, failure);
+
+        var report = await SilentRegressionSweepTests.RunAsync(fake);
+
+        Assert.Equal(index + 1, fake.Calls.Count);
+        return report;
+    }
+
+    private static async Task AssertFinishEndsAsync(int index, Status status, params byte[][] trailers)
+    {
+        var metadata = SilentRegressionFailures.Trailer(status.StatusCode, trailers).Trailers;
+        var fake = new SilentRegressionFakeServer { Finish = call => call.Index == index ? (status, metadata) : (Status.DefaultSuccess, []) };
+
+        var report = await SilentRegressionSweepTests.RunAsync(fake);
+
+        Assert.Equal(index + 1, fake.Calls.Count);
+        Assert.Equal(SilentRegressionStatus.Uncertain, report.Status);
+        SilentRegressionSweepTests.AssertStoppedAt(report, StepOfEachCall[index].Position, SilentRegressionDecision.ExecutionContradictory);
+    }
+
     private static SilentRegressionFakeServer Failing(int index, Func<SilentRegressionCall, Exception> failure) =>
         new() { Fail = call => call.Index == index ? failure(call) : null };
 
     private static MpExecutionDetails Execution(IMessage reply) =>
         (MpExecutionDetails)reply.Descriptor.FindFieldByName("execution").Accessor.GetValue(reply);
+
+    /// <summary>Answers one call with a complete result, and with or without an error trailer.</summary>
+    private sealed class ReplyHandler(bool hasError) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            var message = new Api.GetNumberOfCollectionsResult
+            {
+                TotalCount = 2,
+                Execution = SilentRegressionShipped.Succeeded(request.RequestUri!.AbsolutePath)
+            }.ToByteArray();
+            var frame = new byte[5 + message.Length];
+            BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(1, 4), message.Length);
+            message.CopyTo(frame, 5);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Version = HttpVersion.Version20, Content = new ByteArrayContent(frame) };
+            response.Content.Headers.ContentType = new("application/grpc");
+            response.TrailingHeaders.Add("grpc-status", "0");
+            if (hasError)
+            {
+                response.TrailingHeaders.Add("briosa-operation-error-bin", Convert.ToBase64String([0x10, 0x0A]));
+            }
+
+            return Task.FromResult(response);
+        }
+    }
 }

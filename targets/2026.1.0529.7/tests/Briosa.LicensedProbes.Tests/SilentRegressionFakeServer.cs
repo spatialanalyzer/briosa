@@ -33,6 +33,20 @@ internal static class SilentRegressionShipped
         [.. ((System.Collections.IEnumerable)Operations[method].GetProperty("OutputContracts")!.GetValue(null)!)
             .Cast<object>().Select(static contract => Text(contract, "FieldName"))];
 
+    /// <summary>The execution record of a complete reply, with one row for each output in the shipped order.</summary>
+    public static MpExecutionDetails Succeeded(string method)
+    {
+        var execution = new MpExecutionDetails { State = MpExecutionState.Succeeded, MpResultCode = 2 };
+        execution.OutputRetrievals.Add(Outputs(method).Select(static output =>
+            new OutputRetrievalDetails { FieldName = output, State = OutputRetrievalState.Retrieved }));
+        return execution;
+    }
+
+    /// <summary>The server's own failure for a completed MP whose returned value it cannot map.</summary>
+    public static RpcException ResultMappingFailure(string method, MpExecutionDetails execution) =>
+        (RpcException)Assembly.Load("Briosa.Server").GetType("Briosa.Server.Services.GrpcOperationOutcomeMapper", throwOnError: true)!
+            .GetMethod("CreateResultMappingFailure")!.Invoke(null, [OperationId(method), ReplaySafety.Safe, 1, execution])!;
+
     public static WorkerMpCommand CreateCommand(string method, IMessage request) =>
         (WorkerMpCommand)Operations[method].GetMethod("CreateCommand", [request.GetType()])!.Invoke(null, [request])!;
 
@@ -97,6 +111,8 @@ internal static class SilentRegressionFailures
 /// </summary>
 internal sealed class SilentRegressionFakeServer : CallInvoker
 {
+    private static readonly Api.ObjectType[] DefaultTypes = [Api.ObjectType.PointGroup, Api.ObjectType.Plane, Api.ObjectType.Frame];
+
     private readonly Dictionary<(string? Collection, string? Name, Api.ObjectType Type), object> _objects = [];
     private readonly List<(Api.PointName Name, double[] Position)> _points = [];
     private readonly Dictionary<string, object> _variables = new(StringComparer.Ordinal);
@@ -115,6 +131,12 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
 
     public Func<SilentRegressionCall, Exception?>? Fail { get; set; }
 
+    /// <summary>How a call ends that delivered its reply. Without it, the call ends with OK and has no trailers.</summary>
+    public Func<SilentRegressionCall, (Status Status, Metadata Trailers)>? Finish { get; set; }
+
+    /// <summary>Every constructed collection also gets objects that the sweep did not construct.</summary>
+    public bool AddsDefaultObjects { get; set; }
+
     /// <summary>Runs while the call is open, after it was recorded.</summary>
     public Action<SilentRegressionCall>? During { get; set; }
 
@@ -129,7 +151,8 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
 
         var call = new SilentRegressionCall(Calls.Count, method.FullName, Copy((IMessage)request), options, host);
         Calls.Add(call);
-        return new(AnswerAsync<TResponse>(call), Task.FromResult(new Metadata()), static () => Status.DefaultSuccess, static () => [], static () => { });
+        return new(AnswerAsync<TResponse>(call), Task.FromResult(new Metadata()),
+            () => Finish?.Invoke(call).Status ?? Status.DefaultSuccess, () => Finish?.Invoke(call).Trailers ?? [], static () => { });
     }
 
     private async Task<TResponse> AnswerAsync<TResponse>(SilentRegressionCall call)
@@ -147,10 +170,7 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
             var request = Copy(call.Request);
             var applies = Distort?.Invoke(request) ?? true;
             var reply = Answer(call, request, applies);
-            var execution = new MpExecutionDetails { State = MpExecutionState.Succeeded, MpResultCode = 2 };
-            execution.OutputRetrievals.Add(SilentRegressionShipped.Outputs(call.Method).Select(static output =>
-                new OutputRetrievalDetails { FieldName = output, State = OutputRetrievalState.Retrieved }));
-            reply.Descriptor.FindFieldByName("execution").Accessor.SetValue(reply, execution);
+            reply.Descriptor.FindFieldByName("execution").Accessor.SetValue(reply, SilentRegressionShipped.Succeeded(call.Method));
             Alter?.Invoke(call, reply);
             return (TResponse)reply;
         }
@@ -191,6 +211,10 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
             {
                 Collections.Add(r.CollectionName.Name);
                 ActiveCollection = r.MakeDefaultCollection ? r.CollectionName.Name : ActiveCollection;
+                foreach (var type in AddsDefaultObjects ? DefaultTypes : [])
+                {
+                    _objects[(r.CollectionName.Name, "Default", type)] = string.Empty;
+                }
             }),
             Api.SetOrConstructDefaultCollectionRequest r => Changed(new Api.SetOrConstructDefaultCollectionResult(), () =>
             {
@@ -215,10 +239,19 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
             {
                 ResultantCollectionObjectNameRefList =
                 {
-                    _objects.Keys
-                        .Where(key => key.Collection == r.CollectionWildcardCriteria && r.ObjectWildcardCriteria == "*" &&
-                            (r.ObjectType == Api.ObjectType.Any || r.ObjectType == key.Type))
+                    Selected(r.CollectionWildcardCriteria, r.ObjectWildcardCriteria)
+                        .Where(key => r.ObjectType == Api.ObjectType.Any || r.ObjectType == key.Type)
                         .Select(static key => new Api.CollectionObjectName { CollectionName = key.Collection, ObjectName = key.Name, ObjectType = key.Type })
+                }
+            },
+            Api.MakeCollectionItemNameRefListWildcardSelectionRequest r => new Api.MakeCollectionItemNameRefListWildcardSelectionResult
+            {
+                ResultantCollectionItemNameRefList =
+                {
+                    // The two enums give one type different numbers, so the types are matched by name.
+                    Selected(r.CollectionWildcardCriteria, r.ItemWildcardCriteria)
+                        .Select(static key => new Api.CollectionItemName { CollectionName = key.Collection, ItemName = key.Name, ItemType = Enum.Parse<Api.ItemType>(key.Type.ToString()) })
+                        .Where(name => r.ItemType == Api.ItemType.Any || r.ItemType == name.ItemType)
                 }
             },
             Api.FitGeometryToPointGroupRequest r => Changed(new Api.FitGeometryToPointGroupResult(), () =>
@@ -270,12 +303,18 @@ internal sealed class SilentRegressionFakeServer : CallInvoker
             {
                 Value = { Variable<Api.CollectionObjectName[]>(r.Name).Select(static name => name.Clone()) }
             },
+            Api.SetCollectionObjectNameVariableRequest r => Changed(new Api.SetCollectionObjectNameVariableResult(), () => _variables[r.Name] = r.Value),
+            Api.GetCollectionObjectNameVariableRequest r => new Api.GetCollectionObjectNameVariableResult { Value = Variable<Api.CollectionObjectName>(r.Name).Clone() },
             _ => throw new InvalidOperationException("The sweep sent a request the fake does not expect.")
         };
     }
 
     private IEnumerable<(Api.PointName Name, double[] Position)> Group(Api.CollectionObjectName group) =>
         _points.Where(point => point.Name.CollectionName == group.CollectionName && point.Name.GroupName == group.ObjectName);
+
+    // The two patterns the model knows: everything, and one exact name.
+    private IEnumerable<(string? Collection, string? Name, Api.ObjectType Type)> Selected(string collection, string pattern) =>
+        _objects.Keys.Where(key => key.Collection == collection && (pattern == "*" || key.Name == pattern));
 
     private static (string?, string?, Api.ObjectType) Key(Api.CollectionObjectName name) => (name.CollectionName, name.ObjectName, name.ObjectType);
 

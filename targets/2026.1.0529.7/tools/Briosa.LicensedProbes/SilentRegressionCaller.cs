@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Briosa.Server.Security;
 using Google.Protobuf;
 using Grpc.Core;
@@ -63,15 +64,26 @@ internal sealed class SilentRegressionCaller(
         }
 
         TResult result;
+        Status status;
+        Metadata trailers;
         try
         {
             var options = new CallOptions(deadline: DateTime.UtcNow.Add(callTimeout), cancellationToken: cancellationToken);
             using var call = operation.Call(invoker, request, options);
             result = await call.ResponseAsync.ConfigureAwait(false);
+            status = call.GetStatus();
+            trailers = call.GetTrailers();
         }
         catch (RpcException exception)
         {
-            throw new SilentRegressionStopException(ClassifyFailure(exception, operation.OperationId));
+            throw new SilentRegressionStopException(ClassifyFailure(exception, operation.OperationId, operation.Outputs));
+        }
+
+        // The server never delivers a result together with a failed status or its error trailer. Where
+        // both arrive, neither one is trusted.
+        if (status.StatusCode != StatusCode.OK || trailers.Get(PublicOutcomes.ErrorTrailerName) is not null)
+        {
+            throw new SilentRegressionStopException(SilentRegressionDecision.ExecutionContradictory);
         }
 
         if (ClassifyReply(operation.Execution(result), result, operation.Outputs) is { } contradiction)
@@ -82,7 +94,7 @@ internal sealed class SilentRegressionCaller(
         return result;
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A stop check that cannot answer counts as raised, and its message is never kept.")]
     private SilentRegressionDecision? RequestedStop()
     {
@@ -96,8 +108,8 @@ internal sealed class SilentRegressionCaller(
         }
     }
 
-    // A gRPC OK alone proves nothing: the execution record must show MP code 2, with every expected
-    // output retrieved exactly once and no other, and the typed result must hold each of them.
+    // A gRPC OK alone proves nothing: the execution record must show MP code 2 and every expected
+    // output as retrieved, and the typed result must hold each of them.
     private static SilentRegressionDecision? ClassifyReply(
         MpExecutionDetails? execution, IMessage result, IReadOnlyList<string> outputs)
     {
@@ -111,13 +123,16 @@ internal sealed class SilentRegressionCaller(
             return SilentRegressionDecision.ExecutionContradictory;
         }
 
-        var complete = execution.OutputRetrievals.Count == outputs.Count &&
-            outputs.All(output =>
-                execution.OutputRetrievals.Count(item =>
-                    item.FieldName == output && item.State == OutputRetrievalState.Retrieved) == 1 &&
-                Holds(result, output));
-        return complete ? null : SilentRegressionDecision.OutputContradictory;
+        return RetrievedAll(execution, outputs) && outputs.All(output => Holds(result, output))
+            ? null
+            : SilentRegressionDecision.OutputContradictory;
     }
+
+    // The server writes one row for each output, in the order of the operation's outputs, and gives a
+    // diagnostic code only to a row whose output was not retrieved.
+    private static bool RetrievedAll(MpExecutionDetails execution, IReadOnlyList<string> outputs) =>
+        execution.OutputRetrievals.Select(static row => row.FieldName).SequenceEqual(outputs, StringComparer.Ordinal) &&
+        execution.OutputRetrievals.All(static row => row is { State: OutputRetrievalState.Retrieved, HasDiagnosticCode: false });
 
     // Every list this sweep reads was filled by the sweep, so an empty one is a missing output.
     private static bool Holds(IMessage result, string output)
@@ -128,7 +143,7 @@ internal sealed class SilentRegressionCaller(
             : field.Accessor.HasValue(result));
     }
 
-    private static SilentRegressionDecision ClassifyFailure(RpcException exception, string operationId)
+    private static SilentRegressionDecision ClassifyFailure(RpcException exception, string operationId, IReadOnlyList<string> outputs)
     {
         var trailers = exception.Trailers.GetAll(PublicOutcomes.ErrorTrailerName).ToArray();
         if (trailers.Length != 1)
@@ -138,7 +153,7 @@ internal sealed class SilentRegressionCaller(
 
         try
         {
-            return Classify(OperationError.Parser.ParseFrom(trailers[0].ValueBytes), operationId);
+            return Classify(exception.StatusCode, OperationError.Parser.ParseFrom(trailers[0].ValueBytes), operationId, outputs);
         }
         catch (InvalidProtocolBufferException)
         {
@@ -149,7 +164,8 @@ internal sealed class SilentRegressionCaller(
     // The shared classification reads the kind and the disposition. A claim that the MP did not start,
     // or that it completed, is kept only when the error names this operation and its execution record
     // agrees. Anything else leaves the outcome unknown.
-    private static SilentRegressionDecision Classify(OperationError error, string operationId)
+    private static SilentRegressionDecision Classify(
+        StatusCode status, OperationError error, string operationId, IReadOnlyList<string> outputs)
     {
         var execution = error.MpExecution;
         var (decision, agrees) = PublicOutcomes.Classify(error) switch
@@ -162,8 +178,23 @@ internal sealed class SilentRegressionCaller(
                 execution is { State: MpExecutionState.Failed, HasMpResultCode: true } and not { MpResultCode: MpSuccess }),
             ProbeOutcomeKind.OutputRetrievalFailed => (SilentRegressionDecision.OutputNotRetrieved,
                 execution is { State: MpExecutionState.Succeeded or MpExecutionState.PartialSuccess }),
+            // The shared classification leaves every internal failure unknown. For this one the server
+            // reports the complete record of the MP, so it is no longer unknown whether the MP ran.
+            ProbeOutcomeKind.Indeterminate when IsResultMappingFailure(error) => (SilentRegressionDecision.ResultNotMapped,
+                status == StatusCode.DataLoss && IsCompletedMp(execution) && RetrievedAll(execution, outputs)),
             _ => (SilentRegressionDecision.OutcomeUnknown, true)
         };
         return agrees && error.OperationId == operationId ? decision : SilentRegressionDecision.OutcomeUnknown;
     }
+
+    private static bool IsCompletedMp([NotNullWhen(true)] MpExecutionDetails? execution) => execution
+        is { State: MpExecutionState.Succeeded, MpResultCode: MpSuccess }
+        or { State: MpExecutionState.PartialSuccess, MpResultCode: MpPartialSuccess };
+
+    private static bool IsResultMappingFailure(OperationError error) => error is
+    {
+        Kind: OperationFailureKind.Internal,
+        DiagnosticCode: "result-mapping-failed",
+        ExecutionDisposition: ExecutionDisposition.Completed
+    };
 }
