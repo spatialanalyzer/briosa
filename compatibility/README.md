@@ -415,11 +415,14 @@ Server 0.13.1 remain unchanged. The matrix lists both 0.6.0 clients in
 
 ## Development checks for Server 0.14.0
 
-The [current inventory](retained-clients.json) plans 32 jobs for pull
-requests, 16 per exact target. On each target, the .NET and JavaScript
-0.7.0 and Python 0.6.0 source candidates require contract 4.0 and run the
-full suite, including `large-result` exactly once. Each candidate is built
-from the same revision as its fixture.
+The [current inventory](retained-clients.json) uses 32 registry packages
+for both pull requests and releases, 16 per exact target. On each target,
+[.NET 0.7.0](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49605738794),
+[JavaScript and TypeScript 0.7.0](https://github.com/spatialanalyzer/briosa-js/actions/runs/49605740972)
+and [Python 0.6.0](https://github.com/spatialanalyzer/briosa-py/actions/runs/49605739884)
+require contract 4.0. Each job installs the package by URL and SHA-256 and
+uses the fixture from the commit that built it. It runs all 15 required
+scenarios and `large-result` once each.
 
 Each of the 26 published major 3 packages must reject the installation
 before launch. Its fixture remains pinned to the last release of that
@@ -428,10 +431,17 @@ three fixture revisions keep their scenario lists in
 `historicalFixtureSources`. The six 0.4.0 packages now belong to
 `retiredClients` because they require major 2.
 
-The release gate remains blocked until all six compatible packages are
-published and pinned. The plan adds no entries to `testedPairs`. See the
-[upgrade guide](../docs/development/contract-major-4.md) for the behavior
-changes and the distinction between published and development builds.
+Each of the six new registry packages passed a clean installation and
+all 16 scenarios against its matching Server `0.14.0-dev.2` simulator.
+Each rejected Server 0.13.1 before launch. These are development checks
+with a simulated SDK. The final server packages need their own reports
+before they can appear in `testedPairs`.
+
+The release gate requires a compatible published package for every
+language on both targets. The policy test replaces each of the six
+packages in turn with a source build and checks that the release stays
+blocked. See the [upgrade guide](../docs/development/contract-major-4.md)
+for the changes in Server 0.14.0.
 
 ## Reading the evidence
 

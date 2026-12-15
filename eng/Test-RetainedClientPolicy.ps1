@@ -276,7 +276,7 @@ try {
         throw 'Retiring the previous-major clients must leave only the current-major release pairs.'
     }
 
-    # Update the release and candidate tables whenever the inventory changes.
+    # Update both release tables whenever the inventory changes.
     # The published clients of major 3 must reject this server, using the last fixture of
     # their own major. Keep every 0.4.0 identity off the live gate and in the evidence archive.
     $releases = [ordered]@{
@@ -314,10 +314,10 @@ try {
         js = @('0.5.1', '0.5.2', '0.5.3', '0.6.0')
         py = @('0.5.1', '0.5.2', '0.5.3')
     }
-    $candidates = @{
-        dotnet = @{ Version = '0.7.0'; Revision = '7ea430e0b76b36e6b4f59f48cd0512bab21914c6' }
-        js = @{ Version = '0.7.0'; Revision = 'e44f46e9a69b2666d9076a6b5702df3c4d9939e7' }
-        py = @{ Version = '0.6.0'; Revision = 'db84eb7c20b6b1df93b74ea2d6bca45a2ac823b6' }
+    $majorFour = @{
+        dotnet = @{ Version = '0.7.0'; Revision = 'f86d5e603e82669313c80ec588b4273b7927cf54' }
+        js = @{ Version = '0.7.0'; Revision = 'cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e' }
+        py = @{ Version = '0.6.0'; Revision = '82d3746dcf2838b94d0a00dcbb8edcfa78eba73a' }
     }
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
     $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
@@ -341,22 +341,39 @@ try {
                     $jobFormat -f $language, $target, $version, $releases[$language][$version], $newestRelease, '3.0', $true, 'rejected', '[]'
                 }
             }
-            $candidate = $candidates[$language]
+            $currentRelease = $majorFour[$language]
             foreach ($target in $targets) {
-                $jobFormat -f $language, $target, $candidate.Version, $candidate.Revision, $candidate.Revision, '4.0', $false, 'accepted', '["large-result"]'
+                $jobFormat -f $language, $target, $currentRelease.Version, $currentRelease.Revision, $currentRelease.Revision, '4.0', $true, 'accepted', '["large-result"]'
             }
         })
-    # Until there is a published major 4 package for every language and target, the release
-    # gate must refuse this inventory. A source candidate can prove development coverage only.
-    $failure = $null
-    try { Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot | Out-Null }
-    catch { $failure = $_.Exception.Message }
-    if ($failure -cne 'Server 0.14.0 cannot release until compatible clients are published for every language and target. Source candidates prove development compatibility only.') {
-        throw "Expected the published-client release gate to block Server 0.14.0. Observed '$failure'."
+    # Substitute one source build at a time. Development still has all six compatible pairs,
+    # but the release must stop for any missing published package, even with the same revision.
+    if ($inventory.candidates.Count -ne 0) { throw 'The committed plan must use only registry packages.' }
+    foreach ($entry in @($inventory.clients | Where-Object { $_.requiredContract.major -eq 4 })) {
+        $trial = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json -AsHashtable
+        $trial.clients = @($trial.clients | Where-Object {
+                $_.language -cne $entry.language -or $_.target -cne $entry.target -or $_.version -cne $entry.version
+            })
+        $trial.candidates = @(@{
+                language = $entry.language; repository = $entry.repository; target = $entry.target
+                version = $entry.version; sourceRevision = $entry.sourceRevision; requiredContract = $entry.requiredContract
+            })
+        Write-Policy $trial
+        $trialPlan = Get-RetainedClientMatrix -Path $policyPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
+        if (@($trialPlan.include | Where-Object { -not $_.published -and -not $_.expectIncompatible }).Count -ne 1) {
+            throw "Expected one compatible source build for $($entry.language) on $($entry.target)."
+        }
+        $failure = $null
+        try { Get-RetainedClientMatrix -Path $policyPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot | Out-Null }
+        catch { $failure = $_.Exception.Message }
+        if ($failure -cne 'Server 0.14.0 cannot release until compatible clients are published for every language and target. Source candidates prove development compatibility only.') {
+            throw "Expected the release gate to block without $($entry.language) on $($entry.target). Observed '$failure'."
+        }
     }
+    $releasePlan = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot
     $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0-dev.2' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
     $pullRequest = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.2.0-ci' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
-    foreach ($plan in @($committed, $pullRequest)) {
+    foreach ($plan in @($committed, $pullRequest, $releasePlan)) {
         $plannedJobs = @($plan.include | ForEach-Object {
                 $jobFormat -f $_.language, $_.target, $_.version, $_.sourceRevision, $_.fixtureSourceRevision,
                     "$($_.requiredContract.major).$($_.requiredContract.minimumRevision)", $_.published,
@@ -541,7 +558,7 @@ try {
         Assert-NothingEchoed ($result.Output + $written) 'the summary of a rejected dispatch'
     }
 
-    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs ($acceptedCount accepted, $($expectedJobs.Count - $acceptedCount) rejected) the committed inventory plans for development and pull requests, the soak plan, and the soak workflow's input checks."
+    Write-Host "Verified the #250 support window, retired-client identities, per-entry fixture pins, fixture optional scenarios, the large-result floor and its gate, compatible coverage, the published-client release gate, the $($expectedJobs.Count) jobs ($acceptedCount accepted, $($expectedJobs.Count - $acceptedCount) rejected) the committed inventory plans for development, pull requests and releases, the soak plan, and the soak workflow's input checks."
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($temporary)
