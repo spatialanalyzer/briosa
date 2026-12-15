@@ -111,6 +111,8 @@ public sealed class AssociatedDataPartialReadProbeTests
             ("point_groups", "getter-refused-no-data"), ("point_clouds", "getter-refused-no-data"), ("objects", "getter-refused-no-data")),
             outcome.Observations);
         Assert.Null(outcome.Size);
+        Assert.Contains("The step table shows which guards and fixture setup steps ran.",
+            ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
         AssertPrivate(record);
     }
 
@@ -131,6 +133,8 @@ public sealed class AssociatedDataPartialReadProbeTests
     [InlineData("points-not-retrieved", "individual_points", "getter-refused-no-data")]
     [InlineData("no-points", "individual_points", "retrieved-no-data")]
     [InlineData("blank-target", "individual_points", "retrieved-unnamed")]
+    [InlineData("missing-collection", "individual_points", "retrieved-unnamed")]
+    [InlineData("missing-group", "individual_points", "retrieved-unnamed")]
     [InlineData("missing-target", "individual_points", "retrieved-unnamed")]
     [InlineData("missing-row", "observation", "unreadable-output-shape")]
     [InlineData("extra-row", "observation", "unreadable-output-shape")]
@@ -185,6 +189,8 @@ public sealed class AssociatedDataPartialReadProbeTests
             case "points-not-retrieved": NotDelivered(rows[1]); data.IndividualPoints.Clear(); break;
             case "no-points": data.IndividualPoints.Clear(); break;
             case "blank-target": data.IndividualPoints[1].TargetName = " "; break;
+            case "missing-collection": data.IndividualPoints[1].ClearCollectionName(); break;
+            case "missing-group": data.IndividualPoints[1].ClearGroupName(); break;
             case "missing-target": data.IndividualPoints[0].ClearTargetName(); break;
             case "missing-row": rows.RemoveAt(4); break;
             case "extra-row": rows.Add(rows[4].Clone()); break;
@@ -247,6 +253,36 @@ public sealed class AssociatedDataPartialReadProbeTests
     public static TheoryData<int> EveryStep => [.. Enumerable.Range(0, StepIds.Length)];
 
     public static TheoryData<int> EveryControl => [.. Enumerable.Range(0, StepIds.Length - 1)];
+
+    [Fact]
+    public async Task PresentEmptyPointQualifiersStillIdentifyThePointByItsTarget()
+    {
+        var reply = PartialReply();
+        reply.AssociatedData.IndividualPoints[1].CollectionName = "";
+        reply.AssociatedData.IndividualPoints[1].GroupName = "";
+        var record = await Run(new Server { Read = _ => reply });
+        Assert.True(record.Completed);
+        AssertPrivate(record);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryControl))]
+    public async Task ControlRowsMustMatchTheOperation(int index)
+    {
+        var server = new Server
+        {
+            Change = (call, execution) =>
+            {
+                if (call != index)
+                    return;
+                if (execution.OutputRetrievals.Count == 1)
+                    execution.OutputRetrievals[0].DiagnosticCode = Refused;
+                else
+                    execution.OutputRetrievals.Add(Row("total_count", Api.OutputRetrievalState.Retrieved));
+            }
+        };
+        await StopsAt(index, server, ProbeSession.RequirementStop);
+    }
 
     [Theory]
     [MemberData(nameof(EveryControl))]
@@ -355,14 +391,18 @@ public sealed class AssociatedDataPartialReadProbeTests
         Assert.Empty(server.Sent);
     }
 
-    [Fact]
-    public async Task AReadStillPendingAtAnOperatorStopHasUnknownCompletion()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReadStillPendingAtEitherStopHasUnknownCompletion(bool license)
     {
         var console = new FakeOperator();
-        var server = new Server { PendingRead = console.OperatorStop.Raise };
-        var record = await Run(server, console);
-        Assert.Equal((ProbeSession.OperatorStopSignalStop, ProbeSession.UnknownOutcomeStop), (record.StopReason, record.SupersededStopReason));
-        Assert.Equal(ProbeSession.OperatorStopPendingCode, record.Steps[^1].Outcome!.DiagnosticCode);
+        var server = new Server { PendingRead = () => Raise(console, license) };
+        var record = await Run(server, console).WaitAsync(TimeSpan.FromSeconds(5));
+        var reason = license ? ProbeSession.LicensePromptStop : ProbeSession.OperatorStopSignalStop;
+        Assert.Equal((reason, ProbeSession.UnknownOutcomeStop), (record.StopReason, record.SupersededStopReason));
+        Assert.Equal(license ? "license-prompt-while-pending" : ProbeSession.OperatorStopPendingCode, record.Steps[^1].Outcome!.DiagnosticCode);
+        Assert.True(record.Steps[^1].Outcome!.CompletionUnknown);
         Assert.Equal(StepIds.Length, server.Sent.Count);
     }
 

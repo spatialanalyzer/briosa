@@ -216,7 +216,7 @@ under Silent.
   steps, the plan refuses to end with Silent in effect, and a licensed run that
   includes probe 25 requires the operator's `--restore-sa-interaction-mode`. See
   [Probe 25](#probe-25-interaction-mode). The same holds for probes 26 to 29.
-- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 59 run only when
+- **Opt-in probes and planned stalls.** Probes 26 to 29 and 34 to 60 run only when
   `--probe` names them (see [Selecting probes](#selecting-probes)). A stall step (probes 26
   to 28) accepts only the stall it is planned to end in. The plan holds at most one
   stall step, and it is always the last step, so nothing is ever sent after a
@@ -654,13 +654,13 @@ justified in the committed evidence**: name the earlier record that stopped (or
 the other reason), the step, and its stop reason, and state that the excluded
 probe remains unanswered by this record.
 
-`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 59, which the default
+`--exclude-probe` refuses the opt-in probes 26 to 29 and 34 to 60, which the default
 plan never contains.
 
 ## Selecting probes
 
 `--probe <n>` runs only probe `n` of the selected phase. Repeat it to run several
-probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 59 (probe 50
+probes. It is the only way to run the opt-in probes 26 to 29 and 34 to 60 (probe 50
 is not prepared), and the third session uses it so that it does not repeat the
 probes that earlier sessions answered.
 
@@ -669,6 +669,9 @@ change the starting conditions for the read-back.
 
 Run probe 57 alone in the public phase, on a fresh scratch job. The harness
 refuses it with any other probe, and it has no worker steps.
+
+Run [probe 60](#public-relationship-read) alone in the public phase on a
+fresh scratch job. There is no worker variant.
 
 Run each of the [frame and radial checks](#frame-and-radial-checks) alone.
 Probes 58 and 59 use the collection guard and only the fixtures they need.
@@ -2999,6 +3002,59 @@ leaves `fixture_comparison` inconclusive. A skipped or failed read cannot
 establish absence. A completed plan alone proves no geometry. Keep only
 counts, categories and flags in observations. Keep results separate by
 target.
+
+## Public relationship read
+
+[Probe 60](https://github.com/spatialanalyzer/briosa/issues/616) checks the
+[opt-in read](../operations/relationship-associated-data.md) through the public
+server. Probe 56 recorded a worker observation. It did not exercise this route.
+The plan below has no licensed result yet.
+
+Review the plan without launching or connecting to anything.
+
+```powershell
+& $probe --phase public-api --dry-run --probe 60
+```
+
+1. Obtain separate approval for this check on SpatialAnalyzer `2024.1.0508.5`.
+   Reserve exclusive use and a fresh disposable job. Use a new output directory,
+   the reviewed fixture manifest and the matching confirmation flag from the
+   public phase instructions. Verify the server, tool and harness revisions.
+   Start one matching server with `--Briosa:Security:Operations:Profile=standard`
+   and `--Briosa:SpatialAnalyzer:InteractionMode=Unchanged`. Confirm the activated
+   SDK, connected application and execution readiness on that server.
+2. Confirm the active scratch job before every call and responsiveness after
+   each one. Monitor throughout startup, execution and shutdown. On a license
+   prompt, create `checkpoints\license-prompt-abort.signal`. On any other
+   unexpected prompt, dialog or hang, create `checkpoints\operator-stop.signal`.
+   Do not dismiss a prompt. Once either signal is detected the harness sends,
+   starts and terminates nothing further. It waits at most 30 seconds for
+   pending work. A step still pending has unknown completion. Preserve the
+   record, leave the application untouched and never repeat a stopped step.
+3. Run only `--phase public-api --probe 60`. The nine calls count collections,
+   create one collection, confirm the count rose by one, construct four
+   coplanar points in one group, fit one plane to that group and read the
+   relationship once with `allow_partial_results` set to `true`. The harness
+   sends no association setter. Each control must succeed with MP code 2.
+   Stop if any control fails or the read differs from the expected case.
+4. Only after the harness passes, use the same server and scratch relationship
+   for one packaged CLI `call` and one packaged MCP `briosa_query`. Set
+   `allow_partial_results` to `true` in each request. Apply the same job,
+   responsiveness and stop checks to each tool. Stop before the next call on
+   any discrepancy. Do not retry a call to change its outcome.
+
+For each read, require successful execution with MP code 2 and five ordered
+retrievals. The type must be nonblank and the individual points must have
+target names. Require exactly three refused getters for `point_groups`,
+`point_clouds` and `objects`, all without data. A complete read leaves this
+case unanswered. Both tools must report `output-getters-refused`. The CLI
+must exit with code 0. MCP must name the three unavailable lists and set
+`do_not_retry` to `true`.
+
+Report the package identities, execution, MP code, getter categories and
+limits for this target only. Keep raw tool replies, job data, names, counts
+and the collection guards' local records private. Discovery remains pending
+until the evidence for this release has been reviewed.
 
 ## Recorded sessions
 

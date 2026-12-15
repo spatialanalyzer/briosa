@@ -9,7 +9,8 @@ internal static partial class ProbeCatalog
     public const string AssociatedDataPartialReadProbe = "60";
 
     // One instance each, so that validation can compare a plan's requirements with them.
-    private static readonly ProbeRequirement MpSuccess = WithMpSuccess(null);
+    private static readonly ProbeRequirement MpSuccess = WithMpSuccess(new("no output rows",
+        static (_, outcome) => outcome.Outputs.Count == 0));
     private static readonly ProbeRequirement CountCanRise = WithMpSuccess(new("a retrieved nonnegative collection count that can increase by one",
         static (_, outcome) => AxisEvidence.CanAddCollection(ProbePhase.PublicApi, outcome)));
     private static readonly ProbeRequirement CountRose = WithMpSuccess(new("collection_count increased by exactly one", CollectionCountIncreased));
@@ -118,7 +119,8 @@ internal static class AssociatedDataReply
         [
             string.IsNullOrWhiteSpace(data.RelationshipType) ? "blank" : "nonblank",
             data.IndividualPoints.Count == 0 ? "no-data"
-                : data.IndividualPoints.All(static point => !string.IsNullOrWhiteSpace(point.TargetName)) ? "named" : "unnamed",
+                : data.IndividualPoints.All(static point => point.HasCollectionName && point.HasGroupName &&
+                    !string.IsNullOrWhiteSpace(point.TargetName)) ? "named" : "unnamed",
             List(data.PointGroups.Count), List(data.PointClouds.Count), List(data.Objects.Count)
         ];
         return Observations.Of([

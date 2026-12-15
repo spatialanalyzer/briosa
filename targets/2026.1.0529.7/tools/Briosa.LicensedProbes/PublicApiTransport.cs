@@ -87,11 +87,39 @@ internal sealed class PublicApiTransport : IProbeTransport
             info.SpatialAnalyzerConnectionState != Api.SpatialAnalyzerConnectionState.Connected)
             throw new ProbeRefusedException("server-not-ready-for-mp", identity);
 
+        if (plan.SelectedProbes is [60])
+        {
+            // Probe 60 checks a contract introduced with Server 0.14.0. An older
+            // server can ignore the opt-in and execute a strict read instead.
+            if (info.Compatibility?.Major != 4 || info.Version.ProtocolPackage != "briosa" ||
+                capabilities.ProtocolPackage != "briosa" || capabilities.AdmissionProfile != "standard" ||
+                info.ConfiguredSpatialAnalyzerInteractionMode != Api.ConfiguredSpatialAnalyzerInteractionMode.Unchanged)
+                throw new ProbeRefusedException("partial-read-server-settings-mismatch", identity);
+            if (!MatchesTarget(info.ActivatedSdkIdentity) || !MatchesTarget(info.ConnectedSpatialAnalyzerIdentity) ||
+                info.ConnectedSpatialAnalyzerVersion != ProbeTarget.SpatialAnalyzerTarget ||
+                info.ConnectedSpatialAnalyzerVersionState != (info.ConnectedSpatialAnalyzerIdentity.Source ==
+                    Api.RuntimeIdentityEvidenceSource.RuntimeVerification
+                    ? Api.ConnectedSpatialAnalyzerVersionState.VerifiedMatch
+                    : Api.ConnectedSpatialAnalyzerVersionState.OperatorAttestedMatch) ||
+                info.SpatialAnalyzerExecutionReadinessState != Api.SpatialAnalyzerExecutionReadinessState.ExecutionReady)
+                throw new ProbeRefusedException("server-target-identity-mismatch", identity);
+            if (capabilities.Operations.Any(static operation => operation.Admission != Api.OperationAdmission.Admitted))
+                throw new ProbeRefusedException("probe-operations-not-admitted", identity);
+        }
+
         var admitted = capabilities.Operations.Select(static operation => operation.FullyQualifiedMethod).ToHashSet(StringComparer.Ordinal);
         if (!plan.FullyQualifiedMethods.All(admitted.Contains))
             throw new ProbeRefusedException("probe-operations-not-admitted", identity);
         return identity;
     }
+
+    private static bool MatchesTarget(Api.RuntimeIdentityEvidence? identity) =>
+        identity is
+        {
+            MatchState: Api.RuntimeIdentityMatchState.ExactMatch,
+            Source: Api.RuntimeIdentityEvidenceSource.RuntimeVerification or Api.RuntimeIdentityEvidenceSource.OperatorAttestation,
+            Version: ProbeTarget.SpatialAnalyzerTarget
+        };
 
     private static SessionIdentity ReadIdentity(Api.GetServerInfoResponse info)
     {
