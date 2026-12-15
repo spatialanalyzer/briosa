@@ -398,6 +398,62 @@
         "major": 3,
         "minimumRevision": 0
       }
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2024.1.0508.5",
+      "version": "0.6.0",
+      "sourceRevision": "c9235668a67d69c56d00354a42ef2e5ba141b0ce",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2024.1.0508.5/0.6.0/briosa.2024.1.0508.5.0.6.0.nupkg",
+      "fileName": "briosa.2024.1.0508.5.0.6.0.nupkg",
+      "sha256": "4ff79339612c047f76eae58a76c7a00065f0a51bd090fc83c0a0feb0e9af8b0d",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2026.1.0529.7",
+      "version": "0.6.0",
+      "sourceRevision": "c9235668a67d69c56d00354a42ef2e5ba141b0ce",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2026.1.0529.7/0.6.0/briosa.2026.1.0529.7.0.6.0.nupkg",
+      "fileName": "briosa.2026.1.0529.7.0.6.0.nupkg",
+      "sha256": "137a11ebca294cece696fe695636e4dd8700cd652681037db5a14d596bc67470",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2024.1.0508.5",
+      "version": "0.6.0",
+      "sourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2024.1.0508.5/-/briosa-2024.1.0508.5-0.6.0.tgz",
+      "fileName": "briosa-2024.1.0508.5-0.6.0.tgz",
+      "sha256": "b6a7a46a37285d042279f9d246da51f784e5842da52086024e570d8f34397f47",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2026.1.0529.7",
+      "version": "0.6.0",
+      "sourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2026.1.0529.7/-/briosa-2026.1.0529.7-0.6.0.tgz",
+      "fileName": "briosa-2026.1.0529.7-0.6.0.tgz",
+      "sha256": "1b8d1786ca3f2a4c6452126a8e2bec45ee82f6ddc5595e3a4a95b326295767f1",
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      }
     }
   ],
   "retiredClients": [
@@ -573,14 +629,14 @@
   "fixtureSources": [
     {
       "language": "dotnet",
-      "sourceRevision": "aa206056fd192cde52ed9459007539af653c9a01",
+      "sourceRevision": "c9235668a67d69c56d00354a42ef2e5ba141b0ce",
       "optionalScenarios": [
         "large-result"
       ]
     },
     {
       "language": "js",
-      "sourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
+      "sourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb",
       "optionalScenarios": [
         "large-result"
       ]
@@ -661,6 +717,20 @@
     {
       "language": "py",
       "sourceRevision": "c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "dotnet",
+      "sourceRevision": "aa206056fd192cde52ed9459007539af653c9a01",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "js",
+      "sourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
       "optionalScenarios": [
         "large-result"
       ]

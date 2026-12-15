@@ -6113,6 +6113,14 @@
       {
         "version": "0.5.3",
         "language": "py"
+      },
+      {
+        "version": "0.6.0",
+        "language": "dotnet"
+      },
+      {
+        "version": "0.6.0",
+        "language": "js"
       }
     ],
     "exactTargets": [

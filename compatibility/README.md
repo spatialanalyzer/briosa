@@ -312,7 +312,7 @@ The [JavaScript 0.5.3 packages](https://github.com/spatialanalyzer/briosa-js/act
 from `092f7334` joined the server check on both targets after Server 0.13.0
 was published. Each npm tarball
 matches the corresponding release build byte for byte. The JavaScript
-`0.5.x` jobs now use the fixture at `092f7334`. The conformance scripts and
+`0.5.x` jobs used the fixture at `092f7334` for Server 0.13.1. The conformance scripts and
 scenarios are unchanged. The fixture install picks up the
 [updated dependency lock](https://github.com/spatialanalyzer/briosa-js/issues/69).
 Each job must pass `large-result` exactly once. The earlier fixture at
@@ -344,8 +344,9 @@ and enum values match Server 0.13.0. Each target's
 `descriptor/briosa.protoset` has a new SHA-256 because comments changed in
 three `.proto` files. Server 0.13.1 works with the published 0.5.0, 0.5.1 and
 0.5.2 clients for .NET, JavaScript/TypeScript and Python, and with
-JavaScript/TypeScript and Python 0.5.3 for the same SpatialAnalyzer target. Published
-0.4.0 clients still use Server 0.9.x.
+JavaScript/TypeScript and Python 0.5.3 for the same SpatialAnalyzer target.
+The same server also supports .NET and JavaScript/TypeScript 0.6.0.
+Published 0.4.0 clients still use Server 0.9.x.
 [Server 0.13.1 record](../docs/development/contract-major-3.md#server-0131)
 
 In the [release gate](https://github.com/spatialanalyzer/briosa/actions/runs/49251458364),
@@ -380,12 +381,38 @@ Those 64 results are separate from the 26 jobs in the Server 0.13.1 workflow.
 The [matrix](matrix.json) includes the 26 release reports. It has no
 Python 0.5.3 pair.
 
-The [current inventory](retained-clients.json) plans 28 jobs for pull
-requests and releases. The 22 accepted packages each require `large-result`
-exactly once. The six `0.4.0` jobs still require rejection before launch.
-The Python `0.5.x` jobs now use the fixture at `0c7a1c29`. Its conformance
-scripts, tools and lock files match `c6d4a7ee`, which remains in
-`historicalFixtureSources` for earlier reports.
+The Python 0.5.3 update brought the plan to 28 jobs. The Python `0.5.x`
+jobs use the fixture at `0c7a1c29`. Its conformance scripts, tools and lock
+files match `c6d4a7ee`, which remains in `historicalFixtureSources` for
+earlier reports.
+
+The [.NET 0.6.0 packages](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49400339617)
+from `c9235668` and the
+[JavaScript/TypeScript 0.6.0 packages](https://github.com/spatialanalyzer/briosa-js/actions/runs/49405480644)
+from `9a261b24` retain the 3.0 minimum. Both clients support Server 0.10.0
+through 0.13.1 for the same SpatialAnalyzer release. See the
+[upgrade guidance](../docs/versioning.md) before changing client versions.
+
+The [current inventory](retained-clients.json) plans 32 jobs for pull
+requests and releases, 16 per target. The 26 compatible packages must each
+pass `large-result` exactly once. The six `0.4.0` packages must still reject
+the server before launch. The .NET and JavaScript/TypeScript jobs for
+`0.5.x` and `0.6.0` use the respective 0.6.0 fixtures. Both earlier fixture
+revisions, `aa206056` and `092f7334`, remain in `historicalFixtureSources`
+with their scenario lists.
+
+In a [separate check of the new fixtures](https://github.com/spatialanalyzer/briosa/issues/612#issuecomment-7715432346),
+the three .NET and four JavaScript/TypeScript `0.5.x` packages on each
+target passed all 16 scenarios against the matching Server 0.13.1 simulator.
+In [separate checks of the four published 0.6.0 packages](https://github.com/spatialanalyzer/briosa/issues/612#issuecomment-7720235501),
+each package passed 16 scenarios against Server 0.13.0 and 16 against
+Server 0.13.1 for its target, including one `large-result` pass per run.
+Each rejected Server 0.9.2 before launch.
+
+The 224 passes with earlier clients, 128 passes with the new clients and
+four expected rejections add no tested pairs. The 26 release reports for
+Server 0.13.1 remain unchanged. The matrix lists both 0.6.0 clients in
+`declaredCompatibility` and has no `testedPairs` entry for either version.
 
 Each new tested pair records `expectedCompatibility`. An accepted pair passed
 the fake-SDK scenarios listed in its report; a rejected pair proves
