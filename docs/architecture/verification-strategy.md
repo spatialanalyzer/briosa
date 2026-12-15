@@ -85,9 +85,14 @@ Normal deterministic, repeatable test suites executed locally against the
 **exact packaged server ZIP** and real installed SpatialAnalyzer `2026.1.0529.7`
 and `2024.1.0508.5` instances. Organized into three tiers:
 
-1. **Fast `Silent` regression sweep *(~10–15 min, planned)*:** Runs in a clean
+1. **Fast `Silent` regression sweep *(10–15 min target)*:** Runs in a clean
    disposable job using self-created `B277`-style scratch fixtures under
    `InteractionMode=Silent`, with zero intermediate operator checkpoints.
+   The bounded Server 0.14.0 checks for
+   [SA 2024.1.0508.5](../../targets/2024.1.0508.5/docs/testing/silent-regression.md)
+   and [SA 2026.1.0529.7](../../targets/2026.1.0529.7/docs/testing/silent-regression.md)
+   document the remaining codec gaps. A preview or portable pass supplies
+   no licensed evidence.
    - **Primary coverage goal: 100% of distinct SDK adapter codecs without
      fallbacks.** Every input encoder and output decoder path in
      `SpatialAnalyzerSdkAdapter` must be exercised by at least one

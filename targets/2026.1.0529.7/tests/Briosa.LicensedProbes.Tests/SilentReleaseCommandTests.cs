@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Text.Json;
+using Checks = Briosa.LicensedProbes.Tests.SilentReleasePackageTests;
+using Command = Briosa.LicensedProbes.SilentReleaseCommand;
+
+namespace Briosa.LicensedProbes.Tests;
+
+/// <summary>No live transport, application window or process enumeration in these tests.</summary>
+public sealed class SilentReleaseCommandTests
+{
+    private const string Private = "example-private-job";
+    private const string Another = "2025.1.0101.0";
+    private static string Confirm => "--confirm-licensed-sa" + ProbeTarget.SpatialAnalyzerTarget[..4];
+    private static string[] Arguments(string archive, string output, string digest) =>
+    [
+        "--silent-regression", Confirm, "--confirm-exclusive-use", "--confirm-blank-job",
+        "--zip", archive, "--sha256", digest, "--output-directory", output, "--application-generation", "2",
+        "--sdk-generation", "3", "--restore-sa-interaction-mode", "automatic"
+    ];
+
+    [Fact]
+    public async Task DryRunShowsOnlyThisTargetsStepsAndRestorePrecondition()
+    {
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        using var error = new StringWriter(CultureInfo.InvariantCulture);
+        Assert.Equal(0, await Command.RunAsync(["--silent-regression", "--dry-run"], output, error, CancellationToken.None));
+        Assert.Empty(error.ToString());
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains(ProbeTarget.SpatialAnalyzerTarget, lines[0], StringComparison.Ordinal);
+        Assert.Contains("Dry run only", lines[0], StringComparison.Ordinal);
+        Assert.Equal(SilentRegressionSweep.Steps.Count + 3, lines.Length);
+        Assert.Equal(SilentRegressionSweep.Steps.Select(static step =>
+            FormattableString.Invariant($"{step.Position} {step.OperationId}")), lines[1..^2]);
+        Assert.Contains("override", lines[^2], StringComparison.Ordinal);
+        Assert.Contains("restore", lines[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(Private, output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NeverTreatsAnIncompleteOrCombinedCommandAsLicensed()
+    {
+        var args = Arguments(Path.GetFullPath(Private), Path.GetFullPath("."), new string('F', 64));
+        Assert.Equal(new Command.Launch(args[5], args[7], args[9], 2, 3, false, SaInteractionMode.Automatic), Command.Parse(args));
+        var manual = args.ToArray();
+        manual[15] = "manual";
+        Assert.Equal(new Command.Launch(args[5], args[7], args[9], 2, 3, true, SaInteractionMode.Manual),
+            Command.Parse([.. manual, "--allow-attested-sdk"]));
+        for (var index = 0; index < args.Length; index++)
+        {
+            Assert.Null(Command.Parse([.. args[..index], .. args[(index + 1)..]]));
+            var mutation = args.ToArray();
+            mutation[index] = index == 1 ? "--confirm-licensed-sa2025" : "invalid";
+            Assert.Null(Command.Parse(mutation));
+        }
+
+        foreach (var value in new[] { "0", "-1", "+3", "2147483648", "4 ", " 7", "٢" })
+        {
+            foreach (var index in new[] { 11, 13 })
+            {
+                var mutation = args.ToArray();
+                mutation[index] = value;
+                Assert.Null(Command.Parse(mutation));
+            }
+        }
+        foreach (var tail in new[] { "--dry-run", "--phase", "--probe", "--confirm-exclusive-use", "silent" })
+        {
+            Assert.Null(Command.Parse([.. args, tail]));
+            Assert.Null(Command.Parse([.. args, "--allow-attested-sdk", tail]));
+        }
+
+        using var errors = new StringWriter(CultureInfo.InvariantCulture);
+        Assert.Equal(2, await Command.RunAsync([.. args, "--dry-run"], TextWriter.Null, errors, CancellationToken.None));
+        Assert.Equal(2, await Command.RunAsync([Command.Option, "--dry-run", "--probe", "60"], TextWriter.Null, errors,
+            CancellationToken.None));
+        Assert.DoesNotContain(Private, errors.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsumesTheDirectoryOnceAndRecordsOnlyFixedDecisions()
+    {
+        using var fixture = new Folder();
+        var options = fixture.Options;
+        var sends = 0;
+        var peer = new SilentReleaseSessionPeer();
+        async Task<SilentReleaseResult> Submit(SilentReleaseConnection expected, Func<bool> stop,
+            Action<SilentRegressionRecord> progress, CancellationToken token)
+        {
+            sends++;
+            Assert.False(stop());
+            Assert.True(token.CanBeCanceled);
+            Assert.False(expected.AllowAttestedSdk);
+            Assert.Equal(SaInteractionMode.Automatic, expected.RestoreMode);
+            Assert.Equal(fixture.Options.Digest, expected.Package.Sha256);
+            Assert.Equal(SilentReleasePackage.HarnessRevision, expected.Package.Revision);
+            Assert.True(File.Exists(fixture.Marker));
+            Assert.False(File.Exists(fixture.Record));
+            Assert.Equal(3, await fixture.LaunchAsync(options, Never, token));
+            // Replace the release identity with the checked-in peer's simulated build coordinates.
+            return await new SilentReleaseSession(peer,
+                expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, progress, token).RunAsync();
+        }
+
+        Assert.Equal(0, await fixture.LaunchAsync(options with { Directory = options.Directory.Replace('\\', '/') + "/" }, Submit));
+        Assert.Equal(1, peer.RestoreCalls);
+        Assert.Equal(3, await fixture.LaunchAsync(options, Submit));
+        Assert.Equal(1, sends);
+
+        var content = await File.ReadAllTextAsync(fixture.Record);
+        using var document = JsonDocument.Parse(content);
+        var record = document.RootElement;
+        Assert.True(record.GetProperty("passed").GetBoolean());
+        Assert.Equal(SilentReleasePackage.HarnessRevision, record.GetProperty("revision").GetString());
+        Assert.Equal(SilentReleasePackage.Target, record.GetProperty("target").GetString());
+        Assert.Equal(options.Digest, record.GetProperty("zip_sha256").GetString());
+        Assert.Equal("Accepted", record.GetProperty("restore").GetString());
+        Assert.Equal("RuntimeVerification", record.GetProperty("activated_sdk").GetString());
+        Assert.Equal("RuntimeVerification", record.GetProperty("connected_sa").GetString());
+        Assert.Equal("Silent", record.GetProperty("configured_mode").GetString());
+        var steps = record.GetProperty("steps").EnumerateArray().ToArray();
+        Assert.Equal(SilentRegressionSweep.Steps.Select(static s => s.OperationId),
+            steps.Select(static step => step.GetProperty("operation").GetString()));
+        Assert.All(steps, static step => Assert.Equal(3, step.EnumerateObject().Count()));
+        fixture.CheckPrivacy(content);
+    }
+
+    [Fact]
+    public async Task NoConnectionBeforeValidPackageAndUnusedOutput()
+    {
+        using var fixture = new Folder();
+        var options = fixture.Options;
+        var attempts = 0;
+        Task<SilentReleaseResult> Refuse(SilentReleaseConnection _, Func<bool> __,
+            Action<SilentRegressionRecord> ___, CancellationToken ____)
+        {
+            attempts++;
+            return Task.FromResult(Complete());
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        Assert.Equal(3, await fixture.LaunchAsync(options, Refuse, cancelled.Token));
+        Assert.Equal(3, await fixture.LaunchAsync(options with { Digest = new string('0', 64) }, Refuse));
+        Assert.Equal(3, await fixture.LaunchAsync(options with { Archive = options.Directory }, Refuse));
+        Assert.Equal(3, await fixture.LaunchAsync(options with { Directory = Path.Combine(options.Directory, "missing") }, Refuse));
+        var prior = Path.Combine(options.Directory, "prior");
+        await File.WriteAllTextAsync(prior, Private);
+        Assert.Equal(3, await fixture.LaunchAsync(options, Refuse));
+        Assert.Equal(Private, await File.ReadAllTextAsync(prior));
+        Assert.Equal(0, attempts);
+        Assert.False(File.Exists(fixture.Marker));
+        Assert.False(File.Exists(fixture.Record));
+        fixture.CheckPrivacy();
+    }
+
+    [Theory]
+    [InlineData("signal")]
+    [InlineData("cancellation")]
+    [InlineData("record already present")]
+    [InlineData("throwing")]
+    public async Task StopNeverAuthorizesAnotherRunOrOverwritesEvidence(string reason)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        var attempts = 0;
+        bool? observed = null;
+        async Task<SilentReleaseResult> Submit(SilentReleaseConnection _, Func<bool> stop,
+            Action<SilentRegressionRecord> __, CancellationToken ___)
+        {
+            attempts++;
+            switch (reason)
+            {
+                case "signal":
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Options.Directory, "stop"), Private, CancellationToken.None);
+                    break;
+                case "cancellation":
+                    await cancellation.CancelAsync();
+                    break;
+                case "record already present":
+                    await File.WriteAllTextAsync(fixture.Record, Private, CancellationToken.None);
+                    break;
+                default:
+                    throw new IOException(Private);
+            }
+            observed = stop();
+            return Complete();
+        }
+
+        Assert.Equal(3, await fixture.LaunchAsync(fixture.Options, Submit, cancellation.Token));
+        Assert.True(File.Exists(fixture.Marker));
+        Assert.Equal(3, await fixture.LaunchAsync(fixture.Options, Submit));
+        Assert.Equal(1, attempts);
+        if (reason != "throwing")
+        {
+            Assert.True(observed);
+            var content = await File.ReadAllTextAsync(fixture.Record);
+            if (reason == "record already present")
+                Assert.Equal(Private, content);
+            else
+            {
+                using var document = JsonDocument.Parse(content);
+                Assert.False(document.RootElement.GetProperty("passed").GetBoolean());
+                Assert.Equal("Accepted", document.RootElement.GetProperty("restore").GetString());
+            }
+        }
+        fixture.CheckPrivacy();
+    }
+
+    [Fact]
+    public void AcceptanceNeedsEveryStepInOrderOnTheRightTargetAndTheRestore()
+    {
+        var result = Complete();
+        Assert.True(result.Passed);
+        Assert.False((result with { Stopped = true }).Passed);
+        Assert.False((result with { SdkEvidence = null }).Passed);
+        Assert.False((result with { Restore = SilentRegressionDecision.OutcomeUnknown }).Passed);
+        Assert.False((result with { Sweep = null }).Passed);
+        var sweep = result.Sweep!;
+        var records = sweep.Records;
+        Assert.False((result with { Sweep = sweep with { SpatialAnalyzerTarget = Another } }).Passed);
+        Assert.False((result with { Sweep = sweep with { Records = [] } }).Passed);
+        Assert.False((result with { Sweep = sweep with { Records = [records[1], .. records.Skip(1)] } }).Passed);
+        var missing = records[0] with { Decision = SilentRegressionDecision.NotReached };
+        Assert.False((result with { Sweep = sweep with { Records = [missing, .. records.Skip(1)] } }).Passed);
+    }
+
+    private static SilentReleaseResult Complete() => new("complete", RuntimeIdentityEvidenceSource.RuntimeVerification,
+        new(ProbeTarget.SpatialAnalyzerTarget, SilentRegressionDecision.Accepted,
+            [.. SilentRegressionSweep.Steps.Select(static step => new SilentRegressionRecord(step, SilentRegressionDecision.Accepted))]),
+        SilentRegressionDecision.Accepted, false);
+
+    private static Task<SilentReleaseResult> Never(SilentReleaseConnection _, Func<bool> __,
+        Action<SilentRegressionRecord> ___, CancellationToken ____) => throw new InvalidOperationException(Private);
+
+    private sealed class Folder : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory(Private);
+        private readonly StringWriter _output = new(CultureInfo.InvariantCulture);
+        private readonly StringWriter _errors = new(CultureInfo.InvariantCulture);
+
+        public Folder()
+        {
+            var name = Path.Combine(_root.FullName, "example.zip");
+            var output = _root.CreateSubdirectory("evidence");
+            var bytes = Checks.Archive();
+            File.WriteAllBytes(name, bytes);
+            Options = Assert.IsType<Command.Launch>(Command.Parse(Arguments(name, output.FullName, Checks.Digest(bytes))));
+        }
+
+        public Command.Launch Options { get; }
+        public string Marker => Path.Combine(Options.Directory, Command.Marker);
+        public string Record => Path.Combine(Options.Directory, Command.RecordName);
+
+        public Task<int> LaunchAsync(Command.Launch options, Command.Connect connect, CancellationToken token = default) =>
+            Command.RunReservedAsync(options, _output, _errors, connect, token);
+
+        public void CheckPrivacy(string data = "")
+        {
+            var text = _output.ToString() + _errors + data;
+            Assert.DoesNotContain(Private, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(SilentRegressionFailures.PrivateText, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(_root.FullName, text, StringComparison.Ordinal);
+        }
+
+        public void Dispose()
+        {
+            _output.Dispose();
+            _errors.Dispose();
+            _root.Delete(recursive: true);
+        }
+    }
+}
