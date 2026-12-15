@@ -125,8 +125,8 @@ internal sealed class ProbePlan
         [.. Steps.Select(static step => step.Operation.FullyQualifiedMethod).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The usual public plan includes device operations. The isolated
-    /// single-object check needs only the standard profile and one override.
+    /// The usual public plan includes device operations. The isolated public
+    /// checks need only the standard profile and any override their steps require.
     /// </summary>
     public const string ServerAdmissionProfile = "device";
 
@@ -140,7 +140,8 @@ internal sealed class ProbePlan
     /// </summary>
     public IReadOnlyList<string> ServerAdmissionArguments => CreateServerAdmissionArguments(
         [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))],
-        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe)
+        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe)
             ? OperationAdmissionProfile.Standard.Name
             : ServerAdmissionProfile);
 
@@ -179,9 +180,26 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("Run each axis check alone on a fresh scratch job.");
         }
 
-        var catalog = SelectSteps(phase, axisCheck
-            ? ProbeCatalog.CreateAxisCheck(phase)
-            : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
+        var partialRead = selected.Contains(60);
+        if (partialRead && selected.Count != 1)
+        {
+            throw new ProbeUsageException("Run the public associated data read alone (--probe 60) on a fresh scratch job.");
+        }
+
+        var unsignedRadialCheck = selected.Contains(61);
+        if (unsignedRadialCheck && selected.Count != 1)
+        {
+            throw new ProbeUsageException($"Run the unsigned radial check alone (--probe {ProbeCatalog.UnsignedRadialProbe}) on a fresh scratch job.");
+        }
+
+        var available = selected switch
+        {
+            [58 or 59] => ProbeCatalog.CreateAxisCheck(phase),
+            [60] when phase == ProbePhase.PublicApi => ProbeCatalog.CreateAssociatedDataPartialRead(),
+            [61] => ProbeCatalog.CreateUnsignedRadialCheck(phase),
+            _ => ProbeCatalog.Create(phase, manifest, interactionMode)
+        };
+        var catalog = SelectSteps(phase, available, selected);
         Validate(phase, catalog);
 
         // The stall leaves no step to restore another mode afterwards, and #313 asks for SA in Manual.
@@ -511,6 +529,16 @@ internal sealed class ProbePlan
             ProbeCatalog.ValidateAxisCheck(phase, steps);
         }
 
+        if (steps.Any(static step => step.Probe == ProbeCatalog.AssociatedDataPartialReadProbe))
+        {
+            ProbeCatalog.ValidateAssociatedDataPartialRead(phase, steps);
+        }
+
+        if (steps.Any(static step => step.Probe == ProbeCatalog.UnsignedRadialProbe))
+        {
+            ProbeCatalog.ValidateUnsignedRadialCheck(phase, steps);
+        }
+
         // A stall step ends its run on purpose (#313): it is the plan's only stall and its
         // last step, so nothing can ever be sent after a stall.
         Require(steps.Count(static step => step.ExpectedStall is not null) <= 1 && steps.Take(steps.Count - 1).All(static step => step.ExpectedStall is null),
@@ -596,7 +624,7 @@ internal sealed class ProbePlan
             {
                 Require(!step.Operation.IsDestructive && step.DestructiveTarget is null,
                     $"Step '{step.Id}' is destructive; the worker phase never runs destructive operations.");
-                Require(!step.RequiresOperator, $"Step '{step.Id}' needs an operator; the worker phase is unattended.");
+                Require(!step.RequiresOperator, $"Step '{step.Id}' needs an operator; the worker phase cannot run an interactive MP step.");
             }
 
             if (step.Kind != ProbeStepKind.Probe)
@@ -665,15 +693,18 @@ internal sealed class ProbePlan
             // two reviewed operations and labels, and only after the shipped sequence of the same
             // operation, with the same axis, ran in the same plan as its control. Applying the
             // variant above already refused a shipped axis that is not of the other family.
+            // Probe 61 sends no signed name at all: the check of its whole plan above replaces
+            // that control.
             if (step.Variant.SentAxisNameFamily is { } sentFamily)
             {
                 Require(AxisNameVariationApproved(command.OperationId, step.Variant),
                     $"Step '{step.Id}' sends another axis name outside the reviewed operations and labels.");
                 var shippedAxis = CommandVariant.AxisNameOf(step.ShippedCommand, step.Variant.ArgumentLabel!);
                 Require(shippedAxis is { } shipped && shipped.Family != sentFamily &&
+                    (step.Probe == ProbeCatalog.UnsignedRadialProbe ||
                     step.Prerequisites.Any(prerequisite => byId[prerequisite].Variant.Kind == VariantKind.Shipped &&
                         string.Equals(byId[prerequisite].ShippedCommand.OperationId, command.OperationId, StringComparison.Ordinal) &&
-                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis),
+                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis)),
                     $"Step '{step.Id}' sends another axis name without the shipped sequence of the same operation and axis as an earlier control.");
             }
 
@@ -958,6 +989,8 @@ internal sealed class ProbePlan
         if (SelectedProbes.Count > 0)
         {
             text.Append(SelectionStatement(SelectedProbes)).Append(".\n");
+            if (Phase == ProbePhase.Worker && SelectedProbes.Any(static number => number is 51 or 59))
+                text.Append("Historical dry run only. Never replay the interrupted signed radial trial.\n");
         }
 
         if (MissingFixtures.Count > 0)
@@ -1029,13 +1062,14 @@ internal sealed class ProbePlan
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
         }
 
-        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
+        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe or ProbeCatalog.UnsignedRadialProbe))
         {
             text.Append(CultureInfo.InvariantCulture,
                 $"Run alone on a fresh disposable job. Never dismiss a dialog. In the output directory, create " +
                 $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.LicenseAbortFileName} for a license prompt or " +
                 $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName} for other unexpected prompts, dialogs or hangs. " +
-                $"Once a stop is detected, nothing more is sent. After an operator stop the harness waits at most " +
+                $"Once a stop is detected, nothing more is sent. After either signal the harness waits at most " +
                 $"{OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s for a pending step, then records unknown completion if still pending. " +
                 $"Never replay a stopped step.\n");
         }
@@ -1179,14 +1213,19 @@ internal sealed class ProbePlan
                     $"      OPERATOR ANSWER REQUIRED after the result: {requiredDetail}; any other answer stops the run\n");
             }
 
-            if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
+            if (step.ChecksScratchJob)
+            {
+                text.Append("      CHECKPOINT before dispatch: confirm the active scratch job, a responsive application and no prompt or dialog\n")
+                    .Append("      CHECKPOINT after the result: confirm the active scratch job and responsiveness again before continuing\n");
+            }
+            else if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
                 text.Append(step.Probe == ProbeCatalog.SingleObjectSelectProbe
                     ? "      CHECKPOINT before dispatch: confirm the plane in the correct scratch job is visible, SA is clear and you are ready to select it\n"
                     : "      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
             }
 
-            if (step.Checkpoints.HasFlag(OperatorCheckpoint.After))
+            if (!step.ChecksScratchJob && step.Checkpoints.HasFlag(OperatorCheckpoint.After))
             {
                 text.Append(ProbeCatalog.IsSessionSix(step)
                     ? "      CHECKPOINT after the result: the operator answers; a dialog or prompt is never dismissed, it is signalled with the operator's stop file\n"

@@ -51,7 +51,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         Write($"LICENSE PROMPT: if SpatialAnalyzer shows one at any time, create {DirectoryName}\\{LicenseAbortFileName} " +
             "inside the --output-directory folder. The harness stops at its next check of the signal, not when the file " +
             "appears: an action whose check had already passed may still be sent, and nothing already sent is recalled. " +
-            "After that check nothing more is sent, started or terminated, not even a graceful stop. Ctrl+C instead " +
+            "After that check nothing more is sent, started or terminated. The same bounded wait applies to both signals. Ctrl+C instead " +
             "cancels and lets the run clean up.");
 
         // The wait for a step in flight is never longer than the operator's own timeout.
@@ -61,7 +61,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             $"OPERATOR STOP: for other unexpected prompts, dialogs or hangs, do not click, type or " +
             $"dismiss anything and copy no text: create {DirectoryName}\\{OperatorStopFileName} inside the --output-directory folder. " +
             $"The harness looks for it while it starts, before each step is sent, while a step is pending, while a checkpoint waits and during shutdown. From then on " +
-            $"nothing more is sent, started or terminated. A step in flight is waited for at most {pendingWait.TotalSeconds:0.###} s: " +
+            $"nothing more is sent, started or terminated. After either signal the harness waits at most {pendingWait.TotalSeconds:0.###} s for pending startup or a step: " +
             $"if it returns, its own outcome is recorded; if not, its completion is recorded as unknown. It is never sent again."));
     }
 
@@ -98,15 +98,26 @@ internal sealed class FileOperatorConsole : IOperatorConsole
     {
         ArgumentNullException.ThrowIfNull(step);
         var name = string.Create(CultureInfo.InvariantCulture, $"{++_sequence:D3}-{step.Id}-{TimingName(timing)}");
-        var response = Path.Combine(_directory, name + ResponseSuffix);
+        // A numbered file alone can be answered before the operator sees
+        // the request. Reveal this checkpoint's unique name in its request.
+        var scratch = step.ChecksScratchJob;
+        var responseName = scratch ? $"{name}-{Guid.NewGuid():N}{ResponseSuffix}" : name + ResponseSuffix;
+        var response = Path.Combine(_directory, responseName);
+        var started = _clock.GetTimestamp();
         try
         {
             Directory.CreateDirectory(_directory);
+            if (scratch && Directory.EnumerateFileSystemEntries(_directory, name + "*" + ResponseSuffix).Any())
+            {
+                Write($"OPERATOR CHECKPOINT {name}: a response predates the request. Nothing more is sent.");
+                return null;
+            }
+
             var request = new StreamWriter(
                 new FileStream(Path.Combine(_directory, name + RequestSuffix), FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(false));
             await using (request.ConfigureAwait(false))
             {
-                await request.WriteAsync(Instruction(step, timing)).ConfigureAwait(false);
+                await request.WriteAsync(Instruction(step, timing, responseName)).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -118,8 +129,10 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             return null;
         }
 
-        Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. " +
-            $"Write one line to {name}{ResponseSuffix}: {(ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.");
+        var instruction = scratch
+            ? $"Follow the request, close the temporary file and rename it to {responseName}."
+            : $"Write one line to {responseName}: {(ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.";
+        Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. {instruction}");
         var deadline = _clock.GetUtcNow() + _timeout;
         var refused = 0;
         while (true)
@@ -137,7 +150,34 @@ internal sealed class FileOperatorConsole : IOperatorConsole
                 return null;
             }
 
-            if (TryRead(response, out var text))
+            if (scratch)
+            {
+                var answer = _clock.GetElapsedTime(started) < _timeout ? ReadScratchAnswer(response) : null;
+                // A poll or the read itself can overrun the deadline. A late
+                // answer cannot release a call, even if the wall clock moves.
+                if (LicenseAbort.Raised)
+                    return OperatorObservationText.LicensePromptAbort;
+                if (OperatorStop.Raised || cancellationToken.IsCancellationRequested)
+                    return null;
+                if (_clock.GetElapsedTime(started) >= _timeout)
+                {
+                    Write($"OPERATOR CHECKPOINT {name}: not answered in time. Nothing more is sent.");
+                    return null;
+                }
+
+                if (answer is not null)
+                {
+                    if (!OperatorObservationText.TryNormalize(answer, step, timing, out var observation))
+                    {
+                        Write($"OPERATOR CHECKPOINT {name}: scratch job not confirmed. Nothing more is sent.");
+                        return null;
+                    }
+
+                    Write($"OPERATOR CHECKPOINT {name}: recorded.");
+                    return observation;
+                }
+            }
+            else if (TryRead(response, out var text))
             {
                 if (OperatorObservationText.TryNormalize(text, step, timing, out var observation))
                 {
@@ -155,7 +195,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
                 }
             }
 
-            if (_clock.GetUtcNow() >= deadline)
+            if (!scratch && _clock.GetUtcNow() >= deadline)
             {
                 Write($"OPERATOR CHECKPOINT {name}: not answered in time; nothing more is sent.");
                 return null;
@@ -163,7 +203,10 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 
             try
             {
-                await Task.Delay(_pollInterval, _clock, cancellationToken).ConfigureAwait(false);
+                var remaining = scratch ? _timeout - _clock.GetElapsedTime(started) : _pollInterval;
+                if (remaining <= TimeSpan.Zero)
+                    continue;
+                await Task.Delay(remaining < _pollInterval ? remaining : _pollInterval, _clock, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -175,17 +218,24 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 
     internal static string TimingName(OperatorCheckpoint timing) => timing == OperatorCheckpoint.Before ? "before" : "after";
 
-    private static string Instruction(ProbeStep step, OperatorCheckpoint timing)
+    private static string Instruction(ProbeStep step, OperatorCheckpoint timing, string responseName)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"Step {step.Id} (probe {step.Probe}): {step.Purpose}\n");
 
         // Session 6 (#573): the operator never dismisses a dialog for the harness. Anything that
         // blocks is signalled, and the run stops with SpatialAnalyzer left as it is.
-        if (ProbeCatalog.IsSessionSix(step))
+        if (step.ChecksScratchJob || ProbeCatalog.IsSessionSix(step))
         {
             var beforeSelection = step.Probe == ProbeCatalog.SingleObjectSelectProbe && timing == OperatorCheckpoint.Before;
-            if (beforeSelection)
+            if (step.ChecksScratchJob)
+            {
+                text.Append(timing == OperatorCheckpoint.Before ? "Before dispatch, " : "After the result, ")
+                    .Append("confirm that the active scratch job is still the one reserved for this run. ")
+                    .Append("Answer none only when SpatialAnalyzer is responsive with no prompt or dialog. ")
+                    .Append("If the job is wrong or uncertain, signal an operator stop.\n");
+            }
+            else if (beforeSelection)
             {
                 text.Append(CultureInfo.InvariantCulture,
                     $"Check the correct scratch job is open and plane {FixtureNames.Collection}::{FixtureNames.PlaneA} is visible. " +
@@ -208,7 +258,16 @@ internal sealed class FileOperatorConsole : IOperatorConsole
                 text.Append("Only after you answer none, expect one selection prompt. Select only that plane. Stop for any other prompt.\n");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"Write one line to the matching {ResponseSuffix} file. {OperatorObservationText.RuleFor(step)}\n");
+            if (step.ChecksScratchJob)
+            {
+                text.Append("Write a single UTF-8 line in a temporary file here, close it, then rename it to the name below. ")
+                    .Append(OperatorObservationText.RuleFor(step)).Append('\n')
+                    .Append("Response file: ").Append(responseName).Append('\n');
+            }
+            else
+            {
+                text.Append(CultureInfo.InvariantCulture, $"Write one line to the matching {ResponseSuffix} file. {OperatorObservationText.RuleFor(step)}\n");
+            }
             return text.ToString();
         }
 
@@ -230,6 +289,33 @@ internal sealed class FileOperatorConsole : IOperatorConsole
             .Append("license-prompt-abort, and nothing more is sent.\n");
         text.Append(CultureInfo.InvariantCulture, $"Then write one line to the matching {ResponseSuffix} file. {OperatorObservationText.Rule}\n");
         return text.ToString();
+    }
+
+    // Null means no answer yet. A file that exists but cannot be read
+    // counts as an invalid answer so the session can keep the step result.
+    private static string? ReadScratchAnswer(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // Even the longest valid answer with a UTF-8 BOM and CRLF fits.
+            Span<byte> bytes = stackalloc byte[32];
+            var length = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            if (length == bytes.Length)
+                return string.Empty;
+            var content = bytes[..length];
+            if (content.StartsWith(Encoding.UTF8.Preamble))
+                content = content[Encoding.UTF8.Preamble.Length..];
+            return Encoding.UTF8.GetString(content);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
     }
 
     private static bool TryRead(string path, out string text)
@@ -288,7 +374,8 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 /// consult this one object at fixed points: before a transport starts, immediately before the
 /// worker is launched, before each public call, after a worker frame is serialized and
 /// immediately before its first byte is written, immediately before a fallback termination,
-/// and in disposal. The cutoff is the next such check, not the moment the file appears.
+/// and in disposal. The session also polls during startup and pending steps. After either
+/// signal it waits at most 30 seconds for pending work, subject to an earlier timeout.
 /// </summary>
 internal sealed class LicenseAbortSignal
 {
@@ -454,7 +541,9 @@ internal static class OperatorObservationText
         "highlights-1-first, highlights-1-second or highlights-2, separated by a single space. Nothing else is accepted.";
 
     /// <summary>The rule a checkpoint of this step states to the operator.</summary>
-    public static string RuleFor(ProbeStep step) => ProbeCatalog.IsSessionSix(step) ? SessionSixRule : Rule;
+    public static string RuleFor(ProbeStep step) => step.ChecksScratchJob
+        ? "Write none or license-prompt-abort. Nothing else is accepted."
+        : ProbeCatalog.IsSessionSix(step) ? SessionSixRule : Rule;
 
     public static bool TryNormalize(string raw, out string observation)
     {
@@ -493,6 +582,16 @@ internal static class OperatorObservationText
     public static bool TryNormalize(string raw, ProbeStep step, OperatorCheckpoint timing, out string observation)
     {
         ArgumentNullException.ThrowIfNull(step);
+        if (step.ChecksScratchJob)
+        {
+            ArgumentNullException.ThrowIfNull(raw);
+            var line = raw.EndsWith("\r\n", StringComparison.Ordinal) ? raw[..^2] : raw.EndsWith('\n') ? raw[..^1] : raw;
+            observation = line.Equals(None, StringComparison.OrdinalIgnoreCase) ? None
+                : line.Equals(LicensePromptAbort, StringComparison.OrdinalIgnoreCase) ? LicensePromptAbort
+                : string.Empty;
+            return observation.Length != 0;
+        }
+
         if (!TryNormalize(raw, out observation))
         {
             return false;

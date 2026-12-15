@@ -19,9 +19,9 @@ namespace Briosa.LicensedProbes;
 /// before any probe. Its readiness probe also reads the connected SpatialAnalyzer
 /// version, and the harness, like the server, accepts the worker's armed reply
 /// only when that evidence satisfies the exact-target rule. The harness sends
-/// each command once, never retries, and terminates the worker after an unknown
-/// outcome instead of replaying. Like the
-/// server supervisor, it checks for a SpatialAnalyzer modal dialog when a step's
+/// each command once and never retries. After an unknown outcome it normally
+/// terminates the worker. Probe 61 leaves it alone for operator review.
+/// Like the server supervisor, it checks for a SpatialAnalyzer modal dialog when a step's
 /// deadline elapses (#313), with the server's own detector. Once it sees either stop
 /// signal it launches, sends and terminates nothing more. Disposal then only releases
 /// the harness's own handles, without even a graceful stop.
@@ -46,6 +46,7 @@ internal sealed class WorkerTransport : IProbeTransport
     private CountingStream? _counter;
     private WorkerControlChannel? _channel;
     private Process? _process;
+    private Func<Task> _terminateWorker;
     private bool _faulted;
     private bool _abandoned;
 
@@ -64,6 +65,7 @@ internal sealed class WorkerTransport : IProbeTransport
         _workerPath = workerPath;
         _stepTimeout = stepTimeout;
         _census = census;
+        _terminateWorker = TerminateAsync;
         _modalDialogOpen = modalDialogOpen;
         _matchingConnectedSaAttestation = matchingConnectedSaAttestation;
     }
@@ -165,8 +167,7 @@ internal sealed class WorkerTransport : IProbeTransport
             // The channel reads through a byte counter, so each frame's size is known (#402),
             // and writes through it, so both stop signals are checked once more after a frame is
             // serialized and immediately before its first byte reaches the pipe.
-            _counter = new CountingStream(_pipe, ThrowIfAbandoning);
-            _channel = new WorkerControlChannel(_counter, leaveOpen: true);
+            OpenChannel(_pipe, TerminateAsync);
             var ready = await ReceiveAsync(StartupTimeout, cancellationToken).ConfigureAwait(false);
             if (ready.Kind != WorkerControlMessageKind.Ready || ready.ProcessId != _process.Id)
                 throw new ProbeRefusedException("worker-ready-invalid");
@@ -229,12 +230,23 @@ internal sealed class WorkerTransport : IProbeTransport
         }
     }
 
+    // The transport owns the channel. Portable tests provide an in-memory peer and
+    // a termination recorder in place of the launched worker.
+    internal void OpenChannel(Stream stream, Func<Task> terminateWorker)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(terminateWorker);
+        _counter = new CountingStream(stream, ThrowIfAbandoning);
+        _channel = new WorkerControlChannel(_counter, leaveOpen: true);
+        _terminateWorker = terminateWorker;
+    }
+
     public async Task<ProbeOutcome> ExecuteAsync(ProbeStep step, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(step);
         if (Abandoning())
         {
-            return ProbeOutcome.Refused(_signals.Reason);
+            return ProbeOutcome.Refused(_faulted && !_signals.Raised ? "worker-transport-faulted" : _signals.Reason);
         }
 
         if (_faulted || _channel is null)
@@ -256,11 +268,10 @@ internal sealed class WorkerTransport : IProbeTransport
                 : ProbeOutcome.Unknown("worker:invalid-response", "worker-response-invalid");
 
             // ExecuteStep false or a missing MP result leaves completion unknown even
-            // though the worker answered. Like any unknown outcome, the worker is
-            // terminated rather than reused.
+            // though the worker answered. Never reuse it after an unknown outcome.
             if (outcome.CompletionUnknown)
             {
-                await FaultAsync().ConfigureAwait(false);
+                await FaultAsync(step).ConfigureAwait(false);
             }
 
             return outcome;
@@ -280,12 +291,12 @@ internal sealed class WorkerTransport : IProbeTransport
         {
             // The dialog is observed while the stalled worker still runs, as the server does.
             var diagnosticCode = StalledStepDiagnostic(_modalDialogOpen);
-            await FaultAsync().ConfigureAwait(false);
+            await FaultAsync(step).ConfigureAwait(false);
             return ProbeOutcome.Unknown(TimeoutTransport, diagnosticCode);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
-            await FaultAsync().ConfigureAwait(false);
+            await FaultAsync(step).ConfigureAwait(false);
             return ProbeOutcome.Unknown("worker:channel-lost", "worker-channel-lost");
         }
     }
@@ -332,7 +343,7 @@ internal sealed class WorkerTransport : IProbeTransport
             }
         }
 
-        await TerminateAsync().ConfigureAwait(false);
+        await _terminateWorker().ConfigureAwait(false);
         await ReleaseAsync().ConfigureAwait(false);
     }
 
@@ -380,10 +391,18 @@ internal sealed class WorkerTransport : IProbeTransport
         return await _channel!.ReceiveAsync(bounded.Token).ConfigureAwait(false);
     }
 
-    private async Task FaultAsync()
+    private async Task FaultAsync(ProbeStep step)
     {
         _faulted = true;
-        await TerminateAsync().ConfigureAwait(false);
+        if (step.Probe == ProbeCatalog.UnsignedRadialProbe)
+        {
+            // A prompt can still be open. The session cannot abandon this transport
+            // until we return, so latch the stop before any fallback termination.
+            Abandon();
+            return;
+        }
+
+        await _terminateWorker().ConfigureAwait(false);
     }
 
     // Like the server watchdog, a worker with an unknown in-flight call is

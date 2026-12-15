@@ -154,6 +154,282 @@ public sealed class OperatorCheckpointTests : IDisposable
         Assert.DoesNotContain("**Interaction mode.**", ProbeRecorder.ToMarkdown(without), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(60, true)]
+    [InlineData(60, false)]
+    [InlineData(61, true)]
+    [InlineData(61, false)]
+    public async Task ScratchJobCheckAcceptsOnlyAFreshConfirmationOrALicenseStop(int probe, bool before)
+    {
+        var phase = probe == 60 ? ProbePhase.PublicApi : ProbePhase.Worker;
+        var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [probe]);
+        var timing = before ? OperatorCheckpoint.Before : OperatorCheckpoint.After;
+        foreach (var step in plan.Steps)
+        {
+            foreach (var invalid in new[] { "dialog-seen", "dialog-dismissed", "none registry-2", "none highlights-0", "none\nnone" })
+                Assert.False(OperatorObservationText.TryNormalize(invalid, step, timing, out _));
+            Assert.True(OperatorObservationText.TryNormalize("license-prompt-abort", step, timing, out var abort));
+            Assert.Equal("license-prompt-abort", abort);
+        }
+
+        var first = plan.Steps[0];
+        var prefix = Path.Combine(_root, $"001-{first.Id}-{FileOperatorConsole.TimingName(timing)}");
+        var request = prefix + FileOperatorConsole.RequestSuffix;
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            var instruction = File.ReadAllText(request);
+            Assert.Contains("active scratch job", instruction, StringComparison.Ordinal);
+            Assert.Contains("responsive", instruction, StringComparison.Ordinal);
+            Assert.DoesNotContain("dialog-dismissed", instruction, StringComparison.Ordinal);
+            File.WriteAllText(RequestedResponse(prefix), "none");
+            return true;
+        });
+        var console = NewConsole(output, TimeSpan.FromSeconds(2), clock);
+        Assert.Equal("none", await console.CheckpointAsync(first, timing, CancellationToken.None));
+        clock.AssertAllActionsCompleted();
+        Assert.DoesNotContain("dialog-dismissed", output.ToString(), StringComparison.Ordinal);
+
+        var stale = Path.Combine(_root, $"002-{first.Id}-{FileOperatorConsole.TimingName(timing)}");
+        await File.WriteAllTextAsync(stale + FileOperatorConsole.ResponseSuffix, "none");
+        Assert.Null(await console.CheckpointAsync(first, timing, CancellationToken.None));
+        Assert.False(File.Exists(stale + FileOperatorConsole.RequestSuffix));
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task WrongScratchJobAnswerStopsWithoutASecondAttempt(int probe)
+    {
+        var phase = probe == 60 ? ProbePhase.PublicApi : ProbePhase.Worker;
+        var step = ProbePlan.Create(phase, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [probe]).Steps[^1];
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            var response = RequestedResponse(Path.Combine(_root, $"001-{step.Id}-after"));
+            File.WriteAllText(response, "dialog-dismissed");
+            return true;
+        }, () => throw new InvalidOperationException("A refused scratch-job answer must end the wait."));
+        var console = NewConsole(output, TimeSpan.FromSeconds(2), clock);
+        Assert.Null(await console.CheckpointAsync(step, OperatorCheckpoint.After, CancellationToken.None));
+        Assert.Contains("scratch job not confirmed", output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("dialog-dismissed", output.ToString(), StringComparison.Ordinal);
+    }
+
+    private static ProbePlan ScratchPlan(int probe) =>
+        ProbePlan.Create(probe == 60 ? ProbePhase.PublicApi : ProbePhase.Worker, TestSupport.SentinelManifest(),
+            [], InteractionModeSettings.Placeholder, [probe]);
+
+    private static string RequestedResponse(string prefix)
+    {
+        const string label = "Response file: ";
+        var request = File.ReadAllLines(prefix + FileOperatorConsole.RequestSuffix);
+        var line = request.Single(static line => line.StartsWith(label, StringComparison.Ordinal));
+        return Path.Combine(Path.GetDirectoryName(prefix)!, line[label.Length..]);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task ScratchJobConfirmationIsSpecificToTheRequestEvenAcrossRuns(int probe)
+    {
+        var plan = ScratchPlan(probe);
+        var seen = new HashSet<Guid>();
+        foreach (var folder in new[] { "first", "second" })
+        {
+            var directory = Path.Combine(_root, folder);
+            using var output = new StringWriter();
+            var sequence = plan.Steps.SelectMany(static step =>
+                new[] { (step, timing: OperatorCheckpoint.Before), (step, timing: OperatorCheckpoint.After) }).ToArray();
+            var actions = sequence.Select((item, index) => (Func<bool>)(() =>
+            {
+                var prefix = FormattableString.Invariant($"{index + 1:D3}-{item.step.Id}-{FileOperatorConsole.TimingName(item.timing)}");
+                var response = RequestedResponse(Path.Combine(directory, prefix));
+                var name = Path.GetFileName(response);
+                Assert.Equal(directory, Path.GetDirectoryName(response));
+                Assert.StartsWith(prefix + "-", name, StringComparison.Ordinal);
+                Assert.EndsWith(FileOperatorConsole.ResponseSuffix, name, StringComparison.Ordinal);
+                Assert.True(Guid.TryParseExact(name[(prefix.Length + 1)..^FileOperatorConsole.ResponseSuffix.Length], "N", out var id));
+                Assert.NotEqual(Guid.Empty, id);
+                Assert.Contains(name, output.ToString(), StringComparison.Ordinal);
+                var temporary = Path.Combine(directory, "response.tmp");
+                File.WriteAllText(temporary, "NONE\r\n");
+                File.Move(temporary, response);
+                Assert.True(seen.Add(id));
+                return true;
+            })).ToArray();
+            var clock = new BetweenPolls(actions);
+            var console = new FileOperatorConsole(directory, output, TimeSpan.FromSeconds(2), clock, TimeSpan.FromMilliseconds(10));
+            foreach (var (step, timing) in sequence)
+                Assert.Equal("none", await console.CheckpointAsync(step, timing, CancellationToken.None));
+            clock.AssertAllActionsCompleted();
+            Assert.Contains("close the temporary file", output.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("Write one line to ", output.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task AGuessAtTheOldAnswerNameCannotReleaseACall(int probe)
+    {
+        var plan = ScratchPlan(probe);
+        var first = plan.Steps[0];
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            File.WriteAllText(Path.Combine(_root, $"001-{first.Id}-before{FileOperatorConsole.ResponseSuffix}"), "none");
+            return true;
+        }, () =>
+        {
+            File.WriteAllText(Path.Combine(_root, FileOperatorConsole.OperatorStopFileName), string.Empty);
+            return true;
+        });
+        var transport = new FakeTransport(plan.Phase, TestSupport.Succeeding);
+        var record = await Run(plan, transport, NewConsole(output, TimeSpan.FromSeconds(2), clock));
+        Assert.Empty(transport.Executed);
+        Assert.False(record.Completed);
+        clock.AssertAllActionsCompleted();
+    }
+
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(61, false)]
+    [InlineData(60, true)]
+    [InlineData(61, true)]
+    public async Task LateConfirmationCannotReleaseACallEvenWhenTheWallClockStandsStill(int probe, bool duringRead)
+    {
+        var plan = ScratchPlan(probe);
+        var first = plan.Steps[0];
+        using var output = new StringWriter();
+        BetweenPolls? clock = null;
+        clock = new BetweenPolls(() =>
+        {
+            File.WriteAllText(RequestedResponse(Path.Combine(_root, $"001-{first.Id}-before")), "none");
+            clock!.ExpireOnPoll(duringRead);
+            return true;
+        }, () => throw new InvalidOperationException("The deadline has already elapsed."));
+        var transport = new FakeTransport(plan.Phase, TestSupport.Succeeding);
+        var record = await Run(plan, transport, NewConsole(output, TimeSpan.FromSeconds(30), clock));
+        Assert.Empty(transport.Executed);
+        Assert.Equal(ProbeSession.CheckpointStop, record.StopReason);
+        Assert.Contains("not answered in time", output.ToString(), StringComparison.Ordinal);
+        clock.AssertStoppedBeforeLastAction();
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task AClosedAnswerFileMayReportALicensePrompt(int probe)
+    {
+        var plan = ScratchPlan(probe);
+        var first = plan.Steps[0];
+        var temporary = Path.Combine(_root, "operator.tmp");
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            var response = RequestedResponse(Path.Combine(_root, $"001-{first.Id}-before"));
+            File.WriteAllText(temporary, "license-prompt-abort\r\n", System.Text.Encoding.UTF8);
+            File.Move(temporary, response);
+            return true;
+        });
+        var transport = new FakeTransport(plan.Phase, TestSupport.Succeeding);
+        var record = await Run(plan, transport, NewConsole(output, TimeSpan.FromSeconds(2), clock));
+        Assert.Empty(transport.Executed);
+        Assert.Equal(ProbeSession.LicensePromptStop, record.StopReason);
+        clock.AssertAllActionsCompleted();
+    }
+
+    private sealed class LockedAnswer : IDisposable
+    {
+        private SafeFileHandle? _handle;
+
+        public void Hold(string path)
+        {
+            _handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            RandomAccess.Write(_handle, "none"u8, 0);
+        }
+
+        public void Dispose() => _handle?.Dispose();
+    }
+
+    [Theory]
+    [InlineData(60, true)]
+    [InlineData(61, true)]
+    [InlineData(60, false)]
+    [InlineData(61, false)]
+    public async Task AnUnreadableConfirmationKeepsTheReceivedResultAndStops(int probe, bool directory)
+    {
+        var plan = ScratchPlan(probe);
+        var first = plan.Steps[0];
+        using var output = new StringWriter();
+        using var locked = new LockedAnswer();
+        var clock = new BetweenPolls(() =>
+        {
+            File.WriteAllText(RequestedResponse(Path.Combine(_root, $"001-{first.Id}-before")), "none\n");
+            return true;
+        }, () =>
+        {
+            var response = RequestedResponse(Path.Combine(_root, $"002-{first.Id}-after"));
+            if (directory)
+            {
+                Directory.CreateDirectory(response);
+            }
+            else
+            {
+                locked.Hold(response);
+            }
+
+            return true;
+        }, () => throw new InvalidOperationException("A read error must end this checkpoint."));
+        var transport = new FakeTransport(plan.Phase, _ =>
+            TestSupport.Outcome(ProbeOutcomeKind.Succeeded, ("collection_count", "3")) with
+            {
+                Outputs = [new OutputObservation(probe == 60 ? "total_count" : "Total Count", true)]
+            });
+        var record = await Run(plan, transport, NewConsole(output, TimeSpan.FromSeconds(2), clock));
+        clock.AssertStoppedBeforeLastAction();
+        Assert.Equal([first.Id], transport.Executed);
+        Assert.False(record.Completed);
+        Assert.Equal(ProbeSession.CheckpointStop, record.StopReason);
+        Assert.Equal(first.Id, record.StoppedAt);
+        var received = record.Steps[0];
+        Assert.Equal(StepClassification.Observed, received.Classification);
+        Assert.Equal(2, received.Outcome!.MpResultCode);
+        Assert.Null(received.Outcome.Fact("collection_count"));
+        Assert.Equal([new OperatorObservation(OperatorCheckpoint.Before, "none")], received.OperatorObservations);
+        Assert.All(record.Steps.Skip(1), static step => Assert.Equal(StepClassification.NotRun, step.Classification));
+        if (probe == 61)
+            Assert.True(transport.Abandoned);
+        Assert.DoesNotContain(_root, output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task ScratchJobConfirmationMustBeOneCompleteLine(int probe)
+    {
+        var step = ScratchPlan(probe).Steps[0];
+        var invalid = new[]
+        {
+            "no\rne", "none\r", "\nnone", "none\n\n", "none\r\n\r\n", " none", "none ", "none\0", "none\u0085", "", new string(' ', 4096) + "none"
+        };
+        foreach (var answer in invalid)
+        {
+            Assert.False(OperatorObservationText.TryNormalize(answer, step, OperatorCheckpoint.After, out _));
+            var directory = Path.Combine(_root, Guid.NewGuid().ToString("N"));
+            using var output = new StringWriter();
+            var clock = new BetweenPolls(() =>
+            {
+                File.WriteAllText(RequestedResponse(Path.Combine(directory, $"001-{step.Id}-after")), answer);
+                return true;
+            }, () => throw new InvalidOperationException("A malformed answer must end the wait."));
+            var console = new FileOperatorConsole(directory, output, TimeSpan.FromSeconds(2), clock, TimeSpan.FromMilliseconds(10));
+            Assert.Null(await console.CheckpointAsync(step, OperatorCheckpoint.After, CancellationToken.None));
+            clock.AssertStoppedBeforeLastAction();
+        }
+    }
+
     // File console
 
     private const string ReplacementAnswer = "dialog-seen registry-2";
@@ -163,14 +439,45 @@ public sealed class OperatorCheckpointTests : IDisposable
     private FileOperatorConsole NewConsole(StringWriter output, TimeSpan timeout, TimeProvider? clock = null) =>
         new(_root, output, timeout, clock ?? TimeProvider.System, TimeSpan.FromMilliseconds(10));
 
+    [Fact]
+    public async Task ScriptedPollsMeasureOnlyRequestedDelays()
+    {
+        var clock = new BetweenPolls(() => true);
+        var start = clock.GetTimestamp();
+        Assert.Equal(TimeSpan.Zero, clock.GetElapsedTime(start));
+        var interval = TimeSpan.FromMilliseconds(10);
+        await Task.Delay(interval, clock);
+        clock.AssertAllActionsCompleted();
+        Assert.Equal(interval, clock.GetElapsedTime(start));
+    }
+
     // The file console requests a delay after each unsuccessful poll. Apply the next
     // operator action here, after the file operations have returned and before the next poll.
     private sealed class BetweenPolls(params Func<bool>[] actions) : TimeProvider
     {
         private const int SharingViolation = unchecked((int)0x80070020);
         private int _next;
+        private long _elapsed;
+        private int _expireAt;
+
+        // Advance only by the scripted poll intervals. A slow file operation or
+        // a delayed continuation on a busy runner is not operator time.
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        // Start the next poll at the deadline or cross it between the
+        // samples bracketing the read. Leave the UTC clock unchanged.
+        public void ExpireOnPoll(bool duringRead) => _expireAt = duringRead ? 2 : 1;
+
+        public override long GetTimestamp()
+        {
+            if (_expireAt > 0 && --_expireAt == 0)
+                _elapsed += 30 * TimestampFrequency;
+            return _elapsed;
+        }
 
         public void AssertAllActionsCompleted() => Assert.Equal(actions.Length, _next);
+
+        public void AssertStoppedBeforeLastAction() => Assert.Equal(actions.Length - 1, _next);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -187,6 +494,7 @@ public sealed class OperatorCheckpointTests : IDisposable
                 // The console's checkpoint deadline bounds both this wait and its own retries.
             }
 
+            _elapsed += dueTime.Ticks;
             return base.CreateTimer(callback, state, dueTime, period);
         }
     }

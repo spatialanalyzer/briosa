@@ -93,6 +93,10 @@ With the proposed CLI and MCP changes, only an opted-in request can accept the i
 
 ## Opt-in licensed scenario (not run)
 
+[Probe 60](../testing/licensed-probe-session.md#public-relationship-read) prepares
+the fixture and sends the generated request in steps 1 to 3. The two packaged
+tool calls in step 4 are separate.
+
 This check requires an authorized operator, a licensed SpatialAnalyzer 2024.1.0508.5 installation and a fresh scratch job. Run it only with a build that contains this change, for the server and for the CLI.
 
 1. Start a single server for 2024.1.0508.5 with the standard profile and any admission that the creation steps below need. Verify that the activated SDK and the connected SpatialAnalyzer both match 2024.1.0508.5.

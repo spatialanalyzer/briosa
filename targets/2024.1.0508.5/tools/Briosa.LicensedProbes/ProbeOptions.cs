@@ -202,6 +202,9 @@ internal sealed record ProbeOptions
             return options;
         }
 
+        if (phase == ProbePhase.Worker && selected.Any(static number => number is 51 or 59))
+            throw new ProbeUsageException("Worker probes 51 and 59 are dry-run only. Never replay the interrupted signed radial trial.");
+
         if (!confirmed)
             throw new ProbeUsageException($"A licensed session requires {ProbeTarget.ConfirmFlag} or --dry-run.");
         if (options.FixturesPath is null || options.OutputDirectory is null)

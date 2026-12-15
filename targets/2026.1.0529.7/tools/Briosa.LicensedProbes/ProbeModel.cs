@@ -194,6 +194,10 @@ internal sealed record ProbeStep(
 
     public bool RequiresOperator { get; init; }
 
+    // The two standalone plans require a fresh scratch-job confirmation on both
+    // sides of each call, including their guard and setup steps.
+    public bool ChecksScratchJob { get; init; }
+
     public OperatorCheckpoint Checkpoints { get; init; }
 
     // Replaces the session's step or operator timeout as this step's client deadline.
