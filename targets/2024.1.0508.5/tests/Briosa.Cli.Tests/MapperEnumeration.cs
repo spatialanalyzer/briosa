@@ -27,10 +27,11 @@ internal static class MapperEnumeration
         "this CLI's restriction, over every operation and reviewed request option; a denial is not crossed with " +
         "connections or deadlines, which the mapper does not read for it. Output values: one typed value per kind.";
 
-    /// <summary>Each code the mapper writes itself or falls back to, and one ordinary worker code.</summary>
+    /// <summary>Each code the mapper writes itself, reads, or falls back to, and one ordinary worker code.</summary>
     public static IReadOnlyList<string> WorkerCodes { get; } =
     [
-        "probe-worker-code", "sa-modal-dialog-open", "worker-output-shape-invalid", "request-violation-after-mapping",
+        "probe-worker-code", "sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired,
+        "worker-output-shape-invalid", "request-violation-after-mapping",
         "result-mapping-failed", "request-validation-failed", "caller-restriction-invalid", "worker-execution-failed",
         "worker-result-missing", "internal-operation-failure", "operation-unsupported", "sdk-argument-rejected",
         "execute-step-rejected", "sdk-mp-result-retrieval-failed", "mp-command-failed", "worker-output-encoding-rejected",
@@ -371,8 +372,8 @@ public sealed class MapperEnumerationTests(ITestOutputHelper output)
     private static string SourceKey(Produced produced)
     {
         var error = Parse(produced);
-        string[] fixedCodes = ["sa-modal-dialog-open", "request-validation-failed", "worker-output-shape-invalid",
-            "request-violation-after-mapping", "result-mapping-failed"];
+        string[] fixedCodes = ["sa-modal-dialog-open", ServerMapperShapes.RecoveryRequired, "request-validation-failed",
+            "worker-output-shape-invalid", "request-violation-after-mapping", "result-mapping-failed"];
         var code = fixedCodes.Contains(error.DiagnosticCode, StringComparer.Ordinal) ? error.DiagnosticCode : "*";
         error.DiagnosticCode = code;
         return Signature(produced.Operation, produced.ReplaySafety, produced.Reply.Error!.StatusCode, error);

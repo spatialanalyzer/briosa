@@ -306,6 +306,149 @@ public sealed class GrpcOperationOutcomeMapperTests
         Assert.Equal(ReplayGuidance.MayReplay, error.ReplayGuidance);
     }
 
+    // Waiting cannot make a retired generation ready. The refusal names the worker
+    // replacement that the lifecycle recovery request performs, whatever connection
+    // the retired generation last reported and whatever the operation's replay safety.
+    [Theory]
+    [InlineData(false, ReplaySafety.Safe)]
+    [InlineData(true, ReplaySafety.Safe)]
+    [InlineData(true, ReplaySafety.Unsafe)]
+    [InlineData(false, ReplaySafety.Unknown)]
+    public void ARecoverableRetiredGenerationRefusalNamesWorkerReplacement(
+        bool faultedConnection, ReplaySafety replaySafety)
+    {
+        var outcome = new WorkerExecutionOutcome(
+            WorkerExecutionStatus.Unavailable,
+            WorkerExecutionDisposition.NotStarted,
+            Execution: null,
+            faultedConnection ? Connection(WorkerConnectionState.Faulted) : null,
+            "sdk-recovery-required",
+            Generation: 7);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            GrpcOperationOutcomeMapper.RequireSuccess(
+                outcome, OperationId, replaySafety, Outputs, callerDeadlineExceeded: false));
+        var error = Error(exception);
+
+        Assert.Equal(StatusCode.Unavailable, exception.StatusCode);
+        Assert.Equal(
+            "The SpatialAnalyzer worker was retired and requires explicit recovery before another call.",
+            exception.Status.Detail);
+        Assert.Equal(OperationFailureKind.WorkerUnavailable, error.Kind);
+        Assert.Equal("sdk-recovery-required", error.DiagnosticCode);
+        Assert.Equal(ExecutionDisposition.NotStarted, error.ExecutionDisposition);
+        Assert.Equal(RecoveryGuidance.WorkerReplacement, error.RecoveryGuidance);
+        Assert.Equal(ReplayGuidance.MayReplay, error.ReplayGuidance);
+        Assert.Equal(replaySafety, error.ReplaySafety);
+        Assert.Equal(7, error.WorkerGeneration);
+        Assert.Null(error.MpExecution);
+    }
+
+    // On an unavailable outcome the recovery diagnostic names one refusal. It cannot
+    // describe a call that may have started or an operator hold, so the mapper can
+    // never pair worker replacement with them. Each shape is valid under another code.
+    [Theory]
+    [InlineData((int)WorkerExecutionDisposition.StartedOutcomeUnknown, false)]
+    [InlineData((int)WorkerExecutionDisposition.StartedOutcomeUnknown, true)]
+    [InlineData((int)WorkerExecutionDisposition.NotStarted, true)]
+    public void TheRecoveryDiagnosticCannotDescribeAnyOtherUnavailableOutcome(int disposition, bool operatorHold)
+    {
+        WorkerExecutionOutcome Create(string diagnostic) => new(
+            WorkerExecutionStatus.Unavailable,
+            (WorkerExecutionDisposition)disposition,
+            Execution: null,
+            operatorHold
+                ? Connection(WorkerConnectionState.Faulted) with
+                {
+                    ExecutionReadinessState = WorkerExecutionReadinessState.OperatorRecoveryRequired
+                }
+                : null,
+            diagnostic,
+            Generation: 7);
+
+        Assert.Equal("worker-not-ready", Create("worker-not-ready").DiagnosticCode);
+        Assert.Throws<ArgumentException>(() => Create("sdk-recovery-required"));
+    }
+
+    // Every other status keeps its own kind and guidance, whatever its diagnostic says.
+    [Theory]
+    [InlineData((int)WorkerExecutionStatus.WorkerFailure, (int)WorkerExecutionDisposition.StartedOutcomeUnknown,
+        OperationFailureKind.WorkerFailure, RecoveryGuidance.WorkerReplacement)]
+    [InlineData((int)WorkerExecutionStatus.WatchdogTimeout, (int)WorkerExecutionDisposition.StartedOutcomeUnknown,
+        OperationFailureKind.WorkerWatchdogTimeout, RecoveryGuidance.WorkerReplacement)]
+    [InlineData((int)WorkerExecutionStatus.ClientCancelled, (int)WorkerExecutionDisposition.NotStarted,
+        OperationFailureKind.CallerCancelled, RecoveryGuidance.None)]
+    [InlineData((int)WorkerExecutionStatus.Overloaded, (int)WorkerExecutionDisposition.NotStarted,
+        OperationFailureKind.Overloaded, RecoveryGuidance.None)]
+    public void TheRecoveryDiagnosticChangesNoOtherStatus(
+        int status, int disposition, OperationFailureKind kind, RecoveryGuidance guidance)
+    {
+        var outcome = new WorkerExecutionOutcome(
+            (WorkerExecutionStatus)status,
+            (WorkerExecutionDisposition)disposition,
+            Execution: null,
+            Connection: null,
+            "sdk-recovery-required",
+            Generation: 7);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            GrpcOperationOutcomeMapper.RequireSuccess(
+                outcome, OperationId, ReplaySafety.Safe, Outputs, callerDeadlineExceeded: false));
+        var error = Error(exception);
+        Assert.Equal(kind, error.Kind);
+        Assert.Equal(guidance, error.RecoveryGuidance);
+    }
+
+    // The recovery diagnostic is the supervisor's statement about its own retired
+    // generation. A worker reply that states it, with or without an MP result, is
+    // read as a reply without a diagnostic.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AWorkerReplyCannotStateTheRecoveryDiagnostic(bool completed)
+    {
+        var outcome = FromWorker(new WorkerExecutionResponse(
+            completed ? WorkerExecutionResponseStatus.Completed : WorkerExecutionResponseStatus.Unavailable,
+            completed ? new WorkerMpResultAvailable(0, 5, [], "sdk-recovery-required") : null,
+            Connection(completed ? WorkerConnectionState.Connected : WorkerConnectionState.Disconnected),
+            "sdk-recovery-required"));
+
+        Assert.Equal(completed ? "worker-execution-completed" : "sdk-connection-not-ready", outcome.DiagnosticCode);
+        var exception = Assert.Throws<RpcException>(() =>
+            GrpcOperationOutcomeMapper.RequireSuccess(
+                outcome, OperationId, ReplaySafety.Safe, Outputs, callerDeadlineExceeded: false));
+        Assert.Equal(completed ? RecoveryGuidance.None : RecoveryGuidance.WaitForReadiness, Error(exception).RecoveryGuidance);
+    }
+
+    // An operator hold on a retired generation keeps its own guidance. Recovery
+    // cannot clear what only an operator can.
+    [Fact]
+    public void AnOperatorHoldOnARetiredGenerationNeverNamesWorkerReplacement()
+    {
+        var outcome = new WorkerExecutionOutcome(
+            WorkerExecutionStatus.Unavailable,
+            WorkerExecutionDisposition.NotStarted,
+            Execution: null,
+            Connection(WorkerConnectionState.Faulted) with
+            {
+                ExecutionReadinessState = WorkerExecutionReadinessState.OperatorRecoveryRequired
+            },
+            "worker-not-ready",
+            Generation: 7);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            GrpcOperationOutcomeMapper.RequireSuccess(
+                outcome, OperationId, ReplaySafety.Safe, Outputs, callerDeadlineExceeded: false));
+        var error = Error(exception);
+
+        Assert.Equal(StatusCode.Unavailable, exception.StatusCode);
+        Assert.Equal(OperationFailureKind.SpatialAnalyzerUnavailable, error.Kind);
+        Assert.Equal("worker-not-ready", error.DiagnosticCode);
+        Assert.Equal(ExecutionDisposition.NotStarted, error.ExecutionDisposition);
+        Assert.Equal(RecoveryGuidance.OperatorInterventionRequired, error.RecoveryGuidance);
+        Assert.Equal(ReplayGuidance.MayReplay, error.ReplayGuidance);
+    }
+
     [Theory]
     [InlineData(false, true, OperationFailureKind.ExecuteStepRejected, MpExecutionState.ExecuteStepRejected, ExecutionDisposition.StartedOutcomeUnknown, ReplayGuidance.MayReplay)]
     [InlineData(true, false, OperationFailureKind.MpFailure, MpExecutionState.Failed, ExecutionDisposition.Completed, ReplayGuidance.DoNotReplay)]

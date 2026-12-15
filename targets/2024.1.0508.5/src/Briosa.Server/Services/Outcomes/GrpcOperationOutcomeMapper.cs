@@ -442,6 +442,21 @@ internal static class GrpcOperationOutcomeMapper
                 outcome.Generation,
                 mpExecution: null,
                 "The SpatialAnalyzer worker failed and requires explicit recovery."),
+            // Waiting cannot restore a retired generation. Explicit recovery replaces it,
+            // and never replays the earlier call that retired it. The refused call itself
+            // never started, whatever the retired generation last reported about SA.
+            WorkerExecutionStatus.Unavailable when outcome.SdkRecoveryRequired => CreateFailure(
+                StatusCode.Unavailable,
+                operationId,
+                OperationFailureKind.WorkerUnavailable,
+                diagnosticCode,
+                ExecutionDisposition.NotStarted,
+                RecoveryGuidance.WorkerReplacement,
+                ReplayGuidance.MayReplay,
+                replaySafety,
+                outcome.Generation,
+                mpExecution: null,
+                "The SpatialAnalyzer worker was retired and requires explicit recovery before another call."),
             WorkerExecutionStatus.Unavailable when IsSpatialAnalyzerUnavailable(outcome) =>
                 CreateFailure(
                     StatusCode.Unavailable,

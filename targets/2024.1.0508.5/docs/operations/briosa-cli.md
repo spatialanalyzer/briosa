@@ -578,6 +578,30 @@ A typed error is evidence about the call only when all of the following hold:
    code 4. No disposition is ever unspecified. For an operation `call` serves, an
    `MP_FAILURE` never carries code 4 (see
    [what the CLI cannot tell apart](#what-the-cli-cannot-tell-apart)).
+
+   **Proposed for Server 0.14.0.** The table above states the CLI shipped with
+   Server 0.13.1. The next rows are not in a published release. From Server
+   0.14.0 they replace the `SPATIAL_ANALYZER_UNAVAILABLE` and
+   `WORKER_UNAVAILABLE` rows above.
+
+   | Failure kind | gRPC status | Disposition: replay guidance | Recovery guidance | Diagnostic code | MP details |
+   | --- | --- | --- | --- | --- | --- |
+   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | any but `sdk-recovery-required` | none |
+   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | unknown: ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | any but `sdk-recovery-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WORKER_REPLACEMENT` | `sdk-recovery-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WAIT_FOR_READINESS` | any but `sdk-recovery-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | unknown: ambiguous | `WAIT_FOR_READINESS` | any but `sdk-recovery-required` | none |
+
+   The `WORKER_REPLACEMENT` row is a call refused on a retired SDK generation
+   that explicit recovery can replace. The call did not start, and its exit code
+   stays 6 (`not_started`). `sdk-recovery-required` and `WORKER_REPLACEMENT`
+   appear together or not at all. Either one with any other guidance, code, kind
+   or disposition in these rows is conflicting evidence. That includes the
+   pairing of `sdk-recovery-required` with `WAIT_FOR_READINESS` that Server
+   0.13.1 sends. `call` reports the guidance as data and never recovers the SDK.
+   The checks that `lifecycle recover-spatial-analyzer-sdk` applies are
+   unchanged. See
+   [calls refused on a retired generation](../../../../docs/architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 4. `worker_generation` is present and not negative. `request_validation` appears
    only on `VALIDATION`, with the diagnostic code `request-validation-failed`.
    `policy_denial` is present exactly on `POLICY_DENIED`, and carries exactly the

@@ -25,9 +25,10 @@ internal static class EvidenceConsistency
     public const string ResultOutputMissing = "result-output-missing";
     public const string ResultExecutionContractViolation = "result-execution-contract-violation";
 
-    // Codes the mapper writes itself, never taken from the worker.
+    // Codes the server writes itself, never taken from the worker.
     private const string ModalDialogOpen = "sa-modal-dialog-open";
     private const string RequestValidationFailed = "request-validation-failed";
+    private const string SdkRecoveryRequired = "sdk-recovery-required";
 
     // For each failure kind, every combination the server's GrpcOperationOutcomeMapper
     // (and the executor that calls it) produces on this target.
@@ -54,10 +55,19 @@ internal static class EvidenceConsistency
                     [Recovery.WorkerReplacement])
             ],
             // Operator recovery is required only when SpatialAnalyzer's own readiness
-            // says so, which always makes the failure SpatialAnalyzer's.
+            // says so, which always makes the failure SpatialAnalyzer's. A refusal that
+            // SDK recovery can clear is never SpatialAnalyzer's.
             [OperationFailureKind.SpatialAnalyzerUnavailable] =
                 Unavailable([Recovery.WaitForReadiness, Recovery.OperatorInterventionRequired]),
-            [OperationFailureKind.WorkerUnavailable] = Unavailable([Recovery.WaitForReadiness]),
+            // A call refused on a retired generation that SDK recovery can replace never
+            // started, and it is the only refusal that names worker replacement. Its code
+            // and that guidance appear together or not at all.
+            [OperationFailureKind.WorkerUnavailable] =
+            [
+                new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay,
+                    [Recovery.WorkerReplacement], Code: SdkRecoveryRequired),
+                .. Unavailable([Recovery.WaitForReadiness])
+            ],
             [OperationFailureKind.SdkArgumentRejected] =
                 [new(StatusCode.FailedPrecondition, Disposition.NotStarted, Replay.DoNotReplay, Mp: Mp.ArgumentRejected)],
             [OperationFailureKind.ExecuteStepRejected] =
@@ -275,10 +285,12 @@ internal static class EvidenceConsistency
         new(status, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion)
     ];
 
+    // Not ready, with any code but the one the server keeps for a recoverable refusal.
     private static Shape[] Unavailable(Recovery[] recoveries) =>
     [
-        new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay, recoveries),
-        new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion, recoveries)
+        new(StatusCode.Unavailable, Disposition.NotStarted, Replay.MayReplay, recoveries, NotCode: SdkRecoveryRequired),
+        new(StatusCode.Unavailable, Disposition.StartedOutcomeUnknown, Replay.AfterAmbiguousCompletion, recoveries,
+            NotCode: SdkRecoveryRequired)
     ];
 
     // MP code 2 with SUCCEEDED, or 4 with PARTIAL_SUCCESS: the codes that permit outputs.

@@ -118,6 +118,10 @@ internal sealed partial class WorkerProcessSupervisor :
 
     internal const string ModalDialogDiagnosticCode = "sa-modal-dialog-open";
 
+    // Only this supervisor writes it, and only for a call refused on its own retired
+    // generation while explicit SDK recovery can replace that generation.
+    internal const string SdkRecoveryRequiredDiagnosticCode = "sdk-recovery-required";
+
     // Test seam only: runs after a consumer failure has closed admission and before
     // retirement waits for the supervisor gate. Production never sets it.
     internal Func<Task>? ConsumerFailureRetirementHold { get; init; }
@@ -2018,7 +2022,7 @@ internal sealed partial class WorkerProcessSupervisor :
             SpatialAnalyzerSdkLifecycleStateProjection.ToRecoveryState(snapshot) ==
                 global::Briosa.SpatialAnalyzerSdkRecoveryState.RecoveryAvailable)
         {
-            diagnostic = "sdk-recovery-required";
+            diagnostic = SdkRecoveryRequiredDiagnosticCode;
         }
 
         return new(WorkerExecutionStatus.Unavailable, WorkerExecutionDisposition.NotStarted,

@@ -328,16 +328,16 @@ public sealed class RuntimeFailureRegressionTests
         Assert.Equal(0, supervisor.ExecutionSnapshot.QueuedRequests);
         await WorkerProcessSupervisorTests.AssertMpRefusalAsync(supervisor,
             SpatialAnalyzerSdkRecoveryState.RecoveryAvailable, "sdk-recovery-required",
-            OperationFailureKind.SpatialAnalyzerUnavailable, RecoveryGuidance.WaitForReadiness);
+            OperationFailureKind.WorkerUnavailable, RecoveryGuidance.WorkerReplacement);
 
         var error = Assert.Throws<RpcException>(() => GrpcOperationOutcomeMapper.RequireSuccess(
             pending, "regression.plain", ReplaySafety.Safe, [], false));
         var detail = OperationError.Parser.ParseFrom(Assert.Single(error.Trailers).ValueBytes);
         Assert.Equal(StatusCode.Unavailable, error.StatusCode);
         Assert.Equal("sdk-recovery-required", detail.DiagnosticCode);
-        Assert.Equal(OperationFailureKind.SpatialAnalyzerUnavailable, detail.Kind);
+        Assert.Equal(OperationFailureKind.WorkerUnavailable, detail.Kind);
         Assert.Equal(ExecutionDisposition.NotStarted, detail.ExecutionDisposition);
-        Assert.Equal(RecoveryGuidance.WaitForReadiness, detail.RecoveryGuidance);
+        Assert.Equal(RecoveryGuidance.WorkerReplacement, detail.RecoveryGuidance);
         Assert.Equal(ReplayGuidance.MayReplay, detail.ReplayGuidance);
         Assert.Equal(pending.Generation, detail.WorkerGeneration);
     }
