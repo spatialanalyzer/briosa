@@ -694,7 +694,7 @@ internal static class OperationClassification
             new("relationship_operations.get_point_to_point_relationship_statistics", None, Quick, NoRecordedGap, Admissible),
             new("relationship_operations.get_points_to_objects_relationship_statistics", None, Quick, NoRecordedGap, Admissible),
             new("relationship_operations.get_points_to_points_relationship_associated_data", None, Quick, NoRecordedGap, Admissible),
-            new("relationship_operations.get_relationship_associated_data", None, Quick, NoRecordedGap, Admissible),
+            new("relationship_operations.get_relationship_associated_data", None, Quick, FixturePending, Admissible),
             new("relationship_operations.get_relationship_fit_constraints_scalar_type", None, Quick, NoRecordedGap, Admissible),
             new("relationship_operations.get_relationship_outlier_rejection_scalar_type", None, Quick, FixturePending, Admissible),
             new("relationship_operations.get_relationship_projection_options", None, Quick, NoRecordedGap, Admissible),

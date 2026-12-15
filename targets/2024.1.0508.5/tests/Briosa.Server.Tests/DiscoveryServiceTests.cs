@@ -270,6 +270,9 @@ public sealed class DiscoveryServiceTests
     [InlineData("file_operations.get_working_directory", OperationAdmission.Admitted,
         OperationDurationClass.Quick, OperationValidationStatus.NoRecordedGap,
         new[] { OperationRiskFlag.FilesystemMetadata })]
+    [InlineData("relationship_operations.get_relationship_associated_data", OperationAdmission.Admitted,
+        OperationDurationClass.Quick, OperationValidationStatus.FixturePending,
+        new OperationRiskFlag[0])]
     [InlineData("analysis_operations.get_object_reporting_frame", OperationAdmission.Admitted,
         OperationDurationClass.Quick, OperationValidationStatus.FixturePending,
         new OperationRiskFlag[0])]

@@ -25,6 +25,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
     private const string ExplicitFalse = Relationship + ""","allow_partial_results":false}""";
     private const string Request = Relationship + ""","allow_partial_results":true}""";
     internal static string QueryArguments => Query(Request);
+    internal static string StrictQueryArguments => Query(Omitted);
     private static string Query(string request) =>
         """{"operation_id":"relationship_operations.get_relationship_associated_data","request":""" + request + "}";
     private static MpCallContext OptedIn => Reviewed.Context with { AllowPartialResults = true };
@@ -56,6 +57,25 @@ public sealed class ReviewedOutputGetterRefusalsTests
     ];
 
     [Fact]
+    public async Task ValidatedOnlySearchOmitsTheReadUntilTheOptInIsVerified()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        await using var mcp = McpRun.Start(server.Endpoint);
+        await mcp.InitializeAsync();
+
+        var cli = await CliRun.RunAsync(["ops", "search", "--query", Operation, "--validated-only", "--endpoint", server.Endpoint]);
+        var tool = await mcp.ToolAsync(10, "briosa_search_operations",
+            """{"query":"relationship_operations.get_relationship_associated_data","validated_only":true}""");
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal("succeeded", tool.Outcome);
+        Assert.Empty(cli.Data["operations"]!.AsArray());
+        Assert.Empty(tool.Data["operations"]!.AsArray());
+        Assert.Empty(server.MpCalls);
+    }
+
+    [Fact]
     public async Task BothDescriptionsIdentifyTheOptionalResultHandlingField()
     {
         await using var server = await FakeBriosaServer.StartAsync();
@@ -69,6 +89,10 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Equal(0, await mcp.CloseAsync());
         Assert.Equal(0, cli.ExitCode);
         Assert.Equal("succeeded", tool.Outcome);
+        Assert.Contains("validation-gap-recorded", CallOutcomeTests.Warnings(cli));
+        Assert.Contains("validation-gap-recorded", tool.Warnings);
+        Assert.Equal("OPERATION_VALIDATION_STATUS_FIXTURE_PENDING",
+            cli.Data["operation"]!["validation_status"]!.GetValue<string>());
         var schema = cli.Data["request_schema"]!;
         Assert.True(JsonNode.DeepEquals(schema, tool.Data["request_schema"]));
         var properties = schema["$defs"]!["briosa.GetRelationshipAssociatedDataRequest"]!["properties"]!;
@@ -615,6 +639,16 @@ public sealed class ReviewedOutputGetterRefusalsTests
 
     internal static string[] CallArguments(FakeBriosaServer server, string request = Request) =>
         ["call", Operation, "--json", request, "--endpoint", server.Endpoint];
+
+    internal static void AssertDeliveredWithRefusals(JsonObject envelope, GetRelationshipAssociatedDataResult expected)
+    {
+        Assert.Equal("succeeded", envelope["outcome"]!.GetValue<string>());
+        var warning = Assert.Single(envelope["warnings"]!.AsArray());
+        Assert.Equal(WarningCode, warning!["code"]!.GetValue<string>());
+        Assert.Equal(WarningMessage, warning["message"]!.GetValue<string>());
+        Assert.Equal(ReviewedRows, Rows(envelope["execution"]!.AsObject()));
+        Assert.Equal(expected.ToByteString(), Parse(envelope["data"]!["result"]!).ToByteString());
+    }
 
     private static (string Field, string State, string? Code)[] Rows(JsonObject execution) =>
         execution["mp_execution"]!["output_retrievals"]!.AsArray().Select(row => (

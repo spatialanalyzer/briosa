@@ -64,6 +64,12 @@ A getter that throws stays an `SDK_CALL_FAULTED` failure. No other operation ret
 
 ## What has been observed
 
+Discovery reports `FIXTURE_PENDING` for the operation while the opt-in case
+awaits the licensed check below. CLI searches with `--validated-only` and MCP
+searches with `validated_only` set to `true` omit the operation. This status
+has no effect on admission. The strict read still requires all five getters
+to succeed.
+
 On 2026-12-13, on a licensed SpatialAnalyzer 2024.1.0508.5 installation, a new relationship was read once ([record](https://github.com/spatialanalyzer/briosa/issues/556#issuecomment-7680096093)). `MakeGeometryFitOnlyRelationship` had created it in a fresh scratch job as a plane fit to one point group. The fit and the read each returned MP code 2. The type getter returned a value. The `Individual Points` getter returned a list with entries. The getters of `Point Groups`, `Point Clouds` and `Objects` each returned false. No setter of associated data ran. The record holds only these categories: no type text, names or counts were collected.
 
 The fit named a point group, and the `Point Groups` getter still returned false. That is one more reason not to read a false answer as an empty list.

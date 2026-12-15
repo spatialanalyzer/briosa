@@ -110,6 +110,7 @@ $packagedTests = @(
     "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.14.0`", revision: 0)",
     "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.14.1`", revision: 1)",
     "AServerFromTheFirstSupportedReleaseOnIsSentAnOperation(version: `"0.99.0`", revision: 4294967295)",
+    "OnlyTheOptedInRelationshipReadsAcceptRefusedGetters",
     "HostileTextFromSpatialAnalyzerStaysData",
     "TheWorkingFrameIsDeliveredWholeThroughBothTransports",
     "ACancelledMcpQueryInvalidatesTheSessionAndOnlyReattachmentContinues")
@@ -2468,7 +2469,7 @@ function Invoke-PackagedCliTests {
         }
         throw $failure
     }
-    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, earlier server releases refused and Server 0.14.0 on served, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
+    Write-Host "Passed $($packagedTests.Count) packaged CLI tests against the fake server: broken and missing trailers, earlier server releases refused and Server 0.14.0 on served, per-call relationship reads, hostile text, the working frame, MCP cancellation and reattachment ($($stopwatch.ElapsedMilliseconds) ms)"
 }
 
 # --- Main ---------------------------------------------------------------------------

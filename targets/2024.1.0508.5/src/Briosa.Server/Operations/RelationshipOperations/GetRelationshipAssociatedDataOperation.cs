@@ -12,7 +12,8 @@ internal static class GetRelationshipAssociatedDataOperation
         "relationship_operations.get_relationship_associated_data", "Get Relationship Associated Data",
         "briosa.RelationshipOperations", "GetRelationshipAssociatedData",
         "/briosa.RelationshipOperations/GetRelationshipAssociatedData",
-        "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe, []);
+        "read_only", Api.OperationExecutionScope.GlobalStateRead, Api.ReplaySafety.Safe,
+        ["fixture_validation_pending"]);
 
     public static IReadOnlyList<OperationOutputContract> OutputContracts { get; } =
     [

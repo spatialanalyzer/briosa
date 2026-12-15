@@ -12,7 +12,7 @@ namespace Briosa.Cli.Tests;
 /// as a command line and as a stdio MCP server, against the fake server, for the cases
 /// only a server under test control can produce: malformed and missing error trailers,
 /// the metadata of earlier and later server releases, hostile text from SpatialAnalyzer,
-/// the working frame whole, and a cancelled MCP call. <c>eng/Test-CliScenarios.ps1</c> sets
+/// a per-call relationship read, the working frame whole, and a cancelled MCP call. <c>eng/Test-CliScenarios.ps1</c> sets
 /// <c>BRIOSA_PACKAGED_CLI</c> to the extracted executable and
 /// <c>BRIOSA_PACKAGED_PROFILES</c> to a pool of profiles it created and probed below its
 /// own directory, and runs this class; without both, every test here is reported as
@@ -201,6 +201,46 @@ public sealed class PackagedCliTests
         Assert.Equal(2, server.MpCalls.Count);
         Assert.All(server.MpCalls, received => Assert.Equal([Wire.ReadOnlyRestriction], received.RestrictionValues));
         mcp.AssertStandardError("briosa-cli mcp: attached");
+    }
+
+    [PackagedCliFact]
+    public async Task OnlyTheOptedInRelationshipReadsAcceptRefusedGetters()
+    {
+        await using var server = await FakeBriosaServer.StartAsync();
+        var reply = ReviewedOutputGetterRefusalsTests.Genuine();
+        server.Reply = _ => FakeReply.Ok(reply);
+        var profile = PackagedProfile.Claim();
+
+        var call = await PackagedCli.RunAsync(profile, server, ReviewedOutputGetterRefusalsTests.CallArguments(server));
+        Assert.Equal(0, call.ExitCode);
+        ReviewedOutputGetterRefusalsTests.AssertDeliveredWithRefusals(call.Envelope, reply);
+
+        await using var mcp = PackagedMcp.Start(server, profile);
+        await mcp.InitializeAsync();
+        var optedIn = await mcp.ToolAsync(2, "briosa_query", ReviewedOutputGetterRefusalsTests.QueryArguments);
+        // The fake sends the same reply again. The next query must enforce its own strict request.
+        var strict = await mcp.ToolAsync(3, "briosa_query", ReviewedOutputGetterRefusalsTests.StrictQueryArguments);
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.False(optedIn.IsError);
+        ReviewedOutputGetterRefusalsTests.AssertDeliveredWithRefusals(optedIn.Structured, reply);
+        Assert.True(optedIn.Structured["mcp"]!["do_not_retry"]!.GetValue<bool>());
+        Assert.False(strict.IsError);
+        Assert.Equal("completion_evidence_unavailable", strict.Structured["outcome"]!.GetValue<string>());
+        const string conflict = "result-execution-contract-violation";
+        Assert.Equal(conflict, strict.Structured["failure"]!["diagnostic_code"]!.GetValue<string>());
+        Assert.True(strict.Structured["mcp"]!["do_not_retry"]!.GetValue<bool>());
+        mcp.AssertStandardError("briosa-cli mcp: attached",
+            "briosa-cli mcp: briosa_query: completion_evidence_unavailable (" + conflict + ")");
+
+        Assert.Equal(3, server.MpCalls.Count);
+        Assert.All(server.MpCalls, (received, index) =>
+        {
+            Assert.Equal(ReviewedOutputGetterRefusalsTests.Method, received.Path);
+            Assert.Equal([Wire.ReadOnlyRestriction], received.RestrictionValues);
+            var request = GetRelationshipAssociatedDataRequest.Parser.ParseFrom(received.Payload);
+            Assert.Equal(index < 2, request.HasAllowPartialResults);
+            Assert.Equal(index < 2, request.AllowPartialResults);
+        });
     }
 
     [PackagedCliFact]
