@@ -2859,8 +2859,15 @@ transfer one target's observations to the other target.
 
 ## Frame and radial checks
 
-Each check needs separate approval and a fresh disposable job. Neither has
-licensed results. In session 6 the unsigned frame copies returned MP code 2
+Each check needs separate approval and a fresh disposable job.
+In [session 7](evidence/probe-session-7-2024.1.0508.5-2026-12-15.md),
+the point readings showed the requested reversal for all three copies
+on this target. The radial monitor stopped with `wrong-owner`. The
+harness recorded the first shipped positive X trial as indeterminate.
+An axis error dialog was visible during recovery.
+Do not repeat that trial to recover a result.
+
+In session 6 the unsigned frame copies returned MP code 2
 but the transforms did not identify the reversal. The signed copies failed.
 The monitor reported `attention-required` while the parallel step was pending.
 That step returned MP code 2. The trigger is unknown. The run stopped before
@@ -3002,3 +3009,4 @@ target.
 | 2026-11-26 | [Licensed probe session 4 on SA `2024.1.0508.5`](evidence/probe-session-4-2024.1.0508.5-2026-11-26.md). Worker attempt 1 stopped at preflight on an SDK registration mismatch; after an approved registration switch, public run R1 and worker attempt 2 completed cleanly, and registration was restored afterwards. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
 | 2026-12-11 | [Licensed probe session 5 on SA `2024.1.0508.5`](evidence/probe-session-5-2024.1.0508.5-2026-12-11.md). Public runs `P1` and `PREP` and worker runs `W1c`, `W1e-local`, and `W1f-local` completed; `W1` and `W1d-local` stopped on unexpected dispositions, and `W1b` was lost to an operator mistake with one residual SDK process stopped by hand under maintainer go-ahead. Records observations for probes 38, 39, 40, 41, 43, 44, 46 (suffix and point-suffix steps), 47 (all 15 geometry-relationship cases), and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 49's feature check steps, and probe 50 were not run, and probes 45 and 48 exist on the 2026 target only. |
 | 2026-12-13 | [Licensed probe session 6 on SA `2024.1.0508.5`](evidence/probe-session-6-2024.1.0508.5-2026-12-13.md). The two-filter selection passed on a fresh job. The record covers the frame-copy controls, Euler angles, highlight checks and relationship read, including stops and the untested projection and file layouts. |
+| 2026-12-15 | [Licensed probe session 7 on SA `2024.1.0508.5`](evidence/probe-session-7-2024.1.0508.5-2026-12-15.md). The frame check (probe 58) verified each single-axis reversal. The radial check (probe 59) stopped with an axis error dialog and an unknown outcome on the first shipped positive X trial. The SDK remained after the observation window. |

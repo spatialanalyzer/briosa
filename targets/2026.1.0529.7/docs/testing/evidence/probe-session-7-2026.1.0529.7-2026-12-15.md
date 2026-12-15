@@ -11,7 +11,8 @@ radial projection bindings unchanged.
 
 The maintainer separately approved each check and reserved the machine.
 Each ran on SpatialAnalyzer `2026.1.0529.7` with a fresh disposable job.
-Each had a ten-minute limit and up to five minutes for process observation.
+The run limit was ten minutes. The separate process observation after
+exit allowed up to five minutes. Recovery time is reported separately.
 The observations below apply only to this installation. All times are UTC
 on December 15, 2026.
 
@@ -80,8 +81,8 @@ internal handedness flag. The result describes the effect on these
 points. Neither plan included a signed frame copy or parallel projection.
 
 The last two steps restored and verified the starting frame. At 00:47:06,
-after the complete record and all results had been verified, the monitor
-reported `unable-to-observe`. It could not confirm a normal server shutdown.
+after all 47 steps were recorded, the monitor reported `unable-to-observe`.
+It could not confirm normal server shutdown.
 The cause is unknown. The immediate count found only the scratch
 application. Under separate recovery approval, postflight
 passed and the job was discarded without saving. The final observation
@@ -108,5 +109,6 @@ the job was discarded without saving. The final observation at 01:25:21
 found no remaining application, SDK or bridge processes. The interval
 after the stop was spent on recovery. No further trial ran.
 
-SDK registration remained unchanged. Any further radial check requires
-separate approval and a new disposable job.
+SDK registration remained unchanged. Do not repeat the interrupted trial
+to recover a result. A different radial check would need separate approval
+and a new disposable job.

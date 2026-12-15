@@ -508,13 +508,15 @@ remain.
 - Left-handed frame copies use unsigned axis names
   ([#551](https://github.com/spatialanalyzer/briosa/issues/551)). The
   pre-release transform checks did not establish which coordinate reversed.
-  In a [follow-up on SA 2026.1.0529.7](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-7-2026.1.0529.7-2026-12-15.md),
-  four points read through the published server showed the requested
-  single-axis reversal and an unchanged origin for each copy. This result
-  applies only to the tested fixture. The same check is pending on SA
-  2024.1.0508.5. The separate SA 2026 radial check stopped with an unknown
-  outcome on the first signed X trial. No unsigned trial ran. Both
-  projection bindings remain unchanged.
+  In separate checks on [SA 2024.1.0508.5](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-7-2024.1.0508.5-2026-12-15.md)
+  and [SA 2026.1.0529.7](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-7-2026.1.0529.7-2026-12-15.md),
+  four points read through each published server showed only the requested
+  reversal and an unchanged origin for each copy. This finding applies to
+  the tested fixtures. Both radial checks stopped with an unknown outcome
+  on the first shipped positive X trial. An axis error dialog appeared on
+  each target. No unsigned radial trial ran. Both projection bindings
+  remain unchanged. The [follow-up](https://github.com/spatialanalyzer/briosa/issues/614)
+  concerns radial projection only.
 - Frame-set import and export keep their existing layout choices. On SA
   2026.1.0529.7, an import stopped with unknown completion and was never
   repeated. On SA 2024.1.0508.5, that import was excluded.

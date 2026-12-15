@@ -2873,7 +2873,10 @@ transfer one target's observations to the other target.
 Each check needs separate approval and a fresh disposable job.
 In [session 7](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md),
 the point readings showed the requested reversal for all three copies
-on this target. The first radial trial stopped with unknown completion.
+on this target. The monitor could not confirm normal server shutdown
+after the frame results were recorded. An axis error dialog was visible
+with the first shipped positive X radial trial pending. Its outcome is
+unknown.
 Do not repeat that trial to recover a result.
 
 In session 6 the unsigned frame copies returned MP code 2
@@ -3018,4 +3021,4 @@ target.
 | 2026-11-26 | [Licensed probe session 4 on SA `2026.1.0529.7`](evidence/probe-session-4-2026.1.0529.7-2026-11-26.md). Public attempt 1 stopped at `p34-bspline` (`sa-modal-dialog-open`, watchdog) with one residual SDK process that later exited on its own; worker run R2 and public attempt 2 completed cleanly. Probe 34 measured the harness ladder and object lists under the 1 MiB worker budget; job-owned probe 34 steps, probes 35 to 37, both robot interface routes, and the tutorials were not run. |
 | 2026-12-11 | [Licensed probe session 5 on SA `2026.1.0529.7`](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md). Public run `P1-local` and worker run `W1-local` completed cleanly with no residual process. Records observations for probes 38, 39, 40, 41, 43, 44, 45, 46 (suffix and point-suffix steps), 47 (7 of 15 geometry-relationship cases), 48, and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 47's eight single-omission and empty-list cases, probe 49's feature check steps, and probe 50 were not run on this target. |
 | 2026-12-13 | [Licensed probe session 6 on SA `2026.1.0529.7`](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md). The two-filter selection passed on a fresh job. The record covers the frame-copy controls, Euler angles, highlight checks and relationship read, including stops and the untested projection and file layouts. |
-| 2026-12-15 | [Licensed probe session 7 on SA `2026.1.0529.7`](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md). The frame check (probe 58) completed all 47 calls with MP code 2, and each shipped unsigned copy reversed the requested coordinate in the point readings. The radial check (probe 59) stopped at its first trial with completion unknown. It sent nothing afterwards and leaves both projection bindings unchanged. |
+| 2026-12-15 | [Licensed probe session 7 on SA `2026.1.0529.7`](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md). The frame check (probe 58) verified each single-axis reversal. The monitor could not confirm server shutdown. The radial check (probe 59) stopped with an axis error dialog and an unknown outcome on the first shipped positive X trial. |
