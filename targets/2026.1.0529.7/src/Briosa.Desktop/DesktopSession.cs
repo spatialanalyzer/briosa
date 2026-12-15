@@ -88,23 +88,37 @@ public sealed class DesktopSession : IDisposable
     }
 
     internal static async Task WaitForOwnedStartupAsync(
-        Func<bool> hasExited, Func<CancellationToken, Task<bool>> observe, CancellationToken cancellationToken)
+        Func<bool> hasExited, Func<CancellationToken, Task<bool>> observe, CancellationToken cancellationToken,
+        TimeProvider? timeProvider = null)
     {
-        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(TimeSpan.FromSeconds(20));
-        while (!startup.IsCancellationRequested)
+        var clock = timeProvider ?? TimeProvider.System;
+        var budget = TimeSpan.FromSeconds(20);
+        var started = clock.GetTimestamp();
+        using var deadline = new CancellationTokenSource(budget, clock);
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        // A delayed timer callback must not extend the budget or admit a late status reply.
+        bool Waiting() => !startup.IsCancellationRequested && clock.GetElapsedTime(started) < budget;
+
+        while (Waiting())
         {
             if (hasExited()) throw new IOException("Server exited during startup.");
             try
             {
-                if (await observe(startup.Token).ConfigureAwait(false)) return;
+                if (await observe(startup.Token).ConfigureAwait(false) && Waiting()) return;
             }
             // A pipe connect can time out before its shorter cancellation timer runs.
             // Only repeat the read-only status check, on this process and this startup budget.
             catch (Exception exception) when (exception is IOException or OperationCanceledException or TimeoutException) { }
-            await Task.Delay(150, startup.Token).ConfigureAwait(false);
+            if (!Waiting()) break;
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(150), clock, startup.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (startup.IsCancellationRequested) { break; }
         }
+        // Caller cancellation is distinct from a refusal or a server still alive at the deadline.
         cancellationToken.ThrowIfCancellationRequested();
+        if (hasExited()) throw new IOException("Server exited during startup.");
         throw new TimeoutException("Server startup did not complete within the observation budget.");
     }
 

@@ -190,6 +190,101 @@ public sealed class DesktopStartupFailureTests
     }
 
     [Fact]
+    public async Task CallerCancellationWinsWhenTheReadyObservationArrivesLate()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            async _ =>
+            {
+                await cancellation.CancelAsync();
+                return true;
+            }, cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task FinalObservationCannotHideARefusedExitOrExtendTheStartupBudget(bool exited, bool ready)
+    {
+        var clock = new HeartbeatTestClock();
+        int observations = 0;
+        var wait = DesktopSession.WaitForOwnedStartupAsync(
+            () => exited && observations == 2,
+            token =>
+            {
+                if (++observations == 1)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(10));
+                    return Task.FromException<bool>(new TimeoutException());
+                }
+
+                // The first observation and the polling interval used 10.15 seconds.
+                clock.Advance(TimeSpan.FromMilliseconds(9850));
+                Assert.True(token.IsCancellationRequested);
+                return ready ? Task.FromResult(true) : Task.FromCanceled<bool>(token);
+            }, CancellationToken.None, clock);
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+
+        if (exited) await Assert.ThrowsAsync<IOException>(() => wait);
+        else await Assert.ThrowsAsync<TimeoutException>(() => wait);
+        Assert.Equal(2, observations);
+        Assert.Equal(TimeSpan.FromSeconds(20), clock.GetElapsedTime(0));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupDeadlineDuringPollingDelayStillChecksTheProcess(bool exited)
+    {
+        var clock = new HeartbeatTestClock();
+        int observations = 0;
+        var wait = DesktopSession.WaitForOwnedStartupAsync(
+            () => exited && observations > 0,
+            _ =>
+            {
+                observations++;
+                clock.Advance(TimeSpan.FromMilliseconds(19900));
+                return Task.FromResult(false);
+            }, CancellationToken.None, clock);
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+
+        if (exited) await Assert.ThrowsAsync<IOException>(() => wait);
+        else await Assert.ThrowsAsync<TimeoutException>(() => wait);
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task AnOverdueTimerCallbackDoesNotAdmitALateStatus()
+    {
+        var clock = new DelayedTimerClock();
+        int observations = 0;
+        await Assert.ThrowsAsync<TimeoutException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            token =>
+            {
+                observations++;
+                clock.Elapsed += TimeSpan.FromSeconds(20);
+                Assert.False(token.IsCancellationRequested);
+                return Task.FromResult(true);
+            }, CancellationToken.None, clock));
+        Assert.Equal(1, observations);
+    }
+
+    // Advance the timestamp without firing timers, as when timer callbacks are queued.
+    private sealed class DelayedTimerClock : TimeProvider
+    {
+        private readonly HeartbeatTestClock _timers = new();
+        public TimeSpan Elapsed { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => TimeSpan.TicksPerMinute + Elapsed.Ticks;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _timers.CreateTimer(callback, state, dueTime, period);
+    }
+
+    [Fact]
     public async Task UnexpectedObservationFailureDuringOwnedStartupPropagates()
     {
         var failure = new InvalidOperationException();
