@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
@@ -40,11 +39,12 @@ internal static class SilentReleaseCommand
         var options = Parse(args);
         if (options is null)
         {
-            await error.WriteLineAsync(Usage).ConfigureAwait(false);
+            await TryDisplayAsync(error, Usage).ConfigureAwait(false);
             return 2;
         }
 
-        return await RunReservedAsync(options, output, error, RunConnectedAsync, cancellationToken).ConfigureAwait(false);
+        return await RunReservedAsync(options, output, error, RunConnectedAsync, ProcessCensus.Instance,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     // Exact spelling and order keep the live path distinct from every dry, worker and probe mode.
@@ -100,7 +100,9 @@ internal static class SilentReleaseCommand
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "No path, exception text or application data can be printed on a failed check.")]
     internal static async Task<int> RunReservedAsync(
-        Launch options, TextWriter output, TextWriter error, Connect connect, CancellationToken cancellationToken)
+        Launch options, TextWriter output, TextWriter error, Connect connect, IProcessCensus census,
+        Func<string, IEnumerable<string>>? listEvidence = null, TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -122,63 +124,92 @@ internal static class SilentReleaseCommand
             using var claim = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(15));
-            var clock = Stopwatch.StartNew();
+            clock ??= TimeProvider.System;
+            var started = clock.GetTimestamp();
+            listEvidence ??= Directory.EnumerateFileSystemEntries;
             SilentReleaseStop? reason = null;
-            bool Stop()
+            bool Stop() => (reason ??= Observe()) is not null;
+            SilentReleaseStop? TimeOrCancellation()
             {
-                if (reason is not null) return true;
-                if (cancellationToken.IsCancellationRequested)
-                    reason = SilentReleaseStop.Cancelled;
-                else if (deadline.IsCancellationRequested || clock.Elapsed >= TimeSpan.FromMinutes(15))
-                    reason = SilentReleaseStop.SessionDeadline;
-                else if (!File.Exists(marker) ||
-                    !Directory.EnumerateFileSystemEntries(folder).SequenceEqual([marker], StringComparer.OrdinalIgnoreCase))
-                    reason = SilentReleaseStop.EvidenceDirectoryChanged;
-                return reason is not null;
+                if (cancellationToken.IsCancellationRequested) return SilentReleaseStop.Cancelled;
+                return deadline.IsCancellationRequested || clock.GetElapsedTime(started) >= TimeSpan.FromMinutes(15)
+                    ? SilentReleaseStop.SessionDeadline : null;
             }
 
-            if (Stop())
-                throw new InvalidDataException();
+            SilentReleaseStop? Observe()
+            {
+                if (TimeOrCancellation() is { } interrupted) return interrupted;
+                try
+                {
+                    if (!File.Exists(marker) ||
+                        !listEvidence(folder).SequenceEqual([marker], StringComparer.OrdinalIgnoreCase))
+                        return SilentReleaseStop.EvidenceDirectoryChanged;
+                }
+                catch (Exception)
+                {
+                    return SilentReleaseStop.EvidenceDirectoryChanged;
+                }
+
+                try
+                {
+                    return ProcessIssue(census) ?? TimeOrCancellation();
+                }
+                catch (Exception)
+                {
+                    return SilentReleaseStop.ProcessCheckFailed;
+                }
+            }
+
             var expected = new SilentReleaseConnection(package, options.ApplicationGeneration,
                 options.SdkGeneration, options.AllowAttestedSdk, options.Restore);
-            var result = await connect(expected, Stop, record =>
-                output.WriteLine(FormattableString.Invariant($"{record.Step.Position} {record.Step.OperationId} {record.Decision}")),
-                deadline.Token).ConfigureAwait(false);
+            var result = Stop()
+                ? new SilentReleaseResult("preflight", null, null, SilentRegressionDecision.NotReached, true, reason)
+                : await connect(expected, Stop, record =>
+                    output.WriteLine(FormattableString.Invariant($"{record.Step.Position} {record.Step.OperationId} {record.Decision}")),
+                    deadline.Token).ConfigureAwait(false);
 
-            // The verdict becomes final at this check, after the last reply and before recording.
-            // A later cancellation cannot undo a known restore or interrupt the evidence write.
+            // The first observed stop precedes the session's failure category. A later
+            // observation can veto a pass but cannot replace a failure or a received reply.
+            // A cancelled token can end the session's last check before it calls Stop.
+            reason ??= result.Reason == SilentReleaseStop.FinalCheck
+                ? TimeOrCancellation() ?? result.Reason : result.Reason;
             if (Stop())
                 result = result with { Stopped = true, Reason = reason };
             var saved = await RecordFiles.TryWriteNewAsync(error, (Path.Combine(folder, RecordName),
                 Serialize(package, result))).ConfigureAwait(false);
             if (!saved || !result.Passed)
             {
-                await error.WriteLineAsync(Recovery).ConfigureAwait(false);
+                await TryDisplayAsync(error, Recovery).ConfigureAwait(false);
                 return 3;
             }
         }
         catch (Exception)
         {
-            await error.WriteLineAsync("Release sweep refused or interrupted. " + Recovery).ConfigureAwait(false);
+            await TryDisplayAsync(error, "Release sweep refused or interrupted. " + Recovery).ConfigureAwait(false);
             return 3;
         }
 
         // Diagnostic output cannot reverse a completed, saved result.
+        if (!await TryDisplayAsync(output, $"SA {SilentReleasePackage.Target} fixed checks passed. " +
+            "Restore returned MP code 2. Verify the mode with the operator.").ConfigureAwait(false))
+            await TryDisplayAsync(error, "Passing result saved. Final message unavailable. Verify the mode with the operator.")
+                .ConfigureAwait(false);
+        return 0;
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Display failures cannot override the recorded result or escape a controlled refusal.")]
+    private static async Task<bool> TryDisplayAsync(TextWriter writer, string message)
+    {
         try
         {
-            await output.WriteLineAsync($"SA {SilentReleasePackage.Target} fixed checks passed. " +
-                "Restore returned MP code 2. Verify the mode with the operator.").ConfigureAwait(false);
+            await writer.WriteLineAsync(message).ConfigureAwait(false);
+            return true;
         }
         catch (Exception)
         {
-            try
-            {
-                await error.WriteLineAsync("Passing result saved. Final message unavailable. Verify the mode with the operator.")
-                    .ConfigureAwait(false);
-            }
-            catch (Exception) { /* Both display streams are unavailable. The record is authoritative. */ }
+            return false;
         }
-        return 0;
     }
 
     internal static SilentReleaseStop? ProcessIssue(IProcessCensus census)
@@ -195,16 +226,11 @@ internal static class SilentReleaseCommand
     {
         // The externally started server is the only owner of a worker and an SDK connection.
         // Never follow redirects, environment proxies or a caller-supplied endpoint.
-        SilentReleaseStop? issue = null;
-        bool Refuse() => stop() || (issue ??= ProcessIssue(ProcessCensus.Instance)) is not null;
-        if (Refuse())
-            return new("preflight", null, null, SilentRegressionDecision.NotReached, true, issue);
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
         using var channel = GrpcChannel.ForAddress("http://127.0.0.1:50051",
             new GrpcChannelOptions { HttpHandler = handler, MaxRetryAttempts = 1 });
-        var result = await new SilentReleaseSession(channel.CreateCallInvoker(), expected, Refuse, progress, token)
+        return await new SilentReleaseSession(channel.CreateCallInvoker(), expected, stop, progress, token)
             .RunAsync().ConfigureAwait(false);
-        return issue is null ? result : result with { Stopped = true, Reason = issue };
     }
 
     // Record only the release identities and decisions from the fixed plan. No runtime data, timing,

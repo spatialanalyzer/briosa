@@ -17,6 +17,7 @@ synthetic ZIPs and the managed SDK call recorder.
 $project = 'tools/Briosa.LicensedProbes'
 dotnet build "$project/Briosa.LicensedProbes.csproj" -c Release
 dotnet build tools/Briosa.LifecycleClient/Briosa.LifecycleClient.csproj -c Release
+$lifecycle = 'tools/Briosa.LifecycleClient/bin/Release/net10.0/Briosa.LifecycleClient.exe'
 $harness = "$project/bin/Release/net10.0-windows/Briosa.LicensedProbes.exe"
 & $harness --silent-regression --dry-run
 dotnet test tests/Briosa.LicensedProbes.Tests -c Release --filter FullyQualifiedName~Silent
@@ -33,8 +34,10 @@ contradiction. The server checks and the final mode change are separate.
    changes to interaction mode and recovery procedure. Reserve the station
    for one operator and one client at a time. Confirm the exact installed
    SA and SDK versions and a working license. Record the original SDK
-   registration before any approved change. Stop on
-   another installation running, an unexpected process, a prompt or a hang.
+   registration before any approved change. Before launch, confirm that
+   the registered SDK matches this exact release. Stop for the maintainer
+   on a mismatch, another running installation, an unexpected process, a
+   prompt or a hang.
 2. Verify signatures, published or draft checksums, provenance and package
    contents independently. Use an unmodified extraction. Match the running
    binaries and the port owner to this extraction. Build the harness at the
@@ -58,7 +61,10 @@ contradiction. The server checks and the final mode change are separate.
    [public API preflight](licensed-probe-session.md#phase-1-public-api)
    for this target, with the server settings below in place of the
    numbered-probe settings. Run `./eng/Test-LicensedRunnerState.ps1 -Phase Preflight`
-   before starting the server. Retain the result and stop if it fails.
+   before starting the server. Keep this result and the postflight
+   result outside the empty evidence directory. Capture the information
+   stream as well as errors, for example with `*> $preflightLog` in
+   PowerShell. Stop if preflight fails.
 
 Start the verified package's server on loopback. Use an isolated process
 environment. Clear any inherited connected-SA attestation and other
@@ -114,9 +120,11 @@ marker and the private `silent-regression.json`. A missing or unreadable
 record after launch leaves the result unverified. Never restart in another
 directory to recover an answer.
 
-The last stop check after the final reply decides the outcome. If it
-detects a stop, the record retains any known restore result and reports
-the run as stopped. Once that check finishes, cancellation cannot revise
+After the last reply the launcher checks for cancellation, the session
+deadline, a change to the evidence directory and the four process counts.
+An unreadable directory or census stops the run. The launcher records
+the first failure it observed and retains any received restore result.
+Once that check finishes, cancellation cannot revise
 the decision or interrupt the evidence write. A failed final console
 message does not change a saved result. The `stop_reason` field identifies
 the failed check, including a process count change, a stop signal or a
@@ -185,26 +193,36 @@ shows. The server still has Silent configured for its next connection.
   and accepted restore. The preview also exits 0 and produces no record.
 - Exit 2 means an invalid command. Other nonzero exits, interruption,
   a missing step or incomplete evidence leave verification open.
-- On interruption, preserve evidence and check the application and worker
-  before recovery. The harness withholds further calls, including an
-  automatic restore after a failed sweep. If a restore may already have
-  run, never repeat it to obtain a different result. Resolve any unknown
-  outcome with the operator. Use the [stopped-session procedure](licensed-probe-session.md#when-a-session-stops)
-  only with separate recovery approval.
-- A saved `preflight` refusal means the sweep sent no MP calls. Connect
-  may already have changed interaction mode. After resolving the cause
-  and confirming station state, obtain separate approval before a fresh
-  attempt with a new scratch job and evidence directory. Never resume
-  a partial run or repeat an uncertain operation.
-- After verified success, confirm the agreed settings with the operator.
-  Use the lifecycle client's `stop-sdk` scenario, then stop the reserved
-  server under the agreed procedure. Keep SA open and run
-  `./eng/Test-LicensedRunnerState.ps1 -Phase Postflight`. Record its
-  result. If it fails, pause for recovery. Only then discard the approved
-  scratch job and close the reserved SA instance. The sweep leaves the
-  scratch collection active. Verify any approved restoration of SDK
-  registration against the original record before declaring the station
-  restored.
+- After a stop or refusal, preserve evidence and leave the application,
+  prompts and processes untouched. The maintainer must resolve any
+  uncertain outcome and approve recovery before shutdown. A stopped
+  run can have an accepted restore. Never repeat an accepted or
+  uncertain restore, or resume a partial sweep.
+- After success, or when the maintainer confirms shutdown is safe,
+  verify the owner and generations. If the reserved SDK is running, use
+  `& $lifecycle --scenario stop-sdk` once. Then stop the reserved
+  server. Stop for the maintainer if either action is uncertain. Keep SA
+  open and run `./eng/Test-LicensedRunnerState.ps1 -Phase Postflight`.
+  Record its result even for a failed sweep. If postflight fails, leave
+  any remaining processes alone and pause for recovery.
+- A failed sweep does not trigger an automatic restore. Connect can
+  leave Silent in effect even if the sweep never started. If the restore
+  was never submitted, check the settings with the operator. Only after
+  postflight passes and recovery is separately approved may you start
+  a recovery server configured with `InteractionMode=Unchanged`.
+  Follow the [mode recovery procedure](licensed-probe-session.md#when-a-session-stops).
+  Verify shutdown and repeat postflight after recovery.
+- Confirm the agreed settings with the operator. Only after postflight
+  passes and recovery is complete may you discard the approved scratch job
+  and close the reserved instance. The scratch collection may still be
+  active. Verify any approved SDK registration restoration against the
+  original record before declaring the station restored.
+- A saved `preflight` refusal or an independently confirmed refusal
+  before the launcher claimed the directory means the sweep sent no MP
+  calls. A missing marker alone cannot prove this if access or storage
+  failed. After resolving the cause and confirming station state, obtain
+  separate approval before a fresh attempt with a new scratch job and
+  evidence directory.
 - Record the target, ZIP SHA-256, release revision, evidence sources,
   step decisions, restore and postflight outcome, and gaps in the release
   issue. Keep values, counts, local paths, screenshots and logs private.

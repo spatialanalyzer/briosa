@@ -99,7 +99,7 @@ public sealed class SilentReleaseCommandTests
         using var output = new FailedDisplay(cancellation, cancelOnDisplay);
         using var error = new StringWriter(CultureInfo.InvariantCulture);
         var code = await Command.RunReservedAsync(fixture.Options, output, error,
-            (_, _, _, _) => Task.FromResult(Complete()), cancellation.Token);
+            (_, _, _, _) => Task.FromResult(Complete()), new Counts("", 1), cancellationToken: cancellation.Token);
 
         Assert.True(output.Attempted);
         Assert.Equal(cancelOnDisplay, cancellation.IsCancellationRequested);
@@ -180,6 +180,200 @@ public sealed class SilentReleaseCommandTests
     private sealed class Counts(string process, int count) : IProcessCensus
     {
         public int Count(string processName) => processName == process ? count : 1;
+    }
+
+    private sealed class FinalCensus : IProcessCensus
+    {
+        public string? Missing { get; set; }
+        public bool Unreadable { get; set; }
+        public int Count(string processName) => Unreadable
+            ? throw new InvalidOperationException(Private)
+            : processName == Missing ? 0 : 1;
+    }
+
+    private sealed class SessionClock : TimeProvider
+    {
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public TimeSpan Elapsed { get; set; }
+        public override long GetTimestamp() => Elapsed.Ticks;
+    }
+
+    [Theory]
+    [InlineData("denied", "EvidenceDirectoryChanged")]
+    [InlineData("busy", "EvidenceDirectoryChanged")]
+    [InlineData("census", "ProcessCheckFailed")]
+    [InlineData("Spatial Analyzer64", "ApplicationCount")]
+    [InlineData("Briosa.Server", "ServerCount")]
+    [InlineData("Briosa.Worker", "WorkerCount")]
+    [InlineData("SpatialAnalyzerSDK", "SdkCount")]
+    [InlineData("deadline", "SessionDeadline")]
+    [InlineData("during-observation", "SessionDeadline")]
+    [InlineData("during-restore", "Cancelled")]
+    [InlineData("operator", "EvidenceDirectoryChanged")]
+    [InlineData("cancel", "Cancelled")]
+    public async Task FinalObservationCannotLoseAnAcceptedRestore(string fault, string expectedReason)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        using var error = new StringWriter(CultureInfo.InvariantCulture);
+        var clock = new SessionClock();
+        var census = new FinalCensus();
+        var peer = new SilentReleaseSessionPeer();
+        var returned = false;
+        var errors = 0;
+        IEnumerable<string> List(string folder)
+        {
+            if (returned && fault == "during-observation") clock.Elapsed = TimeSpan.FromMinutes(15);
+            if (returned && fault is "denied" or "busy")
+            {
+                errors++;
+                if (fault == "denied") throw new UnauthorizedAccessException(Private);
+                throw new IOException(Private);
+            }
+            return Directory.EnumerateFileSystemEntries(folder);
+        }
+        async Task<SilentReleaseResult> Run(SilentReleaseConnection expected, Func<bool> stop,
+            Action<SilentRegressionRecord> progress, CancellationToken token)
+        {
+            if (fault == "during-restore")
+                peer.Fail = call =>
+                {
+                    if (call.Method == SilentReleaseSessionPeer.Restore) cancellation.Cancel();
+                    return null;
+                };
+            var result = await new SilentReleaseSession(peer,
+                expected with { Package = expected.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, progress, token).RunAsync();
+            returned = result.Passed || (fault == "during-restore" && result.Stopped &&
+                result.Restore == SilentRegressionDecision.Accepted);
+            census.Missing = fault;
+            census.Unreadable = fault == "census";
+            if (fault == "deadline") clock.Elapsed = TimeSpan.FromMinutes(15);
+            if (fault is "operator" or "cancel")
+            {
+                census.Missing = "Briosa.Worker";
+                await File.WriteAllTextAsync(Path.Combine(fixture.Options.Directory, "stop"), Private, CancellationToken.None);
+                if (fault == "cancel") await cancellation.CancelAsync();
+            }
+            return result;
+        }
+
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, error, Run,
+            census, List, clock, cancellation.Token);
+
+        Assert.True(returned);
+        Assert.Equal(1, peer.RestoreCalls);
+        Assert.Equal(3, exit);
+        Assert.Equal(fault is "denied" or "busy" ? 1 : 0, errors);
+        var json = await File.ReadAllTextAsync(fixture.Record);
+        using var record = JsonDocument.Parse(json);
+        Assert.False(record.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("Accepted", record.RootElement.GetProperty("restore").GetString());
+        Assert.Equal(expectedReason, record.RootElement.GetProperty("stop_reason").GetString());
+        Assert.Equal(SilentRegressionSweep.Steps.Count, record.RootElement.GetProperty("steps").GetArrayLength());
+        fixture.CheckPrivacy(json + error);
+    }
+
+    [Theory]
+    [InlineData("process", "WorkerCount")]
+    [InlineData("directory", "EvidenceDirectoryChanged")]
+    [InlineData("clock", "SessionDeadline")]
+    public async Task StopDuringTheSweepStaysFirstWhenTheOperatorAlsoStops(string fault, string expectedReason)
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        var clock = new SessionClock();
+        var census = new FinalCensus();
+        var peer = new SilentReleaseSessionPeer();
+        var submitted = 0;
+        var returned = false;
+        IEnumerable<string> List(string folder) =>
+            submitted > 0 && fault == "directory" ? throw new IOException(Private) : Directory.EnumerateFileSystemEntries(folder);
+        async Task<SilentReleaseResult> Run(SilentReleaseConnection connection, Func<bool> stop,
+            Action<SilentRegressionRecord> _, CancellationToken token)
+        {
+            var result = await new SilentReleaseSession(peer,
+                connection with { Package = connection.Package with { Revision = SilentReleaseShipped.ReleaseRevision } },
+                stop, record =>
+                {
+                    if (record.Step.Position != 1) return;
+                    submitted = peer.Calls.Count;
+                    if (fault == "process") census.Missing = "Briosa.Worker";
+                    if (fault == "clock") clock.Elapsed = TimeSpan.FromMinutes(15);
+                }, token).RunAsync();
+            returned = true;
+            await cancellation.CancelAsync();
+            return result;
+        }
+
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null, Run,
+            census, List, clock, cancellation.Token);
+        Assert.True(returned);
+        Assert.True(submitted > 0);
+        Assert.Equal(submitted, peer.Calls.Count);
+        Assert.Equal(0, peer.RestoreCalls);
+        Assert.Equal(3, exit);
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.False(record.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("NotReached", record.RootElement.GetProperty("restore").GetString());
+        Assert.Equal(expectedReason, record.RootElement.GetProperty("stop_reason").GetString());
+    }
+
+    [Theory]
+    [InlineData("before", "WorkerCount")]
+    [InlineData("unreadable", "ProcessCheckFailed")]
+    public async Task InitialFailureSavesARefusalWithoutConnecting(string fault, string expectedReason)
+    {
+        using var fixture = new Folder();
+        var census = new FinalCensus { Missing = "Briosa.Worker", Unreadable = fault == "unreadable" };
+        var attempts = 0;
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, TextWriter.Null,
+            (_, _, _, _) => { attempts++; return Task.FromResult(Complete()); }, census);
+
+        Assert.Equal(0, attempts);
+        Assert.Equal(3, exit);
+        using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.Equal("preflight", saved.RootElement.GetProperty("phase").GetString());
+        Assert.Equal("NotReached", saved.RootElement.GetProperty("restore").GetString());
+        Assert.Equal(expectedReason, saved.RootElement.GetProperty("stop_reason").GetString());
+    }
+
+    [Theory]
+    [InlineData("WorkerCount")]
+    [InlineData("SessionChanged")]
+    [InlineData("WorkerState")]
+    public async Task ASubsequentStopDoesNotReplaceTheSessionFailure(string earlier)
+    {
+        using var fixture = new Folder();
+        async Task<SilentReleaseResult> Fail(SilentReleaseConnection _, Func<bool> __,
+            Action<SilentRegressionRecord> ___, CancellationToken ____)
+        {
+            await File.WriteAllTextAsync(Path.Combine(fixture.Options.Directory, "stop"), Private, CancellationToken.None);
+            return new("before-restore", null, null, SilentRegressionDecision.NotReached, true,
+                Enum.Parse<SilentReleaseStop>(earlier));
+        }
+        Assert.Equal(3, await fixture.LaunchAsync(fixture.Options, Fail));
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.False(record.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal(earlier, record.RootElement.GetProperty("stop_reason").GetString());
+        Assert.Equal("NotReached", record.RootElement.GetProperty("restore").GetString());
+    }
+
+    [Fact]
+    public async Task UnavailableErrorStreamCannotChangeAStoppedExitAfterRestore()
+    {
+        using var fixture = new Folder();
+        using var cancellation = new CancellationTokenSource();
+        using var error = new FailedDisplay(cancellation, false);
+        var exit = await Command.RunReservedAsync(fixture.Options, TextWriter.Null, error,
+            (_, _, _, _) => Task.FromResult(Complete() with { Stopped = true, Reason = SilentReleaseStop.WorkerCount }),
+            new Counts("", 1), cancellationToken: cancellation.Token);
+        Assert.True(error.Attempted);
+        Assert.Equal(3, exit);
+        using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(fixture.Record));
+        Assert.False(saved.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("Accepted", saved.RootElement.GetProperty("restore").GetString());
+        Assert.Equal("WorkerCount", saved.RootElement.GetProperty("stop_reason").GetString());
     }
 
     [Fact]
@@ -362,7 +556,7 @@ public sealed class SilentReleaseCommandTests
         public string Record => Path.Combine(Options.Directory, Command.RecordName);
 
         public Task<int> LaunchAsync(Command.Launch options, Command.Connect connect, CancellationToken token = default) =>
-            Command.RunReservedAsync(options, _output, _errors, connect, token);
+            Command.RunReservedAsync(options, _output, _errors, connect, new Counts("", 1), cancellationToken: token);
 
         public void CheckPrivacy(string data = "")
         {

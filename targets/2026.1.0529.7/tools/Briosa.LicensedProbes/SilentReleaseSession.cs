@@ -17,7 +17,8 @@ internal sealed record SilentReleaseConnection(
 internal enum SilentReleaseStop
 {
     Cancelled, SessionDeadline, EvidenceDirectoryChanged, ApplicationCount, ServerCount, WorkerCount, SdkCount,
-    InvalidSettings, Discovery, Admission, ApplicationState, WorkerState, SessionChanged, Sweep, Restore, FinalCheck
+    InvalidSettings, Discovery, Admission, ApplicationState, WorkerState, SessionChanged, Sweep, Restore, FinalCheck,
+    ProcessCheckFailed
 }
 
 /// <summary>Only a verified result of the final MP can establish that the requested mode was set.</summary>
