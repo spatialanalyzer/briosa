@@ -17,15 +17,12 @@ internal static class MoveRobotMachineThroughPathOperation
     public static WorkerMpCommand CreateCommand(Api.MoveRobotMachineThroughPathRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
+        var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Machine ID", WorkerMpValueKind.CollectionMachineId,
-                    new WorkerCollectionMachineIdValue(request.MachineId.CollectionName, request.MachineId.MachineId), "SetColMachineIdArg"),
+                    machineId, "SetColMachineIdArg"),
                 new("Path Frames", WorkerMpValueKind.CollectionObjectNameList,
                     CollectionObjectNameMapper.RequiredList(request.PathFrames, "path_frames"), "SetCollectionObjectNameRefListArg"),
                 new("Use SA Kinematics", WorkerMpValueKind.Logical,

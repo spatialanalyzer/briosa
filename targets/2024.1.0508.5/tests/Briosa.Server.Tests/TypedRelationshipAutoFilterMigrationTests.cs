@@ -116,9 +116,17 @@ public sealed class TypedRelationshipAutoFilterMigrationTests
 
     private static Api.FilterProximitySettings Proximity() => new()
     {
+        SurfaceInclusionProximity = 0,
+        EdgeExclusionProximity = 0,
+        PlanarInclusionProximity = 0,
+        PlanarExclusionProximity = 0,
+        RadialInclusionProximity = 0,
+        GeometryExtractionTolerance = 0,
         SurfaceProximityMode = Api.OffsetDirectionType.Both,
         PlanarProximityMode = Api.OffsetDirectionType.PositiveOnly,
-        RadialProximityMode = Api.OffsetDirectionType.NegativeOnly
+        RadialProximityMode = Api.OffsetDirectionType.NegativeOnly,
+        ProjectToPlane = false,
+        AssertPlaneBoundaries = false
     };
 
     private static Api.CollectionItemName Item() =>

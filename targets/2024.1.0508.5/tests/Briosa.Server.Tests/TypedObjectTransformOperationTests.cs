@@ -57,7 +57,7 @@ public sealed class TypedObjectTransformOperationTests
     }
 
     [Fact]
-    public void DeltaTransformsValidateInputsAndPreserveWorldScaleDefault()
+    public void DeltaTransformsValidateInputsAndPreserveWorldScale()
     {
         var name = new Api.CollectionObjectName { ObjectName = "part" };
         var transform = new Api.Transform();
@@ -69,7 +69,7 @@ public sealed class TypedObjectTransformOperationTests
         });
         var worldCommand = TransformObjectsByDeltaWorldTransformOperatorOperation.CreateCommand(new()
         {
-            DeltaTransform = new Api.WorldTransform { Transform = transform },
+            DeltaTransform = new Api.WorldTransform { Transform = transform, ScaleFactor = 1 },
             ObjectsToTransform = { name }
         });
 

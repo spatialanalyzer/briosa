@@ -17,12 +17,8 @@ internal static class SetRobotMachineModelLinkParametersOperation
     public static WorkerMpCommand CreateCommand(Api.SetRobotMachineModelLinkParametersRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
-        if (request.SegmentCgInSegment is null)
-            throw RequestFieldViolation.Required("segment_cg_in_segment");
+        var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
+        var segmentCgInSegment = VectorMapper.Required(request.SegmentCgInSegment, "segment_cg_in_segment");
 
         var linkType = request.HasLinkType ? request.LinkType : Api.RobotModelLinkType.Dh;
         var activeJointComponent = request.HasActiveJointComponent
@@ -32,7 +28,7 @@ internal static class SetRobotMachineModelLinkParametersOperation
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Machine ID", WorkerMpValueKind.CollectionMachineId,
-                    new WorkerCollectionMachineIdValue(request.MachineId.CollectionName, request.MachineId.MachineId),
+                    machineId,
                     "SetColMachineIdArg"),
                 new("Link Name", WorkerMpValueKind.Text, new WorkerTextValue(request.LinkName), "SetStringArg"),
                 new("Link Type", WorkerMpValueKind.Text, new WorkerTextValue(LinkType(linkType)), "SetStringArg"),
@@ -82,7 +78,7 @@ internal static class SetRobotMachineModelLinkParametersOperation
                 new("Segment CG Mass in Kg", WorkerMpValueKind.FloatingPoint,
                     RequiredValueMapper.Double(request.HasSegmentCgMassKg, request.SegmentCgMassKg, "segment_cg_mass_kg"), "SetDoubleArg"),
                 new("Segment CG In Segment", WorkerMpValueKind.Vector,
-                    new WorkerVectorValue(request.SegmentCgInSegment.X, request.SegmentCgInSegment.Y, request.SegmentCgInSegment.Z),
+                    segmentCgInSegment,
                     "SetVectorArg")
             ], []);
     }

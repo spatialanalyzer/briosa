@@ -20,16 +20,13 @@ internal static class StartStopFeatureCheckTrappingOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         var featureCheck = CollectionItemNameMapper.Required(request.FeatureCheck, "feature_check");
-        if (request.InstrumentId is null)
-            throw RequestFieldViolation.Required("instrument_id");
-        if (string.IsNullOrWhiteSpace(request.InstrumentId.CollectionName))
-            throw RequestFieldViolation.NotBlank("instrument_id.collection_name");
+        var instrumentId = InstrumentIdMapper.Required(request.InstrumentId, "instrument_id");
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
             new("Feature Check", WorkerMpValueKind.CollectionItemName, featureCheck, "SetCollectionObjectNameArg2"),
             new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
-                new WorkerCollectionInstrumentIdValue(request.InstrumentId.CollectionName, request.InstrumentId.InstrumentId),
+                instrumentId,
                 "SetColInstIdArg"),
             new("Start Trapping (FALSE = Stop)", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(request.StartTrapping), "SetBoolArg")

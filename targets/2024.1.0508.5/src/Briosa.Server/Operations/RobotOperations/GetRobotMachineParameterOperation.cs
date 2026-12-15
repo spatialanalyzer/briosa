@@ -1,3 +1,4 @@
+using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
@@ -18,15 +19,12 @@ internal static class GetRobotMachineParameterOperation
     public static WorkerMpCommand CreateCommand(Api.GetRobotMachineParameterRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
+        var machineId = InstrumentIdMapper.Required(request.MachineId, "machine_id");
 
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
                 new("Machine ID", WorkerMpValueKind.CollectionInstrumentId,
-                    new WorkerCollectionInstrumentIdValue(request.MachineId.CollectionName, request.MachineId.InstrumentId),
+                    machineId,
                     "SetColInstIdArg"),
                 new("Parameter Name", WorkerMpValueKind.Text,
                     new WorkerTextValue(request.ParameterName), "SetStringArg")

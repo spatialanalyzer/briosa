@@ -17,15 +17,11 @@ internal static class CopyGroupsExcludingObscuredPointsOperation
     public static WorkerMpCommand CreateCommand(Api.CopyGroupsExcludingObscuredPointsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var instrument = request.InstrumentId;
-        if (instrument is null)
-            throw RequestFieldViolation.Required("instrument_id");
-        if (string.IsNullOrWhiteSpace(instrument.CollectionName))
-            throw RequestFieldViolation.NotBlank("instrument_id.collection_name");
+        var instrument = InstrumentIdMapper.Required(request.InstrumentId, "instrument_id");
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
             new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
-                new WorkerCollectionInstrumentIdValue(instrument.CollectionName, instrument.InstrumentId), "SetColInstIdArg"),
+                instrument, "SetColInstIdArg"),
             new("Group Names", WorkerMpValueKind.CollectionObjectNameList,
                 CollectionObjectNameMapper.RequiredList(request.GroupNames, "group_names"), "SetCollectionObjectNameRefListArg"),
             new("New Collection Name", WorkerMpValueKind.CollectionName,

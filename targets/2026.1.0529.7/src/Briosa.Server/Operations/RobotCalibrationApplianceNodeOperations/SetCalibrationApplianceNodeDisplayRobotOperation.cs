@@ -1,3 +1,4 @@
+using Briosa.Server.Operations.Values;
 using Briosa.Server.Security;
 using Briosa.Server.Services;
 using Briosa.Worker.Control;
@@ -14,15 +15,12 @@ internal static class SetCalibrationApplianceNodeDisplayRobotOperation
     public static WorkerMpCommand CreateCommand(Api.SetCalibrationApplianceNodeDisplayRobotRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.MachineId is null)
-            throw RequestFieldViolation.Required("machine_id");
-        if (string.IsNullOrWhiteSpace(request.MachineId.CollectionName))
-            throw RequestFieldViolation.NotBlank("machine_id.collection_name");
+        var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
 
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
             CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Machine ID", WorkerMpValueKind.CollectionMachineId,
-                new WorkerCollectionMachineIdValue(request.MachineId.CollectionName, request.MachineId.MachineId), "SetColMachineIdArg"));
+                machineId, "SetColMachineIdArg"));
     }
 
     public static Api.SetCalibrationApplianceNodeDisplayRobotResult CreateResult(SuccessfulOperationExecution completed) =>

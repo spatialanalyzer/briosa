@@ -14,7 +14,8 @@ internal static class WorldTransformMapper
 
         return new(
             TransformMapper.Required(value.Transform, RequestFieldViolation.Path(fieldName, "transform")),
-            value.HasScaleFactor ? value.ScaleFactor : 1d);
+            RequiredValueMapper.Double(
+                value.HasScaleFactor, value.ScaleFactor, RequestFieldViolation.Path(fieldName, "scale_factor")).Value);
     }
 
     public static Api.WorldTransform ToProtocol(WorkerWorldTransformValue value) => new()
