@@ -79,9 +79,6 @@ status` runs the same commands. See [what is not here yet](#what-is-not-here-yet
 ## Server versions
 
 The table covers server-facing commands for SpatialAnalyzer `2024.1.0508.5`.
-The rows follow the releases of this target's own server. The CLI first ships
-in the Server 0.13.0 package for this target, and it also works with an earlier
-server for this target as the table shows.
 The 0.14.0 and later row applies to releases that still pass this CLI's version
 and target checks. The CLI checks the server with `GetServerInfo` first. If the
 server version or target is unsupported by this CLI, it exits with code 5 after
@@ -93,9 +90,11 @@ that discovery read and sends no further request.
 | 0.13.1 and earlier | Refused | Refused | Refused | Refused |
 
 This CLI works with Server 0.14.0 or later for SpatialAnalyzer `2024.1.0508.5`. It
-refuses every earlier release with the outcome `server_incompatible` and the
-diagnostic code `server-compatibility-major-unsupported`. The envelope's
-`server` member still carries the claims that release made, and `guidance` says
+refuses earlier releases with the outcome `server_incompatible`. For Servers
+0.7.0 through 0.13.1 the diagnostic is `server-compatibility-major-unsupported`.
+Releases before 0.7.0 omit the compatibility field, so the diagnostic is
+`server-compatibility-missing`. The envelope's `server` member still
+carries the claims that release made, and `guidance` says
 to use the `Briosa.Cli.exe` from the server's own package. A grant does not
 change the refusal. A lifecycle command given `--allow` ends after the same
 discovery read, before any lifecycle request.

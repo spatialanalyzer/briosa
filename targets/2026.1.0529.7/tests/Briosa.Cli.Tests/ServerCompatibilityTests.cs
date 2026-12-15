@@ -22,8 +22,8 @@ public sealed class ServerCompatibilityTests
     ];
 
     /// <summary>
-    /// Every earlier server release for this target, with the compatibility major and
-    /// revision it declares in the <c>compatibility.json</c> of its release tag.
+    /// Earlier releases that declare compatibility, starting at Server 0.7.0.
+    /// The missing-field case covers releases that predate that declaration.
     /// </summary>
     public static TheoryData<string, uint, uint> EarlierReleases() => new()
     {
