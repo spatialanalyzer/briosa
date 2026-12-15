@@ -261,8 +261,8 @@ once the target's compatibility contract reaches that major, and it removes the
 field from the packaged contract. Retained clients for the current major never
 receive a scenario their fixture cannot know. `sdk-call-faulted` (#294),
 `mp-partial-success` (#351), and `lifecycle-cancellation` (#305) are defined
-with `minimum_contract_major: 3`. This target declares contract major 4.
-Its package includes all three for compatible client fixtures.
+with `minimum_contract_major: 3`. Server 0.14.0 declares compatibility 4.0
+and includes all three scenarios for compatible clients.
 
 In `mp-partial-success`, the fake worker returns MP code 4 (PARTIAL SUCCESS)
 with the working directory for the first execution, code 2 for the second, and
@@ -375,14 +375,18 @@ echo the contract's values, and with malformed reports. It therefore proves
 the runner's check, not a client's receipt. Receipt is shown today by the
 packaged client scenarios (`eng/Test-ClientScenarios.ps1`), where this
 repository's generated .NET client computes the length and digest from the
-value it received. For the first-party clients it will be shown by fixture
-revisions that do the same, once the retained-client gate pins them.
+value it received. The retained-client checks for the .NET, JavaScript and
+Python candidates also require `large-result`. Each fixture computes the
+length and digest from the value its client returned.
 
 The `capability-denied` scenario runs the packaged `standard` profile with one
 per-operation override that denies `file_operations.get_working_directory`.
-Fixtures for every contract major assert that the operation is absent from the
-admitted capability set and that calling it returns the typed policy denial.
-Fixtures for majors 3 and 4 also check through their API that the admission
+On Server 0.14.0, only compatible clients run this scenario. The gate
+checks that clients built for 0.13.1 refuse the server before launch.
+
+When the scenario runs, each fixture checks that the operation is absent
+from the admitted capability set and that the call returns the typed policy
+denial. Fixtures for compatibility 3.x and 4.x also check that the admission
 profile is `standard`, that every admitted capability carries a reviewed
 duration class and validation status, and that the diagnostic listing of denied
 operations (`include_denied`) reports `get_working_directory` as denied by an
