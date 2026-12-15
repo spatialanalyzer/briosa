@@ -1,5 +1,10 @@
 # Briosa CLI
 
+> This guide covers the Server 0.14.0 development build. Use the CLI and
+> MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
+> See the [upgrade guide](../../../../docs/development/contract-major-4.md)
+> before changing versions.
+
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer
 session through a Briosa server that is already running on the same machine,
 without writing a program. It writes one JSON document per command to standard
@@ -24,8 +29,7 @@ require separate grants. What works depends on what is running:
   need `--allow sdk-lifecycle`. Those that launch SpatialAnalyzer or close the one the
   server launched (`lifecycle launch-spatial-analyzer` and
   `lifecycle close-owned-spatial-analyzer`) need `--allow application-lifecycle`.
-  `lifecycle status` works with Server 0.10.0 or later; the changing commands need
-  Server 0.10.2 or later.
+  Every lifecycle command works with Server 0.14.0 or later.
 - **MP work:** `call` runs an MP operation in SpatialAnalyzer, which needs a separately
   installed and licensed SpatialAnalyzer 2024.1.0508.5 that the Briosa server is connected
   to and ready for. Until it is, the server does not start the operation and says why.
@@ -78,25 +82,27 @@ The table covers server-facing commands for SpatialAnalyzer `2024.1.0508.5`.
 The rows follow the releases of this target's own server. The CLI first ships
 in the Server 0.13.0 package for this target, and it also works with an earlier
 server for this target as the table shows.
-The 0.10.2 and later row applies to releases that still pass this CLI's version
+The 0.14.0 and later row applies to releases that still pass this CLI's version
 and target checks. The CLI checks the server with `GetServerInfo` first. If the
 server version or target is unsupported by this CLI, it exits with code 5 after
 that discovery read and sends no further request.
 
 | Server | `status` and `ops` | `call` | `lifecycle status` | Lifecycle changes |
 | --- | --- | --- | --- | --- |
-| 0.10.2 and later | Full detail, including `mp_step` | Yes | Yes | Yes |
-| 0.10.1 | Works, but lack of `mp_step` means searches cannot match MP command names | Refused | Yes | Refused |
-| 0.10.0 | Works with no request options, typed denial detail, lifecycle bounds, or configured interaction mode | Refused | Yes | Refused |
+| 0.14.0 and later | Full detail, including `mp_step` | Yes | Yes | Yes |
+| 0.13.1 and earlier | Refused | Refused | Refused | Refused |
 
-`call` needs Server 0.10.2 or later because older servers ignore the caller
-restriction header. The CLI never sends a call to a server that would ignore its
-restriction; it fails closed with exit code 5 instead. The envelope carries a
-warning naming what an older server does not report.
+This CLI works with Server 0.14.0 or later for SpatialAnalyzer `2024.1.0508.5`. It
+refuses every earlier release with the outcome `server_incompatible` and the
+diagnostic code `server-compatibility-major-unsupported`. The envelope's
+`server` member still carries the claims that release made, and `guidance` says
+to use the `Briosa.Cli.exe` from the server's own package. A grant does not
+change the refusal. A lifecycle command given `--allow` ends after the same
+discovery read, before any lifecycle request.
 
-Earlier CLI builds omit the proposed `allow_partial_results` field and keep
-strict behavior. An older server can ignore the field and return its ordinary
-output failure even when the caller opted in. See
+This CLI refuses Server 0.13.1 before sending an operation. With the CLI
+bundled with 0.13.1, omit `allow_partial_results`. Both `true` and `false`
+are unknown inputs to that build. See
 [older CLI and MCP builds](relationship-associated-data.md#older-cli-and-mcp-builds).
 
 ## Commands
@@ -158,14 +164,14 @@ server describes them: the field, its effect (operator UI, or work left running)
 the condition that turns it on, and what the server decides for it alone. An
 option that turns on its effect when the field is omitted has
 `activates_when_omitted: true`, and the envelope carries the warning
-`option-activates-when-omitted`. On Server 0.10.0 the options are not described
-(`described: false`), which is not the same as "none apply".
+`option-activates-when-omitted`. If a server does not describe an operation's
+options, the envelope reports `described: false`, which is not the same as
+"none apply".
 
 ## SDK lifecycle commands
 
-`lifecycle status` works with Server 0.10.0 or later for SpatialAnalyzer
-`2024.1.0508.5`. The changing commands require Server 0.10.2 or later for the
-same target. The SDK and application lifecycle commands first ship, with the
+`lifecycle status` and the changing commands work with Server 0.14.0 or later
+for SpatialAnalyzer `2024.1.0508.5`. The SDK and application lifecycle commands first ship, with the
 rest of the CLI, in the Briosa 0.13.0 Windows package for SpatialAnalyzer
 2024.1.0508.5. Each of the
 five SDK changes below requires `--allow sdk-lifecycle`. Available
@@ -274,7 +280,7 @@ deadline can expire before a long or interactive MP call finishes.
 
 ## Application lifecycle commands
 
-Launch and Close require Server 0.10.2 or later for SpatialAnalyzer
+Launch and Close require Server 0.14.0 or later for SpatialAnalyzer
 `2024.1.0508.5` and the `--allow application-lifecycle` grant. The SDK grant
 is separate. Each command verifies the server with `GetServerInfo` and
 `ListCapabilities` before sending its changing request. The server checks
@@ -496,7 +502,7 @@ For example, a partial success, shortened:
 
 ```json
 {"envelope_version":1,"command":"call","outcome":"partial_success","exit_code":9,
- "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.10.2","verified":true,"execution_supported":true},
+ "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.14.0-dev.2","verified":true,"execution_supported":true},
  "transport":{"method":"/briosa.AnalysisOperations/GetIthPointFromGroup","status":"OK"},"failure":null,
  "execution":{"request_sent":true,"caller_restriction":"profile=read-only; deny=interactive_ui",
   "disposition":"EXECUTION_DISPOSITION_COMPLETED","disposition_source":"grpc_ok","completion_evidence":"available",
@@ -560,8 +566,10 @@ A typed error is evidence about the call only when all of the following hold:
    | `WORKER_WATCHDOG_TIMEOUT` | `UNAVAILABLE` | unknown: ambiguous | `OPERATOR_INTERVENTION_REQUIRED` | `sa-modal-dialog-open` | none |
    | `WORKER_WATCHDOG_TIMEOUT` | `UNAVAILABLE` | unknown: ambiguous | `WORKER_REPLACEMENT` | any but `sa-modal-dialog-open` | none |
    | `WORKER_FAILURE` | `UNAVAILABLE` | unknown: ambiguous | `WORKER_REPLACEMENT` | | none |
-   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY`; unknown: ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | | none |
-   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY`; unknown: ambiguous | `WAIT_FOR_READINESS` | | none |
+   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` or unknown, ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | excludes both reserved codes below | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` | `WORKER_REPLACEMENT` | `sdk-recovery-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` | `OPERATOR_INTERVENTION_REQUIRED` | `sdk-operator-action-required` | none |
+   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started, `MAY_REPLAY` or unknown, ambiguous | `WAIT_FOR_READINESS` | excludes both reserved codes above | none |
    | `SDK_ARGUMENT_REJECTED` | `FAILED_PRECONDITION` | not started: `DO_NOT_REPLAY` | | | `ARGUMENT_REJECTED`, no code, outputs not attempted |
    | `EXECUTE_STEP_REJECTED` | `FAILED_PRECONDITION` | unknown: ambiguous | | | `EXECUTE_STEP_REJECTED`, no code, outputs not attempted |
    | `MP_RESULT_RETRIEVAL_FAILURE` | `INTERNAL` | unknown: `RECONCILE_BEFORE_REPLAY` | | | `RESULT_UNAVAILABLE`, no code, outputs not attempted |
@@ -579,29 +587,17 @@ A typed error is evidence about the call only when all of the following hold:
    `MP_FAILURE` never carries code 4 (see
    [what the CLI cannot tell apart](#what-the-cli-cannot-tell-apart)).
 
-   **Proposed for Server 0.14.0.** The table above states the CLI shipped with
-   Server 0.13.1. The next rows are not in a published release. From Server
-   0.14.0 they replace the `SPATIAL_ANALYZER_UNAVAILABLE` and
-   `WORKER_UNAVAILABLE` rows above.
+   For an unavailable worker, `sdk-recovery-required` calls for explicit
+   replacement of the retired generation. If cleanup blocks before there is a
+   connection, `sdk-operator-action-required` calls for operator intervention.
+   Both refusals mean the call did not start (exit 6). Each code must match
+   its row. A different pairing is conflicting evidence. Neither refusal
+   tells you the outcome of any earlier call that lost its reply.
 
-   | Failure kind | gRPC status | Disposition: replay guidance | Recovery guidance | Diagnostic code | MP details |
-   | --- | --- | --- | --- | --- | --- |
-   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | any but `sdk-recovery-required` | none |
-   | `SPATIAL_ANALYZER_UNAVAILABLE` | `UNAVAILABLE` | unknown: ambiguous | `WAIT_FOR_READINESS` or `OPERATOR_INTERVENTION_REQUIRED` | any but `sdk-recovery-required` | none |
-   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WORKER_REPLACEMENT` | `sdk-recovery-required` | none |
-   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | not started: `MAY_REPLAY` | `WAIT_FOR_READINESS` | any but `sdk-recovery-required` | none |
-   | `WORKER_UNAVAILABLE` | `UNAVAILABLE` | unknown: ambiguous | `WAIT_FOR_READINESS` | any but `sdk-recovery-required` | none |
-
-   The `WORKER_REPLACEMENT` row is a call refused on a retired SDK generation
-   that explicit recovery can replace. The call did not start, and its exit code
-   stays 6 (`not_started`). `sdk-recovery-required` and `WORKER_REPLACEMENT`
-   appear together or not at all. Either one with any other guidance, code, kind
-   or disposition in these rows is conflicting evidence. That includes the
-   pairing of `sdk-recovery-required` with `WAIT_FOR_READINESS` that Server
-   0.13.1 sends. `call` reports the guidance as data and never recovers the SDK.
-   The checks that `lifecycle recover-spatial-analyzer-sdk` applies are
-   unchanged. See
-   [calls refused on a retired generation](../../../../docs/architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
+   `call` never recovers the SDK. A lifecycle command still checks for
+   operator holds before it acts. In particular, an
+   incident with uncertain execution can prevent that command from proceeding.
+   See [calls refused on a retired generation](../../../../docs/architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 4. `worker_generation` is present and not negative. `request_validation` appears
    only on `VALIDATION`, with the diagnostic code `request-validation-failed`.
    `policy_denial` is present exactly on `POLICY_DENIED`, and carries exactly the
@@ -682,7 +678,7 @@ and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-mi
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
 
-The proposed Server 0.14.0 change lets a caller accept one incomplete result
+Server 0.14.0 lets a caller accept one incomplete result
 from `relationship_operations.get_relationship_associated_data`. Omit
 `allow_partial_results` or set it to `false` to require every output. Three
 refused list getters then yield `outputs_incomplete` (exit 9) with no result.
@@ -1043,7 +1039,7 @@ the read-only tier with `operation-tier-not-served` or `operation-tier-excluded`
 ## What the read-only promise rests on
 
 Every call sends exactly one `briosa-caller-restriction` header with the value
-`profile=read-only; deny=interactive_ui`. Server 0.10.2 and later evaluate it in
+`profile=read-only; deny=interactive_ui`. The server evaluates it in
 the same policy step that decides every call, so even a server configured with a
 wider profile or with operator UI allowed denies a call that would change the job
 or open a dialog, including through a request option such as

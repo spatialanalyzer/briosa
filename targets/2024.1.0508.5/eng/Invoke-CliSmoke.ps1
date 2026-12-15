@@ -814,8 +814,8 @@ function Invoke-CliSmoke {
             $server.execution_supported -is [bool] -and $server.execution_supported -and
             (Test-CliSmokeEqual $server.spatial_analyzer_target $target) -and
             (Test-CliSmokeEqual $server.protocol_package 'briosa') -and
-            (Test-CliSmokeInteger $server.compatibility.major) -and $server.compatibility.major -eq 3 -and
-            (Test-CliSmokeInteger $server.compatibility.revision) -and $server.compatibility.revision -ge 2 -and
+            (Test-CliSmokeInteger $server.compatibility.major) -and $server.compatibility.major -eq 4 -and
+            (Test-CliSmokeInteger $server.compatibility.revision) -and $server.compatibility.revision -ge 0 -and
             (Test-CliSmokeEqual $server.briosa_version $reported.briosa_version) -and
             (Test-CliSmokeEqual $server.source_revision $reported.source_revision) -and
             (Test-CliSmokeEqual $server.interop_fingerprint $reported.interop_fingerprint) -and

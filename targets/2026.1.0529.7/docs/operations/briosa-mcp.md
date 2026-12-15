@@ -1,5 +1,10 @@
 # Briosa MCP server
 
+> This guide covers the Server 0.14.0 development build. Use the CLI and
+> MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
+> See the [upgrade guide](../../../../docs/development/contract-major-4.md)
+> before changing versions.
+
 `Briosa.Cli.exe mcp` is a local Model Context Protocol (MCP) server over standard
 input and output. It lets an AI host, such as a desktop chat application or an IDE
 agent, inspect a live SpatialAnalyzer session through a Briosa server that is already
@@ -72,10 +77,9 @@ its administration guide, and this repository's `eng/New-ReleaseCatalog.ps1`). F
 machine-wide package, use the same path under `C:\ProgramData` instead. For a ZIP you
 extracted yourself, the path is `<folder>\briosa-<version>-sa-2026.1.0529.7-win-x64\Briosa.Cli.exe`.
 
-The `Briosa.Cli.exe` in a server package works with that package's server. It also
-attaches to a Briosa server for SpatialAnalyzer 2026.1.0529.7 from Server 0.10.0, but
-`briosa_query` needs Server 0.10.2 or later; see
-[server versions](briosa-cli.md#server-versions). Briosa never registers itself with a
+The `Briosa.Cli.exe` in a server package works with that package's server. It works
+with Server 0.14.0 or later for SpatialAnalyzer 2026.1.0529.7 and attaches to no
+earlier release. See [server versions](briosa-cli.md#server-versions). Briosa never registers itself with a
 host or edits a host's configuration.
 
 | Option | Meaning |
@@ -107,7 +111,7 @@ cannot use is reported on standard error only, as one value-free line such as
   [read-only tier](briosa-cli.md#bridge-tiers), and every call carries
   `briosa-caller-restriction: profile=read-only; deny=interactive_ui`, which the server
   enforces. Like `call`, it checks the server's version and target with
-  `GetServerInfo` first. It sends operations only to Server 0.10.2 or later for
+  `GetServerInfo` first. It sends operations only to Server 0.14.0 or later for
   SpatialAnalyzer 2026.1.0529.7 when the server still works with this CLI.
 - **One submission, never a retry.** Each `briosa_query` sends its MP request once,
   on one HTTP/2 stream, as the CLI does. Nothing is retried, resent, or replayed, not
@@ -205,9 +209,8 @@ host uses a cloud-hosted model.
 
 ## SDK lifecycle grant
 
-`briosa_lifecycle_status` is available by default and works with Server 0.10.0
-or later for SpatialAnalyzer `2026.1.0529.7`. The five changing tools require
-Server 0.10.2 or later for that target. The SDK and application lifecycle tools
+`briosa_lifecycle_status` is available by default. It and the five changing tools
+work with Server 0.14.0 or later for SpatialAnalyzer `2026.1.0529.7`. The SDK and application lifecycle tools
 first ship in the Briosa 0.12.0 Windows package for SpatialAnalyzer
 2026.1.0529.7. Start the MCP process with explicit permission to control the
 shared station.
@@ -273,7 +276,7 @@ an unknown lifecycle outcome. If the host cancelled the call, it gets no tool re
 
 ## Application lifecycle grant
 
-The two application tools work with Server 0.10.2 or later for SpatialAnalyzer
+The two application tools work with Server 0.14.0 or later for SpatialAnalyzer
 `2026.1.0529.7`. Start the MCP process with `--allow application-lifecycle`.
 Supply `--allow sdk-lifecycle` separately to enable SDK changes as well.
 The application grant alone lists eight tools. Both grants list thirteen.
@@ -358,7 +361,7 @@ For example, a success, shortened:
 
 ```json
 {"envelope_version":1,"command":"call","outcome":"succeeded","endpoint":"http://127.0.0.1:50051",
- "server":{"briosa_version":"0.10.2","verified":true,"execution_supported":true},
+ "server":{"briosa_version":"0.14.0-dev.2","verified":true,"execution_supported":true},
  "transport":{"method":"/briosa.AnalysisOperations/GetIthPointFromGroup","status":"OK"},"failure":null,
  "execution":{"request_sent":true,"caller_restriction":"profile=read-only; deny=interactive_ui",
   "disposition":"EXECUTION_DISPOSITION_COMPLETED","disposition_source":"grpc_ok","completion_evidence":"available"},
@@ -420,13 +423,13 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
-The proposed Server 0.14.0 change keeps relationship reads strict by default.
+Server 0.14.0 keeps relationship reads strict by default.
 Only for `relationship_operations.get_relationship_associated_data`, a caller
 can set `allow_partial_results` to `true` **inside the query's `request`**.
 See the [example request](relationship-associated-data.md#opting-in-for-one-read).
 The [CLI's evidence checks](briosa-cli.md#ok-results) apply to each query.
 Omitting the field or sending `false` keeps `outputs_incomplete` for three
-refused getters. An older server can return that failure even with opt-in.
+refused getters. This build refuses an older server during discovery.
 An unsolicited incomplete success gives `completion_evidence_unavailable`.
 
 An accepted incomplete read keeps all five output rows, the warning naming
@@ -590,11 +593,10 @@ One server process is one session, and a session has at most one attachment:
   or either check fails, the session stays `unattached`. The connection closes
   and the next tool call tries again.
 - **One connection.** Once a server has verified, every later tool call uses that one
-  connection, and the session never opens another: a server that replaces the
-  verified one on the same port, which could be older and ignore the caller
-  restriction, receives nothing. A call that reaches server discovery starts with
-  `GetServerInfo` on that connection. For example, `briosa_query` against Server
-  0.10.0 or 0.10.1 finishes there because queries require Server 0.10.2 or later.
+  connection. The session never opens another. A server that takes over that
+  port receives no request from this session. Discovery starts with
+  `GetServerInfo` on that connection. For example, a tool call against Server
+  0.13.1 or earlier finishes there because every tool requires Server 0.14.0 or later.
   A query that passes this check asks `ListCapabilities` before it can send an
   operation.
 - **Kept open.** The Briosa server closes an HTTP/2 connection that has carried no frame
