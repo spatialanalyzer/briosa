@@ -137,6 +137,69 @@ public sealed class DesktopStartupFailureTests
     }
 
     [Fact]
+    public async Task PipeTimeoutDuringOwnedStartupStillObservesTheRefusedExit()
+    {
+        int observations = 0;
+        int exitChecks = 0;
+        var failure = await Assert.ThrowsAsync<IOException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => ++exitChecks == 2,
+            _ =>
+            {
+                observations++;
+                return Task.FromException<bool>(new TimeoutException());
+            }, CancellationToken.None));
+
+        Assert.Equal("Server exited during startup.", failure.Message);
+        Assert.Equal(2, exitChecks);
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task PipeTimeoutDuringOwnedStartupAllowsAReadyObservationWithinTheSameBudget()
+    {
+        var tokens = new List<CancellationToken>();
+        await DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            token =>
+            {
+                tokens.Add(token);
+                return tokens.Count == 1 ? Task.FromException<bool>(new TimeoutException()) : Task.FromResult(true);
+            }, CancellationToken.None);
+
+        Assert.Equal(2, tokens.Count);
+        Assert.True(tokens[0].CanBeCanceled);
+        Assert.Equal(tokens[0], tokens[1]);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringATimedOutObservationEndsTheStartupWait()
+    {
+        using var cancellation = new CancellationTokenSource();
+        int observations = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false,
+            async token =>
+            {
+                observations++;
+                await cancellation.CancelAsync();
+                Assert.True(token.IsCancellationRequested);
+                throw new TimeoutException();
+            }, cancellation.Token));
+
+        Assert.Equal(1, observations);
+    }
+
+    [Fact]
+    public async Task UnexpectedObservationFailureDuringOwnedStartupPropagates()
+    {
+        var failure = new InvalidOperationException();
+        var caught = await Assert.ThrowsAsync<InvalidOperationException>(() => DesktopSession.WaitForOwnedStartupAsync(
+            () => false, _ => Task.FromException<bool>(failure), CancellationToken.None));
+
+        Assert.Same(failure, caught);
+    }
+
+    [Fact]
     public async Task OwnedStartUsesProcessExitCodeWhenConfigurationCannotProduceAMarker()
     {
         using var profile = TestProfile.Create();
@@ -247,7 +310,10 @@ public sealed class DesktopStartupFailureTests
         {
             var probe = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
             foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command",
                 "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)" })

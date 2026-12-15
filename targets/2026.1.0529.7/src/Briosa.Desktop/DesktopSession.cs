@@ -57,8 +57,10 @@ public sealed class DesktopSession : IDisposable
         InstanceSelected?.Invoke(this, EventArgs.Empty);
         var start = new ProcessStartInfo(Path.Combine(_packageDirectory, "Briosa.Server.exe"))
         {
-            WorkingDirectory = _packageDirectory, UseShellExecute = false,
-            CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+            WorkingDirectory = _packageDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
         };
         start.Environment[DesktopProtocol.ModeVariable] = "Owned";
         start.Environment[DesktopProtocol.InstanceVariable] = Instance;
@@ -68,20 +70,8 @@ public sealed class DesktopSession : IDisposable
         try
         {
             _ownedProcess = Process.Start(start) ?? throw new IOException("Server launch failed.");
-            using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            startup.CancelAfter(TimeSpan.FromSeconds(20));
-            while (!startup.IsCancellationRequested)
-            {
-                if (_ownedProcess.HasExited) throw new IOException("Server exited during startup.");
-                try
-                {
-                    await ObserveStartupAsync(startup.Token).ConfigureAwait(false);
-                    if (State.Available) return;
-                }
-                catch (Exception exception) when (exception is IOException or OperationCanceledException) { }
-                await Task.Delay(150, startup.Token).ConfigureAwait(false);
-            }
-            throw new TimeoutException("Server startup did not complete within the observation budget.");
+            await WaitForOwnedStartupAsync(() => _ownedProcess.HasExited, ObserveStartupAsync, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -97,11 +87,33 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
-    private async Task ObserveStartupAsync(CancellationToken cancellationToken)
+    internal static async Task WaitForOwnedStartupAsync(
+        Func<bool> hasExited, Func<CancellationToken, Task<bool>> observe, CancellationToken cancellationToken)
+    {
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        startup.CancelAfter(TimeSpan.FromSeconds(20));
+        while (!startup.IsCancellationRequested)
+        {
+            if (hasExited()) throw new IOException("Server exited during startup.");
+            try
+            {
+                if (await observe(startup.Token).ConfigureAwait(false)) return;
+            }
+            // A pipe connect can time out before its shorter cancellation timer runs.
+            // Only repeat the read-only status check, on this process and this startup budget.
+            catch (Exception exception) when (exception is IOException or OperationCanceledException or TimeoutException) { }
+            await Task.Delay(150, startup.Token).ConfigureAwait(false);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new TimeoutException("Server startup did not complete within the observation budget.");
+    }
+
+    private async Task<bool> ObserveStartupAsync(CancellationToken cancellationToken)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         attempt.CancelAfter(TimeSpan.FromMilliseconds(750));
         await RefreshAsync(attempt.Token).ConfigureAwait(false);
+        return State.Available;
     }
 
     public async Task RefreshAsync(CancellationToken cancellationToken)
