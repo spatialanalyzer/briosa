@@ -49,13 +49,14 @@ zero, false or blank default sends that value explicitly.
 
 ## Relationship lists
 
-Server 0.13.0 requires all four lists on `SetRelationshipAssociatedData`.
-It also requires `bounding_points` on the 2026-only
-`ExtractGeometryFromPointClouds`. The following changes apply from
+Servers 0.10.0 through 0.13.0 require all four lists on
+`SetRelationshipAssociatedData`. They also require `bounding_points` on
+the 2026-only `ExtractGeometryFromPointClouds`. The following changes
+apply from
 [Server 0.13.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.1).
-Calls that already supply all the lists keep working. To omit a list,
-use the .NET 0.5.2 client or Python client 0.5.2 or 0.5.3.
-JavaScript/TypeScript 0.5.3 still requires all four relationship lists
+Calls that supply all four nonempty lists still pass this list check. To omit a list,
+use .NET 0.5.2 or 0.6.0, Python 0.5.2 or 0.5.3, or JavaScript/TypeScript
+0.6.0. JavaScript/TypeScript 0.5.x requires all four relationship lists
 and, on SA 2026.1.0529.7, the bounding points.
 
 - On both targets, supply one or more associated-data lists. For example,
@@ -73,6 +74,43 @@ the wrapper is absent. Skipping a setter does not establish whether
 SpatialAnalyzer preserves or clears existing data. See the
 [client contract](../architecture/client-library-behavioral-contract.md#reviewed-fixed-defaults)
 for how clients represent omitted lists.
+
+SpatialAnalyzer can still reject the update. In licensed checks on a
+plane-fit relationship on each target, individual points, point groups
+and point clouds each succeeded alone. Objects alone returned MP code 3.
+See probe 47 for [SA 2024](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-5-2024.1.0508.5-2026-12-11.md) and
+[SA 2026](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md).
+
+## Optional scalars and the report template
+
+On both targets, Servers 0.10.0 through 0.13.1 skip the SDK setter for
+each absent field below. The client release determines which fields you
+can omit. Python 0.5.2 and 0.5.3 support all six omissions.
+
+| Operation | Field | Server versions | .NET and JavaScript/TypeScript changes |
+| --- | --- | --- | --- |
+| `MakeNewSaReport` | `sa_report_template` | 0.10.0 through 0.13.1 | .NET from 0.5.2. JavaScript/TypeScript from 0.6.0 |
+| `ConstructPointGroupsFromVectorGroups` | `optional_group_name_suffix` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` |
+| `ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfaces` | `point_suffix` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` |
+| `CreatePictureCallout` | `scale_image_percent` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `100` |
+| `LrApdisActivateMcmCalibration` | `calibration_name`, `calibration_id` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` and `-1` |
+
+For the five scalar fields, the server sends a supplied value as given,
+including an empty string, 0 and -1. JavaScript/TypeScript 0.5.3 and
+0.6.0 already leave them out when the caller omits the property. Rebuild direct
+.NET calls against 0.6.0 to leave omitted arguments unset. A custom
+delegate uses its own defaults. Set those to `null` to omit the fields. The
+[.NET 0.6.0 upgrade notes](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060)
+cover the two changed method signatures and the required `Vector`
+coordinates.
+
+In probe 46 on each target, both suffix operations returned MP code 2
+when the setter was skipped and when it received an empty string. The
+comparison did not establish identical full names. See the records for
+[SA 2024](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-5-2024.1.0508.5-2026-12-11.md) and
+[SA 2026](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-5-2026.1.0529.7-2026-12-11.md).
+The picture scale and both calibration selectors remain unverified on
+each target. A calibration check needs Nikon Metrology Laser Radar hardware.
 
 ## What does not change
 
