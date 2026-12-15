@@ -31,6 +31,8 @@ public sealed class PublicApiTransportTests
     [Theory]
     [InlineData("runtime")]
     [InlineData("attested")]
+    [InlineData("attested-sdk")]
+    [InlineData("omitted")]
     [InlineData("different-sdk")]
     [InlineData("different-sa")]
     [InlineData("missing-sdk")]
@@ -80,6 +82,13 @@ public sealed class PublicApiTransportTests
         };
         switch (condition)
         {
+            case "omitted":
+                capabilities.Operations.Remove(capabilities.Operations.Single(operation =>
+                    operation.FullyQualifiedMethod.EndsWith("/GetRelationshipAssociatedData", StringComparison.Ordinal)));
+                break;
+            case "attested-sdk":
+                info.ActivatedSdkIdentity.Source = Api.RuntimeIdentityEvidenceSource.OperatorAttestation;
+                break;
             case "attested":
                 info.ConnectedSpatialAnalyzerIdentity.Source = Api.RuntimeIdentityEvidenceSource.OperatorAttestation;
                 info.ConnectedSpatialAnalyzerVersionState = Api.ConnectedSpatialAnalyzerVersionState.OperatorAttestedMatch;
@@ -100,10 +109,34 @@ public sealed class PublicApiTransportTests
         using var handler = new DiscoveryHandler(target) { Info = info, Capabilities = capabilities };
         await using var transport = new PublicApiTransport(new Uri("http://127.0.0.1"),
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10), new FixtureCensus(), handler);
-        if (condition is "runtime" or "attested")
-            await transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None);
+        if (condition is "runtime" or "attested" or "attested-sdk")
+        {
+            var observed = await transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None);
+            Assert.Equal(target, observed.ActivatedSdkVersion);
+            Assert.Equal(condition == "attested-sdk" ? "operator-attested" : "runtime-verified", observed.ActivatedSdkEvidence);
+            Assert.Equal(info.ConnectedSpatialAnalyzerIdentity.Source, observed.ConnectedSpatialAnalyzerEvidence);
+            Assert.Equal(condition == "attested" ? null : target, observed.ConnectedSpatialAnalyzerRuntimeVersion);
+
+            var record = ProbeSession.DryRun(plan, new FixedClock()) with { Identity = observed, DryRun = false };
+            using var json = System.Text.Json.JsonDocument.Parse(ProbeRecorder.ToJson(record));
+            var recorded = json.RootElement.GetProperty("identity");
+            Assert.Equal(target, recorded.GetProperty("activated_sdk_version").GetString());
+            Assert.Equal(observed.ActivatedSdkEvidence, recorded.GetProperty("activated_sdk_evidence").GetString());
+            Assert.Contains($"`{target}` ({observed.ActivatedSdkEvidence} evidence)", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
+        }
         else
-            await Assert.ThrowsAsync<ProbeRefusedException>(() => transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None));
+        {
+            var refusal = await Assert.ThrowsAsync<ProbeRefusedException>(() =>
+                transport.StartAsync(plan, ProbeStopSignals.Never, CancellationToken.None));
+            if (condition is "denied" or "omitted")
+                Assert.Equal("probe-operations-not-admitted", refusal.DiagnosticCode);
+            if (condition is "different-sdk" or "missing-sdk" or "unknown-source")
+            {
+                Assert.Null(refusal.Identity?.ActivatedSdkVersion);
+                Assert.Null(refusal.Identity?.ActivatedSdkEvidence);
+            }
+        }
+
         Assert.Equal(2, handler.CallCount);
     }
 

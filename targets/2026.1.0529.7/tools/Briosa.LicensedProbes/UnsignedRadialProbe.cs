@@ -64,6 +64,8 @@ internal static partial class ProbeCatalog
         void Add(string id, ProbeStepKind kind, string purpose, ProbeOperation operation, Google.Protobuf.IMessage request, ProbeRequirement requirement) =>
             steps.Add(new(id, UnsignedRadialProbe, kind, phase, purpose, operation, request, CommandVariant.Shipped, ProbeOutcomes.Succeeded)
             {
+                ChecksScratchJob = true,
+                Checkpoints = OperatorCheckpoint.Before | OperatorCheckpoint.After,
                 Requirement = requirement,
                 Prerequisites = steps.Count == 0 ? [] : [steps[^1].Id]
             });

@@ -154,6 +154,69 @@ public sealed class OperatorCheckpointTests : IDisposable
         Assert.DoesNotContain("**Interaction mode.**", ProbeRecorder.ToMarkdown(without), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(60, true)]
+    [InlineData(60, false)]
+    [InlineData(61, true)]
+    [InlineData(61, false)]
+    public async Task ScratchJobCheckAcceptsOnlyAFreshConfirmationOrALicenseStop(int probe, bool before)
+    {
+        var phase = probe == 60 ? ProbePhase.PublicApi : ProbePhase.Worker;
+        var plan = ProbePlan.Create(phase, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [probe]);
+        var timing = before ? OperatorCheckpoint.Before : OperatorCheckpoint.After;
+        foreach (var step in plan.Steps)
+        {
+            foreach (var invalid in new[] { "dialog-seen", "dialog-dismissed", "none registry-2", "none highlights-0", "none\nnone" })
+                Assert.False(OperatorObservationText.TryNormalize(invalid, step, timing, out _));
+            Assert.True(OperatorObservationText.TryNormalize("license-prompt-abort", step, timing, out var abort));
+            Assert.Equal("license-prompt-abort", abort);
+        }
+
+        var first = plan.Steps[0];
+        var prefix = Path.Combine(_root, $"001-{first.Id}-{FileOperatorConsole.TimingName(timing)}");
+        var request = prefix + FileOperatorConsole.RequestSuffix;
+        var response = prefix + FileOperatorConsole.ResponseSuffix;
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            var instruction = File.ReadAllText(request);
+            Assert.Contains("active scratch job", instruction, StringComparison.Ordinal);
+            Assert.Contains("responsive", instruction, StringComparison.Ordinal);
+            Assert.DoesNotContain("dialog-dismissed", instruction, StringComparison.Ordinal);
+            File.WriteAllText(response, "none");
+            return true;
+        });
+        var console = NewConsole(output, TimeSpan.FromSeconds(2), clock);
+        Assert.Equal("none", await console.CheckpointAsync(first, timing, CancellationToken.None));
+        clock.AssertAllActionsCompleted();
+        Assert.DoesNotContain("dialog-dismissed", output.ToString(), StringComparison.Ordinal);
+
+        var stale = Path.Combine(_root, $"002-{first.Id}-{FileOperatorConsole.TimingName(timing)}");
+        await File.WriteAllTextAsync(stale + FileOperatorConsole.ResponseSuffix, "none");
+        Assert.Null(await console.CheckpointAsync(first, timing, CancellationToken.None));
+        Assert.False(File.Exists(stale + FileOperatorConsole.RequestSuffix));
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public async Task WrongScratchJobAnswerStopsWithoutASecondAttempt(int probe)
+    {
+        var phase = probe == 60 ? ProbePhase.PublicApi : ProbePhase.Worker;
+        var step = ProbePlan.Create(phase, TestSupport.SentinelManifest(), [], InteractionModeSettings.Placeholder, [probe]).Steps[^1];
+        using var output = new StringWriter();
+        var clock = new BetweenPolls(() =>
+        {
+            var response = Path.Combine(_root, $"001-{step.Id}-after{FileOperatorConsole.ResponseSuffix}");
+            File.WriteAllText(response, "dialog-dismissed");
+            return true;
+        }, () => throw new InvalidOperationException("A refused scratch-job answer must end the wait."));
+        var console = NewConsole(output, TimeSpan.FromSeconds(2), clock);
+        Assert.Null(await console.CheckpointAsync(step, OperatorCheckpoint.After, CancellationToken.None));
+        Assert.Contains("scratch job not confirmed", output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("dialog-dismissed", output.ToString(), StringComparison.Ordinal);
+    }
+
     // File console
 
     private const string ReplacementAnswer = "dialog-seen registry-2";

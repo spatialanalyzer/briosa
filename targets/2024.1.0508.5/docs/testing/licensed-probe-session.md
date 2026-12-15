@@ -567,7 +567,18 @@ prompt or dialog at a checkpoint, or if SA does not respond, touch nothing
 and create `checkpoints\operator-stop.signal` instead of answering. See
 [Stopping a run without touching SpatialAnalyzer](#stopping-a-run-without-touching-spatialanalyzer).
 
-You may add up to two detail words after the first: `lines-shown` or
+For probes 60 and 61, wait for each new request file. Confirm that the
+reserved scratch job is still active, SpatialAnalyzer responds and no
+dialog or prompt appeared. Only then write `none`, with no detail words.
+Use `license-prompt-abort` or the license signal for a license prompt.
+For any other prompt, a different or uncertain job, or an unresponsive
+application, use `checkpoints\operator-stop.signal`. Leave SpatialAnalyzer
+untouched. A prewritten response, an invalid answer or a missing confirmation
+stops the run. A received result stands even when its confirmation is missing.
+A failed check, a stop signal or an unknown outcome ends the sequence without
+waiting for another confirmation. Never repeat a stopped step.
+
+For the other probes you may add up to two detail words after the first: `lines-shown` or
 `lines-not-shown` (probe 35's callout lines), `highlight-shown` or
 `highlight-not-shown` (probe 44's highlight state) and
 `registry-<digit>` (probe 25's `InteractionMode` registry value). After a probe 53
@@ -576,8 +587,9 @@ highlight step, `none` is followed by exactly one of `highlights-0`,
 two harness items show a highlight. No other checkpoint accepts these four words,
 and a session 6 checkpoint accepts no other detail word. Nothing else is accepted, so no dialog text,
 machine or account name, process id, license text or path can reach a record, and
-none may be written anywhere else in the evidence either. A refused answer is set
-aside as `.refused-<n>.txt` and the harness keeps waiting. Checkpoints:
+none may be written anywhere else in the evidence either. Except on probes 60 and 61, the
+harness sets a refused answer aside as `.refused-<n>.txt` and keeps waiting.
+The following steps require checkpoints.
 
 | Step | When | Why |
 | --- | --- | --- |
@@ -588,6 +600,7 @@ aside as `.refused-<n>.txt` and the harness keeps waiting. Checkpoints:
 | `p42-link-get`, every probe 44 step, and probe 46's `c46-callouts-before`, `p46-scale-absent`, `p46-scale-default` and `c46-callouts-after` | after | #546: record any dialog; at probe 44, also whether the harness object is highlighted |
 | every probe 53 highlight step, and probe 54's `p54-export-other-layout`, `p54-import-harness-other`, `c54-import-harness-other`, `p54-reimport-other-layout` and `c54-reimport-other-layout` | after | #573: confirm that SA shows no dialog and responds, and never dismiss one (create the stop file instead); at probe 53, also which of the step's two harness items show a highlight |
 | probe 57's `p57-select-concrete` and `p57-select-any` | before and after | #543: before, SA shows no dialog and the harness plane is in the job; after, SA shows no dialog and responds. Never dismiss anything (create the stop file instead) |
+| every step of probes 60 and 61, including guards and setup | before and after | Confirm the active scratch job and responsiveness at both pauses. Never dismiss a prompt. |
 
 ## Dry run
 
@@ -3034,8 +3047,10 @@ Review the plan without launching or connecting to anything.
    The default server watchdog allows 30 seconds after dispatch for each of
    these operations. It can terminate the worker and leave the server
    degraded while the harness is still waiting or after it has stopped.
-2. Confirm the active scratch job before every call and responsiveness after
-   each one. Monitor throughout startup, execution and shutdown. On a license
+2. Confirm the active scratch job and responsiveness at each of the
+   [operator checkpoints](#operator-checkpoints). The harness pauses before
+   and after each of the nine steps, for 18 confirmations on a complete run.
+   Monitor throughout startup, execution and shutdown. On a license
    prompt, create `checkpoints\license-prompt-abort.signal`. On any other
    unexpected prompt, dialog or hang, create `checkpoints\operator-stop.signal`.
    Do not dismiss a prompt. Once either signal is detected the harness sends,
@@ -3064,7 +3079,8 @@ must exit with code 0. MCP must name the three unavailable lists and set
 
 Report the package identities, execution, MP code, getter categories and
 limits for this target only. Keep raw tool replies, job data, names, counts
-and the collection guards' local records private. Discovery remains pending
+and the local records private. The harness compares the two counts in
+memory and records each guard's decision. Discovery remains pending
 until the evidence for this release has been reviewed.
 
 ## Unsigned radial check
@@ -3088,7 +3104,10 @@ Review the plan offline.
    from another probe. Leave the interaction mode unchanged.
 2. Use only `--phase worker --probe 61` with the matching confirmation flag,
    worker path, fixture manifest, new output directory and harness revision.
-   Monitor startup, the fifteen steps and shutdown. For a license prompt
+   Confirm the active scratch job and responsiveness at both
+   [operator checkpoints](#operator-checkpoints) for every step, including
+   collection counts and destination reads. A complete run requires 30
+   confirmations. Monitor startup, all fifteen steps and shutdown. For a license prompt
    create `checkpoints\license-prompt-abort.signal`. For any other unexpected
    prompt, dialog or hang create `checkpoints\operator-stop.signal`. Leave
    SpatialAnalyzer untouched. Never dismiss a dialog.

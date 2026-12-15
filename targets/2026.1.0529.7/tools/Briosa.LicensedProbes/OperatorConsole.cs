@@ -102,6 +102,12 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         try
         {
             Directory.CreateDirectory(_directory);
+            if (step.ChecksScratchJob && Path.Exists(response))
+            {
+                Write($"OPERATOR CHECKPOINT {name}: a response predates the request. Nothing more is sent.");
+                return null;
+            }
+
             var request = new StreamWriter(
                 new FileStream(Path.Combine(_directory, name + RequestSuffix), FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(false));
             await using (request.ConfigureAwait(false))
@@ -119,7 +125,7 @@ internal sealed class FileOperatorConsole : IOperatorConsole
         }
 
         Write($"OPERATOR CHECKPOINT {name}: {(timing == OperatorCheckpoint.Before ? "before dispatch of" : "after the result of")} {step.Id}. " +
-            $"Write one line to {name}{ResponseSuffix}: {(ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.");
+            $"Write one line to {name}{ResponseSuffix}: {(step.ChecksScratchJob || ProbeCatalog.IsSessionSix(step) ? "none or license-prompt-abort" : "none, dialog-seen, dialog-dismissed or license-prompt-abort")}.");
         var deadline = _clock.GetUtcNow() + _timeout;
         var refused = 0;
         while (true)
@@ -143,6 +149,12 @@ internal sealed class FileOperatorConsole : IOperatorConsole
                 {
                     Write($"OPERATOR CHECKPOINT {name}: recorded.");
                     return observation;
+                }
+
+                if (step.ChecksScratchJob)
+                {
+                    Write($"OPERATOR CHECKPOINT {name}: scratch job not confirmed. Nothing more is sent.");
+                    return null;
                 }
 
                 // Keep the refused answer for the operator; never record it. While another
@@ -182,10 +194,17 @@ internal sealed class FileOperatorConsole : IOperatorConsole
 
         // Session 6 (#573): the operator never dismisses a dialog for the harness. Anything that
         // blocks is signalled, and the run stops with SpatialAnalyzer left as it is.
-        if (ProbeCatalog.IsSessionSix(step))
+        if (step.ChecksScratchJob || ProbeCatalog.IsSessionSix(step))
         {
             var beforeSelection = step.Probe == ProbeCatalog.SingleObjectSelectProbe && timing == OperatorCheckpoint.Before;
-            if (beforeSelection)
+            if (step.ChecksScratchJob)
+            {
+                text.Append(timing == OperatorCheckpoint.Before ? "Before dispatch, " : "After the result, ")
+                    .Append("confirm that the active scratch job is still the one reserved for this run. ")
+                    .Append("Answer none only when SpatialAnalyzer is responsive with no prompt or dialog. ")
+                    .Append("If the job is wrong or uncertain, signal an operator stop.\n");
+            }
+            else if (beforeSelection)
             {
                 text.Append(CultureInfo.InvariantCulture,
                     $"Check the correct scratch job is open and plane {FixtureNames.Collection}::{FixtureNames.PlaneA} is visible. " +
@@ -455,7 +474,9 @@ internal static class OperatorObservationText
         "highlights-1-first, highlights-1-second or highlights-2, separated by a single space. Nothing else is accepted.";
 
     /// <summary>The rule a checkpoint of this step states to the operator.</summary>
-    public static string RuleFor(ProbeStep step) => ProbeCatalog.IsSessionSix(step) ? SessionSixRule : Rule;
+    public static string RuleFor(ProbeStep step) => step.ChecksScratchJob
+        ? "Write none or license-prompt-abort. Nothing else is accepted."
+        : ProbeCatalog.IsSessionSix(step) ? SessionSixRule : Rule;
 
     public static bool TryNormalize(string raw, out string observation)
     {
@@ -496,6 +517,12 @@ internal static class OperatorObservationText
         ArgumentNullException.ThrowIfNull(step);
         if (!TryNormalize(raw, out observation))
         {
+            return false;
+        }
+
+        if (step.ChecksScratchJob && observation is not (None or LicensePromptAbort))
+        {
+            observation = string.Empty;
             return false;
         }
 

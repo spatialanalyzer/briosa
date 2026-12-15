@@ -44,6 +44,8 @@ internal static partial class ProbeCatalog
         { Prerequisites = ["p60-plane"] });
         return [.. steps.ToList().Select(static step => step with
         {
+            ChecksScratchJob = true,
+            Checkpoints = OperatorCheckpoint.Before | OperatorCheckpoint.After,
             Operation = step.Request is Api.GetNumberOfCollectionsRequest ? ProbeOperations.AxisCollectionCount : step.Operation,
             Requirement = step.Id switch
             {

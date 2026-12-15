@@ -470,8 +470,10 @@ public sealed class UnsignedRadialProbeTests
         {
             var plan = Plan();
             var world = new World { Change = (step, answer) => step.Id == at ? change(answer) : answer };
-            var record = await Run(plan, world);
+            var console = new FakeOperator();
+            var record = await Run(plan, world, console);
 
+            Assert.Equal($"{at}:before", console.Checkpoints[^1]);
             AssertStopped(record, world, at, Row(record, at).Outcome!.CompletionUnknown ? ProbeSession.UnknownOutcomeStop : record.StopReason!);
             AssertPrivate(plan, record);
         }
@@ -577,6 +579,7 @@ public sealed class UnsignedRadialProbeTests
                 step with { Requirement = null }, step with { Requirement = step.Requirement! with { IsSatisfied = static (_, _) => true } },
                 step with { Variant = CommandVariant.StepText(step.ShippedCommand.StepName + " ") },
                 step with { ClientTimeout = TimeSpan.FromMinutes(30) }, step with { Checkpoints = OperatorCheckpoint.After },
+                step with { Checkpoints = OperatorCheckpoint.Before }, step with { ChecksScratchJob = false },
                 step with { RequiredFixture = FixtureKeys.ProjectionSurface }, step with { PreparesProbes = ["59"] },
                 step with { Derives = static (_, _) => Observations.Of(("projection", "radial-z")) },
                 step with { Hypotheses = [new("other", "projection", "source")] }
@@ -680,6 +683,67 @@ public sealed class UnsignedRadialProbeTests
         Assert.Equal(Order.TakeWhile(id => id != at).Append(at), world.Sent.Select(static step => step.Id));
         Assert.All(record.Steps.SkipWhile(row => row.Step.Id != at).Skip(1), static row =>
             Assert.Equal((StepClassification.NotRun, null), (row.Classification, row.Outcome)));
+    }
+
+    [Fact]
+    public async Task ScratchJobChecksSurroundEveryCallAndArePartOfCompletion()
+    {
+        var subject = new World();
+        var console = new FakeOperator((step, timing) =>
+        {
+            Assert.Equal(Array.IndexOf(Order, step.Id) + (timing == OperatorCheckpoint.After ? 1 : 0), subject.Sent.Count);
+            return "none";
+        });
+        var record = await Run(Plan(), subject, console);
+        Assert.True(record.Completed);
+        Assert.Equal(Order.SelectMany(static id => new[] { $"{id}:before", $"{id}:after" }), console.Checkpoints);
+        var dry = Plan().RenderDryRun();
+        Assert.Equal(Order.Length, dry.Split("CHECKPOINT before dispatch: confirm the active scratch job", StringSplitOptions.None).Length - 1);
+        Assert.Equal(Order.Length, dry.Split("CHECKPOINT after the result: confirm the active scratch job", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("dismisses any dialog", dry, StringComparison.Ordinal);
+        foreach (var row in record.Steps)
+        {
+            Assert.Equal(OperatorCheckpoint.Before | OperatorCheckpoint.After, row.Step.Checkpoints);
+            Assert.Equal([new OperatorObservation(OperatorCheckpoint.Before, "none"), new OperatorObservation(OperatorCheckpoint.After, "none")],
+                row.OperatorObservations);
+            Assert.False((record with
+            {
+                Steps = [.. record.Steps.Select(item => item == row ? item with { OperatorObservations = [row.OperatorObservations[0]] } : item)]
+            }).Completed);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("dialog-dismissed")]
+    [InlineData("license-prompt-abort")]
+    public async Task ScratchJobCheckCanStopBeforeOrAfterAnyCall(string? answer)
+    {
+        for (var index = 0; index < Order.Length; index++)
+        {
+            var id = Order[index];
+            foreach (var when in new[] { OperatorCheckpoint.Before, OperatorCheckpoint.After })
+            {
+                var subject = new World();
+                var console = new FakeOperator((step, timing) => step.Id == id && timing == when ? answer : "none");
+                var record = await Run(Plan(), subject, console);
+                Assert.False(record.Completed);
+                Assert.Equal(answer == "license-prompt-abort" ? ProbeSession.LicensePromptStop : ProbeSession.CheckpointStop, record.StopReason);
+                Assert.Equal(id, record.StoppedAt);
+                Assert.Equal(2 * index + (when == OperatorCheckpoint.Before ? 1 : 2), console.Checkpoints.Count);
+                Assert.Equal(index + (when == OperatorCheckpoint.Before ? 0 : 1), subject.Sent.Count);
+                var row = record.Steps[index];
+                Assert.Equal(when == OperatorCheckpoint.Before ? StepClassification.Refused : StepClassification.Observed, row.Classification);
+                if (when == OperatorCheckpoint.After)
+                {
+                    Assert.NotNull(row.Outcome);
+                    Assert.True(row.RequirementSatisfied);
+                }
+
+                Assert.All(record.Steps.Skip(index + 1), step => Assert.Equal(StepClassification.NotRun, step.Classification));
+                Assert.DoesNotContain("dialog-dismissed", ProbeRecorder.ToJson(record), StringComparison.Ordinal);
+            }
+        }
     }
 
     private static async Task<ProbeSessionRecord> Run(ProbePlan plan, World world, FakeOperator? console = null)

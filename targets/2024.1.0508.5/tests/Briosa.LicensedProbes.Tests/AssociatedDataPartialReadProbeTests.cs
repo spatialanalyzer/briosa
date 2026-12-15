@@ -91,6 +91,26 @@ public sealed class AssociatedDataPartialReadProbeTests
         Assert.Contains("Never replay", dry, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(781233, true)]
+    [InlineData(781234, false)]
+    public async Task CollectionGuardsRetainTheirDecisionWithoutEitherCount(int after, bool passes)
+    {
+        var record = await Run(new Server { Counts = [781232, after] });
+        Assert.Equal(passes, record.Completed);
+        Assert.True(record.Steps[0].RequirementSatisfied);
+        Assert.Equal(passes, record.Steps[2].RequirementSatisfied);
+        foreach (var index in new[] { 0, 2 })
+        {
+            var outcome = record.Steps[index].Outcome!;
+            Assert.Null(outcome.Fact("collection_count"));
+            Assert.Null(outcome.Size);
+        }
+
+        foreach (var text in new[] { ProbeRecorder.ToJson(record), ProbeRecorder.ToMarkdown(record) })
+            Assert.DoesNotContain("78123", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheReviewedReplyPassesAndLeavesOnlyCategoriesInTheRecord()
     {
@@ -100,6 +120,7 @@ public sealed class AssociatedDataPartialReadProbeTests
         Assert.Equal(Plan(60).Steps.Select(step => (step.Operation.FullyQualifiedMethod, step.Request)), server.Sent);
         Assert.True(Assert.IsType<Api.GetRelationshipAssociatedDataRequest>(server.Sent[^1].Request).AllowPartialResults);
 
+        Assert.DoesNotContain("destroys points", ProbeRecorder.ToMarkdown(record), StringComparison.Ordinal);
         var read = record.Steps[^1];
         var outcome = read.Outcome!;
         Assert.True(read.RequirementSatisfied);
@@ -343,8 +364,10 @@ public sealed class AssociatedDataPartialReadProbeTests
                 },
                 OmitExecutionAt = problem == "no-execution" ? index : null
             };
-            var record = await StopsAt(index, server, ProbeSession.UnknownOutcomeStop);
+            var console = new FakeOperator();
+            var record = await StopsAt(index, server, ProbeSession.UnknownOutcomeStop, console);
             Assert.True(record.Steps[index].Outcome!.CompletionUnknown);
+            Assert.Equal($"{StepIds[index]}:before", console.Checkpoints[^1]);
         }
     }
 
@@ -429,6 +452,9 @@ public sealed class AssociatedDataPartialReadProbeTests
             {
                 step => step with { Id = "renamed" },
                 step => step with { Requirement = null },
+                step => step with { Checkpoints = OperatorCheckpoint.Before },
+                step => step with { Checkpoints = OperatorCheckpoint.After },
+                step => step with { ChecksScratchJob = false },
                 step => step with { Acceptable = ProbeOutcomes.AnyDeterminateSdkOutcome },
                 step => step with { Prerequisites = [.. step.Prerequisites, "g-collections-before"] },
                 step => step with { Kind = ProbeStepKind.Check },
@@ -492,6 +518,67 @@ public sealed class AssociatedDataPartialReadProbeTests
         Assert.All(record.Steps.Skip(index + 1), step => Assert.Equal(StepClassification.NotRun, step.Classification));
         AssertPrivate(record);
         return record;
+    }
+
+    [Fact]
+    public async Task ScratchJobChecksSurroundEveryCallAndArePartOfCompletion()
+    {
+        var subject = new Server();
+        var console = new FakeOperator((step, timing) =>
+        {
+            Assert.Equal(Array.IndexOf(StepIds, step.Id) + (timing == OperatorCheckpoint.After ? 1 : 0), subject.Sent.Count);
+            return "none";
+        });
+        var record = await Run(subject, console);
+        Assert.True(record.Completed);
+        Assert.Equal(StepIds.SelectMany(static id => new[] { $"{id}:before", $"{id}:after" }), console.Checkpoints);
+        var dry = Plan(60).RenderDryRun();
+        Assert.Equal(StepIds.Length, dry.Split("CHECKPOINT before dispatch: confirm the active scratch job", StringSplitOptions.None).Length - 1);
+        Assert.Equal(StepIds.Length, dry.Split("CHECKPOINT after the result: confirm the active scratch job", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("dismisses any dialog", dry, StringComparison.Ordinal);
+        foreach (var row in record.Steps)
+        {
+            Assert.Equal(OperatorCheckpoint.Before | OperatorCheckpoint.After, row.Step.Checkpoints);
+            Assert.Equal([new OperatorObservation(OperatorCheckpoint.Before, "none"), new OperatorObservation(OperatorCheckpoint.After, "none")],
+                row.OperatorObservations);
+            Assert.False((record with
+            {
+                Steps = [.. record.Steps.Select(item => item == row ? item with { OperatorObservations = [row.OperatorObservations[0]] } : item)]
+            }).Completed);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("dialog-dismissed")]
+    [InlineData("license-prompt-abort")]
+    public async Task ScratchJobCheckCanStopBeforeOrAfterAnyCall(string? answer)
+    {
+        for (var index = 0; index < StepIds.Length; index++)
+        {
+            var id = StepIds[index];
+            foreach (var when in new[] { OperatorCheckpoint.Before, OperatorCheckpoint.After })
+            {
+                var subject = new Server();
+                var console = new FakeOperator((step, timing) => step.Id == id && timing == when ? answer : "none");
+                var record = await Run(subject, console);
+                Assert.False(record.Completed);
+                Assert.Equal(answer == "license-prompt-abort" ? ProbeSession.LicensePromptStop : ProbeSession.CheckpointStop, record.StopReason);
+                Assert.Equal(id, record.StoppedAt);
+                Assert.Equal(2 * index + (when == OperatorCheckpoint.Before ? 1 : 2), console.Checkpoints.Count);
+                Assert.Equal(index + (when == OperatorCheckpoint.Before ? 0 : 1), subject.Sent.Count);
+                var row = record.Steps[index];
+                Assert.Equal(when == OperatorCheckpoint.Before ? StepClassification.Refused : StepClassification.Observed, row.Classification);
+                if (when == OperatorCheckpoint.After)
+                {
+                    Assert.NotNull(row.Outcome);
+                    Assert.True(row.RequirementSatisfied);
+                }
+
+                Assert.All(record.Steps.Skip(index + 1), step => Assert.Equal(StepClassification.NotRun, step.Classification));
+                Assert.DoesNotContain("dialog-dismissed", ProbeRecorder.ToJson(record), StringComparison.Ordinal);
+            }
+        }
     }
 
     private static async Task<ProbeSessionRecord> Run(Server server, FakeOperator? console = null, ProbePlan? plan = null)

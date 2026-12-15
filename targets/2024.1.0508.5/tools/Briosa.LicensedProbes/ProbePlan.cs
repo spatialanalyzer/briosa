@@ -624,7 +624,7 @@ internal sealed class ProbePlan
             {
                 Require(!step.Operation.IsDestructive && step.DestructiveTarget is null,
                     $"Step '{step.Id}' is destructive; the worker phase never runs destructive operations.");
-                Require(!step.RequiresOperator, $"Step '{step.Id}' needs an operator; the worker phase is unattended.");
+                Require(!step.RequiresOperator, $"Step '{step.Id}' needs an operator; the worker phase cannot run an interactive MP step.");
             }
 
             if (step.Kind != ProbeStepKind.Probe)
@@ -1213,14 +1213,19 @@ internal sealed class ProbePlan
                     $"      OPERATOR ANSWER REQUIRED after the result: {requiredDetail}; any other answer stops the run\n");
             }
 
-            if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
+            if (step.ChecksScratchJob)
+            {
+                text.Append("      CHECKPOINT before dispatch: confirm the active scratch job, a responsive application and no prompt or dialog\n")
+                    .Append("      CHECKPOINT after the result: confirm the active scratch job and responsiveness again before continuing\n");
+            }
+            else if (step.Checkpoints.HasFlag(OperatorCheckpoint.Before))
             {
                 text.Append(step.Probe == ProbeCatalog.SingleObjectSelectProbe
                     ? "      CHECKPOINT before dispatch: confirm the plane in the correct scratch job is visible, SA is clear and you are ready to select it\n"
                     : "      CHECKPOINT before dispatch: the operator confirms that no SpatialAnalyzer dialog is open\n");
             }
 
-            if (step.Checkpoints.HasFlag(OperatorCheckpoint.After))
+            if (!step.ChecksScratchJob && step.Checkpoints.HasFlag(OperatorCheckpoint.After))
             {
                 text.Append(ProbeCatalog.IsSessionSix(step)
                     ? "      CHECKPOINT after the result: the operator answers; a dialog or prompt is never dismissed, it is signalled with the operator's stop file\n"

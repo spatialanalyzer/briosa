@@ -124,8 +124,16 @@ internal sealed class PublicApiTransport : IProbeTransport
     private static SessionIdentity ReadIdentity(Api.GetServerInfoResponse info)
     {
         var connectedSa = info.ConnectedSpatialAnalyzerIdentity;
+        var sdk = MatchesTarget(info.ActivatedSdkIdentity) ? info.ActivatedSdkIdentity : null;
         return new SessionIdentity
         {
+            ActivatedSdkVersion = sdk?.Version,
+            ActivatedSdkEvidence = sdk?.Source switch
+            {
+                Api.RuntimeIdentityEvidenceSource.RuntimeVerification => "runtime-verified",
+                Api.RuntimeIdentityEvidenceSource.OperatorAttestation => "operator-attested",
+                _ => null
+            },
             ServerVersion = info.Version is { HasBriosaVersion: true } build
                 ? ExternalValues.Version(build.BriosaVersion) : null,
             ServerSourceRevision = info.Version is { HasSourceRevision: true } revision

@@ -679,7 +679,10 @@ internal static class ProbeRecorder
             connected += $" The operator supplied a connected SpatialAnalyzer attestation of `{attested}` (reference `{identity.ConnectedSpatialAnalyzerAttestationReference}`).";
         var server = identity.ServerVersion is null ? string.Empty : $" Server `{identity.ServerVersion}` from `{identity.ServerSourceRevision ?? "unknown"}`.";
         // Probe 61 keeps its object names and its collection count out of every record.
-        var retained = record.SelectedProbes is [61]
+        var retained = record.SelectedProbes is [60]
+            ? "The plan creates a collection, four points and one plane fit. It destroys nothing. " +
+              "It records guard decisions, step outcomes and read categories without collection counts or returned names. "
+            : record.SelectedProbes is [61]
             ? "The plan uses its own fixtures in a new collection and destroys nothing. " +
               "Only structural results were retained: setter, `ExecuteStep`, and `GetMPStepResult` dispositions, MP result codes, " +
               "output retrieval, and which computed place each point matched. "
