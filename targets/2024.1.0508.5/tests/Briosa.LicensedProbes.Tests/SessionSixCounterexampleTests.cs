@@ -1383,7 +1383,7 @@ public sealed class SessionSixCounterexampleTests
     {
         var runbook = string.Join(' ', Runbook().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-        Assert.Contains("opt-in probes 26 to 29 and 34 to 59 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
+        Assert.Contains("opt-in probes 26 to 29 and 34 to 61 need it; ", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("--phase worker --probe 56", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("50 is not prepared", LicensedProbeProgram.Usage, StringComparison.Ordinal);
         Assert.Contains("For a license prompt, create checkpoints\\" + FileOperatorConsole.LicenseAbortFileName, LicensedProbeProgram.Usage, StringComparison.Ordinal);

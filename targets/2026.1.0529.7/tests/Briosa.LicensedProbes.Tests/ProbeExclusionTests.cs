@@ -55,7 +55,7 @@ public sealed class ProbeExclusionTests
 
     [Theory]
     [InlineData("0")]
-    [InlineData("60")]
+    [InlineData("62")]
     [InlineData("99")]
     public void AnUnknownProbeNumberIsRefused(string probe)
     {
@@ -356,7 +356,7 @@ public sealed class ProbeExclusionTests
     [InlineData("worker", "2", "--exclude-probe 17")]
     [InlineData("public-api", "17", "no steps in the public-api phase")]
     [InlineData("worker", "12", "no steps in the worker phase")]
-    [InlineData("public-api", "60", "a probe that is not in the approved list")]
+    [InlineData("public-api", "62", "a probe that is not in the approved list")]
     [InlineData("public-api", "26", "names an opt-in probe")]
     [InlineData("worker", "28", "names an opt-in probe")]
     [InlineData("public-api", "7", "named a retired probe")]

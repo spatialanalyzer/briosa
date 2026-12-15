@@ -125,8 +125,8 @@ internal sealed class ProbePlan
         [.. Steps.Select(static step => step.Operation.FullyQualifiedMethod).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The usual public plan includes device operations. The isolated
-    /// single-object check needs only the standard profile and one override.
+    /// The usual public plan includes device operations. The isolated public
+    /// checks need only the standard profile and any override their steps require.
     /// </summary>
     public const string ServerAdmissionProfile = "device";
 
@@ -140,7 +140,8 @@ internal sealed class ProbePlan
     /// </summary>
     public IReadOnlyList<string> ServerAdmissionArguments => CreateServerAdmissionArguments(
         [.. Steps.Select(static step => (step.Operation.FullyQualifiedMethod, (IMessage?)step.Request))],
-        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe)
+        Steps.Any(static step => step.Probe is ProbeCatalog.SingleObjectSelectProbe or ProbeCatalog.FramePointProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe)
             ? OperationAdmissionProfile.Standard.Name
             : ServerAdmissionProfile);
 
@@ -179,15 +180,26 @@ internal sealed class ProbePlan
             throw new ProbeUsageException("Run each axis check alone on a fresh scratch job.");
         }
 
+        var partialRead = selected.Contains(60);
+        if (partialRead && selected.Count != 1)
+        {
+            throw new ProbeUsageException("Run the public associated data read alone (--probe 60) on a fresh scratch job.");
+        }
+
         var unsignedRadialCheck = selected.Contains(61);
         if (unsignedRadialCheck && selected.Count != 1)
         {
             throw new ProbeUsageException($"Run the unsigned radial check alone (--probe {ProbeCatalog.UnsignedRadialProbe}) on a fresh scratch job.");
         }
 
-        var catalog = SelectSteps(phase, unsignedRadialCheck ? ProbeCatalog.CreateUnsignedRadialCheck(phase) : axisCheck
-            ? ProbeCatalog.CreateAxisCheck(phase)
-            : ProbeCatalog.Create(phase, manifest, interactionMode), selected);
+        var available = selected switch
+        {
+            [58 or 59] => ProbeCatalog.CreateAxisCheck(phase),
+            [60] when phase == ProbePhase.PublicApi => ProbeCatalog.CreateAssociatedDataPartialRead(),
+            [61] => ProbeCatalog.CreateUnsignedRadialCheck(phase),
+            _ => ProbeCatalog.Create(phase, manifest, interactionMode)
+        };
+        var catalog = SelectSteps(phase, available, selected);
         Validate(phase, catalog);
 
         // The stall leaves no step to restore another mode afterwards, and #313 asks for SA in Manual.
@@ -515,6 +527,11 @@ internal sealed class ProbePlan
         if (steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe))
         {
             ProbeCatalog.ValidateAxisCheck(phase, steps);
+        }
+
+        if (steps.Any(static step => step.Probe == ProbeCatalog.AssociatedDataPartialReadProbe))
+        {
+            ProbeCatalog.ValidateAssociatedDataPartialRead(phase, steps);
         }
 
         if (steps.Any(static step => step.Probe == ProbeCatalog.UnsignedRadialProbe))
@@ -1043,13 +1060,14 @@ internal sealed class ProbePlan
             text.Append("Operator checkpoints: a licensed run pauses at each one until the operator writes its response file.\n");
         }
 
-        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe or ProbeCatalog.UnsignedRadialProbe))
+        if (Steps.Any(static step => step.Probe is ProbeCatalog.FramePointProbe or ProbeCatalog.RadialProbe or
+            ProbeCatalog.AssociatedDataPartialReadProbe or ProbeCatalog.UnsignedRadialProbe))
         {
             text.Append(CultureInfo.InvariantCulture,
                 $"Run alone on a fresh disposable job. Never dismiss a dialog. In the output directory, create " +
                 $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.LicenseAbortFileName} for a license prompt or " +
                 $"{FileOperatorConsole.DirectoryName}\\{FileOperatorConsole.OperatorStopFileName} for other unexpected prompts, dialogs or hangs. " +
-                $"Once a stop is detected, nothing more is sent. After an operator stop the harness waits at most " +
+                $"Once a stop is detected, nothing more is sent. After either signal the harness waits at most " +
                 $"{OperatorStopSignal.MaximumPendingWait.TotalSeconds:0} s for a pending step, then records unknown completion if still pending. " +
                 $"Never replay a stopped step.\n");
         }

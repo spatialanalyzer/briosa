@@ -48,6 +48,8 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
     // output names the server may report for this operation (#402).
     private static readonly FrozenSet<string> ResultFields = DeclaredFields.Of(new TResult().Descriptor);
 
+    // The names this operation's output rows may have.
+    private readonly IReadOnlySet<string> _outputNames;
     private readonly Func<TRequest, WorkerMpCommand> _build;
     private readonly Func<CallInvoker, TRequest, CallOptions, AsyncUnaryCall<TResult>> _call;
     private readonly Func<TResult, MpExecutionDetails?> _execution;
@@ -63,9 +65,13 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
         Func<TResult, MpExecutionDetails?> execution,
         Func<TRequest, TResult, IReadOnlyDictionary<string, string>>? observePublic = null,
         Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeWorker = null,
-        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeUnretrievedWorker = null)
+        Func<TRequest, IReadOnlyList<WorkerMpOutputValue>, IReadOnlyDictionary<string, string>>? observeUnretrievedWorker = null,
+        IReadOnlyList<string>? outputNames = null)
         : base(fullyQualifiedMethod, isDestructive)
     {
+        // Rows of a nested result field are named without their path, so such an operation
+        // supplies its own contract's names.
+        _outputNames = outputNames?.ToFrozenSet(StringComparer.Ordinal) ?? ResultFields;
         _build = build ?? throw new ArgumentNullException(nameof(build));
         _call = call ?? throw new ArgumentNullException(nameof(call));
         _execution = execution ?? throw new ArgumentNullException(nameof(execution));
@@ -85,14 +91,14 @@ internal sealed class ProbeOperation<TRequest, TResult> : ProbeOperation
             using var call = _call(invoker, typed, options);
             var result = await call.ResponseAsync.ConfigureAwait(false);
             // The received message's own serialized size (#402); measuring it reads nothing else.
-            return PublicOutcomes.FromSuccess(_execution(result), ObservePublic(typed, result), ResultFields) with
+            return PublicOutcomes.FromSuccess(_execution(result), ObservePublic(typed, result), _outputNames) with
             {
                 Size = ResponseSize.FromPublicMessage(result.CalculateSize())
             };
         }
         catch (RpcException exception)
         {
-            return PublicOutcomes.FromRpcException(exception, ResultFields);
+            return PublicOutcomes.FromRpcException(exception, _outputNames);
         }
     }
 

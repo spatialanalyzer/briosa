@@ -68,7 +68,7 @@ public sealed class UnsignedRadialProbeTests
         }
 
         Assert.Throws<ProbeUsageException>(() => Select(ProbePhase.PublicApi, 61));
-        foreach (var other in new[] { 12, 51, 53, 58, 59 })
+        foreach (var other in new[] { 12, 51, 53, 58, 59, 60 })
         {
             foreach (var phase in new[] { ProbePhase.Worker, ProbePhase.PublicApi })
             {
