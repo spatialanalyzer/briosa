@@ -8,6 +8,12 @@ Console.CancelKeyPress += (_, eventArgs) =>
     cancellation.Cancel();
 };
 
+if (args is [SilentReleaseCommand.Option, ..])
+{
+    return await CommandBoundary.RunAsync(() => SilentReleaseCommand.RunAsync(
+        args, Console.Out, Console.Error, cancellation.Token), Console.Error).ConfigureAwait(false);
+}
+
 // Licensed session 4 (#402): the read-only process observation is a separate command;
 // everything else is a probe phase. Both run inside the command boundary.
 if (ProcessObservation.IsObservation(args))
