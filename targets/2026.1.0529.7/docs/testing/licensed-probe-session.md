@@ -37,7 +37,7 @@ from a clean SA instance. The phases never overlap.
 | Phase | Client | Runs |
 | --- | --- | --- |
 | `public-api` | The generated gRPC client against one packaged Briosa server. The server's single worker is the only SDK client. | Every probe the public API can express. The harness sends only shipped sequences. |
-| `worker` | The harness hosts one unchanged `Briosa.Worker.exe` from the same package over the existing private control protocol. No Briosa server runs. | Only what the public API intentionally cannot express: a skipped setter, a blank value or empty list the API rejects, a recased label, alternate step text, one list entry's item type (probe 49), several list setters skipped in one step (probe 47), or the other name of a shipped positive axis, unsigned for signed (probes 51 and 59) or signed for unsigned (probe 51). |
+| `worker` | The harness hosts one unchanged `Briosa.Worker.exe` from the same package over the existing private control protocol. No Briosa server runs. | Diagnostic variations such as skipped setters, blank values, empty lists, changed labels, alternate step text and item types. Probes 51 and 59 compare axis names in historical dry runs only. Probe 61 isolates the unsigned radial choices. |
 
 The public path follows the existing SmokeClient licensed-scenario pattern: the
 target-specific confirmation flag, a loopback-only address, an exact target
@@ -58,13 +58,15 @@ matching connected-SA attestation. If the probe succeeds with MP code 2 and
 returns unrecognized version text, a matching attestation can supply the missing
 identity. The worker reports diagnostic codes only, never raw exception text.
 
-Every worker command starts from the target's own shipped command builder for
-the same request that the public phase uses. At most one explicit variation is
-then applied: omit one setter, blank one value with the same SDK binding, send
-one list with no items, recase one label, replace the step text, (probe 49 only)
-give one list entry an item type in place of the shipped `Any`, or send the other name
-of a shipped positive axis through the same setter. Probe 51 compares both
-families. Probe 59 varies only the signed radial choice to unsigned. Probe 47 widens two
+Worker commands start from this target's public request and command builder.
+The historical dry runs for probes 51 and 59 reconstruct the old signed
+radial command as their control. Only in those radial steps does `shipped`
+mean the earlier binding. Probe 61 uses the current radial command unchanged.
+
+A variation can omit a setter, blank a value with the same SDK binding,
+send a list with no items, recase a label, replace the step text or change
+an axis name through the same setter. Probe 49 can also give one list
+entry an item type in place of `Any`. Probe 47 widens two
 of these, and the plan refuses both anywhere else: one step may skip several of
 Set Relationship Associated Data's four list setters, and its `Individual Points`
 may be sent as a point name list with no items. Every other empty list is a
@@ -114,7 +116,7 @@ never values.
 | 48 | Does Extract Geometry from Point Clouds accept one skipped setter? | worker; opt-in | `p48-*`, `c48-*` |
 | 49 | Does Generate Geometry Relationship Summary accept a list entry typed Relationship or Feature Check instead of `Any`? | worker; opt-in; the feature check part needs `feature_check` | `p49-*` |
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared; refused | none |
-| 51 | Do the left-handed frame copy and the radial projection work with the signed axis name, and with the unsigned name of the same axis ([#551](https://github.com/spatialanalyzer/briosa/issues/551))? | worker; opt-in | `p51-*`, `c51-*`, and the setup steps `s-plane-PS51` and `s-surface-S51` |
+| 51 | Do the left-handed frame copy and the radial projection work with the signed axis name, and with the unsigned name of the same axis ([#551](https://github.com/spatialanalyzer/briosa/issues/551))? | Worker, dry run only | `p51-*`, `c51-*`, and the setup steps `s-plane-PS51` and `s-surface-S51` |
 | 52 | Can the second Z rotation of the ZXZ and ZYZ decompositions be obtained ([#554](https://github.com/spatialanalyzer/briosa/issues/554))? | public; opt-in | `p52-*` |
 | 53 | Does a highlight clear with the list setter skipped clear the highlights ([#555](https://github.com/spatialanalyzer/briosa/issues/555))? | worker; opt-in; the operator reports | `p53-*` |
 | 54 | Do frame-set export and import work with a frame layout, and with one other layout, each on a file of its own layout ([#558](https://github.com/spatialanalyzer/briosa/issues/558))? | public; opt-in; the operator answers | `p54-*`, `c54-*` |
@@ -2084,7 +2086,7 @@ a file name, file content or a hash.
 
 | # | Question | Phase | Steps | Manual fixture | Records |
 | --- | --- | --- | --- | --- | --- |
-| 51 | For X, Y and Z: does the left-handed frame copy work with the signed axis name, and with the unsigned name of the same axis? The same for the radial projection: does it work, and where does it put the point? One of the two names is the one the build ships and the other is the variation; see below. | worker | `p51-frame`, `c51-frame`; for `<a>` = `x`, `y`, `z`: `p51-copy-signed-<a>`, `c51-copy-signed-<a>`, `p51-copy-unsigned-<a>`, `c51-copy-unsigned-<a>`; the setup steps `s-plane-PS51` and `s-surface-S51`; `p51-active-collection`, `p51-parallel-y`, `c51-parallel-y`; for each `<a>`: `p51-radial-signed-<a>`, `c51-radial-signed-<a>`, `p51-radial-unsigned-<a>`, `c51-radial-unsigned-<a>`. In each pair the step that sends the shipped name runs first | none | which step of each pair is the shipped sequence (`variant.kind`); outcome kind and MP code of every copy and projection; `reversed_axis` and `origin_unchanged`; `projection` |
+| 51 | For X, Y and Z: does the left-handed frame copy work with the signed axis name, and with the unsigned name of the same axis? The same for the radial projection: does it work, and where does it put the point? The radial control uses the historical signed name. | worker, dry run only | `p51-frame`, `c51-frame`; for `<a>` = `x`, `y`, `z`: `p51-copy-signed-<a>`, `c51-copy-signed-<a>`, `p51-copy-unsigned-<a>`, `c51-copy-unsigned-<a>`; the setup steps `s-plane-PS51` and `s-surface-S51`; `p51-active-collection`, `p51-parallel-y`, `c51-parallel-y`; for each `<a>`: `p51-radial-signed-<a>`, `c51-radial-signed-<a>`, `p51-radial-unsigned-<a>`, `c51-radial-unsigned-<a>`. Each control precedes its variation | none | which step of each pair is the shipped sequence (`variant.kind`); outcome kind and MP code of every copy and projection; `reversed_axis` and `origin_unchanged`; `projection` |
 | 52 | Do the public angles rebuild the known rotation and its inverse? Do the matrix check and the first Z angle from the inverse agree? | public | for `<s>` = `zxz`, `zyz` and `<r>` = `first`, `second`: `p52-<s>-<r>`, `p52-<s>-<r>-inverse` | none | `angles_readable`, `second_rz_retrieval`, `convention`, `matrix_candidate`, `matrix_second_matches_sent`; `inverse_angles_rebuild_inverse`, `complement_candidate`, `complement_rule`, `complement_agrees_with_matrix`; and probe 41's flags |
 | 53 | What does a highlight step with its list setter skipped and the flag false do: clear every highlight, clear only the items of the last list a call named, or nothing? For objects and for relationships. | worker; the operator reports | `p53-relationship`; for `<k>` = `objects`, `relationships`: `p53-<k>-highlight-first`, `p53-<k>-highlight-second`, `p53-<k>-omit-clear`, `p53-<k>-rehighlight`, `p53-<k>-named-clear-one`, `p53-<k>-empty-clear`, `p53-<k>-named-clear-all` | none | which of the two clears without names is the shipped sequence (`variant.kind`); outcome kind, MP code and disposition of every step; `operator_highlights_shown` (`0`, `1-first`, `1-second` or `2`); `highlights_before`; for a clearing step `clear_effect` and, when it is `not-evaluated`, `clear_not_evaluated_because` |
 | 54 | Do frame-set export and import work with a frame layout, and with one layout that is not a frame layout, each reading only a file written in its own layout? | public; the operator answers | `p54-import-harness-frames`, `c54-harness-frames`, `c54-harness-frame-<i>` (`<i>` = `1`, `2`), `p54-export-frame-layout`, `p54-export-other-layout`, `p54-reimport-frame-layout`, `c54-reimport-frame-layout`, `c54-reimport-frame-layout-frame-<i>`, `p54-import-harness-other`, `c54-import-harness-other`, `c54-import-harness-other-frame-<i>`, `p54-reimport-other-layout`, `c54-reimport-other-layout`, `c54-reimport-other-layout-frame-<i>` | none | MP codes; `frame_count`; per file `data_file_exists_after`, `data_file_created_or_changed`, `data_file_content_lines`; per export `data_file_written_by_step`, `data_file_fields`, `data_file_positions`, `data_file_frame_names` and, for the other layout's export, `data_file_equals_control`; per frame read `frame_reading`, `frame_is`, `frame_position_known`, `frame_position`, `frame_rotation`, `frame_data` |
@@ -2127,38 +2129,27 @@ handle until the call ends. Do not retry the step.
   same setter with the same label. A step id names what the step sends, whatever
   the build ships, so the ids mean the same in every record.
 
-  Which of the two is the shipped sequence depends on the build, separately for
-  the frame copy and for the radial projection. The harness reads it from the
-  command the shipped builder of its own revision makes, which is the package's
-  revision (step 1 of [Before session 6](#before-session-6-once-per-target)), and
-  never assumes it. The step that sends the shipped name is the shipped sequence,
-  unchanged. It runs first and is the control. The other step is that sequence with
-  one change, the axis name, and is the varied step. Its variation kind is
-  `unsigned-axis-name` where the build ships the signed name, and `signed-axis-name`
-  where the build ships the unsigned name. These are the two variation kinds
-  session 6 adds. #551 records that the value catalog gives the unsigned names for
-  these arguments, and the shipped worker has the encoder for each family. The
-  pairing is made the same way for a later build that ships the other name for the
-  frame copy or the projection: the control and the varied step change places, and
-  nothing else in the plan changes.
+  **Historical dry run only.** Probe 51 pairs a control with a variation
+  that changes just the name of the same positive axis. For the frame
+  copy, the builder determines the control for `Axis to reverse`. For the
+  radial projection, the control for `Axis` always reconstructs the signed
+  name used by Server 0.13.1. Probe 59 preserves that same historical
+  pairing. Neither plan can run against SpatialAnalyzer.
 
-  Tell the two apart in the dry run before the run, and write in the evidence which
-  name the build shipped for each operation:
+  In these dry runs the control comes first. Its purpose ends in
+  `(the shipped sequence)`. The radial variation reads
+  `unsigned axis name (shipped: the same axis with a plus sign)`.
+  The variation for a control with an unsigned name reads
+  `signed axis name with a plus sign (shipped: the unsigned name of the same axis)`.
+  A plan must pair the two names for each axis of the operation. A
+  negative or unrecognized control cannot form a pair.
 
-  - the shipped step's purpose ends in `(the shipped sequence)`, and its record has
-    `variant.kind` `shipped`;
-  - the varied step's purpose says which name the shipped sequence sends, and its
-    axis setter line reads
-    `unsigned axis name (shipped: the same axis with a plus sign)` or
-    `signed axis name with a plus sign (shipped: the unsigned name of the same axis)`.
-
-  The control's outcome does not hold the varied step back: both steps are sent,
-  and each is followed by its own read only when it succeeded. The plan accepts
-  either variation only on these two operations, only on their axis argument
-  (`Axis to reverse` and `Axis`), only for a positive axis, only to the name the
-  shipped sequence does not send, and only after the shipped step of the same
-  operation and axis as its control. If a shipped sequence sends neither a positive
-  signed name nor an unsigned name of the step's axis, no plan is built.
+  In historical records, compare the argument sent as well as
+  `variant.kind` (`shipped`, `unsigned-axis-name` or `signed-axis-name`).
+  The original plan allowed a variation after a determinate control
+  failure. Each projection or copy needed to succeed before its own
+  read. For the current unsigned radial sequence see
+  [probe 61](#unsigned-radial-check).
 - **Probe 51, the frame copy.** `p51-frame` makes the harness frame `F51` with the
   identity transform, and `c51-frame` reads it. Both must succeed, or the run
   stops. For each axis the signed step makes `F51S<A>` and the unsigned step makes
@@ -2509,7 +2500,7 @@ that the run completed, not that the check passed.
 | 51 | Whether a radial projection whose read failed made a point | The read asks for the source point's name in the step's own group. When it fails after a projection that succeeded, the projection made no point or made one under another name, and the record cannot tell which. |
 | 51 | What a radial projection recorded as `other` did | `other` only says the point is at none of the seven computed places. |
 | 51 | The negative axis choices | Only a positive signed name has an unsigned name for the same direction, so no negative name is sent. |
-| 51 | Which name a different build ships | "Shipped" and "varied" are those of the build under test. A record made with another build can have them the other way round for the same step id; compare records by what each step sent. |
+| 51 | Which name a different build ships | Compare the names sent. The historical radial dry run keeps the signed name as its control even after the production binding changed. |
 | 52 | Whether another retrieval of the second `Euler Rz` exists | The probe checks the second Z angle in the public result. It cannot tell whether the SDK supplied that angle or Briosa calculated it. The exact-target evidence gives no way to read an output by position. A `repeats-first` observation cannot rule out another retrieval method. |
 | 52 | Rotations with equal Z angles, or a middle angle of 0° or 180° | They cannot tell a repeated angle from a right one, so none is sent. |
 | 53 | Highlight state apart from the operator's report | No shipped getter reads it. A state nobody could see is not recorded; see [Reporting highlights](#reporting-highlights-probe-53). |
@@ -3029,9 +3020,9 @@ normal in either direction. The request disables output lines. The source has th
 different coordinates so that for every axis the radial endpoint differs
 from the nearest point with that coordinate fixed.
 
-For each axis compare the shipped positive signed name and its unsigned
-variation in separate groups. Read each destination only after its own
-success. Look for the original target name in that group. A failed read
+The historical comparison paired the signed names used by Server 0.13.1
+with unsigned names in separate groups. The plan reads a destination by
+the original target name only after its own trial succeeds. A failed read
 cannot distinguish a missing point from one given a different name.
 Compare `projection` with the requested radial location. The classifier
 also distinguishes the other radial locations, three parallel locations,
@@ -3053,7 +3044,9 @@ target.
 [Probe 60](https://github.com/spatialanalyzer/briosa/issues/616) checks the
 [opt-in read](../operations/relationship-associated-data.md) through the public
 server. Probe 56 recorded a worker observation. It did not exercise this route.
-The plan below has no licensed result yet.
+[Session 8](evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#probe-60)
+confirmed the opted-in result through gRPC, CLI and MCP for one new
+plane fit with the 0.14.0-dev.2 package.
 
 Review the plan without launching or connecting to anything.
 
@@ -3104,16 +3097,23 @@ must exit with code 0. MCP must name the three unavailable lists and set
 Report the package identities, execution, MP code, getter categories and
 limits for this target only. Keep raw tool replies, job data, names, counts
 and the local records private. The harness compares the two counts in
-memory and records each guard's decision. Discovery remains pending
-until the evidence for this release has been reviewed.
+memory and records each guard's decision. This check does not change
+the operation's discovery status.
 
 ## Unsigned radial check
 
-[Probe 61](https://github.com/spatialanalyzer/briosa/issues/614) asks whether
-the radial step accepts the unsigned axis names on SpatialAnalyzer `2026.1.0529.7`.
-It has no licensed result yet. The signed X trial in session 7 has an unknown
-outcome. Do not repeat it. Neither a frame copy nor a parallel projection
-establishes a radial binding.
+[Probe 61](https://github.com/spatialanalyzer/briosa/issues/614) checks
+where each unsigned radial projection lands on SpatialAnalyzer `2026.1.0529.7`.
+[Session 8](evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#probe-61)
+verified all three destinations. That harness substituted unsigned names
+in commands sent directly to the development worker. The corrected
+server selects those names for radial projection. The current probe
+sends that command unchanged to the worker. It does not exercise the
+public RPC.
+
+The signed X trial in session 7 has an unknown outcome. Do not repeat
+it. Neither a frame copy nor a parallel projection establishes a radial
+binding.
 
 Review the plan offline.
 
@@ -3161,7 +3161,8 @@ Report each trial and its point read separately. Only a complete run with
 all three radial matches supports these unsigned choices on this fixture
 and release. Keep raw job data, names, coordinates and collection counts
 private. The experiment cannot establish why the signed trial stopped.
-Changing the shipped mapping needs separate compatibility review.
+See the [binding decision](evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#binding-decision)
+for the compatibility review and its limits.
 
 ## Recorded sessions
 
@@ -3174,3 +3175,4 @@ Changing the shipped mapping needs separate compatibility review.
 | 2026-12-11 | [Licensed probe session 5 on SA `2026.1.0529.7`](evidence/probe-session-5-2026.1.0529.7-2026-12-11.md). Public run `P1-local` and worker run `W1-local` completed cleanly with no residual process. Records observations for probes 38, 39, 40, 41, 43, 44, 45, 46 (suffix and point-suffix steps), 47 (7 of 15 geometry-relationship cases), 48, and 49 (geometry-relationship summary steps); probe 42, probe 46's picture steps, probe 47's eight single-omission and empty-list cases, probe 49's feature check steps, and probe 50 were not run on this target. |
 | 2026-12-13 | [Licensed probe session 6 on SA `2026.1.0529.7`](evidence/probe-session-6-2026.1.0529.7-2026-12-13.md). The two-filter selection passed on a fresh job. The record covers the frame-copy controls, Euler angles, highlight checks and relationship read, including stops and the untested projection and file layouts. |
 | 2026-12-15 | [Licensed probe session 7 on SA `2026.1.0529.7`](evidence/probe-session-7-2026.1.0529.7-2026-12-15.md). The frame check (probe 58) verified each single-axis reversal. The monitor could not confirm server shutdown. The radial check (probe 59) stopped with an axis error dialog and an unknown outcome on the first shipped positive X trial. |
+| 2026-12-16 | [Licensed probe session 8 on SA `2026.1.0529.7`](evidence/probe-session-8-2026.1.0529.7-2026-12-16.md). Probe 60 confirmed the opted-in read on a new plane fit through gRPC, CLI and MCP. Probe 61 verified each unsigned radial landing through the development worker. |

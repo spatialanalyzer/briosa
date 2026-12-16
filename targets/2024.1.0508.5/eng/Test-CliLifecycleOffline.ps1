@@ -1520,7 +1520,7 @@ $count++
 $docPins = [ordered]@{
     'operations/briosa-cli.md' = @(
         'Both licensed runs await separate authorization and have not been run.',
-        'No licensed run of the CLI or MCP server on SpatialAnalyzer `2024.1.0508.5` has been made.'
+        'The relationship read did not exercise CLI or MCP lifecycle controls.'
     )
     'operations/briosa-mcp.md' = @(
         'Both licensed runs await separate authorization and have not been run.'

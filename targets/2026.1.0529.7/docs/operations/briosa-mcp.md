@@ -436,6 +436,10 @@ An accepted incomplete read keeps all five output rows, the warning naming
 the three undelivered lists and `mcp.do_not_retry=true`, including when
 `keep_result_local` is set or the inline limit sends the result to a file.
 Treat those three lists as unknown. A retrieved empty list has a `RETRIEVED` row.
+[Probe 60](../testing/evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#probe-60)
+confirmed the warning, the three unavailable lists and `do_not_retry`
+for one new plane fit on SpatialAnalyzer `2026.1.0529.7` using the
+0.14.0-dev.2 package.
 
 The following table and notice rules cover the five original tools. Lifecycle
 outcomes and notices are described under [SDK lifecycle grant](#sdk-lifecycle-grant)
@@ -946,8 +950,5 @@ SDK advertises a `logging` capability; this server sends no log messages through
   read-only MP calls through the CLI and three through MCP completed with MP
   code 2
   ([signed 0.11.0 run](https://github.com/spatialanalyzer/briosa/issues/486#issuecomment-7278545450)).
-- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
-  through `briosa_query`. Until then that result is at-risk: its handling is
-  covered by portable tests only.
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.

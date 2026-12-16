@@ -142,11 +142,12 @@ for other operations, instruments, or failure recovery under load.
 
 From Server 0.13.0 the package also ships `Briosa.Cli.exe`, the JSON command
 line and local stdio MCP server; see the [CLI guide](../operations/briosa-cli.md).
-On this target it is validated against fakes only: portable tests, lifecycle
-contract tests against this target's own coordinators, and packaged scenarios
-against this target's server with a fake worker and application. No licensed
-run of the CLI on SA 2024.1.0508.5 has been made, and no CLI result from another
-release is recorded for this target.
+On 2026-12-16, [probe 60](../testing/evidence/probe-session-8-2024.1.0508.5-2026-12-16.md#probe-60)
+confirmed the opted-in relationship read through generated gRPC, the
+packaged CLI and MCP on this release. The check used Server 0.14.0-dev.2
+and a single plane fit. CLI and MCP lifecycle changes have portable
+coverage with fake workers and applications. Their
+[licensed checks](../testing/licensed-cli-lifecycle.md) remain pending.
 
 A single licensed call on 2026-11-29 recorded what this release returns for
 `Make a System String` with `String Content` = `SA Version` and the format

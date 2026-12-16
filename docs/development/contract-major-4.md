@@ -77,12 +77,29 @@ retrieval rows. Each refused list is unavailable. A retrieved empty list
 is known to be empty. A getter fault still fails the call. Loss of the
 worker before its reply can leave completion unknown.
 
-The observation came from a plane fit on each release. The proposed
-handling still needs its own licensed validation. Server 0.14.0 reports
+On each target, [probe 60](https://github.com/spatialanalyzer/briosa/issues/616)
+confirmed this incomplete result through generated gRPC, CLI and MCP
+with one new plane fit on Server 0.14.0-dev.2. That development check
+leaves other fixtures and final package verification open. Server 0.14.0 reports
 `OPERATION_VALIDATION_STATUS_FIXTURE_PENDING` for the whole operation.
 Validated-only searches omit both modes. Admission is unchanged. See the examples
 for [SA 2024](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)
 and [SA 2026](../../targets/2026.1.0529.7/docs/operations/relationship-associated-data.md).
+
+## Check the job after an interrupted radial projection
+
+`ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis` keeps the
+same X, Y and Z request choices. Server 0.14.0 passes unsigned axis
+names to the SDK for this operation. Parallel projection is unchanged.
+No new field or client change is needed for the axis correction.
+
+Earlier signed X trials used the worker from the 0.13.1 package directly.
+Both stopped with unknown outcomes. Inspect the job for effects. Never
+repeat a projection to recover its result, even after upgrading.
+Separate worker trials with unsigned names
+verified the three destinations on [SA 2024](../../targets/2024.1.0508.5/docs/testing/evidence/probe-session-8-2024.1.0508.5-2026-12-16.md#probe-61)
+and [SA 2026](../../targets/2026.1.0529.7/docs/testing/evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#probe-61).
+The corrected public RPC still needs its own licensed check.
 
 ## Recover without replaying an interrupted call
 

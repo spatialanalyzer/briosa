@@ -669,6 +669,10 @@ these conditions.
 - The last three rows are `FAILED` with the diagnostic code
   `sdk-output-getter-refused`, and those three lists are empty in the result.
 
+[Probe 60](../testing/evidence/probe-session-8-2026.1.0529.7-2026-12-16.md#probe-60)
+confirmed the warning and exit code 0 for one new plane fit on
+SpatialAnalyzer `2026.1.0529.7` using the 0.14.0-dev.2 package.
+
 For an ordinary success on this read, the CLI also requires these exact five rows
 in order, all `RETRIEVED` without a diagnostic. An omitted list row or a
 retrieved row carrying a refusal code cannot establish complete retrieval.
@@ -1069,9 +1073,6 @@ and servers older than the one selected for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
-  through the corrected RPC, the CLI and the MCP server. Until then that result
-  is at-risk: its handling is covered by portable tests only.
 - Licensed validation of the remaining lifecycle gaps listed under
   [lifecycle validation](#lifecycle-validation) (including Reconnect, Recover,
   Launch and Close over MCP, and failure, dialog, contention, restart, and

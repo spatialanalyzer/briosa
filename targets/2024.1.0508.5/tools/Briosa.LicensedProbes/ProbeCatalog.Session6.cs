@@ -12,7 +12,9 @@ namespace Briosa.LicensedProbes;
 /// Probe 51 (worker) sends the left-handed frame copy and the radial projection with the
 /// signed axis name and with the unsigned name of the same axis. One of the two is the shipped
 /// sequence and the other the variation; which is which is read from each operation's shipped
-/// command, so the labels stay right when a target ships the other name. Probe 52 (public)
+/// command, so the labels stay right when a target ships the other name. The radial projection
+/// is the exception: its steps keep the signed sequence that was shipped when the plan was
+/// written, and the plan is dry-run only. Probe 52 (public)
 /// measures what the two Euler decompositions return for their second Z rotation and checks
 /// two ways to derive it. Probe 53 (worker) clears highlights with the list setter skipped and
 /// with the list setter called with no items.
@@ -136,14 +138,15 @@ internal static partial class ProbeCatalog
     private static void AddSessionSixWorkerProbes(StepList steps)
     {
         AddAxisNameProbe(steps, ProbeOperations.ConstructFrameCopyAndMakeLeftHanded,
-            ProbeOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis);
+            ProbeOperations.HistoricalSignedRadialProjection);
         AddHighlightOmitProbe(steps);
     }
 
     /// <summary>
     /// Probe 51's steps for the two given operations, in plan order. The catalog passes the
-    /// shipped operations; portable tests pass operations that send the other family of axis
-    /// names, so both orientations of each pair are built and checked.
+    /// shipped frame copy and the historical signed radial projection; portable tests pass
+    /// operations that send the other family of axis names, so both orientations of each pair
+    /// are built and checked.
     /// </summary>
     internal static IReadOnlyList<ProbeStep> AxisNameProbeSteps(ProbeOperation frameCopy, ProbeOperation radialProjection)
     {

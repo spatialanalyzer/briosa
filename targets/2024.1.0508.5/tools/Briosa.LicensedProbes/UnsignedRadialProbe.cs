@@ -8,7 +8,8 @@ namespace Briosa.LicensedProbes;
 
 internal static partial class ProbeCatalog
 {
-    // Probe 61 (#614, worker): whether the radial projection accepts the unsigned axis names.
+    // Probe 61 (#614, worker): whether the radial projection accepts the unsigned axis names,
+    // which are the names the shipped sequence sends. Each trial is that sequence, unchanged.
     // Probe 59 stopped at its first signed trial with an unknown outcome. Worker probes 51 and
     // 59 are now dry-run only. This plan has no signed control. It runs alone on a fresh
     // scratch job, sends one unsigned trial per axis and reads each trial's own destination
@@ -45,8 +46,8 @@ internal static partial class ProbeCatalog
     private static readonly ProbeRequirement UnsignedRadialAdded = WithMpSuccess(MustObserve(UnsignedRadialRun.Added, "true"));
 
     /// <summary>
-    /// The whole plan of probe 61. Empty in the public phase: the public API sends only the
-    /// shipped signed names.
+    /// The whole plan of probe 61. Empty in the public phase: the plan is a worker check, and
+    /// its stops and its worker handling after a fault exist only there.
     /// </summary>
     internal static IReadOnlyList<ProbeStep> CreateUnsignedRadialCheck(ProbePhase phase)
     {
@@ -126,7 +127,6 @@ internal static partial class ProbeCatalog
             // execution, the result and MP code 2 are all confirmed.
             steps[^1] = steps[^1] with
             {
-                Variant = CommandVariant.AxisName(RadialProjectionAxisLabel, AxisNameFamily.Unsigned),
                 Acceptable = ProbeOutcomes.AnyDeterminateSdkOutcome,
                 OnlyAfterSuccessOf = steps[^1].Prerequisites,
                 OnlyAfterObservation = verified
@@ -146,8 +146,8 @@ internal static partial class ProbeCatalog
     }
 
     /// <summary>
-    /// Any plan with a probe 61 step is exactly the plan above. This takes the place of the
-    /// shipped signed control that an unsigned axis name needs in every other plan.
+    /// Any plan with a probe 61 step is exactly the plan above, which sends the shipped radial
+    /// sequence and varies nothing.
     /// </summary>
     internal static void ValidateUnsignedRadialCheck(ProbePhase phase, IReadOnlyList<ProbeStep> steps)
     {

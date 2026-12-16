@@ -921,8 +921,9 @@ public sealed class SessionSixProbeTests
         }
     }
 
-    // The catalog's own plan is the plan for the families the target's shipped builders send,
-    // read from their commands. Nothing here assumes which families those are.
+    // The catalog's own plan is the plan for the families its two operations send, read from
+    // their commands: the shipped frame copy, and the radial projection as it was shipped when
+    // the plan was written. Nothing here assumes which families those are.
     [Fact]
     public void TheCatalogPlansProbeFiftyOneForTheFamiliesTheTargetShips()
     {

@@ -7,6 +7,7 @@ using Briosa.Worker.Control;
 using Google.Protobuf;
 using Microsoft.Extensions.Configuration;
 using Api = global::Briosa;
+using RadialProjection = Briosa.Server.Operations.ConstructionOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation;
 
 namespace Briosa.LicensedProbes;
 
@@ -693,18 +694,15 @@ internal sealed class ProbePlan
             // two reviewed operations and labels, and only after the shipped sequence of the same
             // operation, with the same axis, ran in the same plan as its control. Applying the
             // variant above already refused a shipped axis that is not of the other family.
-            // Probe 61 sends no signed name at all: the check of its whole plan above replaces
-            // that control.
             if (step.Variant.SentAxisNameFamily is { } sentFamily)
             {
                 Require(AxisNameVariationApproved(command.OperationId, step.Variant),
                     $"Step '{step.Id}' sends another axis name outside the reviewed operations and labels.");
                 var shippedAxis = CommandVariant.AxisNameOf(step.ShippedCommand, step.Variant.ArgumentLabel!);
                 Require(shippedAxis is { } shipped && shipped.Family != sentFamily &&
-                    (step.Probe == ProbeCatalog.UnsignedRadialProbe ||
                     step.Prerequisites.Any(prerequisite => byId[prerequisite].Variant.Kind == VariantKind.Shipped &&
                         string.Equals(byId[prerequisite].ShippedCommand.OperationId, command.OperationId, StringComparison.Ordinal) &&
-                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis)),
+                        CommandVariant.AxisNameOf(byId[prerequisite].ShippedCommand, step.Variant.ArgumentLabel!) == shippedAxis),
                     $"Step '{step.Id}' sends another axis name without the shipped sequence of the same operation and axis as an earlier control.");
             }
 
@@ -866,8 +864,52 @@ internal sealed class ProbePlan
             earlier.Add(step.Id);
         }
 
+        ValidateRadialProjections(phase, steps);
+
         // A plan never ends with SA left in Silent: a later step must restore another mode.
         Require(!silent, "A plan that sets SA Interaction Mode to Silent must restore another mode in a later step.");
+    }
+
+    // The signed X trial ended with an unknown outcome on both releases, so a signed radial name
+    // is never sent again. It exists only in the historical plans of probes 51 and 59, which no
+    // licensed run accepts, and only as half of a pair that names one axis both ways. Every other
+    // radial step is one of probe 61's, whose whole plan is checked above. A radial step is one
+    // by its operation or by the step text it sends.
+    private static void ValidateRadialProjections(ProbePhase phase, IReadOnlyList<ProbeStep> steps)
+    {
+        var historical = new List<(string Probe, AxisNameFamily Family, int Axis)>();
+        foreach (var step in steps)
+        {
+            var command = step.Command;
+            if (!string.Equals(command.OperationId, RadialProjectionOperation, StringComparison.Ordinal) &&
+                !string.Equals(command.StepName, RadialProjection.Descriptor.MpStep, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (CommandVariant.AxisNameOf(command, ProbeCatalog.RadialProjectionAxisLabel) is not { } sent)
+            {
+                throw new InvalidOperationException($"Step '{step.Id}' sends a radial projection without a reviewed axis name.");
+            }
+
+            if (step.Probe == ProbeCatalog.UnsignedRadialProbe && sent.Family == AxisNameFamily.Unsigned)
+            {
+                continue;
+            }
+
+            if (phase != ProbePhase.Worker || step.Probe is not ("51" or ProbeCatalog.RadialProbe))
+            {
+                throw new InvalidOperationException($"Step '{step.Id}' sends a radial projection outside the reviewed plans of probes 51, 59 and 61.");
+            }
+
+            historical.Add((step.Probe, sent.Family, sent.Axis));
+        }
+
+        if (historical.GroupBy(static sent => (sent.Probe, sent.Axis)).Any(static pair =>
+            pair.Count() != 2 || pair.Select(static sent => sent.Family).Distinct().Count() != 2))
+        {
+            throw new InvalidOperationException("Each radial axis of probes 51 and 59 is one pair: its signed name and its unsigned name.");
+        }
     }
 
     // The one interaction-mode setting the steps need from the server, or null when none
@@ -990,7 +1032,8 @@ internal sealed class ProbePlan
         {
             text.Append(SelectionStatement(SelectedProbes)).Append(".\n");
             if (Phase == ProbePhase.Worker && SelectedProbes.Any(static number => number is 51 or 59))
-                text.Append("Historical dry run only. Never replay the interrupted signed radial trial.\n");
+                text.Append("Historical dry run only. Never replay the interrupted signed radial trial.\n")
+                    .Append("In the radial steps, \"shipped\" is the signed axis name the server sent when this plan was written. The server now sends the unsigned name.\n");
         }
 
         if (MissingFixtures.Count > 0)

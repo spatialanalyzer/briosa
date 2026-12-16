@@ -13,11 +13,21 @@ namespace Briosa.LicensedProbes;
 /// </summary>
 internal static partial class ProbeOperations
 {
-    // Probe 51 (worker): the radial projection whose axis choice the shipped mapping sends signed.
+    // Probe 61 (worker): the shipped radial projection, which sends the unsigned axis names.
     public static ProbeOperation ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis { get; } = Op<Api.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisRequest, Api.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisResult>(
         Ops.ConstructionOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation.Descriptor,
         Ops.ConstructionOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation.CreateCommand,
         static (invoker, request, options) => Construction(invoker).ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisAsync(request, options),
+        static result => result.Execution);
+
+    // Probes 51 and 59 (dry run only): the radial projection as it was shipped when those plans
+    // were written, with the signed name of the same axis. It keeps their recorded steps as they
+    // were. It has no public form, because the server no longer sends this sequence.
+    public static ProbeOperation HistoricalSignedRadialProjection { get; } = Op<Api.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisRequest, Api.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisResult>(
+        Ops.ConstructionOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation.Descriptor,
+        static request => CommandVariant.SignedAxis(ProbeCatalog.RadialProjectionAxisLabel)
+            .Apply(Ops.ConstructionOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation.CreateCommand(request)),
+        static (_, _, _) => throw new InvalidOperationException("The historical signed radial projection has no public call."),
         static result => result.Execution);
 
     // Probe 51 (worker): an object's working transform, read in either phase and kept in memory.
