@@ -106,8 +106,10 @@ assigns `Axis` to `wcf_axis_identifier` for both radial and parallel
 projection. That agrees with the unsigned radial names. It differs
 from the signed names that parallel projection sends.
 [Session 5](probe-session-5-2026.1.0529.7-2026-12-11.md#answers)
-recorded MP code 2 and a matching landing for parallel `+Y Axis`.
-That observation covers only Y. This correction leaves the parallel
+recorded MP code 2 for parallel `+Y Axis`. One destination point kept
+the source name. Only its Y coordinate differed from the source beyond
+the check’s tolerance. The check did not compare the point with the
+expected surface intersection. This correction leaves the parallel
 binding unchanged.
 
 ## Station checks

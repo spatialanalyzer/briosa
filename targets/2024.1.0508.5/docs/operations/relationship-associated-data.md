@@ -80,8 +80,9 @@ The first observation used a diagnostic build. On 2026-12-16,
 the public read on SpatialAnalyzer `2024.1.0508.5` with Server 0.14.0-dev.2.
 A generated gRPC client, the packaged CLI and MCP each read one new
 plane fit once with the option enabled. All three returned MP code 2,
-the type and the named individual points. The same three getters refused
-retrieval. Both tools warned about the missing data.
+the type and a nonempty list of named points. The checks did not compare
+the list’s membership or length with the fit inputs. The same three getters
+refused retrieval. Both tools warned about the missing data.
 
 This result applies to the development package. Validation of the final
 package is separate. Portable tests cover the generated client, worker

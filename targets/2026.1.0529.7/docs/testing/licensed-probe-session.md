@@ -116,7 +116,7 @@ never values.
 | 48 | Does Extract Geometry from Point Clouds accept one skipped setter? | worker; opt-in | `p48-*`, `c48-*` |
 | 49 | Does Generate Geometry Relationship Summary accept a list entry typed Relationship or Feature Check instead of `Any`? | worker; opt-in; the feature check part needs `feature_check` | `p49-*` |
 | 50 | Does Delete Event work when the event is named with type `Any`? | not prepared; refused | none |
-| 51 | Do the left-handed frame copy and the radial projection work with the signed axis name, and with the unsigned name of the same axis ([#551](https://github.com/spatialanalyzer/briosa/issues/551))? | worker; opt-in | `p51-*`, `c51-*`, and the setup steps `s-plane-PS51` and `s-surface-S51` |
+| 51 | Do the left-handed frame copy and the radial projection work with the signed axis name, and with the unsigned name of the same axis ([#551](https://github.com/spatialanalyzer/briosa/issues/551))? | Worker, dry run only | `p51-*`, `c51-*`, and the setup steps `s-plane-PS51` and `s-surface-S51` |
 | 52 | Can the second Z rotation of the ZXZ and ZYZ decompositions be obtained ([#554](https://github.com/spatialanalyzer/briosa/issues/554))? | public; opt-in | `p52-*` |
 | 53 | Does a highlight clear with the list setter skipped clear the highlights ([#555](https://github.com/spatialanalyzer/briosa/issues/555))? | worker; opt-in; the operator reports | `p53-*` |
 | 54 | Do frame-set export and import work with a frame layout, and with one other layout, each on a file of its own layout ([#558](https://github.com/spatialanalyzer/briosa/issues/558))? | public; opt-in; the operator answers | `p54-*`, `c54-*` |
