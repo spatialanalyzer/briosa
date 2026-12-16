@@ -2,7 +2,7 @@
 
 `RelationshipOperations/GetRelationshipAssociatedData` runs the MP step `Get Relationship Associated Data`. It names one relationship and returns `associated_data`: the relationship type as text, and four lists, `individual_points`, `point_groups`, `point_clouds` and `objects`. Request and result fields are defined in the [relationship protobuf contract](../../proto/briosa/relationship_operations.proto). The operation only reads application state. It is in the read-only tier that the [CLI](briosa-cli.md) and the [MCP server](briosa-mcp.md) serve.
 
-This guide describes a proposed Server 0.14.0 change to the read. Server 0.13.x still returns `DataLoss` if any of the list getters refuses the read. For `SetRelationshipAssociatedData`, see the [argument defaults migration](../../../../docs/development/argument-defaults-migration.md#relationship-lists).
+This guide describes the read in Server 0.14.0. Server 0.13.x still returns `DataLoss` if any of the list getters refuses the read. For `SetRelationshipAssociatedData`, see the [argument defaults migration](../../../../docs/development/argument-defaults-migration.md#relationship-lists).
 
 ## Opting in for one read
 
@@ -65,8 +65,8 @@ A getter that throws stays an `SDK_CALL_FAULTED` failure. No other operation ret
 ## What has been observed
 
 Servers 0.13.0 and 0.13.1 report `OPERATION_VALIDATION_STATUS_NO_RECORDED_GAP`.
-Server 0.14.0 reports `OPERATION_VALIDATION_STATUS_FIXTURE_PENDING` while
-the opt-in case awaits the licensed check below. On 0.14.0, CLI searches
+Server 0.14.0 reports `OPERATION_VALIDATION_STATUS_FIXTURE_PENDING`.
+The development observation below covers one fixture. CLI searches
 with `--validated-only` and MCP searches with `validated_only` set to `true`
 omit the whole operation. Admission is unchanged. The strict read still
 requires all five getters to succeed.
@@ -75,7 +75,18 @@ On 2026-12-13, on a licensed SpatialAnalyzer 2024.1.0508.5 installation, a new r
 
 The fit named a point group, and the `Point Groups` getter still returned false. That is one more reason not to read a false answer as an empty list.
 
-That observation was made with a diagnostic build that reads each getter's answer. The corrected RPC, and the CLI and MCP handling of its result, have **not** been run against a licensed SpatialAnalyzer 2024.1.0508.5 installation. They remain at-risk until the scenario below has been run. Portable tests cover the result from a generated gRPC client through the private worker channel and the production worker adapter to a managed SDK fake, then through the CLI and the MCP server, and cover each neighbouring pattern above as a failure.
+The first observation used a diagnostic build. On 2026-12-16,
+[probe 60](../testing/evidence/probe-session-8-2024.1.0508.5-2026-12-16.md#probe-60) checked
+the public read on SpatialAnalyzer `2024.1.0508.5` with Server 0.14.0-dev.2.
+A generated gRPC client, the packaged CLI and MCP each read one new
+plane fit once with the option enabled. All three returned MP code 2,
+the type and the named individual points. The same three getters refused
+retrieval. Both tools warned about the missing data.
+
+This result applies to the development package. Validation of the final
+package is separate. Portable tests cover the generated client, worker
+and SDK adapter with a managed fake, both tools and the other failure
+patterns above.
 
 Other relationship shapes are open. Earlier licensed reads of relationships that hold point groups, point clouds or objects did not record what each getter answered, so they do not show which getters return false for those shapes. The rule checks the five getter outcomes and the returned values. It does not check how the relationship was created. A different relationship that produces the same pattern qualifies for the same result. A different combination of refused getters still fails.
 
@@ -89,9 +100,9 @@ that predates the field can ignore it and return the same failure. The
 matching clients and tools for Server 0.14.0 check compatibility before
 sending an operation and cannot use a 0.13.x server. Never retry to recover the lists.
 
-With the proposed CLI and MCP changes, only an opted-in request can accept the incomplete result. They report `succeeded` (CLI exit 0) with `output-getters-refused`. MCP names the three undelivered lists and sets `do_not_retry` to `true`. Check the warning and rows even when the result goes to a file. An unexpected incomplete `OK` for a strict request conflicts with the call and gives `completion_evidence_unavailable` (CLI exit 10) with `result-execution-contract-violation`.
+With the 0.14.0 tools, only an opted-in request can accept the incomplete result. The CLI and MCP server report `succeeded` (CLI exit 0) with `output-getters-refused`. MCP names the three undelivered lists and sets `do_not_retry` to `true`. Check the warning and rows even when the result goes to a file. An unexpected incomplete `OK` for a strict request conflicts with the call and gives `completion_evidence_unavailable` (CLI exit 10) with `result-execution-contract-violation`.
 
-## Opt-in licensed scenario (not run)
+## Opt-in licensed scenario
 
 [Probe 60](../testing/licensed-probe-session.md#public-relationship-read) prepares
 the fixture and sends the generated request in steps 1 to 3. The two packaged

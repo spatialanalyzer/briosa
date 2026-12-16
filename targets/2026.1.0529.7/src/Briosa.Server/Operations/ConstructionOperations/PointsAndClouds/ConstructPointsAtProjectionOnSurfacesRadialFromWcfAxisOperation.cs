@@ -21,9 +21,9 @@ internal static class ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOper
         ArgumentNullException.ThrowIfNull(request);
         var axis = request.Axis switch
         {
-            Api.WcfAxis.X => WorkerAxisIdentifierValue.PositiveX,
-            Api.WcfAxis.Y => WorkerAxisIdentifierValue.PositiveY,
-            Api.WcfAxis.Z => WorkerAxisIdentifierValue.PositiveZ,
+            Api.WcfAxis.X => WorkerWcfAxisIdentifierValue.X,
+            Api.WcfAxis.Y => WorkerWcfAxisIdentifierValue.Y,
+            Api.WcfAxis.Z => WorkerWcfAxisIdentifierValue.Z,
             _ => throw RequestFieldViolation.SupportedChoice("axis")
         };
         return new(Descriptor.OperationId, Descriptor.MpStep,
@@ -38,8 +38,8 @@ internal static class ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOper
                 new WorkerTextValue(request.HasPointNamePrefix ? request.PointNamePrefix : ""), "SetStringArg"),
             new("Point Name Suffix", WorkerMpValueKind.Text,
                 new WorkerTextValue(request.HasPointNameSuffix ? request.PointNameSuffix : ""), "SetStringArg"),
-            new("Axis", WorkerMpValueKind.AxisIdentifier,
-                new WorkerChoiceValue<WorkerAxisIdentifierValue>(axis), "SetAxisNameArg")
+            new("Axis", WorkerMpValueKind.WcfAxisIdentifier,
+                new WorkerChoiceValue<WorkerWcfAxisIdentifierValue>(axis), "SetAxisNameArg")
         ], []);
     }
 

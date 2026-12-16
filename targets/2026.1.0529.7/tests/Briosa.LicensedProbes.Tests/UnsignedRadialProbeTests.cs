@@ -105,7 +105,8 @@ public sealed class UnsignedRadialProbeTests
         Assert.Contains(@"checkpoints\license-prompt-abort.signal", dry, StringComparison.Ordinal);
         Assert.Contains(@"checkpoints\operator-stop.signal", dry, StringComparison.Ordinal);
         Assert.Contains("Never replay a stopped step", dry, StringComparison.Ordinal);
-        Assert.Equal(3, dry.Split("unsigned axis name (shipped: the same axis with a plus sign)").Length - 1);
+        Assert.Equal(3, dry.Split("Send only the unsigned name of the axis").Length - 1);
+        Assert.DoesNotContain("(shipped: ", dry, StringComparison.Ordinal);
         AssertPrivate(Plan(), dry);
     }
 
@@ -147,9 +148,9 @@ public sealed class UnsignedRadialProbeTests
             Assert.Equal(new WorkerChoiceValue<WorkerWcfAxisIdentifierValue>(axes[index]), command.InputArguments[5].Value);
             Assert.Empty(command.OutputArguments);
 
-            // Only the axis differs from the shipped command, and the next step reads that group.
-            Assert.Equal(trials[index].ShippedCommand.InputArguments.SkipLast(1).Select(static argument => (argument.Name, argument.Kind, argument.SdkBinding)),
-                command.InputArguments.SkipLast(1).Select(static argument => (argument.Name, argument.Kind, argument.SdkBinding)));
+            // It is the shipped command, not a variation of it, and the next step reads that group.
+            Assert.Equal(CommandVariant.Shipped, trials[index].Variant);
+            Assert.Same(ProbeOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis, trials[index].Operation);
             var read = plan.Steps[plan.Steps.ToList().IndexOf(trials[index]) + 1];
             Assert.Equal(new Api.PointName { CollectionName = collection, GroupName = group, TargetName = source.TargetName },
                 Assert.IsType<Api.GetPointCoordinateRequest>(read.Request).PointName);
@@ -165,6 +166,19 @@ public sealed class UnsignedRadialProbeTests
             ],
             plan.Steps.Select(static step => step.Command.StepName).Distinct().Order(StringComparer.OrdinalIgnoreCase));
         Assert.All(plan.Steps, static step => Assert.False(step.Operation.IsDestructive));
+    }
+
+    [Fact]
+    public void CollectionCreationLeavesActivationUntilAfterTheCountCheck()
+    {
+        var plan = Plan();
+        Assert.Equal(["g61-before", "s61-collection", "g61-after", "s61-active"],
+            plan.Steps.Take(4).Select(static step => step.Id));
+        var create = plan.Steps[1];
+        Assert.False(Assert.IsType<Api.ConstructCollectionRequest>(create.Request).MakeDefaultCollection);
+        Assert.Equal("SetBoolArg(\"Make Default Collection?\", false)",
+            Assert.Single(Server.Tests.ProductionWorkerAdapterRecorder.Record(create.Command),
+                static call => call.StartsWith("SetBoolArg(", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -518,21 +532,38 @@ public sealed class UnsignedRadialProbeTests
         ProbePlan.Validate(ProbePhase.Worker, steps);
         foreach (var trial in steps.Where(static step => step.Command.StepName == MpStep))
         {
-            Assert.Equal(WorkerMpValueKind.AxisIdentifier, trial.ShippedCommand.InputArguments[^1].Kind);
+            Assert.Equal(WorkerMpValueKind.WcfAxisIdentifier, trial.ShippedCommand.InputArguments[^1].Kind);
 
-            // In place of the trial, and as the control that earlier plans needed before an unsigned name.
-            Refuses(Replace(steps, trial, trial with { Variant = CommandVariant.Shipped }));
-            foreach (var label in new[] { "61", "59", "51", "setup" })
+            // The two ways to name the axis with a sign: vary the shipped sequence, or use the historical one.
+            foreach (var signed in new[]
             {
-                for (var place = 0; place <= steps.Count; place++)
+                trial with { Variant = CommandVariant.SignedAxis("Axis") },
+                trial with { Operation = ProbeOperations.HistoricalSignedRadialProjection }
+            })
+            {
+                Assert.Equal(WorkerMpValueKind.AxisIdentifier, signed.Command.InputArguments[^1].Kind);
+
+                // In place of the trial, and as the control that earlier plans needed before an unsigned name.
+                Refuses(Replace(steps, trial, signed));
+                foreach (var label in new[] { "61", "59", "51", "setup" })
                 {
-                    foreach (var acceptable in new[] { ProbeOutcomes.Succeeded, ProbeOutcomes.AnyDeterminateSdkOutcome })
+                    for (var place = 0; place <= steps.Count; place++)
                     {
-                        Refuses([.. steps.Take(place), trial with { Id = "p61-more", Probe = label, Variant = CommandVariant.Shipped, Acceptable = acceptable,
-                            Prerequisites = [], OnlyAfterSuccessOf = [], OnlyAfterObservation = [] }, .. steps.Skip(place)]);
+                        foreach (var acceptable in new[] { ProbeOutcomes.Succeeded, ProbeOutcomes.AnyDeterminateSdkOutcome })
+                        {
+                            Refuses([.. steps.Take(place), signed with { Id = "p61-more", Probe = label, Acceptable = acceptable,
+                                Prerequisites = [], OnlyAfterSuccessOf = [], OnlyAfterObservation = [] }, .. steps.Skip(place)]);
+                        }
                     }
                 }
             }
+
+            // The same unsigned name reached through the historical sequence is not the shipped command.
+            Refuses(Replace(steps, trial, trial with
+            {
+                Operation = ProbeOperations.HistoricalSignedRadialProjection,
+                Variant = CommandVariant.UnsignedAxis("Axis")
+            }));
         }
     }
 
@@ -652,7 +683,8 @@ public sealed class UnsignedRadialProbeTests
     [Fact]
     public void TheEarlierPlansKeepTheirOwnRules()
     {
-        // Relabelled as an earlier plan's, these steps still lack the signed controls it needs.
+        // Relabelled as an earlier plan's, these steps lack the signed half of each historical
+        // pair, and no other probe may send a radial projection.
         foreach (var label in new[] { "51", "59", "12" })
         {
             Refuses([.. Plan().Steps.Select(step => step with { Probe = label })]);

@@ -67,8 +67,8 @@ public sealed class TypedSurfacePointProjectionTests
             SurfaceList = { Object("surface") }, PointNames = { Point("source") }, Axis = Api.WcfAxis.Z
         });
         Assert.Equal("Construct Points at Projection on Surfaces - Radial from WCF Axis", radial.StepName);
-        Assert.Equal(WorkerAxisIdentifierValue.PositiveZ,
-            radial.InputArguments[5].RequireValue<WorkerChoiceValue<WorkerAxisIdentifierValue>>().Value);
+        Assert.Equal(WorkerWcfAxisIdentifierValue.Z,
+            radial.InputArguments[5].RequireValue<WorkerChoiceValue<WorkerWcfAxisIdentifierValue>>().Value);
         Assert.All(radial.InputArguments.Skip(2).Take(3), argument =>
             Assert.Equal(string.Empty, argument.RequireValue<WorkerTextValue>().Value));
         Assert.Throws<RequestFieldViolation>(() => ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisOperation.CreateCommand(new()

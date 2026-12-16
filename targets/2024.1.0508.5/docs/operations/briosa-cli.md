@@ -702,6 +702,10 @@ these conditions.
 - The last three rows are `FAILED` with the diagnostic code
   `sdk-output-getter-refused`, and those three lists are empty in the result.
 
+[Probe 60](../testing/evidence/probe-session-8-2024.1.0508.5-2026-12-16.md#probe-60)
+confirmed the warning and exit code 0 for one new plane fit on
+SpatialAnalyzer `2024.1.0508.5` using the 0.14.0-dev.2 package.
+
 For an ordinary success on this read, the CLI also requires these exact five rows
 in order, all `RETRIEVED` without a diagnostic. An omitted list row or a
 retrieved row carrying a refusal code cannot establish complete retrieval.
@@ -1081,8 +1085,7 @@ invalid input, and a server it could not verify or that is too old.
 
 ## Validation on this target
 
-The CLI and MCP server for SpatialAnalyzer `2024.1.0508.5` are validated
-against fakes only:
+The following checks for SpatialAnalyzer `2024.1.0508.5` use fakes.
 
 - The portable tests run the CLI and MCP server against an in-process fake
   server, and run the lifecycle commands against this target's own SDK and
@@ -1094,11 +1097,10 @@ against fakes only:
   application lifecycle changes with per-request gRPC timings, and the
   connected-version check.
 
-No licensed run of the CLI or MCP server on SpatialAnalyzer `2024.1.0508.5`
-has been made. Licensed checks of the CLI on another SpatialAnalyzer release
-are not evidence for this target. The licensed checks of this target's server,
-listed in the [SA 2024 validation record](../development/sa2024-compatibility.md),
-did not use the CLI.
+The [SA 2024 validation record](../development/sa2024-compatibility.md)
+also covers one licensed relationship read each through the CLI and MCP
+with the 0.14.0-dev.2 package. The relationship read did not exercise
+CLI or MCP lifecycle controls.
 
 The [licensed check](../testing/licensed-cli-lifecycle.md) defines two runs on a
 licensed SpatialAnalyzer `2024.1.0508.5` station. Run A covers `lifecycle
@@ -1113,9 +1115,5 @@ servers older than the one selected for the licensed check.
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
-- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
-  through the corrected RPC, the CLI and the MCP server. Until then that result
-  is at-risk: its handling is covered by portable tests only.
-- A licensed run of the CLI and MCP server on SpatialAnalyzer `2024.1.0508.5`,
-  for read-only calls and lifecycle changes alike. It is a separate, separately
-  authorized step.
+- The two [licensed lifecycle runs](../testing/licensed-cli-lifecycle.md)
+  on this target. Each needs separate authorization.

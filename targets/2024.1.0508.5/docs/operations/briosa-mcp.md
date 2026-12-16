@@ -322,9 +322,9 @@ describes the reported outcomes. The grants apply only to `Briosa.Cli.exe`.
 The SDK and application lifecycle tools for SpatialAnalyzer `2024.1.0508.5`
 are validated against fakes only: in process, and through this target's
 packaged server with a fake worker and a fake SpatialAnalyzer application. The
-packaged check records per-request gRPC timings from the tool result. No
-licensed run of the MCP server on this target has been made; see
-[validation on this target](briosa-cli.md#validation-on-this-target).
+packaged check records per-request gRPC timings from the tool result.
+The [licensed relationship read](briosa-cli.md#validation-on-this-target)
+used no lifecycle tool.
 Run A of the [licensed check](../testing/licensed-cli-lifecycle.md) covers
 `lifecycle status`, Start, Connect, Stop, and one query through MCP. Both
 licensed runs await separate authorization and have not been run.
@@ -431,6 +431,10 @@ An accepted incomplete read keeps all five output rows, the warning naming
 the three undelivered lists and `mcp.do_not_retry=true`, including when
 `keep_result_local` is set or the inline limit sends the result to a file.
 Treat those three lists as unknown. A retrieved empty list has a `RETRIEVED` row.
+[Probe 60](../testing/evidence/probe-session-8-2024.1.0508.5-2026-12-16.md#probe-60)
+confirmed the warning, the three unavailable lists and `do_not_retry`
+for one new plane fit on SpatialAnalyzer `2024.1.0508.5` using the
+0.14.0-dev.2 package.
 
 The following table and notice rules cover the five original tools. Lifecycle
 outcomes and notices are described under [SDK lifecycle grant](#sdk-lifecycle-grant)
@@ -919,12 +923,7 @@ SDK advertises a `logging` capability; this server sends no log messages through
 
 ## What is not here yet
 
-- A licensed run of the MCP server on SpatialAnalyzer `2024.1.0508.5`, for
-  read-only queries and lifecycle changes alike. It is a separate, separately
-  authorized step. Until then, the tools are validated against fakes only; see
-  [validation on this target](briosa-cli.md#validation-on-this-target).
-- A licensed run of the [reviewed relationship associated data result](relationship-associated-data.md#opt-in-licensed-scenario-not-run)
-  through `briosa_query`. Until then that result is at-risk: its handling is
-  covered by portable tests only.
+- Licensed [lifecycle validation](#lifecycle-validation) for MCP on
+  SpatialAnalyzer `2024.1.0508.5`.
 - Mutating operations, long-running calls with a handle to wait on, and a replay
   interlock, which come with a later controlled-mutation release.

@@ -219,10 +219,11 @@ runs read-only MP operations. Without a grant it only attaches and reads. With
 `--allow sdk-lifecycle`, it can ask the running server to start, connect, reconnect,
 recover or stop the SDK. With `--allow application-lifecycle`, it can ask the server to
 launch SpatialAnalyzer or close the instance that server launched. It never starts a
-Briosa server. It first ships in the Server 0.13.0 package for this target. On
-SpatialAnalyzer 2024.1.0508.5 the CLI and MCP server are validated against fakes only:
-an in-process fake server, and the packaged Briosa server with a fake worker and
-application. No licensed run on this target has been made. Its `version` and
+Briosa server. It first ships in the Server 0.13.0 package for this target.
+On SpatialAnalyzer 2024.1.0508.5, a [licensed check](https://github.com/spatialanalyzer/briosa/issues/616)
+with the 0.14.0-dev.2 package covered one relationship read through each
+tool. CLI and MCP lifecycle changes still have only portable coverage.
+The CLI's `version` and
 `help` work offline, and the MCP server starts and lists its tools without a Briosa
 server. Status, lifecycle status and discovery need a running Briosa server, not
 SpatialAnalyzer. Running an MP operation needs a separately installed and licensed

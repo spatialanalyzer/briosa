@@ -152,9 +152,10 @@ stays `SdkCallFaulted`. The worker's private result tells a getter that returned
 from a value it could not decode. The public rows of a failure do not, so the
 reviewed result is the only place where a caller sees that a getter was refused.
 
-A refusal does not prove that a list has no entries. The corrected RPC has not
-been run against a licensed installation, and other relationship shapes remain
-open; see each target's relationship associated data guide
+A refusal does not prove that a list has no entries. On each supported
+release a licensed check of Server 0.14.0-dev.2 confirmed this outcome
+for one new plane fit through gRPC, the CLI and MCP. Other relationship
+shapes remain open. See each target's relationship associated data guide
 ([2026.1.0529.7](../../targets/2026.1.0529.7/docs/operations/relationship-associated-data.md),
 [2024.1.0508.5](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)).
 

@@ -138,7 +138,7 @@ internal static partial class ProbeCatalog
             if (step is not { Probe: RadialProbe, Kind: ProbeStepKind.Probe, Acceptable: ProbeOutcomes.AnyDeterminateSdkOutcome,
                     OnlyAfterSuccessOf: [], OnlyAfterObservation: [],
                     Request: Api.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxisRequest request } ||
-                step.Operation != ProbeOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis ||
+                step.Operation != ProbeOperations.HistoricalSignedRadialProjection ||
                 step.Id != "p59-" + tag || !step.Prerequisites.Contains(sourceCheck.Id, StringComparer.Ordinal) ||
                 !step.Prerequisites.Contains(surfaceCheck.Id, StringComparer.Ordinal) ||
                 request.SurfaceList is not [var target] || !target.Equals(gradient.SurfaceName) ||
@@ -338,7 +338,7 @@ internal static partial class ProbeCatalog
                 };
                 var trial = steps.NewProbe($"p59-{family}-{axis}", RadialProbe,
                     signed ? "Send the shipped positive signed axis" : "Vary only the axis name to unsigned for a separate destination",
-                    ProbeOperations.ConstructPointsAtProjectionOnSurfacesRadialFromWcfAxis, request) with
+                    ProbeOperations.HistoricalSignedRadialProjection, request) with
                 {
                     Variant = signed ? CommandVariant.Shipped : CommandVariant.AxisName(RadialProjectionAxisLabel, AxisNameFamily.Unsigned),
                     Prerequisites = signed ? ["c59-source", "c59-surface"] : ["c59-source", "c59-surface", shipped]
