@@ -48,7 +48,30 @@ public sealed class SingleNameEvidenceTests
         Assert.Equal(2, server.MpCalls.Count);
     }
 
-    // One row per single-name getter. The selector is included as a control.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void RetrievedInstrumentNeedsBothPartsOfItsIdentity(int code)
+    {
+        var op = GenuineResponses.Operation("instrument_operations.get_current_trapping_status");
+        var reply = GenuineResponses.Complete(op, code);
+        var status = Assert.IsType<GetCurrentTrappingStatusResult>(reply.Result).Status;
+        var instrument = status.Instrument;
+        var expected = code == 2 ? BridgeOutcome.Succeeded : BridgeOutcome.PartialSuccess;
+        BridgeOutcome Outcome() => GenuineResponses.Classify(op, reply).Outcome;
+
+        instrument.InstrumentId = 0;
+        Assert.Equal(expected, Outcome());
+        status.Instrument = null;
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+        status.Instrument = instrument.Clone();
+        status.Instrument.ClearInstrumentId();
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+        status.Instrument = instrument.Clone();
+        status.Instrument.ClearCollectionName();
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+    }
+
     [Fact]
     public void FocusedItemCannotSubstituteForAnotherTrappingOutput()
     {
@@ -59,6 +82,7 @@ public sealed class SingleNameEvidenceTests
         Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, GenuineResponses.Classify(op, reply).Outcome);
     }
 
+    // One row per single-name getter. The selector is included as a control.
     [Theory]
     [InlineData(Variable, "value", true)]
     [InlineData("analysis_operations.get_object_reporting_frame", "reporting_frame", false)]

@@ -49,7 +49,9 @@ internal static class SingleNameEvidence
         {
             return details.OutputRetrievals.Count == 3 &&
                 HasRow(details, "status.active") && HasRow(details, "status.focused_item") &&
-                HasRow(details, "status.instrument") && ValidItem(trapping.Status?.FocusedItem);
+                HasRow(details, "status.instrument") &&
+                trapping.Status?.Instrument is { HasCollectionName: true, HasInstrumentId: true } &&
+                ValidItem(trapping.Status.FocusedItem);
         }
 
         var fields = response.Descriptor.Fields.InFieldNumberOrder();
