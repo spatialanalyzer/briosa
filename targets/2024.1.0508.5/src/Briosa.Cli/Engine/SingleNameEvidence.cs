@@ -20,20 +20,31 @@ internal static class SingleNameEvidence
         _ => FixtureEncoding.None
     };
 
-    public static bool CoversFixture(MpExecutionDetails details, FixtureEncoding encoding) =>
-        details.OutputRetrievals is [var row] &&
-        (row.State != OutputRetrievalState.Retrieved || !row.HasDiagnosticCode) &&
-        encoding switch
+    public static bool IsSingleName(FieldDescriptor field) =>
+        !field.IsRepeated && field.FieldType == FieldType.Message &&
+        (field.MessageType == CollectionItemName.Descriptor || field.MessageType == CollectionObjectName.Descriptor);
+
+    // A successful reply and a failure trailer must identify the same getters.
+    // In particular, a component of a reference cannot stand in for the whole getter.
+    public static bool CoversExactly(MpExecutionDetails details, IEnumerable<string> expected)
+    {
+        var missing = new HashSet<string>(expected, StringComparer.Ordinal);
+        foreach (var row in details.OutputRetrievals)
         {
-            FixtureEncoding.Item => row.FieldName == "resulting_tcp_fixture_item",
-            FixtureEncoding.Object => row.FieldName == "resulting_tcp_fixture",
-            _ => false
-        };
+            if (!missing.Remove(row.FieldName) ||
+                (row.State == OutputRetrievalState.Retrieved && row.HasDiagnosticCode))
+            {
+                return false;
+            }
+        }
+
+        return missing.Count == 0;
+    }
 
     // Check the value as well as its row. A successful MP step and a
     // Retrieved row cannot supply a missing name or type. List members
     // have their own rules, including deliberate wildcard components.
-    public static bool Valid(IMessage response, MpExecutionDetails details, FixtureEncoding encoding)
+    public static bool Valid(IMessage response, FixtureEncoding encoding)
     {
         if (response is ConstructTcpFixtureResult fixture)
         {
@@ -47,38 +58,27 @@ internal static class SingleNameEvidence
 
         if (response is GetCurrentTrappingStatusResult trapping)
         {
-            return details.OutputRetrievals.Count == 3 &&
-                HasRow(details, "status.active") && HasRow(details, "status.focused_item") &&
-                HasRow(details, "status.instrument") &&
-                trapping.Status?.Instrument is { HasCollectionName: true, HasInstrumentId: true } &&
+            return trapping.Status?.Instrument is { HasCollectionName: true, HasInstrumentId: true } &&
                 ValidItem(trapping.Status.FocusedItem);
         }
 
-        var fields = response.Descriptor.Fields.InFieldNumberOrder();
-        foreach (var field in fields)
+        foreach (var field in response.Descriptor.Fields.InFieldNumberOrder().Where(IsSingleName))
         {
-            if (field.IsRepeated || field.FieldType != FieldType.Message)
-            {
-                continue;
-            }
-
             if (field.MessageType == CollectionItemName.Descriptor)
             {
-                if (details.OutputRetrievals.Count != fields.Count - 1 || !HasRow(details, field.Name) ||
-                    !ValidItem(field.Accessor.GetValue(response) as CollectionItemName))
+                if (!ValidItem(field.Accessor.GetValue(response) as CollectionItemName))
                 {
                     return false;
                 }
             }
-            else if (field.MessageType == CollectionObjectName.Descriptor)
+            else
             {
                 // Split getters preserve an explicit Any. Of the typed object
                 // getters only a stored variable can itself contain Any.
                 var allowsAny = response is GetCollectionObjectNameVariableResult or GetWorkingFramePropertiesResult
                     or GetGeomRelationshipAutoVectorsResult or GetIthVectorFromVectorNameRefListResult
                     or GetGeomRelationshipProjectionPlaneResult or MakeCollectionObjectNameEnsureUniqueResult;
-                if (details.OutputRetrievals.Count != fields.Count - 1 || !HasRow(details, field.Name) ||
-                    !ValidObject(field.Accessor.GetValue(response) as CollectionObjectName, allowsAny))
+                if (!ValidObject(field.Accessor.GetValue(response) as CollectionObjectName, allowsAny))
                 {
                     return false;
                 }
@@ -86,27 +86,6 @@ internal static class SingleNameEvidence
         }
 
         return true;
-    }
-
-    private static bool HasRow(MpExecutionDetails details, string field)
-    {
-        var found = false;
-        foreach (var row in details.OutputRetrievals)
-        {
-            if (row.FieldName != field)
-            {
-                continue;
-            }
-
-            if (found || row.HasDiagnosticCode)
-            {
-                return false;
-            }
-
-            found = true;
-        }
-
-        return found;
     }
 
     private static bool ValidItem(CollectionItemName? value) =>

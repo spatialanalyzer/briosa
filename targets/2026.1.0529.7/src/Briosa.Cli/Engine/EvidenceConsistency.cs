@@ -222,7 +222,7 @@ internal static class EvidenceConsistency
         }
 
         if (!ReferenceEquals(response.Descriptor, result) || !OutputsCovered(details, call) ||
-            !SingleNameEvidence.Valid(response, details, call.Fixture))
+            !SingleNameEvidence.Valid(response, call.Fixture))
         {
             return ResultOutputMissing;
         }
@@ -324,10 +324,25 @@ internal static class EvidenceConsistency
         // getter, with the exact field name of the caller's encoding.
         if (ReferenceEquals(result, ConstructTcpFixtureResult.Descriptor))
         {
-            return SingleNameEvidence.CoversFixture(details, call.Fixture);
+            return call.Fixture switch
+            {
+                FixtureEncoding.Item => SingleNameEvidence.CoversExactly(details, ["resulting_tcp_fixture_item"]),
+                FixtureEncoding.Object => SingleNameEvidence.CoversExactly(details, ["resulting_tcp_fixture"]),
+                _ => false
+            };
+        }
+
+        if (ReferenceEquals(result, GetCurrentTrappingStatusResult.Descriptor))
+        {
+            return SingleNameEvidence.CoversExactly(details, ["status.active", "status.focused_item", "status.instrument"]);
         }
 
         var fields = OutputFields(result).ToArray();
+        if (fields.Any(SingleNameEvidence.IsSingleName))
+        {
+            return SingleNameEvidence.CoversExactly(details, fields.Select(field => field.Name));
+        }
+
         var names = fields.Select(field => rows.Select(row => Names(row.FieldName, field)).ToArray()).ToArray();
 
         // Kuhn's augmenting paths: a maximum matching of fields to rows.

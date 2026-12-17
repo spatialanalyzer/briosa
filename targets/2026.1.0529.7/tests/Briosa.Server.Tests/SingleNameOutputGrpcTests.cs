@@ -1,3 +1,4 @@
+using Briosa.Server.Operations;
 using Briosa.Server.Operations.AnalysisOperations;
 using Briosa.Server.Operations.ConstructionOperations;
 using Briosa.Server.Operations.EventOperations;
@@ -5,9 +6,11 @@ using Briosa.Server.Operations.GdtOperations;
 using Briosa.Server.Operations.InstrumentOperations;
 using Briosa.Server.Operations.RelationshipOperations;
 using Briosa.Server.Operations.UtilityOperations;
+using Briosa.Server.Operations.Values;
 using Briosa.Server.Operations.Variables;
 using Briosa.Server.Operations.VectorOperations;
 using Briosa.Server.Services;
+using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
 using Api = global::Briosa;
@@ -180,6 +183,33 @@ public sealed class SingleNameOutputGrpcTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task AReportedInstrumentWithABlankCollectionCannotBeReusedAsAnInput(string collection)
+    {
+        var script = Typed("Relationship / Feature Check Name", SdkGetter.Delivers("Parts,Focus,Relationship"));
+        script.Getters["Trapping Active?"] = SdkGetter.Delivers(true);
+        script.Getters["Instrument ID"] = SdkGetter.DeliversBuffers(collection, 0);
+        var worker = new ScriptedAdapterWorker(script);
+        var host = await GrpcTestHost.StartAsync<InstrumentOperationsService>(worker);
+        await using var running = host.ConfigureAwait(true);
+        var result = await new Api.InstrumentOperations.InstrumentOperationsClient(host.Channel)
+            .GetCurrentTrappingStatusAsync(new(), deadline: Deadline);
+
+        var instrument = result.Status.Instrument;
+        Assert.True(instrument.HasCollectionName);
+        Assert.Equal(collection, instrument.CollectionName);
+        Assert.True(instrument.HasInstrumentId);
+        Assert.Equal(0, instrument.InstrumentId);
+        var refusal = Assert.Throws<RequestFieldViolation>(() =>
+            CollectionInstrumentIdMapper.Required(instrument, "instrument"));
+        Assert.Equal("instrument.collection_name", refusal.FieldPath);
+        Assert.Equal(Api.RequestFieldConstraint.NotBlank, refusal.Constraint);
+        OneStep(worker, "GetBoolArg(\"Trapping Active?\")", "GetObjectNameArg(\"Relationship / Feature Check Name\")",
+            "GetColInstIdArg(\"Instrument ID\")");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task MirrorConstructionNeverRepeatsAfterAGetterFault(bool fault)
@@ -260,6 +290,43 @@ public sealed class SingleNameOutputGrpcTests
         }
 
         return script;
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void AnUnencodableDiameterWithholdsThePipeGetterReasonsButPreservesCompletion(int code)
+    {
+        var command = GetPipeRelationshipPropertiesOperation.CreateCommand(
+            new() { RelationshipItem = Item("R", Api.ItemType.Relationship) });
+        var script = PipeScript(1, code);
+        script.Getters["Pipe 2 - Outer Diameter"] = SdkGetter.Delivers(double.NaN);
+        var (execution, calls) = ProductionWorkerAdapterRecorder.Execute(command, script);
+
+        Assert.Single(calls, call => call == "ExecuteStep()");
+        var missing = Assert.Single(execution.OutputValues, output => !output.Retrieved);
+        Assert.Equal("Pipe 1 - Object Name", missing.Name);
+        Assert.Equal("sdk-output-collection-object-type-omitted", missing.DiagnosticCode);
+
+        var delivered = GrpcOperationOutcomeMapperTests.ThroughBoundedDelivery(execution);
+        var outcome = WorkerExecutionOutcome.FromWorkerResponse(delivered, 1, Guid.NewGuid());
+        var exception = Assert.Throws<RpcException>(() => GrpcOperationOutcomeMapper.RequireSuccess(
+            outcome, command.OperationId, GetPipeRelationshipPropertiesOperation.Descriptor.ReplaySafety,
+            GetPipeRelationshipPropertiesOperation.OutputContracts, callerDeadlineExceeded: false));
+        Assert.Equal(StatusCode.DataLoss, exception.StatusCode);
+        var error = Api.OperationError.Parser.ParseFrom(Assert.Single(exception.Trailers,
+            entry => entry.Key == GrpcOperationOutcomeMapper.ErrorTrailerName).ValueBytes);
+        Assert.Equal(Api.OperationFailureKind.OutputRetrievalFailure, error.Kind);
+        Assert.Equal("worker-output-encoding-rejected", error.DiagnosticCode);
+        Assert.Equal(Api.ExecutionDisposition.Completed, error.ExecutionDisposition);
+        Assert.Equal(Api.ReplayGuidance.DoNotReplay, error.ReplayGuidance);
+        Assert.Equal(code, error.MpExecution.MpResultCode);
+        Assert.Equal(10, error.MpExecution.OutputRetrievals.Count);
+        Assert.All(error.MpExecution.OutputRetrievals, row =>
+        {
+            Assert.Equal(Api.OutputRetrievalState.Failed, row.State);
+            Assert.False(row.HasDiagnosticCode);
+        });
     }
 
     [Theory]
@@ -363,6 +430,26 @@ public sealed class SingleNameOutputGrpcTests
         Assert.Equal(Object("Active", Api.ObjectType.Frame), frame.WorkingFrame);
         Assert.Equal(Object("Unique"), unique.CollectionObjectName);
         Assert.Equal(2, worker.Commands.Count);
+    }
+
+    [Theory]
+    [InlineData("Projected,")]
+    [InlineData("Projected,,")]
+    [InlineData("Projected, ")]
+    public async Task AnEmptyTypeSuffixCannotSelectTheBareNameDefault(string name)
+    {
+        var script = new SdkScript();
+        script.MethodGetters[("GetCollectionObjectNameArg", "Projection Plane Name")] = SdkGetter.DeliversBuffers("Parts", name);
+        var worker = new ScriptedAdapterWorker(script);
+        var host = await GrpcTestHost.StartAsync<RelationshipOperationsService>(worker);
+        await using var running = host.ConfigureAwait(true);
+        var client = new Api.RelationshipOperations.RelationshipOperationsClient(host.Channel);
+        var exception = await Assert.ThrowsAsync<RpcException>(() =>
+            client.GetGeomRelationshipProjectionPlaneAsync(new() { RelationshipName = Object("Relation") },
+                deadline: Deadline).ResponseAsync);
+
+        Failure(exception, "projection_plane_name", "sdk-output-collection-object-type-unrecognized");
+        OneStep(worker, "GetCollectionObjectNameArg(\"Projection Plane Name\")");
     }
 
     [Fact]

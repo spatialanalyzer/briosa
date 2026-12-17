@@ -48,10 +48,58 @@ public sealed class SingleNameEvidenceTests
         Assert.Equal(2, server.MpCalls.Count);
     }
 
+    [Fact]
+    public void AnErrorMustNameTheFailedGetterExactly()
+    {
+        var op = GenuineResponses.Operation(Variable);
+        var reply = GenuineResponses.FirstOutputFailed(op);
+        var exception = Assert.IsType<Grpc.Core.RpcException>(reply.Error);
+        var error = OperationError.Parser.ParseFrom(Assert.Single(exception.Trailers).ValueBytes);
+        var row = Assert.Single(error.MpExecution.OutputRetrievals);
+        BridgeOutcome Outcome() => GenuineResponses.Classify(op, exception.StatusCode, error).Outcome;
+
+        Assert.Equal("value", row.FieldName);
+        Assert.Equal(BridgeOutcome.OutputsIncomplete, Outcome());
+        row.FieldName = "value.object_type";
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(4)]
-    public void RetrievedInstrumentNeedsBothPartsOfItsIdentity(int code)
+    public void AValidNameCannotHideAFailureDiagnosticOnAnotherRetrievedOutput(int code)
+    {
+        var op = GenuineResponses.Operation("analysis_operations.query_point_to_objects");
+        var reply = GenuineResponses.Complete(op, code);
+        var row = Assert.Single(reply.Details!.OutputRetrievals, row => row.FieldName == "d_x");
+        BridgeOutcome Outcome() => GenuineResponses.Classify(op, reply).Outcome;
+
+        Assert.Equal(code == 2 ? BridgeOutcome.Succeeded : BridgeOutcome.PartialSuccess, Outcome());
+        row.DiagnosticCode = "sdk-output-getter-rejected";
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+    }
+
+    [Fact]
+    public void TrappingErrorsRequireTheThreeDistinctGetterRows()
+    {
+        var op = GenuineResponses.Operation("instrument_operations.get_current_trapping_status");
+        var reply = GenuineResponses.FirstOutputFailed(op);
+        var exception = Assert.IsType<Grpc.Core.RpcException>(reply.Error);
+        var error = OperationError.Parser.ParseFrom(Assert.Single(exception.Trailers).ValueBytes);
+        var instrument = Assert.Single(error.MpExecution.OutputRetrievals, row => row.FieldName == "status.instrument");
+        BridgeOutcome Outcome() => GenuineResponses.Classify(op, exception.StatusCode, error).Outcome;
+
+        Assert.Equal(BridgeOutcome.OutputsIncomplete, Outcome());
+        instrument.FieldName = "status.instrument.instrument_id";
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+        instrument.FieldName = "status.focused_item";
+        Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void TrappingReportsInstrumentFieldsWithoutApplyingRequestValidation(int code)
     {
         var op = GenuineResponses.Operation("instrument_operations.get_current_trapping_status");
         var reply = GenuineResponses.Complete(op, code);
@@ -61,6 +109,11 @@ public sealed class SingleNameEvidenceTests
         BridgeOutcome Outcome() => GenuineResponses.Classify(op, reply).Outcome;
 
         instrument.InstrumentId = 0;
+        Assert.Equal(expected, Outcome());
+        // This preserves the reported fields. A blank collection is unusable
+        // as a subsequent request, even when its retrieval was successful.
+        status.Instrument = instrument.Clone();
+        status.Instrument.CollectionName = "";
         Assert.Equal(expected, Outcome());
         status.Instrument = null;
         Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, Outcome());

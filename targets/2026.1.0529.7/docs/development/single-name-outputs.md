@@ -72,18 +72,31 @@ returned the collection and name without a type on this product.
 
 For an unusable getter reply, check the failed output row and the
 execution details. A successful MP code can accompany a failed read.
-Check each failed row separately. If both pipe names are unusable, the
-operation reports the first failure and the two rows describe their own
-getters. If a getter throws, the operation reports the fault. The other
-name still has its own retrieval state and reason. The CLI and MCP
-recognize these fixed diagnostic codes.
+When the worker can deliver the retrieval rows, check each one.
+If both pipe names are unusable, the operation reports the first failure
+and the two rows describe their own getters. A getter exception takes
+precedence at the operation level.
+
+If the worker cannot encode a result and no getter threw, the
+[bounded response](../operations/windows-package.md) reports
+`worker-output-encoding-rejected`. For example, an unencodable diameter
+can suppress the reason for a missing pipe type. All outputs are marked
+failed without individual reasons. Completion, MP code and
+`DO_NOT_REPLAY` still apply. A getter exception follows the separate
+SDK fault rules in the same guide.
+
+The CLI and MCP recognize these fixed diagnostic codes.
 
 | Object reference | Item reference | What the worker observed |
 | --- | --- | --- |
 | `sdk-output-collection-object-collection-missing` | `sdk-output-collection-item-collection-missing` | Missing or blank collection |
 | `sdk-output-collection-object-name-missing` | `sdk-output-collection-item-name-missing` | Missing or blank name |
-| `sdk-output-collection-object-type-omitted` | `sdk-output-collection-item-type-omitted` | Missing or blank type where one was needed |
-| `sdk-output-collection-object-type-unrecognized` | `sdk-output-collection-item-type-unrecognized` | The returned type is invalid for that output |
+| `sdk-output-collection-object-type-omitted` | `sdk-output-collection-item-type-omitted` | The typed getter returned no type or a blank type |
+| `sdk-output-collection-object-type-unrecognized` | `sdk-output-collection-item-type-unrecognized` | Invalid type for this output, including a blank suffix from the split getter |
+
+A bare split name such as `Plane1` takes the default in the table above.
+A separator followed by a blank type, as in `Plane1,`, is an explicit
+invalid suffix. It gives `sdk-output-collection-object-type-unrecognized`.
 
 `sdk-output-getter-rejected` means the getter returned false.
 `sdk-output-getter-faulted` records a getter exception. An unexpected
@@ -110,11 +123,16 @@ substitute. They distinguish a successful split read with a bare name
 from a typed reply. These tests do not establish which replies a licensed
 installation will produce.
 
-When the server permits output retrieval, a failed getter leaves a failed
-row. Keep the MP code and every other output's retrieval state. A
-completed MP with an incomplete result can produce `DataLoss` even
-after code 2. Code 4 means partial success. Never repeat a mutation or
-selection to obtain a missing answer.
+Keep the MP code and all available retrieval evidence. A completed MP
+with an incomplete result can produce `DataLoss` even after code 2.
+Code 4 means partial success. Never repeat a mutation or selection to
+obtain a missing answer.
+
+`GetCurrentTrappingStatus` reports the focused item and instrument
+separately. An explicit instrument ID of zero differs from an absent ID.
+The service preserves a reported blank instrument collection. Its meaning
+on this release is unverified. A request requires a nonblank collection,
+so do not reuse such a reply as an instrument input.
 
 Each licensed scenario needs separate authorization, this exact target,
 an operator at the desktop, a verified package, a fresh disposable job
