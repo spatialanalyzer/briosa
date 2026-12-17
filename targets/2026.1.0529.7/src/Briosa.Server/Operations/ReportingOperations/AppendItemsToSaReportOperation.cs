@@ -19,10 +19,14 @@ internal static class AppendItemsToSaReportOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
-            new("Items To Report", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.ItemsToReport, "items_to_report"), "SetCollectionObjectNameRefListArg"),
+            new("Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportItem, "report_item",
+                    request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
+            new("Items To Report", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredItemsOrLegacyObjects(
+                    request.ReportItems, "report_items",
+                    request.ItemsToReport, "items_to_report"), "SetCollectionObjectNameRefListArg"),
             new("Show Report?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(request.ShowReport), "SetBoolArg"),
             new("Begin On New Page?", WorkerMpValueKind.Logical,

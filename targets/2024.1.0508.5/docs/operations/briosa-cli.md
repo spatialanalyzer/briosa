@@ -3,7 +3,9 @@
 > This guide covers the Server 0.14.0 development build. Use the CLI and
 > MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
 > See the [upgrade guide](../../../../docs/development/contract-major-4.md)
-> before changing versions.
+> before changing versions. This build requires contract 4.1 for
+> [typed item inputs](typed-item-inputs.md) and [TCP fixtures](tcp-fixtures.md).
+> A 4.0 development build stops at discovery.
 
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer
 session through a Briosa server that is already running on the same machine,
@@ -154,12 +156,15 @@ FILE` avoids that for a request.
 
 `ops describe` returns `data.request_schema`, a JSON Schema (draft 2020-12) built
 from the compiled protocol descriptors, with the exact protobuf field names. It
-describes the JSON form of each value and nothing more. **It does not describe
-which fields the server requires.** Protobuf `optional` (explicit presence)
-does not mean that a field may be omitted, and a field without it can still be
-required. The schema therefore has no `required` list. When the server rejects
-a request, the failure names the first offending field and the constraint it did
-not meet; see [request validation](request-validation.md).
+describes the JSON form of each value. **It has no general `required`
+list.** Protobuf `optional` indicates explicit presence. The server may
+still require the field.
+
+For a [typed item input](typed-item-inputs.md), each field's description
+names the other encoding. Follow that rule separately for each pair.
+If you supply both, the CLI can identify the pair from your request.
+The server returns no single-field detail for that conflict. For a
+field-specific rejection, see [request validation](request-validation.md).
 
 `data.request_options` lists the operation's reviewed request options as the
 server describes them: the field, its effect (operator UI, or work left running),
@@ -504,7 +509,7 @@ For example, a partial success, shortened:
 
 ```json
 {"envelope_version":1,"command":"call","outcome":"partial_success","exit_code":9,
- "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.14.0-dev.2","verified":true,"execution_supported":true},
+ "endpoint":"http://127.0.0.1:50051","server":{"briosa_version":"0.14.0","verified":true,"execution_supported":true},
  "transport":{"method":"/briosa.AnalysisOperations/GetIthPointFromGroup","status":"OK"},"failure":null,
  "execution":{"request_sent":true,"caller_restriction":"profile=read-only; deny=interactive_ui",
   "disposition":"EXECUTION_DISPOSITION_COMPLETED","disposition_source":"grpc_ok","completion_evidence":"available",
@@ -679,6 +684,20 @@ An ordinary gRPC OK result is evidence of success only when it carries no
 and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
+
+For a single object or item reference, the result must include the
+collection, name and a type recognized on this target. The retrieval
+row must name that output exactly once and carry no diagnostic. For
+example, a `RETRIEVED` row for `GetCollectionObjectNameVariable.value`
+cannot establish a missing `object_type`. The CLI reports
+`completion_evidence_unavailable` (exit 10). The reply may still be
+available for inspection. Do not use it as a verified reference or
+repeat the call.
+
+If the server reports a completed step with an unusable name, see the
+[getter diagnostics](../development/single-name-outputs.md#diagnostics).
+These codes can appear on standard error without exposing a name or
+other argument.
 
 Server 0.14.0 lets a caller accept one incomplete result
 from `relationship_operations.get_relationship_associated_data`. Omit

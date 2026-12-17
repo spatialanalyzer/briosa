@@ -17,7 +17,8 @@ internal static class SetCalibrationApplianceNodeCalibrationApplianceIpAddressOp
         ArgumentNullException.ThrowIfNull(request);
         var address = request.HasCalibrationApplianceIpAddress ? request.CalibrationApplianceIpAddress : "0.0.0.0";
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Calibration Appliance IP Address", WorkerMpValueKind.Text, new WorkerTextValue(address), "SetStringArg"));
     }
 

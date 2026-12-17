@@ -16,7 +16,8 @@ internal static class SetCalibrationApplianceNodeMeasurementTargetOperation
         ArgumentNullException.ThrowIfNull(request);
         var target = request.HasMeasurementTarget ? request.MeasurementTarget : string.Empty;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Measurement Target", WorkerMpValueKind.Text, new WorkerTextValue(target), "SetStringArg"));
     }
 

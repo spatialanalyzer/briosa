@@ -6,12 +6,15 @@ Briosa server releases and first-party client libraries (.NET, JavaScript/TypeSc
 
 The .NET and JavaScript/TypeScript 0.7.0 and Python 0.6.0 packages
 are available for both targets. See the
-[contract 4.0 upgrade guide](development/contract-major-4.md) before installing them.
-The major changes because required nested fields now need explicit values
-and worker refusals give different recovery instructions. The new clients
-require major 4, minimum revision 0. The released clients in the section
-below require earlier contracts. Select the same SpatialAnalyzer release
-on both sides.
+[major 4 upgrade guide](development/contract-major-4.md) before installing them.
+Major 4 requires explicit values in nested fields and changes the recovery
+instructions for worker refusals. Those published clients accept revision 0
+and later within major 4. Their object fields cannot express every item type.
+
+The development clients and tools with [typed item inputs](development/contract-major-4.md#revision-1)
+require major 4, revision 1 or later. Check the version at installation
+selection and again at live discovery. Choose the same exact SpatialAnalyzer
+release on both sides.
 
 ## Compatible server and client versions
 

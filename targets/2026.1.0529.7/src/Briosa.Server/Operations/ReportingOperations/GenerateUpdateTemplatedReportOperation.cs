@@ -19,8 +19,10 @@ internal static class GenerateUpdateTemplatedReportOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Report Template", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportTemplate, "report_template"),
+            [new("Report Template", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportTemplateItem, "report_template_item",
+                    request.ReportTemplate, "report_template"),
                 "SetCollectionObjectNameArg2")], []);
     }
 

@@ -15,7 +15,8 @@ internal static class SetCalibrationApplianceNodeMeasurementPointGroupOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             CalibrationApplianceNodeOperation.CollectionObjectArgument("Point Group Name", request.PointGroupName,
                 "point_group_name", WorkerObjectTypeValue.PointGroup));
     }

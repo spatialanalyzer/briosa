@@ -21,8 +21,10 @@ internal static class SetGeomRelationshipCardinalPointsOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Create Cardinal Pts when Fitting?", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.HasCreateCardinalPtsWhenFitting ? request.CreateCardinalPtsWhenFitting : true), "SetBoolArg"),
                 new("Prefix Cardinal Pts name with Rel name?", WorkerMpValueKind.Logical,

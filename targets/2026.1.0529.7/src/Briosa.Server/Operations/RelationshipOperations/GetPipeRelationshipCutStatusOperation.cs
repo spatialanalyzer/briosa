@@ -26,9 +26,11 @@ internal static class GetPipeRelationshipCutStatusOperation
     public static WorkerMpCommand CreateCommand(Api.GetPipeRelationshipCutStatusRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
+        var relationship = CollectionItemNameMapper.RequiredItemOrLegacyObject(
+            request.RelationshipItem, "relationship_item",
+            request.RelationshipName, "relationship_name");
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Relationship Name", WorkerMpValueKind.CollectionObjectName, relationship, "SetCollectionObjectNameArg2")],
+            [new("Relationship Name", WorkerMpValueKind.CollectionItemName, relationship, "SetCollectionObjectNameArg2")],
             [
                 new("Pipe 1 - Cut Available?", WorkerMpValueKind.Logical, "GetBoolArg"),
                 new("Pipe 1 - Cut Active?", WorkerMpValueKind.Logical, "GetBoolArg"),

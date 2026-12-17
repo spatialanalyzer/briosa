@@ -21,8 +21,10 @@ internal static class MakePipeFittingRelationshipOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Pipe 1 - Object Name", WorkerMpValueKind.CollectionObjectName,
                     CollectionObjectNameMapper.Required(request.Pipe1ObjectName, "pipe_1_object_name"), "SetCollectionObjectNameArg2"),
                 new("Pipe 2 - Object Name", WorkerMpValueKind.CollectionObjectName,

@@ -19,8 +19,10 @@ internal static class QuickReportOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Item Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ItemName, "item_name"), "SetCollectionObjectNameArg2"),
+            new("Item Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.Item, "item",
+                    request.ItemName, "item_name"), "SetCollectionObjectNameArg2"),
             new("Report Name (optional)", WorkerMpValueKind.Text, new WorkerTextValue(request.ReportName), "SetStringArg"),
             new("Open Report?", WorkerMpValueKind.Logical, new WorkerBooleanValue(request.OpenReport), "SetBoolArg")
         ], []);

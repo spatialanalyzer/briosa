@@ -20,14 +20,10 @@ internal static class BridgeContract
     public const uint CompatibilityMajor = 4;
 
     /// <summary>
-    /// The lowest revision of that major whose server is sent an operation or a
-    /// lifecycle change, as <c>version</c> reports it. Every revision of the major
-    /// enforces the caller restriction header, reports <c>mp_step</c>, and describes
-    /// request options and denials, so it is the major's first revision and the major
-    /// check in <see cref="ServerAssessment"/> is the whole gate. A feature that needs a
-    /// later revision must be checked there.
+    /// The CLI and MCP schemas include the TCP fixture item fields. Revision
+    /// zero cannot read these fields. Reject it before offering any operation.
     /// </summary>
-    public const uint MinimumExecutionRevision = 0;
+    public const uint MinimumExecutionRevision = 1;
 
     /// <summary>
     /// How help, tool descriptions, and guidance name the servers this build works with.

@@ -21,8 +21,10 @@ internal static class SetRelationshipWeightingOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Weight", WorkerMpValueKind.FloatingPoint,
                     new WorkerDoubleValue(request.HasWeight ? request.Weight : 0), "SetDoubleArg")
             ], []);

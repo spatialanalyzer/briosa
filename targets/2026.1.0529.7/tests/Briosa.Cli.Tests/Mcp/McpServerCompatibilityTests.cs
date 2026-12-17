@@ -43,6 +43,7 @@ public sealed class McpServerCompatibilityTests
     {
         await using var server = await FakeBriosaServer.StartAsync();
         server.ServerInfo = ServerCompatibilityTests.Release(version, major, revision);
+        var expectedProblem = major == 4 ? "server-compatibility-revision-unsupported" : Wire.UnsupportedMajorCode;
         await using var run = McpRun.Start(server.Endpoint, allowed: BothGrants);
         await run.InitializeAsync();
         var listed = await run.RequestAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
@@ -57,7 +58,7 @@ public sealed class McpServerCompatibilityTests
             Assert.Equal("server_incompatible", result.Outcome);
             Assert.True(result.IsError);
             Assert.False(result.DoNotRetry);
-            Assert.Equal(Wire.UnsupportedMajorCode, result.DiagnosticCode);
+            Assert.Equal(expectedProblem, result.DiagnosticCode);
             Assert.Equal("unattached", result.SessionState);
             Assert.Null(result.AttachmentId);
             var reported = result.Structured["server"]!;
@@ -67,7 +68,7 @@ public sealed class McpServerCompatibilityTests
             Assert.Equal(Wire.CompatibilityMajor, reported["expected_compatibility_major"]!.GetValue<uint>());
             Assert.False(reported["verified"]!.GetValue<bool>());
             Assert.False(reported["execution_supported"]!.GetValue<bool>());
-            Assert.Equal([Wire.UnsupportedMajorCode],
+            Assert.Equal([expectedProblem],
                 reported["verification_problems"]!.AsArray().Select(problem => problem!.GetValue<string>()));
             Assert.Empty(result.Warnings);
             Assert.Equal([Wire.IncompatibleServerGuidance],
@@ -94,7 +95,7 @@ public sealed class McpServerCompatibilityTests
         // Each call opened its own connection, read the server's identity, and stopped.
         Assert.Equal(Enumerable.Repeat(ServerCompatibilityTests.GetServerInfo, EveryTool.Length),
             server.Calls.Select(call => call.Path));
-        Assert.Equal(EveryTool.Select(entry => entry.Tool + ": server_incompatible (" + Wire.UnsupportedMajorCode + ")"),
+        Assert.Equal(EveryTool.Select(entry => entry.Tool + ": server_incompatible (" + expectedProblem + ")"),
             McpWire.ErrorLines(run.StandardError));
     }
 

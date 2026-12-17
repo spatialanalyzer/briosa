@@ -15,7 +15,8 @@ internal static class ClearCalibrationApplianceNodeTrapManagerRequestsOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode));
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode));
     }
 
     public static Api.ClearCalibrationApplianceNodeTrapManagerRequestsResult CreateResult(SuccessfulOperationExecution completed) =>

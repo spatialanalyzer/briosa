@@ -71,6 +71,62 @@ public sealed class DiagnosticVocabularyTests
         Assert.Equal(2, server.MpCalls.Count);
     }
 
+    [Theory]
+    [InlineData("sdk-output-collection-item-collection-missing")]
+    [InlineData("sdk-output-collection-item-name-missing")]
+    [InlineData("sdk-output-collection-item-type-omitted")]
+    [InlineData("sdk-output-collection-item-type-unrecognized")]
+    [InlineData("sdk-output-collection-object-collection-missing")]
+    [InlineData("sdk-output-collection-object-name-missing")]
+    [InlineData("sdk-output-collection-object-type-omitted")]
+    [InlineData("sdk-output-collection-object-type-unrecognized")]
+    [InlineData("sdk-output-getter-rejected")]
+    public void BothDiagnosticListsPreserveTheExactNameFailure(string code)
+    {
+        var path = Path.Combine(TargetRoot(), "conformance", "client", "v1", "digest-vocabulary.json");
+        using var vocabulary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Contains(vocabulary.RootElement.GetProperty("diagnostic_codes").EnumerateArray(),
+            entry => entry.GetString() == code);
+        Assert.Equal(code, DiagnosticVocabulary.Printable("server", code));
+        Assert.Equal("server-diagnostic", DiagnosticVocabulary.Printable("server", code + "-other"));
+    }
+
+    [Theory]
+    [InlineData("sdk-output-collection-item-type-omitted", "sdk-output-collection-item-type-omitted")]
+    [InlineData("sdk-output-getter-rejected", "sdk-output-getter-rejected")]
+    [InlineData("sdk-output-collection-item-type-omitted-extra", "server-diagnostic")]
+    public async Task TheEventGetterFailureSurvivesLocalDeliveryWithoutLeakingText(string code, string expected)
+    {
+        const string id = "event_operations.get_ith_event_from_event_ref_list";
+        const string request = """{"event_list":[{"item_name":"E","item_type":"ITEM_TYPE_EVENT"}],"event_index":0}""";
+        var operation = GenuineResponses.Operation(id);
+        var contract = Assert.Single(operation.Contracts);
+        var output = new WorkerUnavailableOutput(contract.ArgumentName, contract.Kind, code);
+        var failure = GenuineResponses.Map(operation, new WorkerMpResultAvailable(2, 1, [output], code));
+        await using var server = await FakeBriosaServer.StartAsync();
+        server.Reply = _ => FakeReply.FromRpcException(failure.Error!);
+        await using var mcp = McpRun.Start(server.Endpoint);
+        await mcp.InitializeAsync();
+
+        var call = await CliRun.RunAsync(["call", id, "--json", request, "--endpoint", server.Endpoint]);
+        var query = await mcp.ToolAsync(11, "briosa_query",
+            """{"operation_id":"event_operations.get_ith_event_from_event_ref_list","keep_result_local":true,"request":""" +
+            request + "}");
+
+        Assert.Equal(0, await mcp.CloseAsync());
+        Assert.Equal(9, call.ExitCode);
+        Assert.Equal(code, call.DiagnosticCode);
+        Assert.Equal($"briosa-cli: outputs_incomplete ({expected})", call.StandardError.Trim());
+        McpQueryOutcomeTests.AssertResult(query, "outputs_incomplete", isError: false, doNotRetry: true);
+        Assert.Equal(expected, query.DiagnosticCode);
+        Assert.Equal("EXECUTION_DISPOSITION_COMPLETED", query.Execution["disposition"]!.GetValue<string>());
+        var details = query.Execution["mp_execution"]!;
+        Assert.Equal(2, details["mp_result_code"]!.GetValue<int>());
+        var row = Assert.Single(details["output_retrievals"]!.AsArray());
+        Assert.Equal(expected, row!["diagnostic_code"]!.GetValue<string>());
+        Assert.Equal(2, server.MpCalls.Count);
+    }
+
     [Fact]
     public void EveryPrintableServerCodeHasProductionEvidence()
     {
@@ -96,20 +152,19 @@ public sealed class DiagnosticVocabularyTests
                  "request-encoding-rejected", "runtime-identity-not-ready", "sa-modal-dialog-open",
                  "sdk-connection-not-ready", "sdk-recovery-required", "sdk-operator-action-required", "worker-admission-full",
                  "worker-execution-watchdog-timeout"]),
+            ("Briosa.Worker.Control/Execution/WorkerUnavailableOutput.cs",
+                ["sdk-output-getter-rejected", "sdk-output-collection-item-collection-missing", "sdk-output-collection-item-name-missing",
+                 "sdk-output-collection-item-type-omitted", "sdk-output-collection-item-type-unrecognized",
+                 "sdk-output-collection-object-collection-missing", "sdk-output-collection-object-name-missing",
+                 "sdk-output-collection-object-type-omitted", "sdk-output-collection-object-type-unrecognized"]),
             ("Briosa.Worker.Control/Execution/WorkerSdkFaultDiagnosticCodes.cs",
                 ["sdk-call-faulted-before-execute", "sdk-execute-step-faulted",
                  "sdk-mp-result-retrieval-faulted", "sdk-output-getter-faulted"])
         ];
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Briosa.slnx")))
-        {
-            root = root.Parent;
-        }
-
-        Assert.NotNull(root);
+        var root = TargetRoot();
         foreach (var (file, codes) in producers)
         {
-            var source = File.ReadAllText(Path.Combine(root.FullName, "src", file));
+            var source = File.ReadAllText(Path.Combine(root, "src", file));
             Assert.All(codes, code => Assert.Contains($"\"{code}\"", source, StringComparison.Ordinal));
         }
 
@@ -118,6 +173,18 @@ public sealed class DiagnosticVocabularyTests
         var printable = Assert.IsAssignableFrom<IReadOnlySet<string>>(field.GetValue(null));
         Assert.NotEmpty(printable);
         Assert.Empty(printable.Except(producers.SelectMany(producer => producer.Codes), StringComparer.Ordinal).Order());
+    }
+
+    private static string TargetRoot()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Briosa.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        Assert.NotNull(root);
+        return root.FullName;
     }
 
     private static FakeReply ExecutionFailure(string code, bool watchdog)

@@ -36,7 +36,7 @@ internal static class GetPointToPointRelationshipStatisticsOperation
                 new("Delta Y", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Delta Z", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Delta Magnitude", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
-                new("Reference Frame", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")
+                new("Reference Frame", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")
             ]);
     }
 

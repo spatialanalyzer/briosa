@@ -58,8 +58,8 @@ public sealed class TypedEventServiceTests
         rename.OverwriteIfExists = true;
         await client.RenameEventAsync(rename, options);
 
-        Assert.Equal(WorkerObjectTypeValue.Any,
-            worker.Commands[0].InputArguments[0].RequireValue<WorkerCollectionObjectNameValue>().ObjectType);
+        Assert.Equal(WorkerItemTypeValue.Any,
+            worker.Commands[0].InputArguments[0].RequireValue<WorkerCollectionItemNameValue>().ItemType);
         Assert.True(worker.Commands[1].InputArguments[1].RequireValue<WorkerFileReferenceValue>().EmbeddedFile);
         Assert.Equal(6, worker.Commands[1].InputArguments[2].RequireValue<WorkerIntegerValue>().Value);
         Assert.False(worker.Commands[1].InputArguments[3].RequireValue<WorkerBooleanValue>().Value);
@@ -172,7 +172,7 @@ public sealed class TypedEventServiceTests
                 if (output.Kind == WorkerMpValueKind.CollectionItemName)
                 {
                     Assert.Equal("Resultant Item", output.Name);
-                    Assert.Equal("GetCollectionObjectNameArg", output.SdkBinding);
+                    Assert.Equal("GetObjectNameArg", output.SdkBinding);
                     var list = command.InputArguments[0].RequireValue<WorkerCollectionItemNameListValue>();
                     var index = command.InputArguments[1].RequireValue<WorkerIntegerValue>().Value;
                     outputs = [new WorkerRetrievedOutput(output.Name, output.Kind, list.Values[index])];

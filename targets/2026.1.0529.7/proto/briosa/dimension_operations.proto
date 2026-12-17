@@ -15,6 +15,8 @@ service DimensionOperations {
 
 message DeleteDimensionRequest {
   optional CollectionObjectName dimension_name = 1;
+  // Item alternative to dimension_name. Supply exactly one of the two fields.
+  optional CollectionItemName dimension_item = 2;
 }
 
 message DeleteDimensionResult {
@@ -23,6 +25,8 @@ message DeleteDimensionResult {
 
 message GetDimensionValueRequest {
   optional CollectionObjectName dimension_name = 1;
+  // Item alternative to dimension_name. Supply exactly one of the two fields.
+  optional CollectionItemName dimension_item = 2;
 }
 
 message GetDimensionValueResult {

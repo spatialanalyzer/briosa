@@ -1491,7 +1491,8 @@ public sealed partial class WorkerProcessSupervisorTests
                     WorkerMpValueKind.CollectionInstrumentId),
                 new WorkerMpOutputArgument(
                     "Item",
-                    WorkerMpValueKind.CollectionItemName),
+                    WorkerMpValueKind.CollectionItemName,
+                    "GetObjectNameArg"),
                 new WorkerMpOutputArgument(
                     "Items",
                     WorkerMpValueKind.CollectionItemNameList),

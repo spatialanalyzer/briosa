@@ -149,10 +149,14 @@ internal sealed class InstrumentOperationsService(OperationExecutor executor)
             SetAlignmentProjectorOperation.CreateResult);
 
     [OperationImplementation("instrument_operations.construct_tcp_fixture")]
-    public override Task<Api.ConstructTcpFixtureResult> ConstructTcpFixture(Api.ConstructTcpFixtureRequest request, ServerCallContext context) =>
-        executor.ExecuteAsync(request, context, ConstructTcpFixtureOperation.Descriptor,
-            ConstructTcpFixtureOperation.CreateCommand, ConstructTcpFixtureOperation.OutputContracts,
-            ConstructTcpFixtureOperation.CreateResult);
+    public override Task<Api.ConstructTcpFixtureResult> ConstructTcpFixture(Api.ConstructTcpFixtureRequest request, ServerCallContext context)
+    {
+        var legacy = request.RequestedTcpFixtureItem is null;
+        return executor.ExecuteAsync<Api.ConstructTcpFixtureRequest, Api.ConstructTcpFixtureResult>(
+            request, context, ConstructTcpFixtureOperation.Descriptor, ConstructTcpFixtureOperation.CreateCommand,
+            legacy ? ConstructTcpFixtureOperation.LegacyOutputContracts : ConstructTcpFixtureOperation.OutputContracts,
+            legacy ? ConstructTcpFixtureOperation.CreateLegacyResult : ConstructTcpFixtureOperation.CreateResult);
+    }
 
     [OperationImplementation("instrument_operations.stop_instrument_interface")]
     public override Task<Api.StopInstrumentInterfaceResult> StopInstrumentInterface(Api.StopInstrumentInterfaceRequest request, ServerCallContext context) =>

@@ -162,7 +162,13 @@ SpatialAnalyzer release do not count here.
 The exact-criteria wildcard queries, mixed references and typed object
 variable require fresh evidence. An unexpected result on a first
 observation needs investigation before it can be called a regression.
-A missing type on the final object getter can stop the run.
+There is no signed-package result for this version of the sweep on
+this release. The variable failure on SA 2026 is not a 2024 observation.
+
+Step 57 now uses `GetObjectNameArg` for `Value`. It must return the
+stored plane's collection, name and type together. A missing or
+unrecognized type still stops the run. The [binding correction](../development/single-name-outputs.md)
+requires a new approved check with a matching package and a fresh job.
 
 The 41 methods use 15 distinct SDK setter names and 13 getter names.
 They cover Boolean, integer, double, string, collection, vector, plain

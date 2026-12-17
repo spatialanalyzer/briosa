@@ -332,7 +332,11 @@ internal static class GenuineResponses
             }
 
             var candidates = creators[method.OutputType.ClrType];
-            var create = candidates.Count == 1 ? candidates[0] : candidates.Single(candidate => candidate.DeclaringType == owner);
+            // ConstructTcpFixture also exposes the old result mapper. Pair the
+            // normal OutputContracts list with its matching CreateResult.
+            var create = candidates.Count == 1 ? candidates[0] : candidates.Single(candidate =>
+                candidate.DeclaringType == owner &&
+                (method.OutputType != ConstructTcpFixtureResult.Descriptor || candidate.Name == "CreateResult"));
             operations.Add(new GenuineOperation(id, path, safety, list,
                 contracts.Select(contract => new GenuineContract(
                     (string)Contract.GetProperty("FieldName")!.GetValue(contract)!,
@@ -404,7 +408,8 @@ internal sealed record GenuineOperation(
 {
     // As the engine sets it: code 4 can be a failure outside the read-only tier.
     public MpCallContext Context => new(OperationId, FullyQualifiedMethod, Wire.ReadOnlyRestriction, Result,
-        ReplaySafety, CodeFourMayBeFailure: Tier != BridgeTier.ReadOnly);
+        ReplaySafety, CodeFourMayBeFailure: Tier != BridgeTier.ReadOnly,
+        Fixture: Result == ConstructTcpFixtureResult.Descriptor ? FixtureEncoding.Item : FixtureEncoding.None);
 }
 
 /// <summary>A reply: a result, or the server's exception. A result keeps the MP details the mapper built for it.</summary>

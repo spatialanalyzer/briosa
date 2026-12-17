@@ -24,7 +24,7 @@ internal static class GetObjectReportingFrameOperation
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Object Name", WorkerMpValueKind.CollectionObjectName,
                 CollectionObjectNameMapper.Required(request.ObjectName, "object_name"), "SetCollectionObjectNameArg2")],
-            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")]);
     }
 
     public static Api.GetObjectReportingFrameResult CreateResult(SuccessfulOperationExecution completed) => new()

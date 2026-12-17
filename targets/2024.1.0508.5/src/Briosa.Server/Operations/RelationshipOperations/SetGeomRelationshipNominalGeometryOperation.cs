@@ -21,8 +21,10 @@ internal static class SetGeomRelationshipNominalGeometryOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Compare To Nominal?", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.HasCompareToNominal ? request.CompareToNominal : true), "SetBoolArg"),
                 new("Nominal Geometry", WorkerMpValueKind.CollectionObjectName,

@@ -21,7 +21,7 @@ internal static class GetCollectionObjectNameVariableOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Name", WorkerMpValueKind.Text, new WorkerTextValue(request.Name), "SetStringArg")],
-            [new("Value", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+            [new("Value", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg", AllowAnyNameType: true)]);
     }
 
     public static Api.GetCollectionObjectNameVariableResult CreateResult(SuccessfulOperationExecution completed) => new()

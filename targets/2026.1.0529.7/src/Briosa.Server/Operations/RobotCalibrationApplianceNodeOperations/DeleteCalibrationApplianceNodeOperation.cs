@@ -15,7 +15,8 @@ internal static class DeleteCalibrationApplianceNodeOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNodeToDelete,
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeToDeleteItem, request.CalibrationApplianceNodeToDelete,
                 "Calibration Appliance Node to Delete", "calibration_appliance_node_to_delete"));
     }
 

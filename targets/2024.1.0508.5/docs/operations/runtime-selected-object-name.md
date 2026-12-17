@@ -33,7 +33,7 @@ On SpatialAnalyzer 2024.1.0508.5, [session 6](../testing/evidence/probe-session-
 
 Other object types, names containing commas and partial success remain unverified on this release. Portable tests exercise the mapping and failures through the production worker adapter with a managed SDK fake.
 
-Only this output changed getter. `MakeCollectionObjectNameRefListRuntimeSelect` and the other operations that read a single name with `GetCollectionObjectNameArg` are unchanged.
+The original correction covered just this selector. The [single-name review](../development/single-name-outputs.md) lists the other outputs and their separate evidence. `MakeCollectionObjectNameRefListRuntimeSelect` still uses the list getter.
 
 ## Opt-in licensed scenario
 

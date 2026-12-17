@@ -135,7 +135,7 @@ internal static class MpOutcome
             return Conflict(execution, envelope, ResultExecutionMissing);
         }
 
-        if (EvidenceConsistency.CheckResult(details, call.ResultDescriptor) is { } conflict)
+        if (EvidenceConsistency.CheckResult(details, call, response) is { } conflict)
         {
             // The server answers OK only with MP code 2 or 4 and every output
             // retrieved, in rows that name and cover this result's fields. Anything
@@ -344,4 +344,5 @@ internal sealed record MpCallContext(
     MessageDescriptor ResultDescriptor,
     ReplaySafety ReplaySafety,
     bool CodeFourMayBeFailure,
-    bool AllowPartialResults = false);
+    bool AllowPartialResults = false,
+    FixtureEncoding Fixture = FixtureEncoding.None);

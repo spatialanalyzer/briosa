@@ -85,7 +85,7 @@ public sealed class CommandLineTests
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(Wire.Target, version.Data["spatial_analyzer_target"]!.GetValue<string>());
         Assert.Equal(4, version.Data["compatibility_major"]!.GetValue<int>());
-        Assert.Equal(0, version.Data["minimum_revision_for_call"]!.GetValue<int>());
+        Assert.Equal(1, version.Data["minimum_revision_for_call"]!.GetValue<int>());
         Assert.Empty(version.StandardError);
     }
 

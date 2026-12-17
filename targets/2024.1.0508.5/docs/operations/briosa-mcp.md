@@ -3,7 +3,9 @@
 > This guide covers the Server 0.14.0 development build. Use the CLI and
 > MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
 > See the [upgrade guide](../../../../docs/development/contract-major-4.md)
-> before changing versions.
+> before changing versions. This build requires contract 4.1 for
+> [typed item inputs](typed-item-inputs.md) and [TCP fixtures](tcp-fixtures.md).
+> A 4.0 development build stops at discovery.
 
 `Briosa.Cli.exe mcp` is a local Model Context Protocol (MCP) server over standard
 input and output. It lets an AI host, such as a desktop chat application or an IDE
@@ -165,7 +167,9 @@ that do not fit a tool's schema are answered with a tool result that says which 
 they broke; see [arguments that break a tool's schema](#arguments-that-break-a-tools-schema).
 
 `briosa_describe_operation` returns the same data as `ops describe`, including the
-statement that the schema does not describe which fields the server requires.
+[field descriptions](briosa-cli.md#describing-a-request) for paired object
+and item encodings. A conflict leaves `failure.request_validation` null.
+The guidance can still name the two fields from the submitted request.
 
 ### An inspection, end to end
 
@@ -356,7 +360,7 @@ For example, a success, shortened:
 
 ```json
 {"envelope_version":1,"command":"call","outcome":"succeeded","endpoint":"http://127.0.0.1:50051",
- "server":{"briosa_version":"0.14.0-dev.2","verified":true,"execution_supported":true},
+ "server":{"briosa_version":"0.14.0","verified":true,"execution_supported":true},
  "transport":{"method":"/briosa.AnalysisOperations/GetIthPointFromGroup","status":"OK"},"failure":null,
  "execution":{"request_sent":true,"caller_restriction":"profile=read-only; deny=interactive_ui",
   "disposition":"EXECUTION_DISPOSITION_COMPLETED","disposition_source":"grpc_ok","completion_evidence":"available"},
@@ -417,6 +421,13 @@ The envelope's own warning and guidance texts are the CLI's, so some of them say
 CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
+
+A query that reports a retrieved single object or item without its name
+or type fails the [result checks](briosa-cli.md#ok-results). Treat any
+returned value as unverified and follow `mcp.do_not_retry`. When the
+server reports a getter failure, `keep_result_local` preserves the
+[reviewed codes](../development/single-name-outputs.md#diagnostics)
+and withholds unfamiliar diagnostic text.
 
 Server 0.14.0 keeps relationship reads strict by default.
 Only for `relationship_operations.get_relationship_associated_data`, a caller

@@ -35,7 +35,7 @@ internal static class QueryPointToObjectsOperation
             [
                 new("dX", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"), new("dY", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("dZ", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"), new("dMag", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
-                new("Resultant Object", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")
+                new("Resultant Object", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")
             ]);
     }
 

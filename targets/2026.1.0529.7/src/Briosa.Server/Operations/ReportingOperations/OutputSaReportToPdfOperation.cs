@@ -19,8 +19,10 @@ internal static class OutputSaReportToPdfOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
+            new("Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportItem, "report_item",
+                    request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
             new("File Name", WorkerMpValueKind.FileReference,
                 FileReferenceMapper.Required(request.FileName, "file_name"), "SetFilePathArg"),
             new("Show PDF?", WorkerMpValueKind.Logical, new WorkerBooleanValue(request.ShowPdf), "SetBoolArg")

@@ -21,7 +21,8 @@ internal static class GetCalibrationApplianceNodeStatusOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.Command(Descriptor,
-            [CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode)],
+            [CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode)],
             [new("Instrument Connected?", WorkerMpValueKind.Logical, "GetBoolArg"),
              new("Calibration Appliance Connected?", WorkerMpValueKind.Logical, "GetBoolArg")]);
     }

@@ -12,14 +12,16 @@ public sealed class ReviewRoundThreeTests(ITestOutputHelper output)
     // A: the operations whose result has one field name nested under two or more of
     // its top-level fields, so that one bare-named row could fit several of them.
     [Fact]
-    public void TwentySixOperationsHaveANestedNameUnderSeveralResultFields()
+    public void SharedNamesIncludeTheTwoAlternativeTcpFixtureFields()
     {
         foreach (var (operation, name) in SharedNestedNames.All)
         {
             output.WriteLine($"{operation.OperationId} [{operation.Tier}]: {name}");
         }
 
-        Assert.Equal(26, SharedNestedNames.All.Count);
+        Assert.Equal(27, SharedNestedNames.All.Count);
+        Assert.Contains(SharedNestedNames.All, entry =>
+            entry.Operation.OperationId == "instrument_operations.construct_tcp_fixture" && entry.Name == "collection_name");
         Assert.Equal(15, SharedNestedNames.All.Count(entry => entry.Operation.Tier == BridgeTier.ReadOnly));
     }
 

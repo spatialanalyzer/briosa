@@ -218,8 +218,8 @@ public sealed class TypedRelationshipQueriesTests
         Assert.Contains("fixture_validation_pending", GetRelationshipOutlierRejectionScalarTypeOperation.Descriptor.RiskFlags);
         Assert.Equal("GetPointNameArg", measuredCommand.OutputArguments[0].SdkBinding);
         Assert.Equal("GetPointNameArg", nominalCommand.OutputArguments[0].SdkBinding);
-        Assert.Equal("GetCollectionObjectNameArg", measuredGeometryCommand.OutputArguments[0].SdkBinding);
-        Assert.Equal("GetCollectionObjectNameArg", nominalGeometryCommand.OutputArguments[0].SdkBinding);
+        Assert.Equal("GetObjectNameArg", measuredGeometryCommand.OutputArguments[0].SdkBinding);
+        Assert.Equal("GetObjectNameArg", nominalGeometryCommand.OutputArguments[0].SdkBinding);
         Assert.Equal(WorkerObjectTypeValue.VectorGroup, autoVectorsCommand.OutputArguments[1].ObjectTypeWhenOmitted);
         Assert.Equal(WorkerObjectTypeValue.VectorGroup, autoVectorsCommand.OutputArguments[3].ObjectTypeWhenOmitted);
         Assert.Equal(

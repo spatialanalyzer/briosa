@@ -350,8 +350,13 @@ public sealed class WorkerControlChannel(
                 !Enum.IsDefined(argument.Kind) ||
                 argument.ArraySize is < 0 or > 1_000_000 ||
                 argument.ArraySize.HasValue && argument.Kind != WorkerMpValueKind.DoubleArray ||
+                argument.Kind == WorkerMpValueKind.CollectionItemName && argument.SdkBinding != "GetObjectNameArg" ||
+                argument.AllowAnyNameType &&
+                (argument.Kind is not (WorkerMpValueKind.CollectionObjectName or WorkerMpValueKind.CollectionItemName) ||
+                 argument.SdkBinding != "GetObjectNameArg") ||
                 argument.ObjectTypeWhenOmitted is { } objectType &&
                 (argument.Kind != WorkerMpValueKind.CollectionObjectName ||
+                 argument.SdkBinding == "GetObjectNameArg" ||
                  objectType == WorkerObjectTypeValue.Unspecified ||
                  !Enum.IsDefined(objectType))))
         {

@@ -25,8 +25,10 @@ internal static class GetScaleBarStatsOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Scale Bar Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ScaleBarName, "scale_bar_name"), "SetCollectionObjectNameArg2")],
+            [new("Scale Bar Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ScaleBarItem, "scale_bar_item",
+                    request.ScaleBarName, "scale_bar_name"), "SetCollectionObjectNameArg2")],
             [
                 new("Nominal Length", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Actual Length", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),

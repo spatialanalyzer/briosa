@@ -1,76 +1,96 @@
 using Briosa.Worker.Control;
+using Reason = Briosa.Worker.Control.WorkerUnavailableOutputReason;
 
 namespace Briosa.Worker.Sdk;
 
-/// <summary>
-/// The answer of <c>GetObjectNameArg</c> for one object: its collection, its name and its own
-/// object type in one string, separated by commas, with or without one comma after the type.
-/// </summary>
+/// <summary>Decodes a single name. Reference lists have a different grammar.</summary>
 internal static class SdkTypedObjectNameCodec
 {
     public const string Getter = "GetObjectNameArg";
 
-    /// <summary>
-    /// True only for a collection object name that names this getter and carries no type to
-    /// assume. The getter answers with the type, so an assumed type would contradict it. That
-    /// combination, and this getter named for any other kind of value, is left to the ordinary
-    /// binding check, which refuses it without an SDK call.
-    /// </summary>
     public static bool Selects(WorkerMpOutputArgument argument) =>
-        argument.Kind == WorkerMpValueKind.CollectionObjectName &&
+        argument.Kind is WorkerMpValueKind.CollectionObjectName or WorkerMpValueKind.CollectionItemName &&
         argument.ObjectTypeWhenOmitted is null &&
         string.Equals(argument.SdkBinding, Getter, StringComparison.Ordinal);
 
-    /// <summary>
-    /// Decodes exactly one collection, one object name and one object type. Nothing is trimmed,
-    /// and the type is an exact literal of the object domain: <c>Any</c> is a filter and the
-    /// item-only types name no object, so neither is accepted. An answer with more fields than
-    /// one object has, such as one whose name holds a comma, has no single reading and is
-    /// refused with no narrower diagnostic.
-    /// </summary>
-    public static bool TryParse(
-        string? answer,
-        out WorkerCollectionObjectNameValue? result,
-        out string? diagnosticCode)
+    // One comma after the type is optional. Extra fields make the name ambiguous.
+    // Do not trim, infer a type from the request, or coerce between enum numbers.
+    public static WorkerMpOutputValue Decode(WorkerMpOutputArgument argument, string? answer)
     {
-        result = null;
-        var fields = (answer ?? string.Empty).Split(',', StringSplitOptions.None);
-        var count = fields.Length > 1 && fields[^1].Length == 0
-            ? fields.Length - 1
-            : fields.Length;
-        if (count > 3)
+        var fields = (answer ?? string.Empty).Split(',');
+        if (fields.Length > 4 || fields.Length == 4 && fields[3].Length != 0)
         {
-            diagnosticCode = null;
-            return false;
+            return new WorkerUnavailableOutput(argument.Name, argument.Kind);
         }
 
+        var item = argument.Kind == WorkerMpValueKind.CollectionItemName;
         if (string.IsNullOrWhiteSpace(fields[0]))
         {
-            diagnosticCode = "sdk-output-collection-object-collection-missing";
-            return false;
+            return Failure(argument, Reason.NameCollectionMissing);
         }
 
-        if (count < 2 || string.IsNullOrWhiteSpace(fields[1]))
+        if (fields.Length < 2 || string.IsNullOrWhiteSpace(fields[1]))
         {
-            diagnosticCode = "sdk-output-collection-object-name-missing";
-            return false;
+            return Failure(argument, Reason.NameMissing);
         }
 
-        if (count < 3 || string.IsNullOrWhiteSpace(fields[2]))
+        if (fields.Length < 3 || string.IsNullOrWhiteSpace(fields[2]))
         {
-            diagnosticCode = "sdk-output-collection-object-type-omitted";
-            return false;
+            return Failure(argument, Reason.NameTypeOmitted);
         }
 
-        if (!SdkSpecializedValueCodec.TryParseObjectType(fields[2], out var objectType) ||
-            objectType is WorkerObjectTypeValue.Any or WorkerObjectTypeValue.Unspecified)
+        if (item)
         {
-            diagnosticCode = "sdk-output-collection-object-type-unrecognized";
-            return false;
+            return SdkSpecializedValueCodec.TryParseItemType(fields[2], out var type) &&
+                (type != WorkerItemTypeValue.Any || argument.AllowAnyNameType)
+                ? new WorkerRetrievedOutput(argument.Name, argument.Kind,
+                    new WorkerCollectionItemNameValue(fields[0], fields[1], type))
+                : Failure(argument, Reason.NameTypeUnrecognized);
         }
 
-        result = new WorkerCollectionObjectNameValue(fields[0], fields[1], objectType);
-        diagnosticCode = null;
-        return true;
+        return ObjectWithType(argument, fields[0], fields[1], fields[2], argument.AllowAnyNameType);
     }
+
+    // The two-string getter can supply just the name. Only the exact output's
+    // reviewed default covers that case. A malformed suffix is never an omission.
+    public static WorkerMpOutputValue DecodeSplitObject(
+        WorkerMpOutputArgument argument, string? collection, string? answer)
+    {
+        if (string.IsNullOrWhiteSpace(collection))
+        {
+            return Failure(argument, Reason.NameCollectionMissing);
+        }
+
+        var fields = (answer ?? string.Empty).Split(',');
+        if (string.IsNullOrWhiteSpace(fields[0]))
+        {
+            return Failure(argument, Reason.NameMissing);
+        }
+
+        if (fields.Length == 1)
+        {
+            return argument.ObjectTypeWhenOmitted is { } type
+                ? new WorkerRetrievedOutput(argument.Name, argument.Kind,
+                    new WorkerCollectionObjectNameValue(collection, fields[0], type))
+                : Failure(argument, Reason.NameTypeOmitted);
+        }
+
+        if (fields.Length > 3 || fields.Length == 3 && fields[2].Length != 0)
+        {
+            return new WorkerUnavailableOutput(argument.Name, argument.Kind);
+        }
+
+        return ObjectWithType(argument, collection, fields[0], fields[1], allowAny: true);
+    }
+
+    private static WorkerMpOutputValue ObjectWithType(
+        WorkerMpOutputArgument argument, string collection, string name, string literal, bool allowAny) =>
+        SdkSpecializedValueCodec.TryParseObjectType(literal, out var type) &&
+        (type != WorkerObjectTypeValue.Any || allowAny)
+            ? new WorkerRetrievedOutput(argument.Name, argument.Kind,
+                new WorkerCollectionObjectNameValue(collection, name, type))
+            : Failure(argument, Reason.NameTypeUnrecognized);
+
+    private static WorkerUnavailableOutput Failure(WorkerMpOutputArgument argument, Reason reason) =>
+        new(argument.Name, argument.Kind, reason: reason);
 }

@@ -200,6 +200,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     {
         using var calls = new RecordingSdkCalls();
         using var adapter = new SpatialAnalyzerSdkAdapter(calls);
+        calls.TypedObjectAnswers["Item Result"] = "Collection,Picture,Picture,";
+        calls.TypedObjectAnswers["Object Result"] = "Collection,Object,Point Group,";
         var command = new WorkerMpCommand(
             "identity-reference-values",
             "Identity Reference Values",
@@ -228,9 +230,9 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
                 new("Instrument Result", WorkerMpValueKind.CollectionInstrumentId, "GetColInstIdArg"),
                 new("Instrument Results", WorkerMpValueKind.CollectionInstrumentIdList, "GetColInstIdRefListArg"),
                 new("Collection Result", WorkerMpValueKind.CollectionName, "GetCollectionNameArg"),
-                new("Item Result", WorkerMpValueKind.CollectionItemName, "GetCollectionObjectNameArg"),
+                new("Item Result", WorkerMpValueKind.CollectionItemName, "GetObjectNameArg"),
                 new("Item Results", WorkerMpValueKind.CollectionItemNameList, "GetCollectionObjectNameRefListArg"),
-                new("Object Result", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg"),
+                new("Object Result", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg"),
                 new("Object Results", WorkerMpValueKind.CollectionObjectNameList, "GetCollectionObjectNameRefListArg"),
                 new("Point Results", WorkerMpValueKind.PointNameList, "GetPointNameRefListArg"),
                 new("String Results", WorkerMpValueKind.StringList, "GetStringRefListArg"),
@@ -259,8 +261,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         Assert.Equal(["Collection::Group::Point"], calls.ReferenceArguments["Points"]);
         Assert.Contains("SetCollectionObjectNameArg2:Item", calls.Events);
         Assert.Contains("SetCollectionObjectNameArg2:Object", calls.Events);
-        Assert.Contains("GetCollectionObjectNameArg:Item Result", calls.Events);
-        Assert.Contains("GetCollectionObjectNameArg:Object Result", calls.Events);
+        Assert.Contains("GetObjectNameArg:Item Result", calls.Events);
+        Assert.Contains("GetObjectNameArg:Object Result", calls.Events);
         Assert.True(calls.ReferenceGettersReceivedVariantWrapper);
     }
 
@@ -286,7 +288,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     [Fact]
     public void CollectionObjectOutputWithoutEmbeddedTypeIsNotRetrieved()
     {
-        using var calls = new RecordingSdkCalls { MalformedOutputName = "Object" };
+        using var calls = new RecordingSdkCalls();
         using var adapter = new SpatialAnalyzerSdkAdapter(calls);
         var command = new WorkerMpCommand(
             "malformed-object",
@@ -332,7 +334,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     [Fact]
     public void ExplicitObjectTypeSupportsAnExactOutputThatOmitsTheRedundantType()
     {
-        using var calls = new RecordingSdkCalls { MalformedOutputName = "Object" };
+        using var calls = new RecordingSdkCalls();
         using var adapter = new SpatialAnalyzerSdkAdapter(calls);
         var command = new WorkerMpCommand(
             "object-type-omitted",
@@ -359,21 +361,23 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     {
         using var calls = new RecordingSdkCalls();
         using var adapter = new SpatialAnalyzerSdkAdapter(calls);
+        calls.TypedObjectAnswers["Unknown Item"] = "Collection,Item,Future Type,";
+        calls.TypedObjectAnswers["Unknown Object"] = "Collection,Object,Future Type,";
         var command = new WorkerMpCommand(
             "unknown-collection-types",
             "Unknown Collection Types",
             [],
             [
-                new("Unknown Item", WorkerMpValueKind.CollectionItemName, "GetCollectionObjectNameArg"),
+                new("Unknown Item", WorkerMpValueKind.CollectionItemName, "GetObjectNameArg"),
                 new("Unknown Items", WorkerMpValueKind.CollectionItemNameList, "GetCollectionObjectNameRefListArg"),
-                new("Unknown Object", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg"),
+                new("Unknown Object", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg"),
                 new("Unknown Objects", WorkerMpValueKind.CollectionObjectNameList, "GetCollectionObjectNameRefListArg")
             ]);
 
         var result = adapter.Execute(command);
 
         Assert.All(result.OutputValues, output => Assert.False(output.Retrieved));
-        Assert.Equal("sdk-output-retrieval-failed", result.DiagnosticCode);
+        Assert.Equal("sdk-output-collection-item-type-unrecognized", result.DiagnosticCode);
     }
 
     [Fact]
@@ -557,7 +561,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
             "output-kind",
             "Output Kind",
             [],
-            [new WorkerMpOutputArgument($"{kind} Result", kind)]);
+            [new WorkerMpOutputArgument($"{kind} Result", kind,
+                kind is WorkerMpValueKind.CollectionItemName or WorkerMpValueKind.CollectionObjectName ? TypedObjectGetter : null)]);
 
         var result = adapter.Execute(command);
 
@@ -1042,6 +1047,8 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
             return true;
         }
 
+        public string SplitNameAnswer { get; set; } = "Object";
+
         public bool GetCollectionObjectNameArg(
             string name,
             ref string collectionName,
@@ -1054,13 +1061,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
             }
 
             collectionName = "Collection";
-            objectName = name == MalformedOutputName
-                ? "Object"
-                : name.Contains("Unknown", StringComparison.Ordinal)
-                    ? "Object,Future Type,"
-                    : name.Contains("Item", StringComparison.Ordinal)
-                        ? "Picture,Picture,"
-                        : "Object,Point Group,";
+            objectName = SplitNameAnswer;
             return true;
         }
 

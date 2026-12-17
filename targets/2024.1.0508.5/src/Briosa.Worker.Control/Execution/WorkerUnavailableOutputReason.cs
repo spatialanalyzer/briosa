@@ -25,5 +25,13 @@ public enum WorkerUnavailableOutputReason
     /// A reference-list getter returned true with a value the worker could not decode
     /// as that list. A list delivered without entries is retrieved, not malformed.
     /// </summary>
-    ValueMalformed = 4
+    ValueMalformed = 4,
+
+    // Single-name getters use the output kind to distinguish an object
+    // diagnostic from an item diagnostic. No returned text crosses the channel.
+    NameGetterRejected = 5,
+    NameCollectionMissing = 6,
+    NameMissing = 7,
+    NameTypeOmitted = 8,
+    NameTypeUnrecognized = 9
 }

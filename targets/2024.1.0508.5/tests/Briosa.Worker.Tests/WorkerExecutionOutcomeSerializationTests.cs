@@ -212,12 +212,45 @@ public sealed class WorkerExecutionOutcomeSerializationTests
     }
 
     [Theory]
+    [InlineData(5, "sdk-output-getter-rejected", "sdk-output-getter-rejected")]
+    [InlineData(6, "sdk-output-collection-object-collection-missing", "sdk-output-collection-item-collection-missing")]
+    [InlineData(7, "sdk-output-collection-object-name-missing", "sdk-output-collection-item-name-missing")]
+    [InlineData(8, "sdk-output-collection-object-type-omitted", "sdk-output-collection-item-type-omitted")]
+    [InlineData(9, "sdk-output-collection-object-type-unrecognized", "sdk-output-collection-item-type-unrecognized")]
+    public void SingleNamesCarryOnlyTheReasonAndReconstructTheRightCode(int number, string objectCode, string itemCode)
+    {
+        var reason = (WorkerUnavailableOutputReason)number;
+        var outcome = new WorkerMpResultAvailable(2, 1,
+            [
+                new WorkerUnavailableOutput("Object", WorkerMpValueKind.CollectionObjectName, "local-only", reason),
+                new WorkerUnavailableOutput("Item", WorkerMpValueKind.CollectionItemName, "local-only", reason)
+            ], "sdk-output-retrieval-failed");
+        using var stream = new MemoryStream();
+        using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+        channel.Send(WorkerControlMessage.ExecutionResult(Guid.NewGuid(), new(
+            WorkerExecutionResponseStatus.Completed, outcome,
+            new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
+                null, 0, 1, "disconnected", DateTimeOffset.UnixEpoch), null)));
+
+        var frame = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        Assert.DoesNotContain("local-only", frame, StringComparison.Ordinal);
+        Assert.DoesNotContain(objectCode, frame, StringComparison.Ordinal);
+        Assert.DoesNotContain(itemCode, frame, StringComparison.Ordinal);
+        stream.Position = 0;
+        var decoded = Assert.IsType<WorkerMpResultAvailable>(channel.Receive().ExecutionResponse!.Execution);
+        Assert.Equal([objectCode, itemCode], decoded.Outputs.Select(output => output.DiagnosticCode));
+        Assert.All(decoded.Outputs, output => Assert.Equal(reason, Assert.IsType<WorkerUnavailableOutput>(output).Reason));
+    }
+
+    [Theory]
     [InlineData(-1, false)]
-    [InlineData(5, false)]
+    [InlineData(5, false)] // Known name reason on a Text output.
+    [InlineData(9, false)]
+    [InlineData(10, false)] // Unknown reason.
     [InlineData(1, true)]
     [InlineData(3, true)]
     [InlineData(4, true)]
-    public void UnknownUnavailableReasonIsAChannelFailure(int reason, bool known)
+    public void AnUnknownOrMisappliedUnavailableReasonIsAChannelFailure(int reason, bool known)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
         {

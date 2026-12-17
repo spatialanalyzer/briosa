@@ -49,7 +49,7 @@ public sealed class TypedReportLifecycleOperationTests
         Assert.Equal(["One", "Two"], combine.InputArguments[0]
             .RequireValue<WorkerCollectionItemNameListValue>().Values.Select(value => value.ItemName));
         Assert.Equal("Combined", combine.InputArguments[1]
-            .RequireValue<WorkerCollectionObjectNameValue>().ObjectName);
+            .RequireValue<WorkerCollectionItemNameValue>().ItemName);
         Assert.False(combine.InputArguments[2].RequireValue<WorkerBooleanValue>().Value);
 
         Assert.Throws<RequestFieldViolation>(() => DefineReportTemplateOperation.CreateCommand(new()));
@@ -91,7 +91,7 @@ public sealed class TypedReportLifecycleOperationTests
             NewSaReportName = Object("New Report"), SaReportTemplate = Object("Template")
         });
         Assert.Equal("Template", reportWithTemplate.InputArguments[1]
-            .RequireValue<WorkerCollectionObjectNameValue>().ObjectName);
+            .RequireValue<WorkerCollectionItemNameValue>().ItemName);
 
         Assert.Throws<RequestFieldViolation>(() => ReportViewOptionsMapper.Required(
             new Api.ReportViewOptions(), "graphical_view_options"));

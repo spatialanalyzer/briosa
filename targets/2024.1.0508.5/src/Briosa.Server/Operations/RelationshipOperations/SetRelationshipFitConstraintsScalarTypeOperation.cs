@@ -18,10 +18,12 @@ internal static class SetRelationshipFitConstraintsScalarTypeOperation
     public static WorkerMpCommand CreateCommand(Api.SetRelationshipFitConstraintsScalarTypeRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
+        var relationship = CollectionItemNameMapper.RequiredItemOrLegacyObject(
+            request.RelationshipItem, "relationship_item",
+            request.RelationshipName, "relationship_name");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new WorkerMpInputArgument("Relationship Name", WorkerMpValueKind.CollectionObjectName, relationship, sdkBinding: "SetCollectionObjectNameArg2"),
+                new WorkerMpInputArgument("Relationship Name", WorkerMpValueKind.CollectionItemName, relationship, sdkBinding: "SetCollectionObjectNameArg2"),
                 new WorkerMpInputArgument("Fit Constraint Options", WorkerMpValueKind.FitConstraintScalarOptions, FitConstraintScalarOptionsMapper.ToWorker(request.FitConstraintOptions), sdkBinding: "SetFitConstraintScalarOptionsArg")
             ], []);
     }

@@ -18,8 +18,10 @@ internal static class DeleteChartOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Chart Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ChartName, "chart_name"), "SetCollectionObjectNameArg2")], []);
+            [new("Chart Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ChartItem, "chart_item",
+                    request.ChartName, "chart_name"), "SetCollectionObjectNameArg2")], []);
     }
 
     public static Api.DeleteChartResult CreateResult(SuccessfulOperationExecution completed) =>

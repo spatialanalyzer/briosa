@@ -18,7 +18,8 @@ internal static class SetCalibrationApplianceNodeDisplayRobotOperation
         var machineId = CollectionMachineIdMapper.Required(request.MachineId, "machine_id");
 
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Machine ID", WorkerMpValueKind.CollectionMachineId,
                 machineId, "SetColMachineIdArg"));
     }

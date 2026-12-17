@@ -7,16 +7,16 @@ namespace Briosa.Cli.Engine;
 /// Builds a JSON Schema (draft 2020-12) for a request message from its compiled
 /// descriptor. It describes exactly the forms <see cref="StrictJsonInput"/> accepts,
 /// by exact protobuf field name. It deliberately carries no <c>required</c> list:
-/// protobuf presence is not requiredness, and the descriptors do not say which
-/// fields the server requires.
+/// protobuf presence alone cannot establish server requirements. Paired item
+/// and object fields carry the reviewed rule for those two encodings.
 /// </summary>
 internal static class RequestSchema
 {
     public const string RequirednessStatement =
         "This schema lists the exact protobuf field names and the JSON form of each value. It does not " +
-        "describe which fields the server requires. Protobuf optional (explicit presence) does not mean " +
-        "that a field may be omitted, and a field without it can still be required. When the server rejects " +
-        "a request, the failure names the first offending field and the constraint it did not meet.";
+        "list all server requirements. Protobuf optional means explicit presence. A field can still be required. " +
+        "For paired object and item fields, follow their descriptions. A conflict between the two has no " +
+        "single offending field. For a field-specific rejection, see failure.request_validation.";
 
     private const string PresenceDescription =
         "Explicit presence: omitting this field and sending its default value are different requests.";
@@ -91,7 +91,9 @@ internal static class RequestSchema
         var schema = field.IsRepeated ? new JsonObject { ["type"] = "array", ["items"] = value } : value;
         var note = field.RealContainingOneof is { } oneof
             ? "Member of oneof " + oneof.Name + ": set at most one of its fields."
-            : field.HasPresence && field.FieldType != FieldType.Message ? PresenceDescription : null;
+            : field.HasPresence && field.FieldType != FieldType.Message
+                ? PresenceDescription
+                : ReferenceAlternatives.Describe(field);
         if (ReferenceEquals(field.ContainingType, GetRelationshipAssociatedDataRequest.Descriptor) &&
             field.FieldNumber == GetRelationshipAssociatedDataRequest.AllowPartialResultsFieldNumber)
         {

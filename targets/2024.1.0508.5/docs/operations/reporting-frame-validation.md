@@ -1,6 +1,6 @@
 # Reporting-frame getter validation
 
-`GetObjectReportingFrame` and `GetRelationshipReportingFrame` have reviewed MP steps and SDK argument bindings. Their typed mappings do not assume an object type when the SDK omits it. A real fixture is still needed to establish whether this SA release returns a `Frame` type literal for each getter.
+`GetObjectReportingFrame` and `GetRelationshipReportingFrame` have reviewed MP steps and SDK argument bindings. Both read `Reporting Frame` once with `GetObjectNameArg`. `GetFeatureCheckReportingFrame` uses the same [typed getter](../development/single-name-outputs.md) for its own output. None assumes a type when the SDK omits it. A real fixture is still needed to establish whether this SA release returns a `Frame` type literal for each getter.
 
 On an authorized, licensed 2024.1.0508.5 installation with one ready Briosa server, prepare a local protobuf-JSON request file for one existing object or relationship. Run one command per invocation:
 

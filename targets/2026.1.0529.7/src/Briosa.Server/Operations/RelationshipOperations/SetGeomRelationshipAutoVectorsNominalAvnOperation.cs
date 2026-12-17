@@ -24,8 +24,10 @@ internal static class SetGeomRelationshipAutoVectorsNominalAvnOperation
             : Api.PointFilterInputType.CardinalPoints;
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Create Auto Vectors AVN", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.CreateAutoVectorsAvn), "SetBoolArg"),
                 new("Points Type", WorkerMpValueKind.PointFilterInputType,

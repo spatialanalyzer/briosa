@@ -26,8 +26,10 @@ internal static class GetRelationshipSubSamplingOptionsOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2")],
+            [new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.RelationshipItem, "relationship_item",
+                    request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2")],
             [
                 new("Use every i-th point", WorkerMpValueKind.Logical, "GetBoolArg"),
                 new("i value", WorkerMpValueKind.WholeNumber, "GetIntegerArg"),

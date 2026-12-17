@@ -66,7 +66,7 @@ internal sealed record SilentReleasePackage(string Revision, string Sha256)
         var root = document.RootElement;
         if (!UniqueProperties(root) || !root.TryGetProperty("compatibility", out var contract) ||
             !UniqueProperties(contract) || contract.GetProperty("major").GetInt32() != 4 ||
-            contract.GetProperty("revision").GetInt32() != 0 || root.GetProperty("schemaVersion").GetInt32() != 3 ||
+            contract.GetProperty("revision").GetInt32() != 1 || root.GetProperty("schemaVersion").GetInt32() != 3 ||
             root.GetProperty("artifactName").GetString() != Artifact ||
             root.GetProperty("briosaVersion").GetString() != Version ||
             root.GetProperty("sourceRevision").GetString() != revision ||

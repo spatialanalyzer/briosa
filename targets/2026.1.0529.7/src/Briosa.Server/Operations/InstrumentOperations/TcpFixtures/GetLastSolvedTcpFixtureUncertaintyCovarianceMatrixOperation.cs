@@ -26,8 +26,9 @@ internal static class GetLastSolvedTcpFixtureUncertaintyCovarianceMatrixOperatio
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("TCP Fixture", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2")],
+            [new("TCP Fixture", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(request.TcpFixtureItem, "tcp_fixture_item",
+                    request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2")],
             [
                 new("Covar Row 1", WorkerMpValueKind.DoubleArray, "GetDoubleArrayArg"),
                 new("Covar Row 2", WorkerMpValueKind.DoubleArray, "GetDoubleArrayArg"),

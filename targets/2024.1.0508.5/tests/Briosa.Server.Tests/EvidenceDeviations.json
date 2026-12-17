@@ -9,6 +9,14 @@
       "finding_count": 608,
       "rationale": "Documented 2024 adapter rule: the exporter names the three-argument SetCollectionObjectNameArg for collection-object inputs, and Briosa's reviewed adapter calls the four-argument SetCollectionObjectNameArg2, which the committed 2024 interop also exposes. The rule covers only implemented SetCollectionObjectNameArg2 setters whose fact names exactly SetCollectionObjectNameArg; a label, direction, or other method mismatch is still reported. On the first run it covered all 610 fact arguments that name SetCollectionObjectNameArg, across 440 operations; removing Mirror Object(s) (#310) left 609 across 439, and removing Construct Polygonized Surface from Point Clouds (#309) left 608 across 438. The adapter is a portable mapping; broad 2024 runtime coverage remains outstanding.",
       "provenance": "docs/development/sa2024-compatibility.md (Exact-target API differences); evidence/sa/2024.1.0508.5/README.md (collection-object setter); interop/SpatialAnalyzer/2024.1.0508.5/Briosa.SpatialAnalyzer.Interop.PublicApi.txt (SetCollectionObjectNameArg and SetCollectionObjectNameArg2); #285; #290 seed."
+    },
+    {
+      "kind": "getter-method",
+      "binding": "GetObjectNameArg",
+      "evidence_method": "GetCollectionObjectNameArg",
+      "finding_count": 15,
+      "rationale": "The SDK signature describes the split getter, which can return a bare name. These 15 single outputs need a type from the answer itself. Read the collection, name and exact object or item literal together once. Refuse an incomplete answer without another call. The licensed selector comparison on this release showed that only the typed getter supplied the type. Other typed reads still need licensed verification.",
+      "provenance": "evidence/sa/2024.1.0508.5/bindings.json; interop/SpatialAnalyzer/2024.1.0508.5/Briosa.SpatialAnalyzer.Interop.PublicApi.txt; #543, #619, #626; docs/development/single-name-outputs.md and ExactTargetEvidenceCrossCheckTests.TypedObjectGetter.cs list each output."
     }
   ],
   "reviewed": [
@@ -49,16 +57,8 @@
       "argument": "Collection Object Name",
       "binding": "GetCollectionObjectNameArg",
       "kind": "getter-direction",
-      "rationale": "Evidence-less getter: the captured 2024 signature records this name only as an input setter and no output. The operation reads the updated value back by the same name with GetCollectionObjectNameArg, as reviewed for 2026. No licensed 2024 observation; at-risk.",
-      "provenance": "evidence/sa/2024.1.0508.5/bindings.json: make_collection_object_name_ensure_unique ordinal 0 (setter only); #227; 2026 EvidenceDeviations.json counterpart (#272); #290 first run."
-    },
-    {
-      "command": "Make a Collection Object Name - Runtime Select",
-      "argument": "Resultant Collection Object Name",
-      "binding": "GetObjectNameArg",
-      "kind": "getter-method",
-      "rationale": "The captured 2024 signature gives this output the kind Collection Object Name, from which the binding facts name GetCollectionObjectNameArg. In the licensed diagnosis recorded in #543 on SA 2024.1.0508.5, one completed selection under the ANY filter was read with both getters: GetCollectionObjectNameArg returned the collection and the object name without the object type, and GetObjectNameArg returned collection, name and type in one comma-separated string. A run with a specific filter failed the same way with the first getter. The committed 2024 interop exposes GetObjectNameArg, and the operation reads the type from its answer instead of assuming the requested filter. Only this output changes getter. The corrected RPC has not been run against SA; at-risk.",
-      "provenance": "evidence/sa/2024.1.0508.5/bindings.json: make_collection_object_name_runtime_select ordinal 2; interop/SpatialAnalyzer/2024.1.0508.5/Briosa.SpatialAnalyzer.Interop.PublicApi.txt: GetObjectNameArg; #543 diagnosis; docs/operations/runtime-selected-object-name.md."
+      "rationale": "The 2024.1.0508.5 signature records this name as an input only. The operation reads the updated name with GetCollectionObjectNameArg. Probe 13 retrieved a changed name. That check did not establish an embedded type.",
+      "provenance": "evidence/sa/2024.1.0508.5/bindings.json: make_collection_object_name_ensure_unique ordinal 0 (setter only); #227; 2026 EvidenceDeviations.json counterpart (#272); #290 first run. See docs/testing/evidence/probe-277-2024.1.0508.5-2026-10-07.md, probe 13."
     }
   ]
 }

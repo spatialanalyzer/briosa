@@ -30,7 +30,7 @@ The worker executes each sequence atomically on its single SDK-owning STA. Outpu
 2. `GetStringArg("Collection Name", ...)`
 3. `GetCollectionObjectNameArg("Working Frame", ...)`
 
-The collection-object getter normally carries an SA object-type literal with the object name. The 2026 implementation observed a missing literal for this command. The 2024 port retains the same operation-specific fallback as a compatibility policy; it has not been observed against a live 2024 installation. Because the documented output is specifically a working frame, this operation supplies `Frame` only when that literal is omitted. An embedded literal still takes precedence, and Briosa still fails closed on an unknown embedded type rather than exposing an unreviewed value. This fallback is operation metadata, not a global parser assumption.
+The 2024 smoke check passed without separately capturing the raw type literal. This product retains a fallback for a bare working-frame name as a compatibility policy. Only the `Working Frame` output of this command supplies `Frame` for a bare name. An explicit recognized type takes precedence. A missing name, empty suffix, extra field or unknown literal fails retrieval. See [single-name outputs](../development/single-name-outputs.md) for the other contracts.
 
 ## Runtime classification
 

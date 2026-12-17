@@ -554,7 +554,7 @@ public sealed class OperationConditionalOptionTests
         }
     }
 
-    /// <summary>Fills every field of a request with a plausible, valid value.</summary>
+    /// <summary>Supplies plausible values using one encoding of each reference.</summary>
     internal static class RequestPopulator
     {
         public static T Create<T>() where T : IMessage, new() =>
@@ -565,7 +565,8 @@ public sealed class OperationConditionalOptionTests
             var message = (IMessage)Activator.CreateInstance(descriptor.ClrType)!;
             foreach (var field in descriptor.Fields.InFieldNumberOrder())
             {
-                if (field.RealContainingOneof is not null && field.RealContainingOneof.Fields[0] != field)
+                if (ItemReferenceInputs.SkipEncoding(field, useItem: true) ||
+                    field.RealContainingOneof is not null && field.RealContainingOneof.Fields[0] != field)
                 {
                     continue;
                 }

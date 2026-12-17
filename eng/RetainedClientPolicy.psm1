@@ -14,6 +14,19 @@ function Get-OptionalScenarioFloor {
     return [string[]]@($script:OptionalScenarioFloor | Where-Object { $core -ge $_.MinimumClientVersion } | ForEach-Object Id)
 }
 
+# Historical fixtures accept only the major and record a minimum revision of
+# zero. Only newer clients need a revision parameter. Use the package's own
+# requirement even when it is tested on a server with a later revision.
+function Get-ClientContractArguments {
+    param(
+        [Parameter(Mandatory)][ValidateRange(1, 1000)][int]$Major,
+        [Parameter(Mandatory)][ValidatePattern('^(0|[1-9][0-9]*)$')][string]$MinimumRevision
+    )
+    $parameters = @{ RequiredContractMajor = $Major }
+    if ($MinimumRevision -ne '0') { $parameters.MinimumContractRevision = [uint32]$MinimumRevision }
+    return $parameters
+}
+
 function Get-RetainedClientMatrix {
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -267,4 +280,4 @@ function Assert-SoakScenarioPass {
         throw "A soak of $Scenario must end with the soak package's own error, not: $RunEnd"
     }
 }
-Export-ModuleMember -Function Get-RetainedClientMatrix, Get-RetainedClientSoakMatrix, Assert-OptionalScenarioPasses, Assert-SoakScenarioPass
+Export-ModuleMember -Function Get-ClientContractArguments, Get-RetainedClientMatrix, Get-RetainedClientSoakMatrix, Assert-OptionalScenarioPasses, Assert-SoakScenarioPass

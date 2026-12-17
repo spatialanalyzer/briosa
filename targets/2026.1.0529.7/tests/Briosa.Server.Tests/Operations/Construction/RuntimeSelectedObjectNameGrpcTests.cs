@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Briosa.Server.Operations.ConstructionOperations;
 using Briosa.Server.Services;
-using Briosa.Server.Workers;
 using Briosa.Worker.Control;
 using Grpc.Core;
 using Api = global::Briosa;
@@ -85,7 +84,7 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
     [MemberData(nameof(Filters))]
     public async Task ACompletedSelectionReturnsTheObjectWithItsOwnType(Api.ObjectType filter)
     {
-        var worker = new AdapterWorker(ObservedSelection());
+        var worker = new ScriptedAdapterWorker(ObservedSelection());
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
 
@@ -120,7 +119,7 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
         // type returns the same object as ANY does.
         foreach (var filter in BothFilters)
         {
-            var worker = new AdapterWorker(TypedAnswer(SdkGetter.Delivers(answer)));
+            var worker = new ScriptedAdapterWorker(TypedAnswer(SdkGetter.Delivers(answer)));
             var host = await StartAsync(worker).ConfigureAwait(true);
             await using var running = host.ConfigureAwait(true);
 
@@ -242,9 +241,9 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
         Assert.Equal(Api.ReplaySafety.Unsafe, MakeCollectionObjectNameRuntimeSelectOperation.Descriptor.ReplaySafety);
     }
 
-    private static async Task<(AdapterWorker Worker, RpcException Exception)> FailsAsync(SdkScript script, Api.ObjectType filter)
+    private static async Task<(ScriptedAdapterWorker Worker, RpcException Exception)> FailsAsync(SdkScript script, Api.ObjectType filter)
     {
-        var worker = new AdapterWorker(script);
+        var worker = new ScriptedAdapterWorker(script);
         var host = await StartAsync(worker).ConfigureAwait(true);
         await using var running = host.ConfigureAwait(true);
         var exception = await Assert.ThrowsAsync<RpcException>(
@@ -275,7 +274,7 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
 
     // One dispatched command, one executed step, and one read of the output: with the typed
     // getter, and never with the two-string getter.
-    private static void AssertOneStepReadOnlyWithTheTypedGetter(AdapterWorker worker, Api.ObjectType filter)
+    private static void AssertOneStepReadOnlyWithTheTypedGetter(ScriptedAdapterWorker worker, Api.ObjectType filter)
     {
         Assert.Equal(MakeCollectionObjectNameRuntimeSelectOperation.Descriptor.OperationId, Assert.Single(worker.Commands).OperationId);
         Assert.Equal(
@@ -325,50 +324,6 @@ public sealed class RuntimeSelectedObjectNameGrpcTests
 
     private static DateTime Deadline => DateTime.UtcNow.AddSeconds(20);
 
-    private static async Task<GrpcTestHost> StartAsync(AdapterWorker worker) =>
+    private static async Task<GrpcTestHost> StartAsync(ScriptedAdapterWorker worker) =>
         await GrpcTestHost.StartAsync<ConstructionOperationsService>(worker).ConfigureAwait(true);
-
-    /// <summary>
-    /// Takes each command across the real private control frame, runs it through the production
-    /// worker adapter against the scripted SDK, and returns the adapter's result across the same
-    /// frame, as the supervisor receives it.
-    /// </summary>
-    private sealed class AdapterWorker(SdkScript script) : IWorkerCommandExecutor
-    {
-        public List<WorkerMpCommand> Commands { get; } = [];
-
-        public List<IReadOnlyList<string>> SdkCalls { get; } = [];
-
-        // Each execution result as it arrived on the host's side of the control frame.
-        public List<WorkerMpExecutionResult> Results { get; } = [];
-
-        public Task<WorkerExecutionOutcome> ExecuteAsync(WorkerMpCommand command, CancellationToken cancellationToken = default)
-        {
-            var correlationId = Guid.NewGuid();
-            var received = RoundTrip(WorkerControlMessage.Execute(correlationId, command)).Command
-                ?? throw new InvalidOperationException("The frame carried no command.");
-            Commands.Add(received);
-
-            var (result, calls) = ProductionWorkerAdapterRecorder.Execute(received, script);
-            SdkCalls.Add(calls);
-
-            var response = RoundTrip(WorkerControlMessage.ExecutionResult(correlationId, new(
-                WorkerExecutionResponseStatus.Completed, result,
-                new(WorkerConnectionState.Disconnected, WorkerExecutionReadinessState.Unverified,
-                    null, 0, 1, "test", DateTimeOffset.UnixEpoch),
-                result.DiagnosticCode))).ExecutionResponse
-                ?? throw new InvalidOperationException("The frame carried no execution response.");
-            Results.Add(response.Execution ?? throw new InvalidOperationException("The response carried no execution."));
-            return Task.FromResult(WorkerExecutionOutcome.FromWorkerResponse(response, 1, correlationId));
-        }
-
-        private static WorkerControlMessage RoundTrip(WorkerControlMessage message)
-        {
-            using var stream = new MemoryStream();
-            using var channel = new WorkerControlChannel(stream);
-            channel.Send(message);
-            stream.Position = 0;
-            return channel.Receive();
-        }
-    }
 }

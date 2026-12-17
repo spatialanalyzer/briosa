@@ -19,8 +19,10 @@ internal static class DeleteEventOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Event Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.EventName, "event_name"), "SetCollectionObjectNameArg2")], []);
+            [new("Event Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.EventItem, "event_item",
+                    request.EventName, "event_name"), "SetCollectionObjectNameArg2")], []);
     }
 
     public static Api.DeleteEventResult CreateResult(SuccessfulOperationExecution completed) =>

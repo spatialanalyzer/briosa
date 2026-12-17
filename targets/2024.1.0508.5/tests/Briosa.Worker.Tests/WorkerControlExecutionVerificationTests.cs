@@ -121,11 +121,11 @@ public sealed class WorkerControlExecutionVerificationTests
     }
 
     [Fact]
-    public void ReadyRejectsPeersThatDoNotShareListGetterFailureReasons()
+    public void ReadyRejectsPeersThatDoNotShareSingleNameGetterSemantics()
     {
-        // Version 27 cannot read the new list getter reasons after a completed step.
+        // Version 28 cannot recover an item from the typed getter after a completed step.
         // Refuse a mismatched peer before any command runs.
-        foreach (var version in new[] { 26, 27, 29 })
+        foreach (var version in new[] { 26, 27, 28, 30 })
         {
             using var stream = new MemoryStream(Frame(Rewrite(
                 WorkerControlMessage.Ready(12, Connection(WorkerExecutionReadinessState.Unverified, Unavailable)),
@@ -134,7 +134,7 @@ public sealed class WorkerControlExecutionVerificationTests
             Assert.Throws<InvalidDataException>(() => channel.Receive());
         }
 
-        Assert.Equal(28, WorkerControlProtocol.CurrentVersion);
+        Assert.Equal(29, WorkerControlProtocol.CurrentVersion);
     }
 
     [Theory]

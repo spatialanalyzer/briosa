@@ -197,3 +197,10 @@ environment, and enterprise Artifactory integration verification remain
 outstanding. First-party .NET, Python, and
 JavaScript client products for 2024 follow the reviewed server/protocol contract;
 this implementation does not claim those packages have shipped.
+
+## Object and item references
+
+See [single-name outputs](single-name-outputs.md) for the getter
+bindings and their evidence limits, and [TCP fixture references](../operations/tcp-fixtures.md)
+for the two encodings. The [item input map](../operations/typed-item-inputs.md)
+lists the other 91 fields and describes this target’s evidence.

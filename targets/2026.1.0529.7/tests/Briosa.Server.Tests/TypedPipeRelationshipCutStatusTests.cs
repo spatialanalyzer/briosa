@@ -23,7 +23,7 @@ public sealed class TypedPipeRelationshipCutStatusTests
 
         Assert.Equal("Get Pipe Relationship Cut Status", command.StepName);
         Assert.Equal("SetCollectionObjectNameArg2", command.InputArguments[0].SdkBinding);
-        Assert.Equal(new WorkerCollectionObjectNameValue("", "pipe relationship", WorkerObjectTypeValue.Any),
+        Assert.Equal(new WorkerCollectionItemNameValue("", "pipe relationship", WorkerItemTypeValue.Any),
             command.InputArguments[0].Value);
         Assert.Equal(
             ["GetBoolArg", "GetBoolArg", "GetBoolArg", "GetBoolArg"],

@@ -213,9 +213,10 @@ the generation is retired, quarantined, left with incomplete cleanup, or
 stopped. Discovery then shows `UNAVAILABLE` (or a configured attestation, if
 any), while earlier history snapshots keep the version they observed. A second
 verification on the same attachment sends no second probe. Both targets use
-private worker protocol version `28`. This version distinguishes a refused
-reference-list getter from a list that the worker could not decode. Version
-`27` cannot read these reasons. Both verification-request fields are
+private worker protocol version `29`. This version carries the typed
+object and item getter and the explicit permission for an `Any` result.
+Version `28` added separate reasons for reference-list getter refusal
+and decode failure. Both verification-request fields are
 required. The channel rejects a verification payload, command, or execution
 response on an unrelated message kind. A host and worker on different versions
 fail at `Ready`.

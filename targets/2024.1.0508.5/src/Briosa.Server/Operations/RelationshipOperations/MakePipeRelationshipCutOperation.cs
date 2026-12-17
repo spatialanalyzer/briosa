@@ -21,8 +21,10 @@ internal static class MakePipeRelationshipCutOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Pipe 1 - Make Cut", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(!request.HasPipe1MakeCut || request.Pipe1MakeCut), "SetBoolArg"),
                 new("Pipe 2 - Make Cut", WorkerMpValueKind.Logical,

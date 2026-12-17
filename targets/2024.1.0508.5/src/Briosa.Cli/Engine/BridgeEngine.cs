@@ -433,7 +433,8 @@ internal sealed partial class BridgeEngine
         var call = new MpCallContext(request.OperationId, capability.FullyQualifiedMethod,
             BridgeContract.ReadOnlyCallerRestriction, method.OutputType, capability.ReplaySafety,
             CodeFourMayBeFailure: tier != BridgeTier.ReadOnly,
-            AllowPartialResults: parsed.Message is GetRelationshipAssociatedDataRequest { AllowPartialResults: true });
+            AllowPartialResults: parsed.Message is GetRelationshipAssociatedDataRequest { AllowPartialResults: true },
+            Fixture: SingleNameEvidence.EncodingFor(parsed.Message));
         return await SendAsync(envelope, connection, call, method, parsed.Message!, request, output, data,
             cancellationToken).ConfigureAwait(false);
     }
@@ -463,7 +464,16 @@ internal sealed partial class BridgeEngine
         try
         {
             _afterSend?.Invoke(cancellationToken);
-            return Conclude(envelope, connection, call, observation, request, output, data);
+            var result = Conclude(envelope, connection, call, observation, request, output, data);
+            if (result.Outcome == BridgeOutcome.InvalidRequest &&
+                result.Failure?["diagnostic_code"]?.GetValue<string>() == "request-validation-failed" &&
+                result.Failure["request_validation"] is null &&
+                ReferenceAlternatives.Conflict(message) is { } rule)
+            {
+                result.Guidance.Add(rule);
+            }
+
+            return result;
         }
         catch (Exception)
         {

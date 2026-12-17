@@ -16,7 +16,8 @@ internal static class EnableDisableCalibrationApplianceNodeInstrumentAutoPointOp
         ArgumentNullException.ThrowIfNull(request);
         var enable = request.HasEnableInstrumentAutoPoint ? request.EnableInstrumentAutoPoint : true;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Enable Instrument Auto Point?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(enable), "SetBoolArg"));
     }

@@ -29,8 +29,9 @@ internal static class CalculateTcpFixtureUncertaintiesOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("TCP Fixture", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2"),
+                new("TCP Fixture", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(request.TcpFixtureItem, "tcp_fixture_item",
+                        request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2"),
                 new("TCP In Working Frame", WorkerMpValueKind.Transform,
                     TransformMapper.Required(request.TcpInWorking, "tcp_in_working"), "SetTransformArg"),
                 new("TCP Measurements", WorkerMpValueKind.PointNameList,

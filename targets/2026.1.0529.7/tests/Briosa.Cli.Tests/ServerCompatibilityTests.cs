@@ -7,7 +7,7 @@ namespace Briosa.Cli.Tests;
 /// The CLI works with servers for its exact SpatialAnalyzer target and protocol package,
 /// from Server 0.14.0 on. Every earlier release is refused after the first discovery
 /// read, whatever the command and whatever was granted, and a server the CLI works with
-/// gets every command and full detail from its first revision.
+/// gets every command and full detail from its first supported revision.
 /// </summary>
 public sealed class ServerCompatibilityTests
 {
@@ -38,18 +38,18 @@ public sealed class ServerCompatibilityTests
         { "0.11.0", 3u, 2u },
         { "0.12.0", 3u, 3u },
         { "0.13.0", 3u, 3u },
-        { "0.13.1", 3u, 3u }
+        { "0.13.1", 3u, 3u },
+        { "0.14.0-dev.2", 4u, 0u }
     };
 
     /// <summary>
     /// Server 0.14.0, the first release the CLI works with, and later revisions of the
-    /// same compatibility major. Only 0.14.0 is a published release. The other rows stand
-    /// for releases to come.
+    /// same compatibility major. Later rows stand for releases to come.
     /// </summary>
     public static TheoryData<string, uint> SupportedRevisions() => new()
     {
-        { "0.14.0", 0u },
-        { "0.14.1", 1u },
+        { "0.14.0", 1u },
+        { "0.14.1", 2u },
         { "0.15.0", 7u },
         { "0.99.0", uint.MaxValue }
     };
@@ -61,7 +61,8 @@ public sealed class ServerCompatibilityTests
         await using var server = await FakeBriosaServer.StartAsync();
         server.ServerInfo = Release(version, major, revision);
 
-        await AssertEveryCommandRefusedAsync(server, Wire.UnsupportedMajorCode);
+        await AssertEveryCommandRefusedAsync(server,
+            major == 4 ? "server-compatibility-revision-unsupported" : Wire.UnsupportedMajorCode);
     }
 
     // A major this build does not know is refused whichever way it differs. Nothing
@@ -90,7 +91,7 @@ public sealed class ServerCompatibilityTests
     public async Task ACurrentServerForAnotherTargetOrPackageIsRefusedByEveryCommand(string change, string code)
     {
         await using var server = await FakeBriosaServer.StartAsync();
-        var info = Release("0.14.0", Wire.CompatibilityMajor, 0);
+        var info = Release("0.14.0", Wire.CompatibilityMajor, 1);
         switch (change)
         {
             case "target":
@@ -181,8 +182,8 @@ public sealed class ServerCompatibilityTests
 
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(Wire.CompatibilityMajor, version.Data["compatibility_major"]!.GetValue<uint>());
-        // The first revision of that major already enforces the caller restriction.
-        Assert.Equal(0u, version.Data["minimum_revision_for_call"]!.GetValue<uint>());
+        // The first revision with TCP item fields is 4.1.
+        Assert.Equal(1u, version.Data["minimum_revision_for_call"]!.GetValue<uint>());
         var usage = help.Data["usage"]!.AsArray().Select(line => line!.GetValue<string>()).ToArray();
         Assert.Contains("Commands that contact a Briosa server work with " + Wire.ServerVersions + ".", usage);
         // That line alone names a server release.

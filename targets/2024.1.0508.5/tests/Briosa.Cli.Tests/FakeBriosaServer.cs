@@ -67,9 +67,9 @@ internal sealed class FakeBriosaServer : IAsyncDisposable
 
     /// <summary>
     /// What Server 0.14.0 for this target says about itself. It is the first release the
-    /// CLI works with, at the first revision of the compatibility major the CLI requires.
+    /// CLI works with, at its first supported contract revision.
     /// </summary>
-    public static GetServerInfoResponse DefaultServerInfo(uint revision = 0) => new()
+    public static GetServerInfoResponse DefaultServerInfo(uint revision = 1) => new()
     {
         Version = new VersionCoordinates
         {

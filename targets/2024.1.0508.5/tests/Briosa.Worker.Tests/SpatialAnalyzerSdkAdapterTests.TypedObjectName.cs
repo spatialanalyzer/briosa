@@ -3,10 +3,8 @@ using Briosa.Worker.Sdk;
 
 namespace Briosa.Worker.Tests;
 
-// One collection object name can be read with GetObjectNameArg, which answers with one string
-// holding the object's collection, its name and its own type. The worker decodes exactly one
-// object from it, takes the type only from the object domain, and never falls back to another
-// getter. Every other collection object name stays on the two-string getter.
+// Both families use the same SDK method. The output declaration decides which
+// literals are valid, even when the corresponding enum numbers differ.
 public sealed partial class SpatialAnalyzerSdkAdapterTests
 {
     private const string TypedObjectGetter = "GetObjectNameArg";
@@ -126,7 +124,6 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     }
 
     [Theory]
-    [InlineData(nameof(WorkerMpValueKind.CollectionItemName))]
     [InlineData(nameof(WorkerMpValueKind.CollectionObjectNameList))]
     [InlineData(nameof(WorkerMpValueKind.CollectionItemNameList))]
     [InlineData(nameof(WorkerMpValueKind.CollectionName))]
@@ -160,9 +157,9 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     [Theory]
     [InlineData(TwoStringObjectGetter)]
     [InlineData(null)]
-    public void OtherCollectionObjectNamesStayOnTheTwoStringGetter(string? binding)
+    public void ExplicitSplitObjectGetterCanAlsoReadAnEmbeddedType(string? binding)
     {
-        using var calls = new RecordingSdkCalls();
+        using var calls = new RecordingSdkCalls { SplitNameAnswer = "Object,Point Group," };
 
         var (_, output) = ReadOneOutput(
             calls, new WorkerMpOutputArgument("Object", WorkerMpValueKind.CollectionObjectName, binding));
@@ -171,6 +168,69 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
             new WorkerCollectionObjectNameValue("Collection", "Object", WorkerObjectTypeValue.PointGroup),
             output.RequireValue<WorkerCollectionObjectNameValue>());
         Assert.Equal([$"{TwoStringObjectGetter}:Object"], OutputGetterEvents(calls));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TwoStringObjectGetter)]
+    public void AnItemRequiresAnExplicitTypedGetter(string? binding)
+    {
+        using var calls = new RecordingSdkCalls();
+        var (_, output) = ReadOneOutput(calls, new("Item", WorkerMpValueKind.CollectionItemName, binding));
+
+        Assert.False(output.Retrieved);
+        Assert.Empty(OutputGetterEvents(calls));
+    }
+
+    [Fact]
+    public void TypedItemUsesTheItemDomainIncludingItsOwnNumbers()
+    {
+        foreach (var type in Enum.GetValues<WorkerItemTypeValue>().Where(t => t != WorkerItemTypeValue.Unspecified))
+        {
+            AssertTypedItem(type);
+        }
+    }
+
+    private static void AssertTypedItem(WorkerItemTypeValue type)
+    {
+        using var calls = new RecordingSdkCalls();
+        calls.TypedObjectAnswers["Item"] = $"Parts,Stored,{SdkSpecializedValueCodec.ToSdkString(type)},";
+        var (_, output) = ReadOneOutput(calls,
+            new("Item", WorkerMpValueKind.CollectionItemName, TypedObjectGetter, AllowAnyNameType: true));
+        Assert.Equal(new WorkerCollectionItemNameValue("Parts", "Stored", type),
+            output.RequireValue<WorkerCollectionItemNameValue>());
+        Assert.Equal(["GetObjectNameArg:Item"], OutputGetterEvents(calls));
+    }
+
+    [Theory]
+    [InlineData(null, "sdk-output-collection-item-collection-missing")]
+    [InlineData("Parts,,TCP Fixture", "sdk-output-collection-item-name-missing")]
+    [InlineData("Parts,Fixture,", "sdk-output-collection-item-type-omitted")]
+    [InlineData("Parts,Fixture,Unknown", "sdk-output-collection-item-type-unrecognized")]
+    [InlineData("Parts,Fixture,Any", "sdk-output-collection-item-type-unrecognized")]
+    [InlineData("Parts,Fixture,Event,Extra", "sdk-output-retrieval-failed")]
+    public void InvalidItemAnswerIsFinal(string? answer, string diagnostic)
+    {
+        using var calls = new RecordingSdkCalls();
+        calls.TypedObjectAnswers["Item"] = answer;
+        var (result, output) = ReadOneOutput(calls, new("Item", WorkerMpValueKind.CollectionItemName, TypedObjectGetter));
+        AssertTypedObjectNotRetrieved(result, output, diagnostic);
+        Assert.Equal(["GetObjectNameArg:Item"], OutputGetterEvents(calls));
+    }
+
+    [Theory]
+    [InlineData("Name,")]
+    [InlineData("Name,Future Type,")]
+    [InlineData("Name,Frame,extra")]
+    [InlineData("Name,Plane,,")]
+    [InlineData(" ,Frame,")]
+    public void AnInvalidSuffixOrMissingNameCannotTakeTheBareNameDefault(string answer)
+    {
+        using var calls = new RecordingSdkCalls { SplitNameAnswer = answer };
+        var (_, output) = ReadOneOutput(calls,
+            new("Name", WorkerMpValueKind.CollectionObjectName, TwoStringObjectGetter, WorkerObjectTypeValue.Frame));
+        Assert.False(output.Retrieved);
+        Assert.Equal(["GetCollectionObjectNameArg:Name"], OutputGetterEvents(calls));
     }
 
     private static (WorkerMpExecutionResult Result, WorkerMpOutputValue Output) ReadTypedAnswer(string? answer)
@@ -191,15 +251,28 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         return (result, Assert.Single(result.OutputValues));
     }
 
-    // The step completed, the output is unavailable with no value, and no reference-list reason
-    // is recorded for this single-object getter.
+    // A name failure uses neither a reference-list reason nor a returned value.
     private static void AssertTypedObjectNotRetrieved(
         WorkerMpExecutionResult result, WorkerMpOutputValue output, string diagnosticCode)
     {
         Assert.IsType<WorkerMpResultAvailable>(result);
         Assert.Equal(2, result.MpResultCode);
         Assert.Null(output.ReadValue());
-        Assert.Equal(WorkerUnavailableOutputReason.None, Assert.IsType<WorkerUnavailableOutput>(output).Reason);
+        var expected = diagnosticCode switch
+        {
+            "sdk-output-getter-rejected" => WorkerUnavailableOutputReason.NameGetterRejected,
+            "sdk-output-collection-object-collection-missing" or "sdk-output-collection-item-collection-missing" =>
+                WorkerUnavailableOutputReason.NameCollectionMissing,
+            "sdk-output-collection-object-name-missing" or "sdk-output-collection-item-name-missing" =>
+                WorkerUnavailableOutputReason.NameMissing,
+            "sdk-output-collection-object-type-omitted" or "sdk-output-collection-item-type-omitted" =>
+                WorkerUnavailableOutputReason.NameTypeOmitted,
+            "sdk-output-collection-object-type-unrecognized" or "sdk-output-collection-item-type-unrecognized" =>
+                WorkerUnavailableOutputReason.NameTypeUnrecognized,
+            "sdk-output-retrieval-failed" => WorkerUnavailableOutputReason.None,
+            _ => throw new ArgumentOutOfRangeException(nameof(diagnosticCode))
+        };
+        Assert.Equal(expected, Assert.IsType<WorkerUnavailableOutput>(output).Reason);
         Assert.Equal(diagnosticCode, result.DiagnosticCode);
     }
 

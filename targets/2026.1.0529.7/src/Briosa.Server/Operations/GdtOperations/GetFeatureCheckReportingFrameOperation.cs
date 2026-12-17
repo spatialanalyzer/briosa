@@ -22,7 +22,7 @@ internal static class GetFeatureCheckReportingFrameOperation
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [new("Feature Check", WorkerMpValueKind.CollectionItemName, featureCheck,
                 "SetCollectionObjectNameArg2")],
-            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")]);
     }
 
     public static Api.GetFeatureCheckReportingFrameResult CreateResult(SuccessfulOperationExecution completed) =>

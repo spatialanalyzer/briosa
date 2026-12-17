@@ -24,8 +24,10 @@ internal static class SetRelationshipVoxelCloudDisplayOperation
             throw RequestFieldViolation.SupportedChoice("surface_analysis_mode");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Enable Voxel Cloud Display?", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.HasEnableVoxelCloudDisplay ? request.EnableVoxelCloudDisplay : true), "SetBoolArg"),
                 new("Voxel Size (-1.0 autodetect)", WorkerMpValueKind.FloatingPoint,

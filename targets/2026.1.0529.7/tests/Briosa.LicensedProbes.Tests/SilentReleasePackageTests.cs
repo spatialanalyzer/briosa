@@ -57,9 +57,9 @@ public sealed class SilentReleasePackageTests
     [InlineData("spatialAnalyzerBundled", "true")]
     [InlineData("spatialAnalyzerLicenseRequired", "false")]
     [InlineData("compatibility", """{"major":3,"revision":3}""")]
-    [InlineData("compatibility", """{"major":4,"revision":1}""")]
+    [InlineData("compatibility", """{"major":4,"revision":0}""")]
     [InlineData("compatibility", """{"major":4}""")]
-    [InlineData("compatibility", """{"major":"4","revision":0}""")]
+    [InlineData("compatibility", """{"major":"4","revision":1}""")]
     [InlineData("compatibility", "[]")]
     public void WrongOrMissingReleaseMetadataIsRefusedEvenWithAMatchingDigest(string key, string json)
     {
@@ -129,7 +129,7 @@ public sealed class SilentReleasePackageTests
     private static JsonObject Manifest() => new()
     {
         ["schemaVersion"] = 3,
-        ["compatibility"] = new JsonObject { ["major"] = 4, ["revision"] = 0 },
+        ["compatibility"] = new JsonObject { ["major"] = 4, ["revision"] = 1 },
         ["artifactName"] = $"briosa-0.14.0-sa-{ProbeTarget.SpatialAnalyzerTarget}-win-x64",
         ["briosaVersion"] = "0.14.0",
         ["sourceRevision"] = Package.HarnessRevision,

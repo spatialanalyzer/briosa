@@ -138,6 +138,8 @@ message GeomRelationshipIgnoreInputPointsResult {
 
 message GeomRelationshipReuseIgnoredInputPointsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GeomRelationshipReuseIgnoredInputPointsResult {
@@ -146,6 +148,8 @@ message GeomRelationshipReuseIgnoredInputPointsResult {
 
 message GetGeomRelationshipAutoVectorsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipAutoVectorsResult {
@@ -163,6 +167,8 @@ message GetGeomRelationshipAutoVectorsResult {
 
 message GetGeomRelationshipCardinalPointsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipCardinalPointsResult {
@@ -173,6 +179,8 @@ message GetGeomRelationshipCardinalPointsResult {
 message GetGeomRelationshipCriteriaRequest {
   optional CollectionObjectName relationship_name = 1;
   optional string criteria = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message GetGeomRelationshipCriteriaResult {
@@ -191,6 +199,8 @@ message GetGeomRelationshipCriteriaResult {
 
 message GetGeomRelationshipMeasuredAvgPointRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipMeasuredAvgPointResult {
@@ -200,6 +210,8 @@ message GetGeomRelationshipMeasuredAvgPointResult {
 
 message GetGeomRelationshipMeasuredGeometryRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipMeasuredGeometryResult {
@@ -209,6 +221,8 @@ message GetGeomRelationshipMeasuredGeometryResult {
 
 message GetGeomRelationshipNominalAvgPointRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipNominalAvgPointResult {
@@ -218,6 +232,8 @@ message GetGeomRelationshipNominalAvgPointResult {
 
 message GetGeomRelationshipNominalGeometryRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipNominalGeometryResult {
@@ -227,6 +243,8 @@ message GetGeomRelationshipNominalGeometryResult {
 
 message GetGeomRelationshipPointListRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipPointListResult {
@@ -238,6 +256,8 @@ message GetGeomRelationshipPointListResult {
 
 message GetGeomRelationshipProjectionPlaneRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetGeomRelationshipProjectionPlaneResult {
@@ -247,6 +267,8 @@ message GetGeomRelationshipProjectionPlaneResult {
 
 message GetPipeRelationshipCutStatusRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetPipeRelationshipCutStatusResult {
@@ -259,6 +281,8 @@ message GetPipeRelationshipCutStatusResult {
 
 message GetPipeRelationshipPropertiesRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetPipeRelationshipPropertiesResult {
@@ -277,6 +301,8 @@ message GetPipeRelationshipPropertiesResult {
 
 message GetPipeRelationshipWeightsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetPipeRelationshipWeightsResult {
@@ -318,6 +344,8 @@ message GetRelationshipOutlierRejectionScalarTypeResult {
 
 message GetRelationshipProjectionOptionsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipProjectionOptionsResult {
@@ -331,6 +359,8 @@ message GetRelationshipProjectionOptionsResult {
 
 message GetRelationshipReportingFrameRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipReportingFrameResult {
@@ -340,6 +370,8 @@ message GetRelationshipReportingFrameResult {
 
 message GetRelationshipSubSamplingOptionsRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipSubSamplingOptionsResult {
@@ -352,6 +384,8 @@ message GetRelationshipSubSamplingOptionsResult {
 
 message GetRelationshipToleranceScalarTypeRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipToleranceScalarTypeResult {
@@ -365,6 +399,8 @@ message GetRelationshipToleranceScalarTypeResult {
 
 message GetRelationshipToleranceVectorTypeRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipToleranceVectorTypeResult {
@@ -390,6 +426,8 @@ message GetRelationshipToleranceVectorTypeResult {
 
 message GetRelationshipTypeRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipTypeResult {
@@ -399,6 +437,8 @@ message GetRelationshipTypeResult {
 
 message GetRelationshipWeightingRequest {
   optional CollectionObjectName relationship_name = 1;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 2;
 }
 
 message GetRelationshipWeightingResult {
@@ -410,6 +450,8 @@ message MakePipeFittingRelationshipRequest {
   optional CollectionObjectName relationship_name = 1;
   optional CollectionObjectName pipe_1_object_name = 2;
   optional CollectionObjectName pipe_2_object_name = 3;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 4;
 }
 
 message MakePipeFittingRelationshipResult {
@@ -424,6 +466,8 @@ message MakePipeRelationshipCutRequest {
   optional bool pipe_2_make_cut = 5;
   optional bool pipe_2_create_frame = 6;
   optional CollectionObjectName pipe_2_frame_name = 7;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 8;
 }
 
 message MakePipeRelationshipCutResult {
@@ -436,6 +480,8 @@ message PipeRelationshipForceCutToFrameRequest {
   optional CollectionObjectName pipe_1_frame_name = 3;
   optional bool pipe_2_force_cut_to_frame = 4;
   optional CollectionObjectName pipe_2_frame_name = 5;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 6;
 }
 
 message PipeRelationshipForceCutToFrameResult {
@@ -460,6 +506,8 @@ message SetGeomRelationshipAutoVectorsNominalAvnRequest {
   optional PointFilterInputType points_type = 3;
   optional bool use_vector_group_custom_prefix = 4;
   optional string vector_group_custom_prefix = 5;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 6;
 }
 
 message SetGeomRelationshipAutoVectorsNominalAvnResult {
@@ -471,6 +519,8 @@ message SetGeomRelationshipCardinalPointsRequest {
   optional bool create_cardinal_pts_when_fitting = 2;
   optional bool prefix_cardinal_pts_name_with_rel_name = 3;
   optional string cardinal_pts_group_name = 4;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 5;
 }
 
 message SetGeomRelationshipCardinalPointsResult {
@@ -484,6 +534,8 @@ message SetGeomRelationshipCriteriaRequest {
   optional ToleranceScalarOptions tolerance_options = 4;
   optional double optimization_delta_weight = 5;
   optional double optimization_out_of_tolerance_weight = 6;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 7;
 }
 
 message SetGeomRelationshipCriteriaResult {
@@ -493,6 +545,8 @@ message SetGeomRelationshipCriteriaResult {
 message SetGeomRelationshipMeasuredGeometryRequest {
   optional CollectionObjectName relationship_name = 1;
   optional CollectionObjectName measured_geometry = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetGeomRelationshipMeasuredGeometryResult {
@@ -513,6 +567,8 @@ message SetGeomRelationshipNominalGeometryRequest {
   optional CollectionObjectName relationship_name = 1;
   optional bool compare_to_nominal = 2;
   optional CollectionObjectName nominal_geometry = 3;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 4;
 }
 
 message SetGeomRelationshipNominalGeometryResult {
@@ -523,6 +579,8 @@ message SetGeomRelationshipProjectionPlaneRequest {
   optional CollectionObjectName relationship_name = 1;
   optional bool project_to_plane = 2;
   optional CollectionObjectName projection_plane_name = 3;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 4;
 }
 
 message SetGeomRelationshipProjectionPlaneResult {
@@ -533,6 +591,8 @@ message SetObjectToObjectDirectionRelationshipFitConstraintsRequest {
   optional CollectionObjectName relationship_name = 1;
   optional FitConstraintScalarOptions angle_between_vectors_fit_constraints = 2;
   optional FitConstraintScalarOptions mutual_perpendicular_length_fit_constraints = 3;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 4;
 }
 
 message SetObjectToObjectDirectionRelationshipFitConstraintsResult {
@@ -549,6 +609,8 @@ message SetPipeRelationshipSegmentPropertiesRequest {
   optional double pipe_2_outer_diameter = 7;
   optional double pipe_2_cut_begin = 8;
   optional double pipe_2_cut_end = 9;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 10;
 }
 
 message SetPipeRelationshipSegmentPropertiesResult {
@@ -576,6 +638,8 @@ message SetRelationshipAutoVectorsFitAvfRequest {
   optional bool create_auto_vectors_avf = 2;
   optional bool use_vector_group_custom_prefix = 3;
   optional string vector_group_custom_prefix = 4;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 5;
 }
 
 message SetRelationshipAutoVectorsFitAvfResult {
@@ -595,6 +659,8 @@ message SetRelationshipAutoVectorsGroupDefaultPrefixResult {
 message SetRelationshipDesiredMeasCountRequest {
   optional CollectionObjectName relationship_name = 1;
   optional int32 desired_measurement_count = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipDesiredMeasCountResult {
@@ -613,6 +679,8 @@ message SetRelationshipDormantStatusResult {
 message SetRelationshipFitConstraintsScalarTypeRequest {
   optional CollectionObjectName relationship_name = 1;
   optional FitConstraintScalarOptions fit_constraint_options = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipFitConstraintsScalarTypeResult {
@@ -622,6 +690,8 @@ message SetRelationshipFitConstraintsScalarTypeResult {
 message SetRelationshipOrientationFitConstraintsVectorTypeRequest {
   optional CollectionObjectName relationship_name = 1;
   optional ToleranceVectorOptions orientation_vector_constraint = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipOrientationFitConstraintsVectorTypeResult {
@@ -639,6 +709,8 @@ message SetRelationshipOutlierRejectionScalarTypeResult {
 message SetRelationshipPositionFitConstraintsVectorTypeRequest {
   optional CollectionObjectName relationship_name = 1;
   optional ToleranceVectorOptions position_vector_constraint = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipPositionFitConstraintsVectorTypeResult {
@@ -648,6 +720,8 @@ message SetRelationshipPositionFitConstraintsVectorTypeResult {
 message SetRelationshipProjectionOptionsRequest {
   optional CollectionObjectName relationship_name = 1;
   optional ProjectionOptions projection_options = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipProjectionOptionsResult {
@@ -657,6 +731,8 @@ message SetRelationshipProjectionOptionsResult {
 message SetRelationshipReportingFrameRequest {
   optional CollectionObjectName relationship_name = 1;
   optional CollectionObjectName reporting_frame = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipReportingFrameResult {
@@ -678,6 +754,8 @@ message SetRelationshipSubSamplingOptionsRequest {
   optional int32 i_value = 3;
   optional bool use_no_more_than_n_points = 4;
   optional int32 n_value = 5;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 6;
 }
 
 message SetRelationshipSubSamplingOptionsResult {
@@ -687,6 +765,8 @@ message SetRelationshipSubSamplingOptionsResult {
 message SetRelationshipToleranceScalarTypeRequest {
   optional CollectionObjectName relationship_name = 1;
   optional ToleranceScalarOptions tolerance_options = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipToleranceScalarTypeResult {
@@ -696,6 +776,8 @@ message SetRelationshipToleranceScalarTypeResult {
 message SetRelationshipToleranceVectorTypeRequest {
   optional CollectionObjectName relationship_name = 1;
   optional ToleranceVectorOptions vector_tolerance = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipToleranceVectorTypeResult {
@@ -713,6 +795,8 @@ message SetRelationshipVoxelCloudDisplayRequest {
   optional SurfaceAnalysisMode surface_analysis_mode = 6;
   optional ColorizationOptions colorization_options = 7;
   optional bool show_color_bar_in_view = 8;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 9;
 }
 
 message SetRelationshipVoxelCloudDisplayResult {
@@ -722,6 +806,8 @@ message SetRelationshipVoxelCloudDisplayResult {
 message SetRelationshipWeightingRequest {
   optional CollectionObjectName relationship_name = 1;
   optional double weight = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipWeightingResult {
