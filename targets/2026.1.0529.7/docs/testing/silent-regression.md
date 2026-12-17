@@ -163,7 +163,16 @@ ordering and tolerances still need an exact-package run.
 The exact-criteria wildcard queries, mixed references and typed object
 variable require fresh evidence. An unexpected result on a first
 observation needs investigation before it can be called a regression.
-A missing type on the final object getter can stop the run.
+On this release the signed 0.14.0 candidate at `8fd7ee13` stopped at
+step 57 after steps 1 through 56 passed. The MP returned code 2. The
+split getter supplied a collection and name without a type. Briosa
+reported `DataLoss` and the sweep withheld restoration. The stopped
+run is closed. Do not resume or replay it. See [#619](https://github.com/spatialanalyzer/briosa/issues/619).
+
+Step 57 now uses `GetObjectNameArg` for `Value`. It must return the
+stored plane's collection, name and type together. A missing or
+unrecognized type still stops the run. The [binding correction](../development/single-name-outputs.md)
+requires a new approved check with a matching package and a fresh job.
 
 The 41 methods use 15 distinct SDK setter names and 13 getter names.
 They cover Boolean, integer, double, string, collection, vector, plain

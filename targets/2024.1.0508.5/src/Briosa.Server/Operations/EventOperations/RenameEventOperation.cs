@@ -20,10 +20,14 @@ internal static class RenameEventOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Original Event Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.OriginalEventName, "original_event_name"), "SetCollectionObjectNameArg2"),
-                new("New Event Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.NewEventName, "new_event_name"), "SetCollectionObjectNameArg2"),
+                new("Original Event Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.OriginalEventItem, "original_event_item",
+                        request.OriginalEventName, "original_event_name"), "SetCollectionObjectNameArg2"),
+                new("New Event Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.NewEventItem, "new_event_item",
+                        request.NewEventName, "new_event_name"), "SetCollectionObjectNameArg2"),
                 new("Overwrite if exists?", WorkerMpValueKind.Logical, new WorkerBooleanValue(request.OverwriteIfExists), "SetBoolArg")
             ], []);
     }

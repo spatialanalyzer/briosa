@@ -16,7 +16,8 @@ internal static class SetCalibrationApplianceNodeMeasurementProfileOperation
         ArgumentNullException.ThrowIfNull(request);
         var profile = request.HasMeasurementProfile ? request.MeasurementProfile : string.Empty;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Measurement Profile", WorkerMpValueKind.Text, new WorkerTextValue(profile), "SetStringArg"));
     }
 

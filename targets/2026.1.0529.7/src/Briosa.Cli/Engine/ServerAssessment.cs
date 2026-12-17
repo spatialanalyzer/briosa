@@ -28,7 +28,7 @@ internal sealed class ServerAssessment
     /// <summary>Value-free codes for each reason the server is not usable at all.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    /// <summary>The exact target, protocol package, and compatibility major all match.</summary>
+    /// <summary>The exact target, protocol package and compatibility requirement all match.</summary>
     public bool Verified => Problems.Count == 0;
 
     /// <summary>
@@ -58,9 +58,11 @@ internal sealed class ServerAssessment
         }
         else if (info.Compatibility.Major != BridgeContract.CompatibilityMajor)
         {
-            // Any revision of the required major is accepted. Another major is refused
-            // whichever way it differs, so an earlier server is never used in part.
             problems.Add("server-compatibility-major-unsupported");
+        }
+        else if (info.Compatibility.Revision < BridgeContract.MinimumExecutionRevision)
+        {
+            problems.Add("server-compatibility-revision-unsupported");
         }
 
         return new ServerAssessment(info, problems);

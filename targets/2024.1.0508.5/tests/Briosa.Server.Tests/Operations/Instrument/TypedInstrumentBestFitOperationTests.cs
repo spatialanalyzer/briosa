@@ -59,8 +59,8 @@ public sealed class TypedInstrumentBestFitOperationTests
             GeometryRelationships = { reference }
         });
         Assert.Equal(14, nominalGeometry.InputArguments.Count);
-        Assert.Equal(WorkerObjectTypeValue.Any,
-            nominalGeometry.InputArguments[1].RequireValue<WorkerCollectionObjectNameListValue>().Values[0].ObjectType);
+        Assert.Equal(WorkerItemTypeValue.Any,
+            nominalGeometry.InputArguments[1].RequireValue<WorkerCollectionItemNameListValue>().Values[0].ItemType);
         Assert.All(nominalGeometry.InputArguments.Skip(8).Take(4), input =>
             Assert.True(input.RequireValue<WorkerBooleanValue>().Value));
     }

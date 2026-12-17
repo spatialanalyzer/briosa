@@ -19,14 +19,18 @@ internal static class MakeNewSaReportOperation
         ArgumentNullException.ThrowIfNull(request);
         var inputArguments = new List<WorkerMpInputArgument>
         {
-            new("New SA Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.NewSaReportName, "new_sa_report_name"),
+            new("New SA Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.NewSaReportItem, "new_sa_report_item",
+                    request.NewSaReportName, "new_sa_report_name"),
                 "SetCollectionObjectNameArg2")
         };
-        if (request.SaReportTemplate is not null)
+        if (request.SaReportTemplateItem is not null || request.SaReportTemplate is not null)
         {
-            inputArguments.Add(new("SA Report Template (optional)", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.SaReportTemplate, "sa_report_template"),
+            inputArguments.Add(new("SA Report Template (optional)", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.SaReportTemplateItem, "sa_report_template_item",
+                    request.SaReportTemplate, "sa_report_template"),
                 "SetCollectionObjectNameArg2"));
         }
 

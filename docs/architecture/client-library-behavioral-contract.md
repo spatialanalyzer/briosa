@@ -665,7 +665,8 @@ Server 0.10.1 declares revision 1,
 and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0, 0.13.0 and
 0.13.1 declare [revision 3](../development/contract-major-3.md#revision-3).
 
-The Server 0.14.0 development line starts at compatibility 4.0. Its clients
+The Server 0.14.0 development line starts at compatibility 4.0. The
+published .NET and JavaScript 0.7.0 and Python 0.6.0 clients
 require major 4 with minimum revision 0 for both installation selection and
 live discovery. Revisions are compared only within the same major. Revision
 zero on this line includes caller restrictions, typed denial detail, request
@@ -673,6 +674,37 @@ options, lifecycle bounds and the connected application version check.
 A client for Server 0.13.1 must skip 0.14.0 during automatic selection.
 A client for 0.14.0 must reject an explicit pin to 0.13.1 before launch,
 even when a compatible installation is also present.
+
+Clients that expose the [revision 1 item fields](../development/contract-major-4.md#revision-1)
+require major 4 and minimum revision 1 at both checks. Use the client’s
+collection item type for every migrated reference. Carry the collection,
+name and item type through the new field. Keep list order and each entry’s
+own type. Omit an absent optional report template. Preserve the distinction
+between an omitted type and an invalid explicit type. Do not also populate
+the legacy object fields. A release with these signatures requires
+application code using the old object types to migrate.
+
+On a successful reply, each single object or item reference must
+have a nonblank collection and name, an explicit type defined for
+that target and one matching `Retrieved` row without a diagnostic.
+An explicit `Any` is valid only for the outputs that permit it. See
+the [2024](../../targets/2024.1.0508.5/docs/development/single-name-outputs.md)
+and [2026](../../targets/2026.1.0529.7/docs/development/single-name-outputs.md)
+output tables. Report completion before rejecting a malformed result.
+Never infer a missing type from the request or repeat the call. Request
+selectors and members of reference lists keep their own presence rules.
+
+For [TCP fixtures](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md),
+construction accepts and returns a collection item name. Add nominal
+point, calculate uncertainties and get last solved covariance accept
+that same item type. Send only the new item fields. A completed
+construction must return a nonblank collection and item name, a known
+type and exactly one retrieval row. That row must mark
+`resulting_tcp_fixture_item` as retrieved without a diagnostic code.
+Notify the completion observer before rejecting an incomplete item,
+inconsistent retrieval evidence or any legacy object result, including
+one alongside an item. Never coerce by enum number, switch encodings or
+repeat a call to recover a result.
 
 The client captures the admitted capability set for each generation. Runtime
 policy may expose a supported subset, so startup does not infer that every RPC

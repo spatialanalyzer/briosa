@@ -45,8 +45,8 @@ public sealed class TypedRobotCalibrationApplianceNodeSetupOperationTests
         var node = new Api.CollectionObjectName { CollectionName = "Calibration", ObjectName = "Node" };
         var add = AddCalibrationApplianceNodeOperation.CreateCommand(new() { CalibrationApplianceNodeToAdd = node });
         var delete = DeleteCalibrationApplianceNodeOperation.CreateCommand(new() { CalibrationApplianceNodeToDelete = node });
-        Assert.Equal(new WorkerCollectionObjectNameValue("Calibration", "Node", WorkerObjectTypeValue.Any),
-            Assert.Single(add.InputArguments).RequireValue<WorkerCollectionObjectNameValue>());
+        Assert.Equal(new WorkerCollectionItemNameValue("Calibration", "Node", WorkerItemTypeValue.Any),
+            Assert.Single(add.InputArguments).RequireValue<WorkerCollectionItemNameValue>());
         Assert.Equal("SetCollectionObjectNameArg2", Assert.Single(delete.InputArguments).SdkBinding);
         Assert.Throws<RequestFieldViolation>(() => AddCalibrationApplianceNodeOperation.CreateCommand(new()));
 

@@ -254,7 +254,7 @@ public sealed class TypedVariableDomainTests
             WorkerMpValueKind.WholeNumber => ("SetIntegerArg", "GetIntegerArg"),
             WorkerMpValueKind.FloatingPoint => ("SetDoubleArg", "GetDoubleArg"),
             WorkerMpValueKind.Text => ("SetStringArg", "GetStringArg"),
-            WorkerMpValueKind.CollectionObjectName => ("SetCollectionObjectNameArg2", "GetCollectionObjectNameArg"),
+            WorkerMpValueKind.CollectionObjectName => ("SetCollectionObjectNameArg2", "GetObjectNameArg"),
             WorkerMpValueKind.CollectionObjectNameList or WorkerMpValueKind.CollectionItemNameList => ("SetCollectionObjectNameRefListArg", "GetCollectionObjectNameRefListArg"),
             WorkerMpValueKind.PointName => ("SetPointNameArg", "GetPointNameArg"),
             WorkerMpValueKind.PointNameList => ("SetPointNameRefListArg", "GetPointNameRefListArg"),

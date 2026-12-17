@@ -29,7 +29,7 @@ internal static class ConstructMirrorFromTwoPointsOperation
                 PointNameMapper.Required(request.PointMeasuredThroughMirror, "point_measured_through_mirror"), "SetPointNameArg"),
             new("Send Mirror to Instrument?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(!request.HasSendMirrorToInstrument || request.SendMirrorToInstrument), "SetBoolArg")
-        ], [new("Mirror Plane", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+        ], [new("Mirror Plane", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")]);
     }
 
     public static Api.ConstructMirrorFromTwoPointsResult CreateResult(SuccessfulOperationExecution completed) =>

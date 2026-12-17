@@ -20,6 +20,13 @@ including the public registry URL, file name, SHA-256, and exact client source
 revision that produced the package. Its required contract is recorded
 separately. Never substitute a source project for a published package.
 
+The fixture reports the tested client's major and minimum revision.
+For instance, the first major 4 clients require 4.0. Clients that use
+TCP fixture item fields require 4.1. For nonzero revisions the gate passes
+`MinimumContractRevision` to the fixture. Keep earlier clients at their
+own minimum. Their original fixture scripts accept only a major and record
+zero for the revision.
+
 The gate follows the support window decided in #250. It covers the clients of
 the server's current contract major. A release that changes the major also
 keeps the previous major's clients, as negative checks that must be rejected

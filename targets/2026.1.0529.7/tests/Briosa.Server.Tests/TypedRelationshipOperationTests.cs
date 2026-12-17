@@ -22,8 +22,8 @@ public sealed class TypedRelationshipOperationTests
         var omitted = SetRelationshipFitConstraintsScalarTypeOperation.CreateCommand(request);
         Assert.Equal("Set Relationship Fit Constraints (Scalar Type)", omitted.StepName);
         Assert.Equal("SetCollectionObjectNameArg2", omitted.InputArguments[0].SdkBinding);
-        Assert.Equal(new WorkerCollectionObjectNameValue("", "relationship", WorkerObjectTypeValue.Any),
-            (omitted.InputArguments[0].Value as WorkerCollectionObjectNameValue));
+        Assert.Equal(new WorkerCollectionItemNameValue("", "relationship", WorkerItemTypeValue.Any),
+            (omitted.InputArguments[0].Value as WorkerCollectionItemNameValue));
         Assert.Equal("SetFitConstraintScalarOptionsArg", omitted.InputArguments[1].SdkBinding);
         Assert.Equal(new WorkerFitConstraintScalarOptionsValue(new(false, 0), new(false, 0)),
             (omitted.InputArguments[1].Value as WorkerFitConstraintScalarOptionsValue));

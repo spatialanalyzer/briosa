@@ -38,7 +38,7 @@ public sealed class TypedInstrumentAcquisitionStateOperationTests
         var status = GetCurrentTrappingStatusOperation.CreateCommand(new());
         Assert.Empty(status.InputArguments);
         Assert.Equal(
-            ["GetBoolArg", "GetCollectionObjectNameArg", "GetColInstIdArg"],
+            ["GetBoolArg", "GetObjectNameArg", "GetColInstIdArg"],
             status.OutputArguments.Select(argument => argument.SdkBinding));
         Assert.Equal(["status.active", "status.focused_item", "status.instrument"],
             GetCurrentTrappingStatusOperation.OutputContracts.Select(output => output.FieldName));

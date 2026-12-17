@@ -16,6 +16,8 @@ service ScaleBarOperations {
 
 message DeleteScaleBarRequest {
   optional CollectionObjectName scale_bar_name = 1;
+  // Item alternative to scale_bar_name. Supply exactly one of the two fields.
+  optional CollectionItemName scale_bar_item = 2;
 }
 
 message DeleteScaleBarResult {
@@ -24,6 +26,8 @@ message DeleteScaleBarResult {
 
 message GetScaleBarStatsRequest {
   optional CollectionObjectName scale_bar_name = 1;
+  // Item alternative to scale_bar_name. Supply exactly one of the two fields.
+  optional CollectionItemName scale_bar_item = 2;
 }
 
 message GetScaleBarStatsResult {

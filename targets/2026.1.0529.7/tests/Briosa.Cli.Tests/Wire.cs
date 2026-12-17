@@ -36,9 +36,9 @@ internal static class Wire
 
     public const string RequirednessStatement =
         "This schema lists the exact protobuf field names and the JSON form of each value. It does not " +
-        "describe which fields the server requires. Protobuf optional (explicit presence) does not mean " +
-        "that a field may be omitted, and a field without it can still be required. When the server rejects " +
-        "a request, the failure names the first offending field and the constraint it did not meet.";
+        "list all server requirements. Protobuf optional means explicit presence. A field can still be required. " +
+        "For paired object and item fields, follow their descriptions. A conflict between the two has no " +
+        "single offending field. For a field-specific rejection, see failure.request_validation.";
 }
 
 /// <summary>The public diagnostic codes the tests expect, as literals.</summary>

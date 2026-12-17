@@ -516,6 +516,11 @@ public sealed partial class ExactTargetEvidenceCrossCheckTests
         var message = (IMessage)Activator.CreateInstance(descriptor.ClrType)!;
         foreach (var field in descriptor.Fields.InFieldNumberOrder())
         {
+            if (ItemReferenceInputs.SkipEncoding(field, variant.SetOptional))
+            {
+                continue;
+            }
+
             var oneof = field.RealContainingOneof;
             if (oneof is not null)
             {

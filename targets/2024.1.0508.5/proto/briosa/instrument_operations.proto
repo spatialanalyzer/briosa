@@ -189,6 +189,7 @@ message AddNewInstrumentResult {
 }
 
 message AddNominalPointToTcpFixtureRequest {
+  // Legacy object encoding. Supply exactly one fixture reference.
   optional CollectionObjectName tcp_fixture = 1;
   optional string nominal_point_name = 2;
   optional Vector nominal_point_location = 3;
@@ -198,6 +199,7 @@ message AddNominalPointToTcpFixtureRequest {
   optional double covar_xy = 7;
   optional double covar_xz = 8;
   optional double covar_yz = 9;
+  optional CollectionItemName tcp_fixture_item = 10;
 }
 
 message AddNominalPointToTcpFixtureResult {
@@ -349,9 +351,11 @@ message BuildTargetResult {
 }
 
 message CalculateTcpFixtureUncertaintiesRequest {
+  // Legacy object encoding. Supply exactly one fixture reference.
   optional CollectionObjectName tcp_fixture = 1;
   optional Transform tcp_in_working = 2;
   repeated PointName tcp_measurements = 3;
+  optional CollectionItemName tcp_fixture_item = 4;
 }
 
 message CalculateTcpFixtureUncertaintiesResult {
@@ -490,13 +494,19 @@ message ConstructPerimetersFromSurfaceFaceListResult {
 }
 
 message ConstructTcpFixtureRequest {
+  // Legacy object encoding. Supply exactly one fixture reference.
   optional CollectionObjectName requested_tcp_fixture = 1;
   optional double point_match_threshold = 2;
   optional bool replace_existing_tcp_fixture = 3;
+  // Contract 4.1. Selects the item result, including ITEM_TYPE_TCP_FIXTURE.
+  optional CollectionItemName requested_tcp_fixture_item = 4;
 }
 
 message ConstructTcpFixtureResult {
+  // Exactly one result matches the request encoding. An item-only type cannot
+  // be delivered to a legacy caller. A completed step must never be replayed.
   optional CollectionObjectName resulting_tcp_fixture = 1;
+  optional CollectionItemName resulting_tcp_fixture_item = 2;
   MpExecutionDetails execution = 1000;
 }
 
@@ -837,7 +847,9 @@ message GetLastInstrumentIndexResult {
 }
 
 message GetLastSolvedTcpFixtureUncertaintyCovarianceMatrixRequest {
+  // Legacy object encoding. Supply exactly one fixture reference.
   optional CollectionObjectName tcp_fixture = 1;
+  optional CollectionItemName tcp_fixture_item = 2;
 }
 
 message GetLastSolvedTcpFixtureUncertaintyCovarianceMatrixResult {
@@ -1073,6 +1085,8 @@ message LocateInstrumentBestFitNominalGeometryRequest {
   optional bool lock_degrees_of_freedom = 13;
   optional bool generate_event = 14;
   optional FileReference csv_report = 15;
+  // Item list for geometry_relationships. Supply one nonempty list across the two fields.
+  repeated CollectionItemName geometry_relationship_items = 16;
 }
 
 message LocateInstrumentBestFitNominalGeometryResult {

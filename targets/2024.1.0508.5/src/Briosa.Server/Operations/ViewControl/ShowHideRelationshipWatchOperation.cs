@@ -19,13 +19,16 @@ internal static class ShowHideRelationshipWatchOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+            new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.RelationshipItem, "relationship_item",
+                    request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
             new("Show Relationship Watch", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(request.ShowRelationshipWatch), "SetBoolArg"),
-            new("Relationship Watch Window Properties", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.RelationshipWatchWindowProperties,
-                    "relationship_watch_window_properties"), "SetCollectionObjectNameArg2"),
+            new("Relationship Watch Window Properties", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.RelationshipWatchWindowPropertiesItem, "relationship_watch_window_properties_item",
+                    request.RelationshipWatchWindowProperties, "relationship_watch_window_properties"), "SetCollectionObjectNameArg2"),
             new("Window Top Left X Position", WorkerMpValueKind.WholeNumber,
                 new WorkerIntegerValue(request.WindowTopLeftXPosition), "SetIntegerArg"),
             new("Window Top Left Y Position", WorkerMpValueKind.WholeNumber,

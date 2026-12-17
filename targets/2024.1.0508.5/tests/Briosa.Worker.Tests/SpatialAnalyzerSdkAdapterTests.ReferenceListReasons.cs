@@ -97,7 +97,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
         AssertPlainOutputRetrievalFailure(result, output);
     }
 
-    // Getters that are not reference lists keep the unspecified reason, refused or malformed.
+    // Single-name getters have their own reasons, distinct from reference-list refusals.
     [Theory]
     [InlineData(nameof(WorkerMpValueKind.Text), "GetStringArg", true)]
     [InlineData(nameof(WorkerMpValueKind.DoubleArray), "GetDoubleArrayArg", true)]
@@ -107,7 +107,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     [InlineData(nameof(WorkerMpValueKind.Transform), "GetTransformArg", false)]
     [InlineData(nameof(WorkerMpValueKind.CollectionObjectName), "GetCollectionObjectNameArg", true)]
     [InlineData(nameof(WorkerMpValueKind.CollectionObjectName), "GetCollectionObjectNameArg", false)]
-    public void OtherGettersKeepTheUnspecifiedReason(string kindName, string binding, bool refused)
+    public void OtherGettersNeverReportAReferenceListReason(string kindName, string binding, bool refused)
     {
         using var calls = refused
             ? new RecordingSdkCalls { FailedOutputName = "List" }
@@ -115,7 +115,10 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
 
         var (_, output) = ExecuteOneOutput(calls, kindName, binding);
 
-        Assert.Equal(WorkerUnavailableOutputReason.None, output.Reason);
+        var expected = kindName == nameof(WorkerMpValueKind.CollectionObjectName)
+            ? refused ? WorkerUnavailableOutputReason.NameGetterRejected : WorkerUnavailableOutputReason.NameTypeOmitted
+            : WorkerUnavailableOutputReason.None;
+        Assert.Equal(expected, output.Reason);
     }
 
     // One retrieved list beside a refused and a malformed one: each output keeps its own state.

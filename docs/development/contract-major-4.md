@@ -8,7 +8,18 @@ the server and client together.
 | Server | Compatibility | .NET | JavaScript and TypeScript | Python |
 | --- | --- | --- | --- | --- |
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
-| 0.14.0, in development | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0-dev.2 | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+
+The table lists published clients. Their object fields cannot express
+item-only types such as Event or TCP Fixture. Clients built with the
+new item fields require revision 1. Use the CLI and MCP tools from
+the corresponding build. The updated tools also require 4.1.
+
+For source builds, use the complete `0.14.0-dev.4` protocol checkpoint
+or its successor. An intermediate local `0.14.0-dev.3` checkpoint also
+declared 4.1 but included only the TCP fixture changes. A revision
+check cannot distinguish that snapshot from the full contract.
 
 For development builds such as `0.14.0-dev.2`, opt in to prerelease
 selection even when pinning an installation. Use the CLI and MCP
@@ -32,6 +43,36 @@ details and lifecycle bounds. A higher revision on another major does not
 qualify. The new CLI stops at `GetServerInfo` on an older server and exits
 with code 5. A tool call against that server leaves a new MCP session
 unattached.
+
+## Revision 1
+
+A collection item can represent a dimension, event, relationship,
+report, calibration appliance node or scale bar. For 91 inputs on
+86 operations, replace the object field with its item alternative.
+A reference to a relationship, for example, now uses
+`relationship_item` with `item_name` and `ITEM_TYPE_RELATIONSHIP`.
+The field map for [SA 2024](../../targets/2024.1.0508.5/docs/operations/typed-item-inputs.md)
+or [SA 2026](../../targets/2026.1.0529.7/docs/operations/typed-item-inputs.md)
+also covers lists and optional report templates. Earlier callers can
+keep sending their object fields. Send one encoding per input.
+
+Use item references for TCP fixtures. Send only the item field and
+read the item result. Do not cast object type numbers to item type
+numbers. For each target see the field table and example for
+[SA 2024](../../targets/2024.1.0508.5/docs/operations/tcp-fixtures.md)
+or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
+
+Revision 1 retains the original fields for existing callers. If a
+construct call using the old field completes and the SDK returns
+`TCP Fixture`, the object field cannot carry that answer. Expect
+`DataLoss` with completion evidence. Inspect the job. Never replay
+the construction to recover the answer.
+
+Several single-name reads now use one typed getter. This includes
+`GetCollectionObjectNameVariable`, which lost the type during a
+licensed SA 2026 check. See the separate coverage and verification
+limits for [SA 2024](../../targets/2024.1.0508.5/docs/development/single-name-outputs.md)
+and [SA 2026](../../targets/2026.1.0529.7/docs/development/single-name-outputs.md).
 
 ## Send every required member
 

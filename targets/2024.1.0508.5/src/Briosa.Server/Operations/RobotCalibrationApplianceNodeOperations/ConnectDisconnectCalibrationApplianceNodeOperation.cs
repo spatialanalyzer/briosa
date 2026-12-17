@@ -16,7 +16,8 @@ internal static class ConnectDisconnectCalibrationApplianceNodeOperation
         ArgumentNullException.ThrowIfNull(request);
         var connect = request.HasConnect ? request.Connect : true;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Connect(TRUE) or Disconnect(FALSE)?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(connect), "SetBoolArg"));
     }

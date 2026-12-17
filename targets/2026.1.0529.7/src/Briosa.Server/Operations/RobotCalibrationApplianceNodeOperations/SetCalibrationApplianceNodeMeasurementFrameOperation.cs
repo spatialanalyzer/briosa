@@ -15,7 +15,8 @@ internal static class SetCalibrationApplianceNodeMeasurementFrameOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             CalibrationApplianceNodeOperation.CollectionObjectArgument("Measurement Reference Frame",
                 request.MeasurementReferenceFrame, "measurement_reference_frame", WorkerObjectTypeValue.Frame));
     }

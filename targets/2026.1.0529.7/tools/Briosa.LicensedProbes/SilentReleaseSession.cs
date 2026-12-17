@@ -213,7 +213,7 @@ internal sealed class SilentReleaseSession(
                 ProtocolPackage: "briosa", SpatialAnalyzerTarget: SilentReleasePackage.Target,
                 BriosaVersion: SilentReleasePackage.Version, InteropFingerprint: SilentReleasePackage.InteropFingerprint
             },
-            Compatibility: { Major: 4, Revision: 0 },
+            Compatibility: { Major: 4, Revision: 1 },
             ConfiguredSpatialAnalyzerInteractionMode: Api.ConfiguredSpatialAnalyzerInteractionMode.Silent,
             TargetIsolationMode: Api.TargetIsolationMode.SingleTenant,
             WorkerState: Api.WorkerRuntimeState.Ready, ReadyForMp: true,

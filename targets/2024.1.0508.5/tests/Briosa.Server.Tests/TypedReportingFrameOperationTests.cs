@@ -25,7 +25,7 @@ public sealed class TypedReportingFrameOperationTests
             Assert.Equal("SetCollectionObjectNameArg2", Assert.Single(command.InputArguments).SdkBinding);
             var output = Assert.Single(command.OutputArguments);
             Assert.Equal("Reporting Frame", output.Name);
-            Assert.Equal("GetCollectionObjectNameArg", output.SdkBinding);
+            Assert.Equal("GetObjectNameArg", output.SdkBinding);
             Assert.Null(output.ObjectTypeWhenOmitted);
             Assert.Single(SpatialAnalyzerApi.Operations, item => item.OperationId == command.OperationId);
         }

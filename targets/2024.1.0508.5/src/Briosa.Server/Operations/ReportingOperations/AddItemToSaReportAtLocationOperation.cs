@@ -19,10 +19,14 @@ internal static class AddItemToSaReportAtLocationOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
         [
-            new("Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
-            new("Item Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ItemName, "item_name"), "SetCollectionObjectNameArg2"),
+            new("Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportItem, "report_item",
+                    request.ReportName, "report_name"), "SetCollectionObjectNameArg2"),
+            new("Item Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.Item, "item",
+                    request.ItemName, "item_name"), "SetCollectionObjectNameArg2"),
             new("Page Number", WorkerMpValueKind.WholeNumber,
                 new WorkerIntegerValue(request.PageNumber), "SetIntegerArg"),
             new("Horizontal Location", WorkerMpValueKind.FloatingPoint,

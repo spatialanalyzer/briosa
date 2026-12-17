@@ -2385,7 +2385,8 @@ handle until the call ends. Do not retry the step.
 ### Associated data on a new plane (probe 56)
 
 S6-W2 can run independently of the other probes. Use a fresh scratch job
-and the matching worker (private protocol 28). The 28 steps comprise the
+and the matching worker. The original session used private protocol 28.
+The current harness requires 29. The 28 steps comprise the
 26 setup steps, a plane fit to the harness point group (`p56-plane`) and a
 single associated-data read (`p56-read`). Only MP code 2 on the fit allows
 the read. This follows probe 47's initial read on a new fixture. It never

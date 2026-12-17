@@ -17,7 +17,8 @@ internal static class SetCalibrationApplianceNodeIntegerValueOperation
         var index = request.HasIndexOffset ? request.IndexOffset : 0;
         var value = request.HasIntegerValue ? request.IntegerValue : 0;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Index Offset", WorkerMpValueKind.WholeNumber,
                 new WorkerIntegerValue(index), "SetIntegerArg"),
             new WorkerMpInputArgument("Integer Value", WorkerMpValueKind.WholeNumber,

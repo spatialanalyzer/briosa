@@ -21,8 +21,10 @@ internal static class SetRelationshipAutoVectorsFitAvfOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Create Auto Vectors AVF", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(request.HasCreateAutoVectorsAvf && request.CreateAutoVectorsAvf), "SetBoolArg")
             ], []);

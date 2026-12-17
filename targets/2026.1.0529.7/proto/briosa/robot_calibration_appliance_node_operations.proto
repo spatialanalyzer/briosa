@@ -37,6 +37,8 @@ service RobotCalibrationApplianceNodeOperations {
 
 message AddCalibrationApplianceNodeRequest {
   optional CollectionObjectName calibration_appliance_node_to_add = 1;
+  // Item alternative to calibration_appliance_node_to_add. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_to_add_item = 2;
 }
 
 message AddCalibrationApplianceNodeResult {
@@ -45,6 +47,8 @@ message AddCalibrationApplianceNodeResult {
 
 message ClearCalibrationApplianceNodeTrapManagerRequestsRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 2;
 }
 
 message ClearCalibrationApplianceNodeTrapManagerRequestsResult {
@@ -54,6 +58,8 @@ message ClearCalibrationApplianceNodeTrapManagerRequestsResult {
 message ConnectDisconnectCalibrationApplianceNodeRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional bool connect = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message ConnectDisconnectCalibrationApplianceNodeResult {
@@ -62,6 +68,8 @@ message ConnectDisconnectCalibrationApplianceNodeResult {
 
 message DeleteCalibrationApplianceNodeRequest {
   optional CollectionObjectName calibration_appliance_node_to_delete = 1;
+  // Item alternative to calibration_appliance_node_to_delete. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_to_delete_item = 2;
 }
 
 message DeleteCalibrationApplianceNodeResult {
@@ -71,6 +79,8 @@ message DeleteCalibrationApplianceNodeResult {
 message EnableDisableCalibrationApplianceNodeInstrumentAutoPointRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional bool enable_instrument_auto_point = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message EnableDisableCalibrationApplianceNodeInstrumentAutoPointResult {
@@ -80,6 +90,8 @@ message EnableDisableCalibrationApplianceNodeInstrumentAutoPointResult {
 message EnableDisableCalibrationApplianceNodeTrapManagerRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional bool enable = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message EnableDisableCalibrationApplianceNodeTrapManagerResult {
@@ -99,6 +111,8 @@ message GetCalibrationApplianceNodeDataResult {
 message GetCalibrationApplianceNodeIntegerValueRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional int32 index_offset = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message GetCalibrationApplianceNodeIntegerValueResult {
@@ -109,6 +123,8 @@ message GetCalibrationApplianceNodeIntegerValueResult {
 message GetCalibrationApplianceNodeRealValueRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional int32 index_offset = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message GetCalibrationApplianceNodeRealValueResult {
@@ -118,6 +134,8 @@ message GetCalibrationApplianceNodeRealValueResult {
 
 message GetCalibrationApplianceNodeStatusRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 2;
 }
 
 message GetCalibrationApplianceNodeStatusResult {
@@ -129,6 +147,8 @@ message GetCalibrationApplianceNodeStatusResult {
 message SetCalibrationApplianceNodeCalibrationApplianceIpAddressRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional string calibration_appliance_ip_address = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeCalibrationApplianceIpAddressResult {
@@ -147,6 +167,8 @@ message SetCalibrationApplianceNodeDataResult {
 message SetCalibrationApplianceNodeDisplayRobotRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional CollectionMachineId machine_id = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeDisplayRobotResult {
@@ -157,6 +179,8 @@ message SetCalibrationApplianceNodeInstrumentDwellTimeRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   // Time in seconds.
   optional double measurement_dwell_time = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeInstrumentDwellTimeResult {
@@ -166,6 +190,8 @@ message SetCalibrationApplianceNodeInstrumentDwellTimeResult {
 message SetCalibrationApplianceNodeInstrumentRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional CollectionInstrumentId instrument = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeInstrumentResult {
@@ -176,6 +202,8 @@ message SetCalibrationApplianceNodeIntegerValueRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional int32 index_offset = 2;
   optional int32 integer_value = 3;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 4;
 }
 
 message SetCalibrationApplianceNodeIntegerValueResult {
@@ -185,6 +213,8 @@ message SetCalibrationApplianceNodeIntegerValueResult {
 message SetCalibrationApplianceNodeMeasurementFrameRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional CollectionObjectName measurement_reference_frame = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeMeasurementFrameResult {
@@ -194,6 +224,8 @@ message SetCalibrationApplianceNodeMeasurementFrameResult {
 message SetCalibrationApplianceNodeMeasurementOffsetTransformRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional Transform measurement_offset_transform = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeMeasurementOffsetTransformResult {
@@ -203,6 +235,8 @@ message SetCalibrationApplianceNodeMeasurementOffsetTransformResult {
 message SetCalibrationApplianceNodeMeasurementPointGroupRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional CollectionObjectName point_group_name = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeMeasurementPointGroupResult {
@@ -212,6 +246,8 @@ message SetCalibrationApplianceNodeMeasurementPointGroupResult {
 message SetCalibrationApplianceNodeMeasurementProfileRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional string measurement_profile = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeMeasurementProfileResult {
@@ -221,6 +257,8 @@ message SetCalibrationApplianceNodeMeasurementProfileResult {
 message SetCalibrationApplianceNodeMeasurementTargetRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional string measurement_target = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeMeasurementTargetResult {
@@ -231,6 +269,8 @@ message SetCalibrationApplianceNodeRealValueRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional int32 index_offset = 2;
   optional double real_value = 3;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 4;
 }
 
 message SetCalibrationApplianceNodeRealValueResult {
@@ -240,6 +280,8 @@ message SetCalibrationApplianceNodeRealValueResult {
 message SetCalibrationApplianceNodeTrappingNodeIdRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional int32 trapping_node_id = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message SetCalibrationApplianceNodeTrappingNodeIdResult {
@@ -248,6 +290,8 @@ message SetCalibrationApplianceNodeTrappingNodeIdResult {
 
 message SkipCalibrationApplianceNodeMeasurementRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 2;
 }
 
 message SkipCalibrationApplianceNodeMeasurementResult {
@@ -257,6 +301,8 @@ message SkipCalibrationApplianceNodeMeasurementResult {
 message UpdateCalibrationApplianceNodeDisplayRobotJointsRequest {
   optional CollectionObjectName calibration_appliance_node = 1;
   optional bool enable_display_robot_joint_updates = 2;
+  // Item alternative to calibration_appliance_node. Supply exactly one of the two fields.
+  optional CollectionItemName calibration_appliance_node_item = 3;
 }
 
 message UpdateCalibrationApplianceNodeDisplayRobotJointsResult {

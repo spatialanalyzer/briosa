@@ -17,7 +17,8 @@ internal static class SetCalibrationApplianceNodeRealValueOperation
         var index = request.HasIndexOffset ? request.IndexOffset : 0;
         var value = request.HasRealValue ? request.RealValue : 0d;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Index Offset", WorkerMpValueKind.WholeNumber,
                 new WorkerIntegerValue(index), "SetIntegerArg"),
             new WorkerMpInputArgument("Real Value", WorkerMpValueKind.FloatingPoint,

@@ -21,8 +21,10 @@ internal static class PipeRelationshipForceCutToFrameOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                        request.RelationshipItem, "relationship_item",
+                        request.RelationshipName, "relationship_name"), "SetCollectionObjectNameArg2"),
                 new("Pipe 1 - Force Cut to Frame?", WorkerMpValueKind.Logical,
                     new WorkerBooleanValue(!request.HasPipe1ForceCutToFrame || request.Pipe1ForceCutToFrame), "SetBoolArg"),
                 new("Pipe 1 - Frame Name", WorkerMpValueKind.CollectionObjectName,

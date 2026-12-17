@@ -16,7 +16,8 @@ internal static class SetCalibrationApplianceNodeInstrumentDwellTimeOperation
         ArgumentNullException.ThrowIfNull(request);
         var dwellTime = request.HasMeasurementDwellTime ? request.MeasurementDwellTime : 0d;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Measurement Dwell Time (Seconds)", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(dwellTime), "SetDoubleArg"));
     }
 

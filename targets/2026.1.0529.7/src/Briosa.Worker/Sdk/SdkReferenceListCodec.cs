@@ -66,40 +66,6 @@ internal static class SdkReferenceListCodec
             values => new WorkerCollectionItemNameListValue(values),
             out result);
 
-    public static bool TryParseObjectNameResult(
-        string collectionName,
-        string value,
-        out WorkerCollectionObjectNameValue? result)
-    {
-        var parts = value.Split(',', StringSplitOptions.None);
-        if (parts.Length >= 2 &&
-            SdkSpecializedValueCodec.TryParseObjectType(parts[1], out var objectType))
-        {
-            result = new WorkerCollectionObjectNameValue(collectionName, parts[0], objectType);
-            return true;
-        }
-
-        result = null;
-        return false;
-    }
-
-    public static bool TryParseItemNameResult(
-        string collectionName,
-        string value,
-        out WorkerCollectionItemNameValue? result)
-    {
-        var parts = value.Split(',', StringSplitOptions.None);
-        if (parts.Length >= 2 &&
-            SdkSpecializedValueCodec.TryParseItemType(parts[1], out var itemType))
-        {
-            result = new WorkerCollectionItemNameValue(collectionName, parts[0], itemType);
-            return true;
-        }
-
-        result = null;
-        return false;
-    }
-
     public static bool TryParseVectorGroupNames(
         object value,
         out WorkerCollectionVectorGroupNameListValue? result) =>

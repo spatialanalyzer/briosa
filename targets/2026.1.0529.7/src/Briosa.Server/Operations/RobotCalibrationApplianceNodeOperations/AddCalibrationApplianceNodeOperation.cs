@@ -15,7 +15,8 @@ internal static class AddCalibrationApplianceNodeOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNodeToAdd,
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeToAddItem, request.CalibrationApplianceNodeToAdd,
                 "Calibration Appliance Node to Add", "calibration_appliance_node_to_add"));
     }
 

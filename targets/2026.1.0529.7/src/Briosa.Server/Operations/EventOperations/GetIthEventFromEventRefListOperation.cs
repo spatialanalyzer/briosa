@@ -25,7 +25,7 @@ internal static class GetIthEventFromEventRefListOperation
                     CollectionItemNameMapper.RequiredList(request.EventList, "event_list"), "SetCollectionObjectNameRefListArg"),
                 new("Event Index", WorkerMpValueKind.WholeNumber, new WorkerIntegerValue(request.EventIndex), "SetIntegerArg")
             ],
-            [new("Resultant Item", WorkerMpValueKind.CollectionItemName, "GetCollectionObjectNameArg")]);
+            [new("Resultant Item", WorkerMpValueKind.CollectionItemName, "GetObjectNameArg", AllowAnyNameType: true)]);
     }
 
     public static Api.GetIthEventFromEventRefListResult CreateResult(SuccessfulOperationExecution completed) => new()

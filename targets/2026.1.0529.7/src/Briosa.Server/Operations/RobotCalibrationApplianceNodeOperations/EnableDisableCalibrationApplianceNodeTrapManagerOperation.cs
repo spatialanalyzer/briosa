@@ -16,7 +16,8 @@ internal static class EnableDisableCalibrationApplianceNodeTrapManagerOperation
         ArgumentNullException.ThrowIfNull(request);
         var enable = request.HasEnable ? request.Enable : true;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Enable(TRUE), Disable(FALSE)?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(enable), "SetBoolArg"));
     }

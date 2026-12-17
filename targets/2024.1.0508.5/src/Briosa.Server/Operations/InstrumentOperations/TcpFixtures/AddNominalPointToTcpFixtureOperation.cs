@@ -18,8 +18,9 @@ internal static class AddNominalPointToTcpFixtureOperation
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("TCP Fixture", WorkerMpValueKind.CollectionObjectName,
-                    CollectionObjectNameMapper.Required(request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2"),
+                new("TCP Fixture", WorkerMpValueKind.CollectionItemName,
+                    CollectionItemNameMapper.RequiredItemOrLegacyObject(request.TcpFixtureItem, "tcp_fixture_item",
+                        request.TcpFixture, "tcp_fixture"), "SetCollectionObjectNameArg2"),
                 new("Nominal Point Name", WorkerMpValueKind.Text,
                     new WorkerTextValue(request.NominalPointName), "SetStringArg"),
                 new("Nominal Point Location", WorkerMpValueKind.Vector,

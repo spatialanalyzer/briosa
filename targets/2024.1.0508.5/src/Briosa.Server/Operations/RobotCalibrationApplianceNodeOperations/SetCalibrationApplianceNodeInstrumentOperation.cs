@@ -18,7 +18,8 @@ internal static class SetCalibrationApplianceNodeInstrumentOperation
         var instrument = InstrumentIdMapper.Required(request.Instrument, "instrument");
 
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
                 instrument, "SetColInstIdArg"));
     }

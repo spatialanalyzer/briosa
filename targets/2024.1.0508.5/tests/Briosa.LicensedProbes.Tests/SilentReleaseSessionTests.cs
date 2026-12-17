@@ -96,7 +96,7 @@ public sealed class SilentReleaseSessionTests
         }, SilentReleaseShipped.SdkState(healthy).State);
 
         var info = SilentReleaseShipped.ServerInfo(healthy);
-        Assert.Equal(new Api.CompatibilityContract { Major = 4, Revision = 0 }, info.Compatibility);
+        Assert.Equal(new Api.CompatibilityContract { Major = 4, Revision = 1 }, info.Compatibility);
         Assert.Equal(ProbeTarget.SpatialAnalyzerTarget, info.Version.SpatialAnalyzerTarget);
         Assert.Equal(Api.ConfiguredSpatialAnalyzerInteractionMode.Silent, info.ConfiguredSpatialAnalyzerInteractionMode);
         Assert.Equal(Api.ConnectedSpatialAnalyzerVersionState.VerifiedMatch, info.ConnectedSpatialAnalyzerVersionState);
@@ -205,7 +205,7 @@ public sealed class SilentReleaseSessionTests
         ["no source revision"] = Info(static r => r.Version.SourceRevision = string.Empty),
         ["no contract"] = Info(static r => r.Compatibility = null),
         ["another contract major"] = Info(static r => r.Compatibility.Major = 3),
-        ["another contract revision"] = Info(static r => r.Compatibility.Revision = 1),
+        ["another contract revision"] = Info(static r => r.Compatibility.Revision = 0),
         ["configured mode unspecified"] = Info(static r => r.ConfiguredSpatialAnalyzerInteractionMode = 0),
         ["configured mode Unchanged"] = Info(static r => r.ConfiguredSpatialAnalyzerInteractionMode = Api.ConfiguredSpatialAnalyzerInteractionMode.Unchanged),
         ["configured mode Automatic"] = Info(static r => r.ConfiguredSpatialAnalyzerInteractionMode = Api.ConfiguredSpatialAnalyzerInteractionMode.Automatic),

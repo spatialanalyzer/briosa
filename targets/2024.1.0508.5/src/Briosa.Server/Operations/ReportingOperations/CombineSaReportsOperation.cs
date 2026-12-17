@@ -22,8 +22,10 @@ internal static class CombineSaReportsOperation
             new("SA Reports to Combine", WorkerMpValueKind.CollectionItemNameList,
                 CollectionItemNameMapper.RequiredList(request.SaReportsToCombine, "sa_reports_to_combine"),
                 "SetCollectionObjectNameRefListArg"),
-            new("Output SA Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.OutputSaReportName, "output_sa_report_name"),
+            new("Output SA Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.OutputSaReportItem, "output_sa_report_item",
+                    request.OutputSaReportName, "output_sa_report_name"),
                 "SetCollectionObjectNameArg2"),
             new("Show Report?", WorkerMpValueKind.Logical, new WorkerBooleanValue(request.ShowReport), "SetBoolArg")
         ], []);

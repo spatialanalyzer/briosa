@@ -576,7 +576,10 @@ public sealed class RequestValidationDetailTests(ITestOutputHelper output)
         var message = (IMessage)Activator.CreateInstance(descriptor.ClrType)!;
         foreach (var field in descriptor.Fields.InDeclarationOrder())
         {
-            if (field.IsMap || (field.RealContainingOneof is { } oneof && oneof.Fields[0] != field))
+            // Keep testing every original required-field path. The typed alternatives
+            // and conflicts are covered by ItemReferenceInputTests and TcpFixtureItemGrpcTests.
+            if (ItemReferenceInputs.SkipEncoding(field, useItem: false) ||
+                field.IsMap || (field.RealContainingOneof is { } oneof && oneof.Fields[0] != field))
             {
                 continue;
             }

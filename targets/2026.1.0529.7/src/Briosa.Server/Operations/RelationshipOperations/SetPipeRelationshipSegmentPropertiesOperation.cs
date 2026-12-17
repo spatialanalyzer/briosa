@@ -19,10 +19,12 @@ internal static class SetPipeRelationshipSegmentPropertiesOperation
     public static WorkerMpCommand CreateCommand(Api.SetPipeRelationshipSegmentPropertiesRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
+        var relationship = CollectionItemNameMapper.RequiredItemOrLegacyObject(
+            request.RelationshipItem, "relationship_item",
+            request.RelationshipName, "relationship_name");
         return new(Descriptor.OperationId, Descriptor.MpStep,
             [
-                new("Relationship Name", WorkerMpValueKind.CollectionObjectName, relationship, "SetCollectionObjectNameArg2"),
+                new("Relationship Name", WorkerMpValueKind.CollectionItemName, relationship, "SetCollectionObjectNameArg2"),
                 new("Pipe 1 - Inner Diameter", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(request.HasPipe1InnerDiameter ? request.Pipe1InnerDiameter : 0), "SetDoubleArg"),
                 new("Pipe 1 - Outer Diameter", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(request.HasPipe1OuterDiameter ? request.Pipe1OuterDiameter : 0), "SetDoubleArg"),
                 new("Pipe 1 - Cut Begin", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(request.HasPipe1CutBegin ? request.Pipe1CutBegin : 0), "SetDoubleArg"),

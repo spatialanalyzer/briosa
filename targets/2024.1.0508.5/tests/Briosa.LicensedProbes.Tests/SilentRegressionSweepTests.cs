@@ -381,12 +381,18 @@ public sealed partial class SilentRegressionSweepTests
     {
         var read = (await CallsAsync()).Single(static call => call.Request is Api.GetCollectionObjectNameVariableRequest);
 
-        var (typed, calls) = Execute(read, "Value", SdkGetter.DeliversBuffers("SILENTG", "SILENTPLANE,Plane,"));
-        Assert.Contains("GetCollectionObjectNameArg(\"Value\")", calls);
-        Assert.Equal(new WorkerCollectionObjectNameValue("SILENTG", "SILENTPLANE", WorkerObjectTypeValue.Plane), typed.ReadValue());
+        // The two-string getter can return true with a bare name (#619). The typed
+        // answer is a test value in the shape observed for the selector in #543.
+        var script = new SdkScript();
+        script.MethodGetters[("GetCollectionObjectNameArg", "Value")] = SdkGetter.DeliversBuffers("SILENTG", "SILENTPLANE");
+        script.MethodGetters[("GetObjectNameArg", "Value")] = SdkGetter.Delivers("SILENTG,SILENTPLANE,Plane,");
+        var command = SilentRegressionShipped.CreateCommand(read.Method, read.Request);
+        var (result, calls) = ProductionWorkerAdapterRecorder.Execute(command, script);
+        Assert.Equal(new WorkerCollectionObjectNameValue("SILENTG", "SILENTPLANE", WorkerObjectTypeValue.Plane),
+            Assert.Single(result.OutputValues).ReadValue());
+        Assert.Equal(["ExecuteStep()", "GetMPStepResult()", "GetObjectNameArg(\"Value\")"], calls.Skip(2));
 
-        // An answer without a type is refused, so a type in the result came from SpatialAnalyzer.
-        Assert.False(Execute(read, "Value", SdkGetter.DeliversBuffers("SILENTG", "SILENTPLANE")).Output.Retrieved);
+        Assert.False(Execute(read, "Value", SdkGetter.Delivers("SILENTG,SILENTPLANE,")).Output.Retrieved);
     }
 
     [Fact]

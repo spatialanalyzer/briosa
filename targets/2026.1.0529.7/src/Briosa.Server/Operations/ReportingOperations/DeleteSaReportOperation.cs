@@ -18,8 +18,10 @@ internal static class DeleteSaReportOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Report Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportName, "report_name"), "SetCollectionObjectNameArg2")], []);
+            [new("Report Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportItem, "report_item",
+                    request.ReportName, "report_name"), "SetCollectionObjectNameArg2")], []);
     }
 
     public static Api.DeleteSaReportResult CreateResult(SuccessfulOperationExecution completed) =>

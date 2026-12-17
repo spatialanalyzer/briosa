@@ -28,8 +28,10 @@ internal static class GetDimensionValueOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Dimension Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.DimensionName, "dimension_name"), "SetCollectionObjectNameArg2")],
+            [new("Dimension Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.DimensionItem, "dimension_item",
+                    request.DimensionName, "dimension_name"), "SetCollectionObjectNameArg2")],
             [
                 new("Dimensions Value", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Nominal Value Enabled?", WorkerMpValueKind.Logical, "GetBoolArg"),

@@ -2,6 +2,9 @@ namespace Briosa.Worker.Control;
 
 public static class WorkerControlProtocol
 {
+    // 29 reads typed single item names and distinguishes a stored Any from a
+    // concrete selection. It carries each single-name getter's failure reason.
+    // Reject older peers before they can execute a mutation.
     // 28 distinguishes a refused reference-list getter from an undecodable list.
     // A version 27 peer would reject these reasons after the step had run.
     // 27: VerifyExecution carries the exact target version and whether the host
@@ -9,7 +12,7 @@ public static class WorkerControlProtocol
     // version with the readiness probe and arms execution only when the identity
     // rule allows it. 26: the response budget is 1 MiB. A host and worker that
     // disagree on the version fail at Ready, before any command runs.
-    public const int CurrentVersion = 28;
+    public const int CurrentVersion = 29;
 
     /// <summary>
     /// The private request budget: the largest encoded frame the host may send

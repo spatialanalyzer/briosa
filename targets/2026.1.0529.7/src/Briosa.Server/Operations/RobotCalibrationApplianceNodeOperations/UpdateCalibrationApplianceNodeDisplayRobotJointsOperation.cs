@@ -16,7 +16,8 @@ internal static class UpdateCalibrationApplianceNodeDisplayRobotJointsOperation
         ArgumentNullException.ThrowIfNull(request);
         var enable = request.HasEnableDisplayRobotJointUpdates ? request.EnableDisplayRobotJointUpdates : true;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Enable Display Robot Joint Updates?", WorkerMpValueKind.Logical,
                 new WorkerBooleanValue(enable), "SetBoolArg"));
     }

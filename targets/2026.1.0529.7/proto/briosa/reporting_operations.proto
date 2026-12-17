@@ -137,6 +137,10 @@ message AddItemToSaReportAtLocationRequest {
   optional double horizontal_location = 4;
   optional double vertical_location = 5;
   optional bool show_report = 6;
+  // Item alternative to report_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_item = 7;
+  // Item alternative to item_name. Supply exactly one of the two fields.
+  optional CollectionItemName item = 8;
 }
 
 message AddItemToSaReportAtLocationResult {
@@ -175,6 +179,10 @@ message AppendItemsToSaReportRequest {
   repeated CollectionObjectName items_to_report = 2;
   optional bool show_report = 3;
   optional bool begin_on_new_page = 4;
+  // Item alternative to report_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_item = 5;
+  // Item list for items_to_report. Supply one nonempty list across the two fields.
+  repeated CollectionItemName report_items = 6;
 }
 
 message AppendItemsToSaReportResult {
@@ -225,6 +233,8 @@ message CombineSaReportsRequest {
   repeated CollectionItemName sa_reports_to_combine = 1;
   optional CollectionObjectName output_sa_report_name = 2;
   optional bool show_report = 3;
+  // Item alternative to output_sa_report_name. Supply exactly one of the two fields.
+  optional CollectionItemName output_sa_report_item = 4;
 }
 
 message CombineSaReportsResult {
@@ -267,6 +277,8 @@ message DefineReportTemplateResult {
 
 message DeleteChartRequest {
   optional CollectionObjectName chart_name = 1;
+  // Item alternative to chart_name. Supply exactly one of the two fields.
+  optional CollectionItemName chart_item = 2;
 }
 
 message DeleteChartResult {
@@ -299,6 +311,8 @@ message DeleteSaDocResult {
 
 message DeleteSaReportRequest {
   optional CollectionObjectName report_name = 1;
+  // Item alternative to report_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_item = 2;
 }
 
 message DeleteSaReportResult {
@@ -307,6 +321,8 @@ message DeleteSaReportResult {
 
 message DeleteSaReportTemplateRequest {
   optional CollectionObjectName report_template_name = 1;
+  // Item alternative to report_template_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_template_item = 2;
 }
 
 message DeleteSaReportTemplateResult {
@@ -333,6 +349,8 @@ message GenerateStandardHtmlReportResult {
 
 message GenerateUpdateTemplatedReportRequest {
   optional CollectionObjectName report_template = 1;
+  // Item alternative to report_template. Supply exactly one of the two fields.
+  optional CollectionItemName report_template_item = 2;
 }
 
 message GenerateUpdateTemplatedReportResult {
@@ -403,6 +421,10 @@ message MakeNewSaReportRequest {
   optional CollectionObjectName new_sa_report_name = 1;
   // Optional in the MP editor; the existing API presence and omission behavior is unchanged.
   optional CollectionObjectName sa_report_template = 2;
+  // Item alternative to new_sa_report_name. Supply exactly one of the two fields.
+  optional CollectionItemName new_sa_report_item = 3;
+  // Optional item alternative to sa_report_template. Omit both to skip this argument.
+  optional CollectionItemName sa_report_template_item = 4;
 }
 
 message MakeNewSaReportResult {
@@ -470,6 +492,8 @@ message OutputSaReportToExcelRequest {
   optional CollectionObjectName report_name = 1;
   optional FileReference file_name = 2;
   optional bool show_file = 3;
+  // Item alternative to report_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_item = 4;
 }
 
 message OutputSaReportToExcelResult {
@@ -480,6 +504,8 @@ message OutputSaReportToPdfRequest {
   optional CollectionObjectName report_name = 1;
   optional FileReference file_name = 2;
   optional bool show_pdf = 3;
+  // Item alternative to report_name. Supply exactly one of the two fields.
+  optional CollectionItemName report_item = 4;
 }
 
 message OutputSaReportToPdfResult {
@@ -491,6 +517,8 @@ message QuickReportRequest {
   // Optional in the MP editor; the existing API presence and omission behavior is unchanged.
   optional string report_name = 2;
   optional bool open_report = 3;
+  // Item alternative to item_name. Supply exactly one of the two fields.
+  optional CollectionItemName item = 4;
 }
 
 message QuickReportResult {
@@ -656,6 +684,8 @@ message SetPointGroupReportOptionsResult {
 message SetRelationshipReportOptionsRequest {
   optional CollectionObjectName relationship_name = 1;
   optional PointDeltaReportOptions report_options = 2;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 3;
 }
 
 message SetRelationshipReportOptionsResult {

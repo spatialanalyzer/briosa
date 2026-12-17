@@ -323,7 +323,8 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
         WorkerMpOutputArgument argument) =>
         SdkTypedObjectNameCodec.Selects(argument)
             ? GetTypedObjectName(sdk, argument)
-            : !HasExpectedBinding(argument.SdkBinding, ExpectedGetter(argument.Kind))
+            : argument.Kind == WorkerMpValueKind.CollectionItemName ||
+                !HasExpectedBinding(argument.SdkBinding, ExpectedGetter(argument.Kind))
             ? new WorkerUnavailableOutput(argument.Name, argument.Kind)
             : argument.Kind switch
             {
@@ -347,8 +348,6 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
                 WorkerMpValueKind.CollectionName => GetNamedString(
                     sdk.GetCollectionNameArg,
                     argument),
-                WorkerMpValueKind.CollectionItemName =>
-                    GetCollectionItemName(sdk, argument),
                 WorkerMpValueKind.CollectionItemNameList =>
                     GetCollectionItemNameList(sdk, argument),
                 WorkerMpValueKind.CollectionObjectName =>
@@ -751,95 +750,27 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
                 : null);
     }
 
-    private static WorkerMpOutputValue GetCollectionItemName(
-        ISpatialAnalyzerSdkCalls sdk,
-        WorkerMpOutputArgument argument)
-    {
-        var collectionName = string.Empty;
-        var itemName = string.Empty;
-        var retrieved = sdk.GetCollectionObjectNameArg(
-            argument.Name,
-            ref collectionName,
-            ref itemName);
-        WorkerCollectionItemNameValue? parsed = null;
-        retrieved = retrieved &&
-            SdkReferenceListCodec.TryParseItemNameResult(
-                collectionName,
-                itemName,
-                out parsed);
-        return WorkerMpOutputValue.FromRetrieval(
-            argument.Name, argument.Kind, retrieved,
-            retrieved ? parsed : null);
-    }
-
     private static WorkerMpOutputValue GetCollectionObjectName(
         ISpatialAnalyzerSdkCalls sdk,
         WorkerMpOutputArgument argument)
     {
-        var collectionName = string.Empty;
-        var objectName = string.Empty;
-        var retrieved = sdk.GetCollectionObjectNameArg(
-            argument.Name,
-            ref collectionName,
-            ref objectName);
-        if (!retrieved)
-        {
-            return new WorkerUnavailableOutput(argument.Name, argument.Kind, diagnosticCode: "sdk-output-getter-rejected");
-        }
-
-        WorkerCollectionObjectNameValue? parsed = null;
-        retrieved = SdkReferenceListCodec.TryParseObjectNameResult(
-            collectionName,
-            objectName,
-            out parsed);
-        if (!retrieved &&
-            argument.ObjectTypeWhenOmitted is { } objectType &&
-            !string.IsNullOrWhiteSpace(collectionName) &&
-            !string.IsNullOrWhiteSpace(objectName) &&
-            !objectName.Contains(',', StringComparison.Ordinal))
-        {
-            parsed = new WorkerCollectionObjectNameValue(
-                collectionName,
-                objectName,
-                objectType);
-            retrieved = true;
-        }
-
-        return WorkerMpOutputValue.FromRetrieval(
-            argument.Name, argument.Kind, retrieved,
-            retrieved ? parsed : null, diagnosticCode: retrieved
-                ? null
-                : CollectionObjectNameDiagnostic(collectionName, objectName));
+        var collection = string.Empty;
+        var name = string.Empty;
+        return sdk.GetCollectionObjectNameArg(argument.Name, ref collection, ref name)
+            ? SdkTypedObjectNameCodec.DecodeSplitObject(argument, collection, name)
+            : new WorkerUnavailableOutput(argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.NameGetterRejected);
     }
 
-    // Reads one object with the getter that answers with the object's own type. A refused or
-    // undecodable answer is final: the two-string getter is not tried in its place.
+    // A refusal or unreadable answer is final. Never issue a second getter.
     private static WorkerMpOutputValue GetTypedObjectName(
         ISpatialAnalyzerSdkCalls sdk,
         WorkerMpOutputArgument argument)
     {
         var answer = string.Empty;
-        if (!sdk.GetObjectNameArg(argument.Name, ref answer))
-        {
-            return new WorkerUnavailableOutput(argument.Name, argument.Kind, diagnosticCode: "sdk-output-getter-rejected");
-        }
-
-        var retrieved = SdkTypedObjectNameCodec.TryParse(answer, out var parsed, out var diagnosticCode);
-        return WorkerMpOutputValue.FromRetrieval(
-            argument.Name, argument.Kind, retrieved,
-            retrieved ? parsed : null, diagnosticCode: diagnosticCode);
+        return sdk.GetObjectNameArg(argument.Name, ref answer)
+            ? SdkTypedObjectNameCodec.Decode(argument, answer)
+            : new WorkerUnavailableOutput(argument.Name, argument.Kind, reason: WorkerUnavailableOutputReason.NameGetterRejected);
     }
-
-    private static string CollectionObjectNameDiagnostic(
-        string collectionName,
-        string objectName) =>
-        string.IsNullOrWhiteSpace(collectionName)
-            ? "sdk-output-collection-object-collection-missing"
-            : string.IsNullOrWhiteSpace(objectName)
-                ? "sdk-output-collection-object-name-missing"
-                : !objectName.Contains(',', StringComparison.Ordinal)
-                    ? "sdk-output-collection-object-type-omitted"
-                    : "sdk-output-collection-object-type-unrecognized";
 
     private static WorkerMpOutputValue GetNamedString(
         NamedStringGetter getter,
@@ -1021,7 +952,6 @@ internal sealed partial class SpatialAnalyzerSdkAdapter : ISpatialAnalyzerSdk
             WorkerMpValueKind.CollectionInstrumentIdList => "GetColInstIdRefListArg",
             WorkerMpValueKind.CollectionMachineId => "GetColMachineIdArg",
             WorkerMpValueKind.CollectionName => "GetCollectionNameArg",
-            WorkerMpValueKind.CollectionItemName => "GetCollectionObjectNameArg",
             WorkerMpValueKind.CollectionItemNameList => "GetCollectionObjectNameRefListArg",
             WorkerMpValueKind.CollectionObjectName => "GetCollectionObjectNameArg",
             WorkerMpValueKind.CollectionObjectNameList => "GetCollectionObjectNameRefListArg",

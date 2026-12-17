@@ -1,5 +1,5 @@
 {
-  "description": "Reviewed deviations between implemented SA 2026 bindings and the committed exact-target inventory, checked by ExactTargetEvidenceCrossCheckTests (#272). Each entry suppresses exactly one finding (command, argument, implemented binding, kind); stale entries fail the test.",
+  "description": "Reviewed deviations from the SA 2026 inventory. Each entry covers one finding. Each family pins the count of findings for a documented adapter rule. Unreviewed, stale and overlapping entries fail the cross-check.",
   "spatial_analyzer_target": "2026.1.0529.7",
   "reviewed": [
     {
@@ -71,16 +71,18 @@
       "argument": "Collection Object Name",
       "binding": "GetCollectionObjectNameArg",
       "kind": "getter-direction",
-      "rationale": "Evidence-less getter: exact-target evidence records this name only as an input setter and no output. The operation reads the updated value back by the same name with GetCollectionObjectNameArg. No licensed observation; at-risk.",
-      "provenance": "inventory/sa/2026.1.0529.7/inventory.json: Make a Collection Object Name - Ensure Unique sdk_order 0 (setter only, getter not_observed); #227; #272 seed."
-    },
+      "rationale": "The 2026.1.0529.7 signature records this name as an input only. The operation reads the updated name with GetCollectionObjectNameArg. Probe 13 retrieved a changed name. That check did not establish an embedded type.",
+      "provenance": "inventory/sa/2026.1.0529.7/inventory.json: Make a Collection Object Name - Ensure Unique sdk_order 0 (setter only, getter not_observed); #227; #272 seed. See docs/testing/evidence/probe-277-2026.1.0529.7-2026-10-07.md, probe 13."
+    }
+  ],
+  "reviewed_families": [
     {
-      "command": "Make a Collection Object Name - Runtime Select",
-      "argument": "Resultant Collection Object Name",
-      "binding": "GetObjectNameArg",
       "kind": "getter-method",
-      "rationale": "The inventory names GetCollectionObjectNameArg for this output. No licensed 2026 run has read this output with either getter. On SA 2024.1.0508.5 the same output came back from GetCollectionObjectNameArg without its object type and from GetObjectNameArg with it (#543). The committed 2026 interop exposes GetObjectNameArg with the same signature, and the operation uses it so that the type is read from the SDK and never assumed from the requested filter. An answer in any other shape fails after the completed step. Only this output changes getter. No licensed 2026 observation; at-risk.",
-      "provenance": "inventory/sa/2026.1.0529.7/inventory.json: Make a Collection Object Name - Runtime Select sdk_order 2; bindings/sa/2026.1.0529.7/registry.json: GetObjectNameArg (interop_only); interop/SpatialAnalyzer/2026.1.0529.7/Briosa.SpatialAnalyzer.Interop.PublicApi.txt: GetObjectNameArg; #543; 2024 EvidenceDeviations.json counterpart; docs/operations/runtime-selected-object-name.md."
+      "binding": "GetObjectNameArg",
+      "evidence_method": "GetCollectionObjectNameArg",
+      "finding_count": 15,
+      "rationale": "The SDK signature describes the split getter, which can return a bare name. These 15 single outputs need a type from the answer itself. Read the collection, name and exact object or item literal together once. Refuse an incomplete answer without another call. On this release the typed selector succeeded in session 6. In #619 the split getter omitted the variable type. The corrected variable and other changed reads still need licensed verification.",
+      "provenance": "inventory/sa/2026.1.0529.7/inventory.json; interop/SpatialAnalyzer/2026.1.0529.7/Briosa.SpatialAnalyzer.Interop.PublicApi.txt; #543, #619, #626; docs/development/single-name-outputs.md and ExactTargetEvidenceCrossCheckTests.TypedObjectGetter.cs list each output."
     }
   ]
 }

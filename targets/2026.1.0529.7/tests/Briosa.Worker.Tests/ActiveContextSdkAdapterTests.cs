@@ -71,7 +71,7 @@ public sealed partial class SpatialAnalyzerSdkAdapterTests
     [Fact]
     public void GetWorkingFramePropertiesUsesExactTargetGetterOrder()
     {
-        using var calls = new RecordingSdkCalls();
+        using var calls = new RecordingSdkCalls { SplitNameAnswer = "Object,Point Group," };
         using var adapter = new SpatialAnalyzerSdkAdapter(calls);
         var command = new WorkerMpCommand(
             "utility_operations.get_working_frame_properties",

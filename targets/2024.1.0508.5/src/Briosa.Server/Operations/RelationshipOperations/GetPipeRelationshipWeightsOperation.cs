@@ -29,9 +29,11 @@ internal static class GetPipeRelationshipWeightsOperation
     public static WorkerMpCommand CreateCommand(Api.GetPipeRelationshipWeightsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
+        var relationship = CollectionItemNameMapper.RequiredItemOrLegacyObject(
+            request.RelationshipItem, "relationship_item",
+            request.RelationshipName, "relationship_name");
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Relationship Name", WorkerMpValueKind.CollectionObjectName, relationship, "SetCollectionObjectNameArg2")],
+            [new("Relationship Name", WorkerMpValueKind.CollectionItemName, relationship, "SetCollectionObjectNameArg2")],
             [
                 new("Overall Weight", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Axis Offset", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),

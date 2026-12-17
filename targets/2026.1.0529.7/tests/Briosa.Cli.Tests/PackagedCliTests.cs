@@ -77,12 +77,13 @@ public sealed class PackagedCliTests
 
     public static TheoryData<string, uint, uint> EarlierReleases() => new()
     {
-        // A release before Server 0.14.0 at each compatibility major and revision one declared
+        // Older majors and the last development package before the item fields.
         { "0.8.0", 1u, 0u },
         { "0.9.2", 2u, 0u },
         { "0.10.0", 3u, 0u },
         { "0.10.2", 3u, 2u },
-        { "0.13.1", 3u, 3u }
+        { "0.13.1", 3u, 3u },
+        { "0.14.0-dev.2", 4u, 0u }
     };
 
     [PackagedCliTheory]
@@ -92,6 +93,7 @@ public sealed class PackagedCliTests
         await using var server = await FakeBriosaServer.StartAsync();
         server.ServerInfo = ServerCompatibilityTests.Release(version, major, revision);
         var profile = PackagedProfile.Claim();
+        var problem = major == 4 ? "server-compatibility-revision-unsupported" : Wire.UnsupportedMajorCode;
         // A read, a call, and a lifecycle read and change of each grant, each with what
         // would let it send its request to a server the CLI works with.
         string[][] commands =
@@ -111,7 +113,7 @@ public sealed class PackagedCliTests
 
             Assert.Equal(5, run.ExitCode);
             Assert.Equal("server_incompatible", run.Envelope["outcome"]!.GetValue<string>());
-            Assert.Equal(Wire.UnsupportedMajorCode, run.Envelope["failure"]!["diagnostic_code"]!.GetValue<string>());
+            Assert.Equal(problem, run.Envelope["failure"]!["diagnostic_code"]!.GetValue<string>());
             Assert.Equal(ServerCompatibilityTests.GetServerInfo, run.Envelope["transport"]!["method"]!.GetValue<string>());
             Assert.Empty(run.Envelope["warnings"]!.AsArray());
             Assert.Equal([Wire.IncompatibleServerGuidance],
@@ -141,7 +143,7 @@ public sealed class PackagedCliTests
 
             Assert.True(result.IsError);
             Assert.Equal("server_incompatible", result.Structured["outcome"]!.GetValue<string>());
-            Assert.Equal(Wire.UnsupportedMajorCode, result.Structured["failure"]!["diagnostic_code"]!.GetValue<string>());
+            Assert.Equal(problem, result.Structured["failure"]!["diagnostic_code"]!.GetValue<string>());
             Assert.False(result.Structured["mcp"]!["do_not_retry"]!.GetValue<bool>());
             Assert.Null(result.Session["attachment_id"]);
             if (tool == "briosa_query")
@@ -153,7 +155,7 @@ public sealed class PackagedCliTests
 
         Assert.Equal(0, await mcp.CloseAsync());
         mcp.AssertStandardError(tools.Select(entry =>
-            "briosa-cli mcp: " + entry.Tool + ": server_incompatible (" + Wire.UnsupportedMajorCode + ")").ToArray());
+            "briosa-cli mcp: " + entry.Tool + ": server_incompatible (" + problem + ")").ToArray());
         // One discovery read for each command and each tool call, and nothing else.
         Assert.Equal(Enumerable.Repeat(ServerCompatibilityTests.GetServerInfo, commands.Length + tools.Length),
             server.Calls.Select(call => call.Path));
@@ -163,8 +165,8 @@ public sealed class PackagedCliTests
     public static TheoryData<string, uint> SupportedReleases() => new()
     {
         // Server 0.14.0, and later revisions of the compatibility major it declares
-        { "0.14.0", 0u },
-        { "0.14.1", 1u },
+        { "0.14.0", 1u },
+        { "0.14.1", 2u },
         { "0.99.0", uint.MaxValue }
     };
 
@@ -561,12 +563,14 @@ internal static class PackagedChecks
 {
     /// <summary>
     /// The fake server's identity as it states it, every member, at its endpoint. It is
-    /// verified, and the CLI works with it, only at the compatibility major this build needs.
+    /// verified, and the CLI works with it, only on major 4 at revision 1 or later.
     /// </summary>
     public static void AssertServer(JsonObject envelope, FakeBriosaServer server)
     {
         var info = server.ServerInfo;
-        var supported = info.Compatibility.Major == Wire.CompatibilityMajor;
+        var rightMajor = info.Compatibility.Major == Wire.CompatibilityMajor;
+        var supported = rightMajor && info.Compatibility.Revision >= 1;
+        var problem = rightMajor ? "server-compatibility-revision-unsupported" : Wire.UnsupportedMajorCode;
         var expected = new JsonObject
         {
             ["briosa_version"] = info.Version.BriosaVersion,
@@ -582,7 +586,7 @@ internal static class PackagedChecks
             ["expected_spatial_analyzer_target"] = Wire.Target,
             ["expected_compatibility_major"] = Wire.CompatibilityMajor,
             ["verified"] = supported,
-            ["verification_problems"] = supported ? new JsonArray() : new JsonArray((JsonNode)Wire.UnsupportedMajorCode),
+            ["verification_problems"] = supported ? new JsonArray() : new JsonArray((JsonNode)problem),
             ["execution_supported"] = supported
         };
         Assert.Equal(expected.ToJsonString(), envelope["server"]?.ToJsonString());

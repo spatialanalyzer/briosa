@@ -31,16 +31,18 @@ internal static class GetPipeRelationshipPropertiesOperation
     public static WorkerMpCommand CreateCommand(Api.GetPipeRelationshipPropertiesRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var relationship = CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name");
+        var relationship = CollectionItemNameMapper.RequiredItemOrLegacyObject(
+            request.RelationshipItem, "relationship_item",
+            request.RelationshipName, "relationship_name");
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Relationship Name", WorkerMpValueKind.CollectionObjectName, relationship, "SetCollectionObjectNameArg2")],
+            [new("Relationship Name", WorkerMpValueKind.CollectionItemName, relationship, "SetCollectionObjectNameArg2")],
             [
-                new("Pipe 1 - Object Name", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg"),
+                new("Pipe 1 - Object Name", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg"),
                 new("Pipe 1 - Inner Diameter", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Pipe 1 - Outer Diameter", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Pipe 1 - Cut Begin", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Pipe 1 - Cut End", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
-                new("Pipe 2 - Object Name", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg"),
+                new("Pipe 2 - Object Name", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg"),
                 new("Pipe 2 - Inner Diameter", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Pipe 2 - Outer Diameter", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),
                 new("Pipe 2 - Cut Begin", WorkerMpValueKind.FloatingPoint, "GetDoubleArg"),

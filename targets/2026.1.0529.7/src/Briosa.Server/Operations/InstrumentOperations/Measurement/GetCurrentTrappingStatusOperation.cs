@@ -27,7 +27,7 @@ internal static class GetCurrentTrappingStatusOperation
         [
             new("Trapping Active?", WorkerMpValueKind.Logical, "GetBoolArg"),
             new("Relationship / Feature Check Name", WorkerMpValueKind.CollectionItemName,
-                "GetCollectionObjectNameArg"),
+                "GetObjectNameArg", AllowAnyNameType: true),
             new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId, "GetColInstIdArg")
         ]);
     }

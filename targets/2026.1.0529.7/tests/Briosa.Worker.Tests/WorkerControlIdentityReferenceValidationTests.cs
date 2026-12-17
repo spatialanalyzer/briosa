@@ -51,6 +51,27 @@ public sealed class WorkerControlIdentityReferenceValidationTests
     }
 
     [Fact]
+    public void ContradictoryNameOptionsNeverReachTheWorker()
+    {
+        foreach (var output in new WorkerMpOutputArgument[]
+        {
+            new("Item", WorkerMpValueKind.CollectionItemName),
+            new("Item", WorkerMpValueKind.CollectionItemName, "GetCollectionObjectNameArg"),
+            new("Item", WorkerMpValueKind.CollectionItemName, "GetObjectNameArg", WorkerObjectTypeValue.Frame),
+            new("Object", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg", WorkerObjectTypeValue.Any),
+            new("Object", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg", AllowAnyNameType: true),
+            new("Text", WorkerMpValueKind.Text, "GetObjectNameArg", AllowAnyNameType: true)
+        })
+        {
+            using var stream = new MemoryStream();
+            using var channel = new WorkerControlChannel(stream, leaveOpen: true);
+            var message = WorkerControlMessage.Execute(Guid.NewGuid(), new WorkerMpCommand("operation", "Step", [], [output]));
+            Assert.Throws<WorkerMessageRejectedException>(() => channel.Send(message));
+            Assert.Equal(0, stream.Length);
+        }
+    }
+
+    [Fact]
     public void EmptyReferenceListsRemainValidInputs()
     {
         using var stream = new MemoryStream();

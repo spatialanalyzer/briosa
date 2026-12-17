@@ -469,6 +469,24 @@ try {
     # workflow commands such as ::error:: from the log.
     Import-Module (Join-Path $PSScriptRoot 'WorkflowYaml.psm1') -Force
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
+    $workflow = ConvertFrom-WorkflowYaml -Path (Join-Path $repositoryRoot '.github/workflows/retained-client-compatibility.yml')
+    $verify = @($workflow.jobs.conformance.steps | Where-Object { $_['name'] -ceq 'Verify and exercise package' })[0]
+    if ($verify.env.CLIENT_CONTRACT_MAJOR -cne '${{ matrix.requiredContract.major }}' -or
+        $verify.env.CLIENT_MINIMUM_REVISION -cne '${{ matrix.requiredContract.minimumRevision }}' -or
+        -not $verify.run.Contains('$arguments += Get-ClientContractArguments -Major $env:CLIENT_CONTRACT_MAJOR -MinimumRevision $env:CLIENT_MINIMUM_REVISION')) {
+        throw 'Pass the tested client contract from the matrix to the fixture.'
+    }
+    $legacy = Get-ClientContractArguments -Major 4 -MinimumRevision '0'
+    if ($legacy.Count -ne 1 -or $legacy.RequiredContractMajor -ne 4) {
+        throw 'A revision-zero fixture must receive only the major.'
+    }
+    foreach ($revision in @(1, 3)) {
+        $argsForFixture = Get-ClientContractArguments -Major 4 -MinimumRevision "$revision"
+        if ($argsForFixture.RequiredContractMajor -ne 4 -or $argsForFixture.MinimumContractRevision -ne $revision) {
+            throw 'The fixture must receive the client minimum revision.'
+        }
+    }
+
     $soakWorkflow = ConvertFrom-WorkflowYaml -Path (Join-Path $repositoryRoot '.github/workflows/conformance-soak.yml')
     $stepRoot = Join-Path $temporary 'soak-steps'
     $null = New-Item -ItemType Directory -Path $stepRoot

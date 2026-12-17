@@ -66,7 +66,7 @@ public sealed class TypedInstrumentConstructionUtilityOperationTests
             Instrument = instrument, PointMeasuredDirectly = point, PointMeasuredThroughMirror = point
         });
         Assert.True(twoPoints.InputArguments[4].RequireValue<WorkerBooleanValue>().Value);
-        Assert.Equal("GetCollectionObjectNameArg", Assert.Single(twoPoints.OutputArguments).SdkBinding);
+        Assert.Equal("GetObjectNameArg", Assert.Single(twoPoints.OutputArguments).SdkBinding);
         Assert.Throws<RequestFieldViolation>(() => ConstructMirrorFromTwoPointsOperation.CreateCommand(new()
             { Instrument = instrument, PointMeasuredDirectly = point }));
 

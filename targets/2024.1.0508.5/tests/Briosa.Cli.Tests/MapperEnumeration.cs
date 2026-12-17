@@ -19,9 +19,10 @@ internal static class MapperEnumeration
     /// <summary>The input domains this enumeration does not cover exhaustively.</summary>
     public const string Limits =
         "Worker diagnostic codes: every code the mapper writes or falls back to, one ordinary code, and one the " +
-        "mapper must replace, not every string. MP result codes: a sample of nine. Operations: six representative " +
-        "ones (no outputs, several outputs, nested and dotted output names, repeated output names, and one whose MP " +
-        "code 4 is a failure); AllOperationsGenuineResponseTests covers the completed paths of every operation. " +
+        "mapper must replace, not every string. MP result codes: a sample of nine. Operations: eight representative " +
+        "ones (no outputs, several outputs, nested and dotted output names, repeated output names, single object and " +
+        "item names, and one whose MP code 4 is a failure). AllOperationsGenuineResponseTests covers the completed " +
+        "paths of every operation. " +
         "Worker generations: 0 and 3. Policy denials: the server's own rules from its denial factory, over every " +
         "profile, every risk flag, and with and without a request option; the caller rules from the real policy with " +
         "this CLI's restriction, over every operation and reviewed request option; a denial is not crossed with " +
@@ -53,6 +54,8 @@ internal static class MapperEnumeration
         GenuineResponses.Operation("relationship_operations.get_relationship_status"),
         GenuineResponses.Operation("gdt_operations.get_gdt_options"),
         GenuineResponses.Operation("instrument_operations.get_observation_info"),
+        GenuineResponses.Operation("variables.get_collection_object_name_variable"),
+        GenuineResponses.Operation("event_operations.get_ith_event_from_event_ref_list"),
         GenuineResponses.Operation(GenuineResponses.PartialSuccessFailures.Order(StringComparer.Ordinal).First())
     ];
 
@@ -199,7 +202,7 @@ internal static class MapperEnumeration
     }
 
     // The outputs a worker can return after MP code 2 or 4: all retrieved, each
-    // unavailable reason on the first, last, or every output, and outputs that do
+    // applicable reason on the first, last, or every output, and outputs that do
     // not match the operation's contracts.
     private static IEnumerable<(string Label, IReadOnlyList<WorkerMpOutputValue> Outputs)> OutputVariants(GenuineOperation operation)
     {
@@ -215,9 +218,30 @@ internal static class MapperEnumeration
 
         foreach (var reason in Enum.GetValues<WorkerUnavailableOutputReason>())
         {
-            yield return ($"first-unavailable-{reason}", [GenuineResponses.Unavailable(contracts[0], reason), .. retrieved.Skip(1)]);
-            yield return ($"last-unavailable-{reason}", [.. retrieved.SkipLast(1), GenuineResponses.Unavailable(contracts[^1], reason)]);
-            yield return ($"all-unavailable-{reason}", contracts.Select(contract => GenuineResponses.Unavailable(contract, reason)).ToArray());
+            // The control channel rejects name-specific reasons on other kinds.
+            bool Applies(GenuineContract contract) => reason switch
+            {
+                WorkerUnavailableOutputReason.NameGetterRejected or WorkerUnavailableOutputReason.NameCollectionMissing
+                    or WorkerUnavailableOutputReason.NameMissing or WorkerUnavailableOutputReason.NameTypeOmitted
+                    or WorkerUnavailableOutputReason.NameTypeUnrecognized =>
+                        contract.Kind is WorkerMpValueKind.CollectionObjectName or WorkerMpValueKind.CollectionItemName,
+                _ => true
+            };
+
+            if (Applies(contracts[0]))
+            {
+                yield return ($"first-unavailable-{reason}", [GenuineResponses.Unavailable(contracts[0], reason), .. retrieved.Skip(1)]);
+            }
+
+            if (Applies(contracts[^1]))
+            {
+                yield return ($"last-unavailable-{reason}", [.. retrieved.SkipLast(1), GenuineResponses.Unavailable(contracts[^1], reason)]);
+            }
+
+            if (contracts.All(Applies))
+            {
+                yield return ($"all-unavailable-{reason}", contracts.Select(contract => GenuineResponses.Unavailable(contract, reason)).ToArray());
+            }
         }
 
         yield return ("missing-last", retrieved.SkipLast(1).ToArray());

@@ -1017,7 +1017,7 @@ public sealed class GrpcOperationOutcomeMapperTests
     // Sends the result as the production worker host does: the channel rejects
     // an unencodable result before writing any bytes, and WorkerExecutionDelivery
     // supplies the bounded replacement that crosses the channel instead.
-    private static WorkerExecutionResponse ThroughBoundedDelivery(WorkerMpExecutionResult execution)
+    internal static WorkerExecutionResponse ThroughBoundedDelivery(WorkerMpExecutionResult execution)
     {
         var correlationId = Guid.NewGuid();
         var response = new WorkerExecutionResponse(

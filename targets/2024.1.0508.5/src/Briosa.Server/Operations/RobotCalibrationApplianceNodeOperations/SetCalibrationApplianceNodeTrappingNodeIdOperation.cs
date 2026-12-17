@@ -16,7 +16,8 @@ internal static class SetCalibrationApplianceNodeTrappingNodeIdOperation
         ArgumentNullException.ThrowIfNull(request);
         var nodeId = request.HasTrappingNodeId ? request.TrappingNodeId : 0;
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Trapping Node ID", WorkerMpValueKind.WholeNumber,
                 new WorkerIntegerValue(nodeId), "SetIntegerArg"));
     }

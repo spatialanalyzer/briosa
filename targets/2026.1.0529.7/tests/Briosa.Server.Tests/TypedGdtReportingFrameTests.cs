@@ -24,7 +24,7 @@ public sealed class TypedGdtReportingFrameTests
         var get = await client.GetFeatureCheckReportingFrameAsync(new() { FeatureCheck = featureCheck },
             deadline: DateTime.UtcNow.AddSeconds(20));
         Assert.Equal(Api.ObjectType.Frame, get.ReportingFrame.ObjectType);
-        Assert.Equal("GetCollectionObjectNameArg", worker.Commands[0].OutputArguments[0].SdkBinding);
+        Assert.Equal("GetObjectNameArg", worker.Commands[0].OutputArguments[0].SdkBinding);
 
         var set = await client.SetFeatureCheckReportingFrameAsync(new()
         {

@@ -16,7 +16,8 @@ internal static class SetCalibrationApplianceNodeMeasurementOffsetTransformOpera
     {
         ArgumentNullException.ThrowIfNull(request);
         return CalibrationApplianceNodeOperation.MutatingCommand(Descriptor,
-            CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
             new WorkerMpInputArgument("Measurement Offset Transform", WorkerMpValueKind.Transform,
                 TransformMapper.Required(request.MeasurementOffsetTransform, "measurement_offset_transform"), "SetTransformArg"));
     }

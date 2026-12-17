@@ -30,6 +30,16 @@ internal static class CalibrationApplianceNodeOperation
         new(mpArgumentName, WorkerMpValueKind.CollectionObjectName,
             CollectionObjectNameMapper.Required(node, requestFieldName), "SetCollectionObjectNameArg2");
 
+    public static WorkerMpInputArgument NodeItemArgument(
+        Api.CollectionItemName? item,
+        Api.CollectionObjectName? legacy,
+        string mpArgumentName = "Calibration Appliance Node",
+        string requestFieldName = "calibration_appliance_node") =>
+        new(mpArgumentName, WorkerMpValueKind.CollectionItemName,
+            CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                item, requestFieldName + "_item", legacy, requestFieldName),
+            "SetCollectionObjectNameArg2");
+
     public static WorkerMpInputArgument CollectionObjectArgument(
         string mpArgumentName,
         Api.CollectionObjectName? value,

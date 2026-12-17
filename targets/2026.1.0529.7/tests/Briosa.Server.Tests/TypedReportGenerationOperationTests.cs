@@ -55,7 +55,7 @@ public sealed class TypedReportGenerationOperationTests
         Assert.Equal("Template", GenerateUpdateTemplatedReportOperation.CreateCommand(new()
         {
             ReportTemplate = Object("Template")
-        }).InputArguments[0].RequireValue<WorkerCollectionObjectNameValue>().ObjectName);
+        }).InputArguments[0].RequireValue<WorkerCollectionItemNameValue>().ItemName);
 
         Assert.Throws<RequestFieldViolation>(() => HtmlDisplayBoardOperation.CreateCommand(new()));
         var board = HtmlDisplayBoardOperation.CreateCommand(new() { InputHtmlFile = File("board.html") });

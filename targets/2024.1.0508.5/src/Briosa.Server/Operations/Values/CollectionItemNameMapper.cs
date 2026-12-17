@@ -35,6 +35,51 @@ internal static class CollectionItemNameMapper
         return ToWorker(value, fieldName, itemTypeWhenOmitted);
     }
 
+    // A 4.0 object field and its 4.1 item alternative name one MP input.
+    // Convert a known legacy choice by name. Plane is object 17 but item 26.
+    public static WorkerCollectionItemNameValue RequiredItemOrLegacyObject(
+        Api.CollectionItemName? item, string itemField,
+        Api.CollectionObjectName? legacy, string legacyField)
+    {
+        if (item is not null)
+        {
+            if (legacy is not null)
+            {
+                throw new ArgumentException("Supply only one encoding of the reference.", nameof(item));
+            }
+
+            return Required(item, itemField);
+        }
+
+        return FromLegacy(CollectionObjectNameMapper.Required(legacy, legacyField));
+    }
+
+    // Repeated fields have no presence. Exactly one list must contain entries.
+    // Validate the components before converting, including the "::" delimiter.
+    public static WorkerCollectionItemNameListValue RequiredItemsOrLegacyObjects(
+        IReadOnlyList<Api.CollectionItemName> items, string itemField,
+        IReadOnlyList<Api.CollectionObjectName> legacy, string legacyField)
+    {
+        if (items.Count != 0)
+        {
+            if (legacy.Count != 0)
+            {
+                throw new ArgumentException("Supply only one encoding of the list.", nameof(items));
+            }
+
+            return RequiredList(items, itemField);
+        }
+
+        var list = CollectionObjectNameMapper.RequiredList(legacy, legacyField);
+        return new(list.Values.Select(FromLegacy).ToImmutableArray());
+    }
+
+    private static WorkerCollectionItemNameValue FromLegacy(WorkerCollectionObjectNameValue reference)
+    {
+        var type = Enum.Parse<WorkerItemTypeValue>(reference.ObjectType.ToString());
+        return new(reference.CollectionName, reference.ObjectName, type);
+    }
+
     public static WorkerCollectionItemNameValue RequiredDatum(Api.CollectionItemName? value, string fieldName)
     {
         var datum = Required(value, fieldName);

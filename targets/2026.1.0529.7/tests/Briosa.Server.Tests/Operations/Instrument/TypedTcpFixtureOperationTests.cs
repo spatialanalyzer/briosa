@@ -136,8 +136,8 @@ public sealed class TypedTcpFixtureOperationTests
                         new WorkerStringListValue(["Fit converged"]))
                 ],
                 "instrument_operations.construct_tcp_fixture" =>
-                    [new WorkerRetrievedOutput("Resulting TCP Fixture", WorkerMpValueKind.CollectionObjectName,
-                        new WorkerCollectionObjectNameValue("Fixtures", "TCP Fixture Result", WorkerObjectTypeValue.Any))],
+                    [new WorkerRetrievedOutput("Resulting TCP Fixture", WorkerMpValueKind.CollectionItemName,
+                        new WorkerCollectionItemNameValue("Fixtures", "TCP Fixture Result", WorkerItemTypeValue.Any))],
                 "instrument_operations.get_last_solved_tcp_fixture_uncertainty_covariance_matrix" =>
                 [
                     DoubleArray("Covar Row 1", [1, 0, 0, 0, 0, 0]),

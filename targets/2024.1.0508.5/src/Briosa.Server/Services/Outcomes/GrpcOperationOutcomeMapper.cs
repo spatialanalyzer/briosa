@@ -585,6 +585,13 @@ internal static class GrpcOperationOutcomeMapper
         return details;
     }
 
+    private static string FailureCode(WorkerUnavailableOutput output) => output.Reason switch
+    {
+        WorkerUnavailableOutputReason.SdkCallFaulted => WorkerSdkFaultDiagnosticCodes.OutputGetter,
+        WorkerUnavailableOutputReason.EncodingRejected => WorkerExecutionDelivery.OutputEncodingRejected,
+        _ => output.NameFailureCode() ?? "sdk-output-retrieval-failed"
+    };
+
     private static MpExecutionDetails CreateSuccessfulMpDetails(
         WorkerMpExecutionResult execution,
         IReadOnlyList<OperationOutputContract> outputs)
@@ -597,6 +604,7 @@ internal static class GrpcOperationOutcomeMapper
         {
             details.MpResultCode = resultCode;
         }
+        var firstFailure = true;
         for (var index = 0; index < outputs.Count; index++)
         {
             var output = outputs[index];
@@ -611,9 +619,14 @@ internal static class GrpcOperationOutcomeMapper
             };
             if (!retrieved)
             {
-                retrieval.DiagnosticCode = NormalizeDiagnosticCode(
-                    execution.DiagnosticCode,
-                    "sdk-output-retrieval-failed");
+                // The execution code describes the first failure only. A later
+                // getter can refuse, return another problem, or have no detail.
+                retrieval.DiagnosticCode = firstFailure
+                    ? NormalizeDiagnosticCode(execution.DiagnosticCode, "sdk-output-retrieval-failed")
+                    : value is WorkerUnavailableOutput unavailable
+                        ? FailureCode(unavailable)
+                        : "sdk-output-retrieval-failed";
+                firstFailure = false;
             }
 
             details.OutputRetrievals.Add(retrieval);
@@ -651,10 +664,7 @@ internal static class GrpcOperationOutcomeMapper
                 retrieval.DiagnosticCode = value switch
                 {
                     null => WorkerExecutionDelivery.OutputEncodingRejected,
-                    WorkerUnavailableOutput { Reason: WorkerUnavailableOutputReason.SdkCallFaulted } =>
-                        WorkerSdkFaultDiagnosticCodes.OutputGetter,
-                    WorkerUnavailableOutput { Reason: WorkerUnavailableOutputReason.EncodingRejected } =>
-                        WorkerExecutionDelivery.OutputEncodingRejected,
+                    WorkerUnavailableOutput unavailable => FailureCode(unavailable),
                     _ => "sdk-output-retrieval-failed"
                 };
             }

@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Grpc.Core;
 
@@ -189,7 +190,7 @@ internal static class EvidenceConsistency
             error.RequestValidation is not null && (error.Kind != OperationFailureKind.Validation ||
                 !string.Equals(error.DiagnosticCode, RequestValidationFailed, StringComparison.Ordinal)) ||
             !shapes.Any(shape => shape.Matches(error, status, call)) ||
-            error.MpExecution is { } reported && !OutputsCovered(reported, call.ResultDescriptor))
+            error.MpExecution is { } reported && !OutputsCovered(reported, call))
         {
             return Inconsistent;
         }
@@ -204,10 +205,11 @@ internal static class EvidenceConsistency
     /// rows that are not retrieved does not pass here:
     /// <see cref="ReviewedOutputGetterRefusals"/> decides it, with the result's values.
     /// </summary>
-    public static string? CheckResult(MpExecutionDetails details, MessageDescriptor result)
+    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response)
     {
         ArgumentNullException.ThrowIfNull(details);
-        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(call);
+        var result = call.ResultDescriptor;
         if (!IsCompleted(details) ||
             details.OutputRetrievals.Any(output => output.State != OutputRetrievalState.Retrieved))
         {
@@ -219,7 +221,8 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        if (!OutputsCovered(details, result))
+        if (!ReferenceEquals(response.Descriptor, result) || !OutputsCovered(details, call) ||
+            !SingleNameEvidence.Valid(response, call.Fixture))
         {
             return ResultOutputMissing;
         }
@@ -313,10 +316,33 @@ internal static class EvidenceConsistency
     // Every field of the result is written from its own outputs, so each field has a
     // row of its own: the rows can be matched to the fields so that every field gets
     // a different row that names it. One row never answers for two fields.
-    private static bool OutputsCovered(MpExecutionDetails details, MessageDescriptor result)
+    private static bool OutputsCovered(MpExecutionDetails details, MpCallContext call)
     {
-        var fields = OutputFields(result).ToArray();
+        var result = call.ResultDescriptor;
         var rows = details.OutputRetrievals;
+        // An error carries no result value. Both revisions still report one
+        // getter, with the exact field name of the caller's encoding.
+        if (ReferenceEquals(result, ConstructTcpFixtureResult.Descriptor))
+        {
+            return call.Fixture switch
+            {
+                FixtureEncoding.Item => SingleNameEvidence.CoversExactly(details, ["resulting_tcp_fixture_item"]),
+                FixtureEncoding.Object => SingleNameEvidence.CoversExactly(details, ["resulting_tcp_fixture"]),
+                _ => false
+            };
+        }
+
+        if (ReferenceEquals(result, GetCurrentTrappingStatusResult.Descriptor))
+        {
+            return SingleNameEvidence.CoversExactly(details, ["status.active", "status.focused_item", "status.instrument"]);
+        }
+
+        var fields = OutputFields(result).ToArray();
+        if (fields.Any(SingleNameEvidence.IsSingleName))
+        {
+            return SingleNameEvidence.CoversExactly(details, fields.Select(field => field.Name));
+        }
+
         var names = fields.Select(field => rows.Select(row => Names(row.FieldName, field)).ToArray()).ToArray();
 
         // Kuhn's augmenting paths: a maximum matching of fields to rows.

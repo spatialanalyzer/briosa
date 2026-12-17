@@ -31,6 +31,15 @@ the policy denies, or that arrives while the worker is not ready or the queue is
 full, fails for that reason before its fields are validated, so it carries no
 validation detail.
 
+For the [typed item inputs](typed-item-inputs.md) and [TCP fixture
+operations](tcp-fixtures.md), choose one encoding per reference. Supplying
+both fields, or putting entries in both lists, fails validation before
+dispatch. The conflict belongs to the pair, so it has no single-field
+detail. The CLI and MCP can name the conflicting fields from the submitted
+request. For example, send either `relationship_name` or `relationship_item`
+to `GetRelationshipType`. Only the optional template on `MakeNewSaReport`
+allows you to omit both alternatives.
+
 ## Which field
 
 Server 0.10.2 and later also set `OperationError.request_validation`, a

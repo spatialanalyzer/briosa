@@ -22,10 +22,12 @@ internal static class GetRelationshipReportingFrameOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Relationship Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.RelationshipName, "relationship_name"),
+            [new("Relationship Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.RelationshipItem, "relationship_item",
+                    request.RelationshipName, "relationship_name"),
                 "SetCollectionObjectNameArg2")],
-            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetCollectionObjectNameArg")]);
+            [new("Reporting Frame", WorkerMpValueKind.CollectionObjectName, "GetObjectNameArg")]);
     }
 
     public static Api.GetRelationshipReportingFrameResult CreateResult(SuccessfulOperationExecution completed) => new()

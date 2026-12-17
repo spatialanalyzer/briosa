@@ -19,7 +19,8 @@ internal static class GetCalibrationApplianceNodeIntegerValueOperation
         ArgumentNullException.ThrowIfNull(request);
         var index = request.HasIndexOffset ? request.IndexOffset : 0;
         return CalibrationApplianceNodeOperation.Command(Descriptor,
-            [CalibrationApplianceNodeOperation.NodeArgument(request.CalibrationApplianceNode),
+            [CalibrationApplianceNodeOperation.NodeItemArgument(
+                request.CalibrationApplianceNodeItem, request.CalibrationApplianceNode),
              new WorkerMpInputArgument("Index Offset", WorkerMpValueKind.WholeNumber,
                  new WorkerIntegerValue(index), "SetIntegerArg")],
             [new("Integer Value", WorkerMpValueKind.WholeNumber, "GetIntegerArg")]);

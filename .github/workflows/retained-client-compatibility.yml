@@ -125,6 +125,7 @@ jobs:
           EXPECT_INCOMPATIBLE: ${{ matrix.expectIncompatible }}
           REQUIRED_OPTIONAL_SCENARIOS: ${{ toJSON(matrix.requiredOptionalScenarios) }}
           CLIENT_CONTRACT_MAJOR: ${{ matrix.requiredContract.major }}
+          CLIENT_MINIMUM_REVISION: ${{ matrix.requiredContract.minimumRevision }}
           SA_TARGET: ${{ matrix.target }}
           SERVER_VERSION: ${{ inputs.server-version }}
           # The packaged runner copies a failing scenario's full client output
@@ -177,9 +178,9 @@ jobs:
             PublishedPackageUrl = $env:CLIENT_URL; ArtifactPath = $artifact; LockPath = $lockPath
             EvidencePath = (Join-Path $PWD 'compatibility-evidence.json')
             ClientSourceRevision = $env:CLIENT_REVISION
-            RequiredContractMajor = [int]$env:CLIENT_CONTRACT_MAJOR
             ExpectIncompatible = $env:EXPECT_INCOMPATIBLE -eq 'true'
           }
+          $arguments += Get-ClientContractArguments -Major $env:CLIENT_CONTRACT_MAJOR -MinimumRevision $env:CLIENT_MINIMUM_REVISION
           # Fixture source and package source are separately pinned. The fixture
           # uses the public API from an isolated verified package installation.
           Push-Location (Join-Path $PWD "retained-client/targets/$env:SA_TARGET")

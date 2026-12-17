@@ -143,3 +143,15 @@ The inventory, binding, and value importers and their freshness gates were
 retired in [#132](https://github.com/spatialanalyzer/briosa/issues/132).
 Git history retains the producing code. Refreshing evidence is a separate
 reviewed task and must not block ordinary builds.
+
+## Object and item references
+
+See [single-name outputs](single-name-outputs.md) for the getter
+bindings and their evidence limits, and [TCP fixture references](../operations/tcp-fixtures.md)
+for the two encodings. The [item input map](../operations/typed-item-inputs.md)
+lists the other 91 fields and describes this target’s evidence.
+The retired importer [classified object and item references](https://github.com/spatialanalyzer/briosa/blob/0d7ee3808dba1389e754d8955e3e7b46a853a233/eng/New-ValueFamilyEvidence.ps1#L392-L405)
+by words in the argument label and documented type. Review each binding
+against the exact step, argument and SDK signature. Keep conflicts and
+missing corroboration [open](https://github.com/spatialanalyzer/briosa/issues/628)
+until they can be resolved.

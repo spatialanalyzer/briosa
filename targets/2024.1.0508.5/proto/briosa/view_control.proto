@@ -507,6 +507,10 @@ message ShowHideRelationshipWatchRequest {
   optional int32 window_top_left_y_position = 5;
   optional int32 window_width = 6;
   optional int32 window_height = 7;
+  // Item alternative to relationship_name. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_item = 8;
+  // Item alternative to relationship_watch_window_properties. Supply exactly one of the two fields.
+  optional CollectionItemName relationship_watch_window_properties_item = 9;
 }
 
 message ShowHideRelationshipWatchResult {

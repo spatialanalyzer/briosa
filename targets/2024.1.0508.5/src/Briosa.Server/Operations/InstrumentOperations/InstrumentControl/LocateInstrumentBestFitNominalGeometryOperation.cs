@@ -31,8 +31,10 @@ internal static class LocateInstrumentBestFitNominalGeometryOperation
         {
             new("Instrument ID", WorkerMpValueKind.CollectionInstrumentId,
                 InstrumentIdMapper.Required(request.Instrument, "instrument"), "SetColInstIdArg"),
-            new("Geometry Relationships", WorkerMpValueKind.CollectionObjectNameList,
-                CollectionObjectNameMapper.RequiredList(request.GeometryRelationships, "geometry_relationships"),
+            new("Geometry Relationships", WorkerMpValueKind.CollectionItemNameList,
+                CollectionItemNameMapper.RequiredItemsOrLegacyObjects(
+                    request.GeometryRelationshipItems, "geometry_relationship_items",
+                    request.GeometryRelationships, "geometry_relationships"),
                 "SetCollectionObjectNameRefListArg"),
             new("Show Interface", WorkerMpValueKind.Logical, new WorkerBooleanValue(request.ShowInterface), "SetBoolArg"),
             new("RMS Tolerance (0.0 for none)", WorkerMpValueKind.FloatingPoint, new WorkerDoubleValue(request.RmsTolerance), "SetDoubleArg"),

@@ -18,8 +18,10 @@ internal static class DeleteSaReportTemplateOperation
     {
         ArgumentNullException.ThrowIfNull(request);
         return new(Descriptor.OperationId, Descriptor.MpStep,
-            [new("Report Template Name", WorkerMpValueKind.CollectionObjectName,
-                CollectionObjectNameMapper.Required(request.ReportTemplateName, "report_template_name"),
+            [new("Report Template Name", WorkerMpValueKind.CollectionItemName,
+                CollectionItemNameMapper.RequiredItemOrLegacyObject(
+                    request.ReportTemplateItem, "report_template_item",
+                    request.ReportTemplateName, "report_template_name"),
                 "SetCollectionObjectNameArg2")], []);
     }
 

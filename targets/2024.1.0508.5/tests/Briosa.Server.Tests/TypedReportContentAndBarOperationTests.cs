@@ -98,7 +98,7 @@ public sealed class TypedReportContentAndBarOperationTests
             BeginOnNewPage = true
         });
         Assert.Equal("Item", append.InputArguments[1]
-            .RequireValue<WorkerCollectionObjectNameListValue>().Values[0].ObjectName);
+            .RequireValue<WorkerCollectionItemNameListValue>().Values[0].ItemName);
         Assert.False(append.InputArguments[2].RequireValue<WorkerBooleanValue>().Value);
         Assert.True(append.InputArguments[3].RequireValue<WorkerBooleanValue>().Value);
 
