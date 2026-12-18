@@ -447,9 +447,12 @@ public sealed class ReviewedOutputGetterRefusalsTests
         envelope.Outcome = MpOutcome.Classify(
             new MpCallObservation(reply, StatusCode.OK, new Metadata(), false, false), OptedIn, envelope);
         AssertConflict(envelope,
-            difference == "rows-absent" ? "result-output-missing" : "result-execution-contract-violation",
-            // The rows are shown only when they are what made the reply unusable.
-            rowsShown: difference != "rows-absent");
+            difference == "rows-absent" ? "result-output-missing" : "result-execution-contract-violation", detailsShown: true);
+        if (difference == "rows-absent")
+        {
+            // Without rows, only the reported state and code are shown (#630).
+            Assert.Equal(OutputOnlyConflictTests.Summary("SUCCEEDED", 2), envelope.Execution!["mp_execution"]!.ToJsonString());
+        }
     }
 
     [Theory]
@@ -485,7 +488,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         details.OutputRetrievals[^1].DiagnosticCode = RefusedCode;
 
         AssertConflict(GenuineResponses.Classify(operation, new GenuineReply(reply, null)),
-            "result-execution-contract-violation", rowsShown: true);
+            "result-execution-contract-violation", detailsShown: true);
     }
 
     [Fact]
@@ -497,7 +500,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         envelope.Outcome = MpOutcome.Classify(
             new MpCallObservation(Genuine(), StatusCode.OK, trailers, false, false), OptedIn, envelope);
 
-        AssertConflict(envelope, "ok-with-operation-error", rowsShown: false);
+        AssertConflict(envelope, "ok-with-operation-error", detailsShown: false);
     }
 
     [Theory]
@@ -554,6 +557,12 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Equal(0, await mcp.CloseAsync());
         Assert.Equal((10, "completion_evidence_unavailable"), (run.ExitCode, run.Outcome));
         Assert.Equal("result-execution-contract-violation", run.DiagnosticCode);
+        if (difference == "retrieved-with-duplicate-row")
+        {
+            // This read has an exact five-row contract. Keep its original evidence on both paths.
+            Assert.Equal(rows.Select(row => row.FieldName), Rows(run.Execution).Select(row => row.Field));
+            Assert.Equal(Rows(run.Execution), Rows(result.Execution));
+        }
         Assert.Null(run.Execution["disposition"]);
         Assert.Equal("unavailable", run.Execution["completion_evidence"]!.GetValue<string>());
         Assert.DoesNotContain(WarningCode, CallOutcomeTests.Warnings(run));
@@ -659,7 +668,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
     private static GetRelationshipAssociatedDataResult Parse(JsonNode node) =>
         (GetRelationshipAssociatedDataResult)JsonParser.Default.Parse(node.ToJsonString(), GetRelationshipAssociatedDataResult.Descriptor);
 
-    private static void AssertConflict(BridgeEnvelope envelope, string code, bool rowsShown)
+    private static void AssertConflict(BridgeEnvelope envelope, string code, bool detailsShown)
     {
         Assert.Equal(BridgeOutcome.CompletionEvidenceUnavailable, envelope.Outcome);
         Assert.Equal(code, envelope.Failure!["diagnostic_code"]!.GetValue<string>());
@@ -667,7 +676,7 @@ public sealed class ReviewedOutputGetterRefusalsTests
         Assert.Null(envelope.Execution!["disposition"]);
         Assert.Null(envelope.Execution["disposition_source"]);
         Assert.Equal("unavailable", envelope.Execution["completion_evidence"]!.GetValue<string>());
-        Assert.Equal(rowsShown, envelope.Execution["mp_execution"] is not null);
+        Assert.Equal(detailsShown, envelope.Execution["mp_execution"] is not null);
         Assert.Equal(["operation-evidence-conflict", "completion-evidence-unavailable"], envelope.Warnings.Select(warning => warning.Code));
     }
 

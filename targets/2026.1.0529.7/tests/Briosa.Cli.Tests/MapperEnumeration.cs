@@ -357,6 +357,10 @@ public sealed class MapperEnumerationTests(ITestOutputHelper output)
         Assert.True(refused > 0 && accepted > 0);
     }
 
+    private static string RowSignature(OutputRetrievalDetails row) =>
+        ((int)row.State).ToString(CultureInfo.InvariantCulture) +
+        (row.State != OutputRetrievalState.Failed && row.HasDiagnosticCode ? "c" : "");
+
     private static OperationError Parse(Produced produced) =>
         OperationError.Parser.ParseFrom(produced.Reply.Error!.Trailers.Single().ValueBytes);
 
@@ -364,15 +368,15 @@ public sealed class MapperEnumerationTests(ITestOutputHelper output)
         Signature(produced.Operation, produced.ReplaySafety, produced.Reply.Error!.StatusCode, Parse(produced));
 
     // Everything the mapper's output depends on, with free-form detail reduced to the
-    // facts the mapper fixes: which row states occur, whether an MP code is 2, 4, or
-    // another value, and a denial's rule with which of its fields are set, blank, or
+    // facts the mapper fixes: which row states occur and whether a row that is not FAILED
+    // carries a code (#630), whether an MP code is 2, 4, or another value, and a denial's rule with which of its fields are set, blank, or
     // absent, and the exact caller values, which name the restriction this CLI sent.
     private static string Signature(GenuineOperation operation, ReplaySafety replaySafety, StatusCode status, OperationError error)
     {
         var mp = error.MpExecution is { } details
             ? string.Create(CultureInfo.InvariantCulture,
                 $"{(int)details.State}/{(details.HasMpResultCode ? details.MpResultCode is 2 or 4 ? details.MpResultCode.ToString(CultureInfo.InvariantCulture) : "other" : "none")}/" +
-                $"{(details.OutputRetrievals.Count == 0 ? "no-rows" : string.Join(',', details.OutputRetrievals.Select(row => (int)row.State).Distinct().Order()))}")
+                $"{(details.OutputRetrievals.Count == 0 ? "no-rows" : string.Join(',', details.OutputRetrievals.Select(RowSignature).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)))}")
             : "none";
         static string Field(bool present, string value) =>
             !present ? "absent" : string.IsNullOrWhiteSpace(value) ? "blank" : "set";

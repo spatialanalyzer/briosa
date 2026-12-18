@@ -148,6 +148,35 @@ public sealed class SingleNameOutputGrpcTests
             "GetDoubleArg(\"dMag\")", "GetObjectNameArg(\"Resultant Object\")");
     }
 
+    // The CLI relies on this: a retrieved zero distance is present on the wire (#630).
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task QueryAssignsEveryRetrievedDistanceIncludingZero(int code)
+    {
+        var script = Typed("Resultant Object", SdkGetter.Delivers("Parts,Selected,Surface,"), code);
+        foreach (var label in new[] { "dX", "dY", "dZ", "dMag" })
+        {
+            script.Getters[label] = SdkGetter.Delivers(0d);
+        }
+
+        var worker = new ScriptedAdapterWorker(script);
+        var host = await GrpcTestHost.StartAsync<AnalysisOperationsService>(worker);
+        await using var running = host.ConfigureAwait(true);
+        var result = await new Api.AnalysisOperations.AnalysisOperationsClient(host.Channel)
+            .QueryPointToObjectsAsync(new() { PointName = Point("Source"), Objects = { Object("Selected") } }, deadline: Deadline);
+
+        Assert.Equal((true, true, true, true), (result.HasDX, result.HasDY, result.HasDZ, result.HasDMag));
+        Assert.Equal((0d, 0d, 0d, 0d), (result.DX, result.DY, result.DZ, result.DMag));
+        Assert.Equal(Object("Selected", Api.ObjectType.Surface), result.ResultantObject);
+        Assert.Equal(["d_x", "d_y", "d_z", "d_mag", "resultant_object"],
+            result.Execution.OutputRetrievals.Select(static row => row.FieldName));
+        Assert.All(result.Execution.OutputRetrievals, static row =>
+            Assert.Equal((Api.OutputRetrievalState.Retrieved, false), (row.State, row.HasDiagnosticCode)));
+        OneStep(worker, "GetDoubleArg(\"dX\")", "GetDoubleArg(\"dY\")", "GetDoubleArg(\"dZ\")",
+            "GetDoubleArg(\"dMag\")", "GetObjectNameArg(\"Resultant Object\")");
+    }
+
     [Theory]
     [InlineData("Event", Api.ItemType.Event)]
     [InlineData("Any", Api.ItemType.Any)]
@@ -321,7 +350,10 @@ public sealed class SingleNameOutputGrpcTests
         Assert.Equal(Api.ExecutionDisposition.Completed, error.ExecutionDisposition);
         Assert.Equal(Api.ReplayGuidance.DoNotReplay, error.ReplayGuidance);
         Assert.Equal(code, error.MpExecution.MpResultCode);
-        Assert.Equal(10, error.MpExecution.OutputRetrievals.Count);
+        // Both pipe names and their eight scalars, each named once.
+        Assert.Equal(["pipe_1_object_name", "pipe_1_inner_diameter", "pipe_1_outer_diameter", "pipe_1_cut_begin",
+            "pipe_1_cut_end", "pipe_2_object_name", "pipe_2_inner_diameter", "pipe_2_outer_diameter",
+            "pipe_2_cut_begin", "pipe_2_cut_end"], error.MpExecution.OutputRetrievals.Select(static row => row.FieldName));
         Assert.All(error.MpExecution.OutputRetrievals, row =>
         {
             Assert.Equal(Api.OutputRetrievalState.Failed, row.State);

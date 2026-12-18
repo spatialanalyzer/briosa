@@ -151,10 +151,20 @@ internal static class EvidenceConsistency
     /// Null when the typed error is evidence about this call; otherwise the
     /// value-free code of the first conflict found.
     /// </summary>
-    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call)
+    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call) =>
+        CheckError(error, status, call, out _);
+
+    /// <summary>
+    /// As <see cref="CheckError(OperationError, StatusCode, MpCallContext)"/>.
+    /// <paramref name="outputsOnly"/> says that the error matched one of the mapper's
+    /// completed shapes in every other fact, MP state and code included, and only its
+    /// output rows conflict.
+    /// </summary>
+    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call, out bool outputsOnly)
     {
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(call);
+        outputsOnly = false;
         if (!string.Equals(error.OperationId, call.OperationId, StringComparison.Ordinal))
         {
             return Unrelated;
@@ -189,9 +199,14 @@ internal static class EvidenceConsistency
             error.PolicyDenial is { } stated && !DenialFits(stated, call.CallerRestriction) ||
             error.RequestValidation is not null && (error.Kind != OperationFailureKind.Validation ||
                 !string.Equals(error.DiagnosticCode, RequestValidationFailed, StringComparison.Ordinal)) ||
-            !shapes.Any(shape => shape.Matches(error, status, call)) ||
-            error.MpExecution is { } reported && !OutputsCovered(reported, call))
+            !shapes.Any(shape => shape.Matches(error, status, call)))
         {
+            return Inconsistent;
+        }
+
+        if (error.MpExecution is { } reported && (!OutputsCovered(reported, call) || !CodesOnlyOnFailedRows(reported)))
+        {
+            outputsOnly = error.ExecutionDisposition == ExecutionDisposition.Completed;
             return Inconsistent;
         }
 
@@ -205,10 +220,21 @@ internal static class EvidenceConsistency
     /// rows that are not retrieved does not pass here:
     /// <see cref="ReviewedOutputGetterRefusals"/> decides it, with the result's values.
     /// </summary>
-    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response)
+    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response) =>
+        CheckResult(details, call, response, out _);
+
+    /// <summary>
+    /// As <see cref="CheckResult(MpExecutionDetails, MpCallContext, IMessage)"/>.
+    /// <paramref name="outputsOnly"/> says that the result reported MP code 2 or 4 in
+    /// its own state, with retrieved rows that each name something in it, and only an
+    /// output row or value conflicts.
+    /// </summary>
+    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response, out bool outputsOnly)
     {
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(call);
+        ArgumentNullException.ThrowIfNull(response);
+        outputsOnly = false;
         var result = call.ResultDescriptor;
         if (!IsCompleted(details) ||
             details.OutputRetrievals.Any(output => output.State != OutputRetrievalState.Retrieved))
@@ -221,16 +247,71 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        if (!ReferenceEquals(response.Descriptor, result) || !OutputsCovered(details, call) ||
-            !SingleNameEvidence.Valid(response, call.Fixture))
+        if (!ReferenceEquals(response.Descriptor, result))
         {
             return ResultOutputMissing;
         }
 
-        return ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
-            !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
-            ? ResultExecutionContractViolation
-            : null;
+        // This read has a dedicated five-row contract. Preserve its diagnostic and raw
+        // evidence for a malformed set of rows. No rows at all is still missing coverage.
+        if (ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+            details.OutputRetrievals.Count != 0 && !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details))
+        {
+            return ResultExecutionContractViolation;
+        }
+
+        if (!OutputsCovered(details, call) || !SingleNameEvidence.Valid(response, call.Fixture) ||
+            !RetrievedFieldsPresent(details, response))
+        {
+            outputsOnly = true;
+            return ResultOutputMissing;
+        }
+
+        return CodesOnlyOnFailedRows(details) ? null : ResultExecutionContractViolation;
+    }
+
+    // The server writes a diagnostic code only on a FAILED row (#630).
+    private static bool CodesOnlyOnFailedRows(MpExecutionDetails details) =>
+        details.OutputRetrievals.All(row => row.State == OutputRetrievalState.Failed || !row.HasDiagnosticCode);
+
+    // Even when rows use bare nested names, the mapper must supply the containing
+    // output. Only the TCP fixture has alternative encodings, checked by SingleNameEvidence.
+    private static bool RetrievedFieldsPresent(MpExecutionDetails details, IMessage response)
+    {
+        if (response is not ConstructTcpFixtureResult && OutputFields(response.Descriptor)
+            .Any(field => field.HasPresence && !field.Accessor.HasValue(response)))
+        {
+            return false;
+        }
+
+        // A dotted path identifies the nested fields as well. A bare leaf can be ambiguous.
+        return details.OutputRetrievals.All(row =>
+            !row.FieldName.Contains('.', StringComparison.Ordinal) || PathPresent(response, row.FieldName));
+    }
+
+    private static bool PathPresent(IMessage message, string name)
+    {
+        foreach (var segment in name.Split('.'))
+        {
+            if (message.Descriptor.FindFieldByName(segment) is not { HasPresence: true } field)
+            {
+                return true;
+            }
+
+            if (!field.Accessor.HasValue(message))
+            {
+                return false;
+            }
+
+            if (field.FieldType != FieldType.Message)
+            {
+                return true;
+            }
+
+            message = (IMessage)field.Accessor.GetValue(message);
+        }
+
+        return true;
     }
 
     // A denial's detail carries exactly the fields its rule names, as the server's
@@ -320,6 +401,13 @@ internal static class EvidenceConsistency
     {
         var result = call.ResultDescriptor;
         var rows = details.OutputRetrievals;
+        // The server writes one row per output contract, and no operation has two
+        // contracts with one name, so no two rows share a name (#630).
+        if (rows.Select(row => row.FieldName).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            return false;
+        }
+
         // An error carries no result value. Both revisions still report one
         // getter, with the exact field name of the caller's encoding.
         if (ReferenceEquals(result, ConstructTcpFixtureResult.Descriptor))

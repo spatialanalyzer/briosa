@@ -135,7 +135,7 @@ internal static class MpOutcome
             return Conflict(execution, envelope, ResultExecutionMissing);
         }
 
-        if (EvidenceConsistency.CheckResult(details, call, response) is { } conflict)
+        if (EvidenceConsistency.CheckResult(details, call, response, out var outputsOnly) is { } conflict)
         {
             // The server answers OK only with MP code 2 or 4 and every output
             // retrieved, in rows that name and cover this result's fields. Anything
@@ -153,6 +153,10 @@ internal static class MpOutcome
                 }
 
                 execution["mp_execution"] = ProtocolJson.ToNode(details);
+            }
+            else if (outputsOnly)
+            {
+                execution["mp_execution"] = Reported(details);
             }
 
             return Conflict(execution, envelope, conflict);
@@ -198,8 +202,13 @@ internal static class MpOutcome
             return EvidenceUnavailable(execution, envelope, malformed ? "cli" : "transport", code);
         }
 
-        if (EvidenceConsistency.CheckError(error, observation.Status, call) is { } conflict)
+        if (EvidenceConsistency.CheckError(error, observation.Status, call, out var outputsOnly) is { } conflict)
         {
+            if (outputsOnly)
+            {
+                execution["mp_execution"] = Reported(error.MpExecution);
+            }
+
             return Conflict(execution, envelope, conflict);
         }
 
@@ -271,6 +280,16 @@ internal static class MpOutcome
                 return BridgeOutcome.StartedOutcomeUnknown;
         }
     }
+
+    // The MP state and code of a reply whose only conflict is in its output rows or values
+    // (#630). They agree with everything else the reply said and are shown for inspection,
+    // but the outcome stays unavailable and nothing is decided from them. The rows, and any
+    // text in them, are left out.
+    private static JsonObject Reported(MpExecutionDetails details) => new()
+    {
+        ["state"] = ProtocolJson.EnumNode(details.State),
+        ["mp_result_code"] = details.MpResultCode
+    };
 
     // Conflicting evidence: nothing from the trailer or result is relied on.
     private static BridgeOutcome Conflict(JsonObject execution, BridgeEnvelope envelope, string code)

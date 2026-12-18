@@ -71,19 +71,21 @@ public sealed class ReviewRoundThreeTests(ITestOutputHelper output)
     }
 
     // A: the reviewer's case, through the real CLI.
-    [Fact]
-    public async Task OneBareRowForThreeDatumsIsNotASuccess()
+    [Theory]
+    [InlineData("collection_name")]
+    [InlineData("reference_string")]
+    public async Task OneBareRowForThreeDatumsIsNotASuccess(string name)
     {
+        var operation = GenuineResponses.Operation("gdt_operations.get_feature_check_datum_references");
+        var result = Assert.IsType<GetFeatureCheckDatumReferencesResult>(
+            SharedNestedNames.OneRowForSeveralFields(operation, name));
+        Assert.NotNull(result.Datum1);
+        Assert.NotNull(result.Datum2);
+        Assert.NotNull(result.Datum3);
+        Assert.Equal(name, Assert.Single(result.Execution.OutputRetrievals).FieldName);
+
         await using var server = await FakeBriosaServer.StartAsync();
-        server.Reply = _ => FakeReply.Ok(new GetFeatureCheckDatumReferencesResult
-        {
-            Execution = new MpExecutionDetails
-            {
-                State = MpExecutionState.Succeeded,
-                MpResultCode = 2,
-                OutputRetrievals = { new OutputRetrievalDetails { FieldName = "collection_name", State = OutputRetrievalState.Retrieved } }
-            }
-        });
+        server.Reply = _ => FakeReply.Ok(result);
 
         var run = await CliRun.RunAsync(["call", "gdt_operations.get_feature_check_datum_references", "--json", "{}",
             "--endpoint", server.Endpoint]);
@@ -213,7 +215,10 @@ internal static class SharedNestedNames
     /// </summary>
     public static IMessage OneRowForSeveralFields(GenuineOperation operation, string name)
     {
-        var result = (IMessage)Activator.CreateInstance(operation.Result.ClrType)!;
+        // Keep every returned value present so only the rows can cause the conflict.
+        var reply = GenuineResponses.Complete(operation, 2);
+        Assert.Equal(BridgeOutcome.Succeeded, GenuineResponses.Classify(operation, reply).Outcome);
+        var result = Assert.IsAssignableFrom<IMessage>(reply.Result);
         var details = new MpExecutionDetails { State = MpExecutionState.Succeeded, MpResultCode = 2 };
         details.OutputRetrievals.Add(new OutputRetrievalDetails { FieldName = name, State = OutputRetrievalState.Retrieved });
         foreach (var field in OutputFields(operation.Result).Where(field => !Below(field).Contains(name)))
