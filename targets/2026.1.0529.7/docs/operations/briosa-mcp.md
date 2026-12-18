@@ -427,8 +427,9 @@ CLI" or name `call`; they mean this executable and `briosa_query`.
 
 ## Errors and retries
 
-A query that reports a retrieved single object or item without its name
-or type fails the [result checks](briosa-cli.md#ok-results). Treat any
+A query that reports a retrieved output without a value the
+[result checks](briosa-cli.md#ok-results) require, such as a distance of zero
+or a single object or item without its name or type, fails those checks. Treat any
 returned value as unverified and follow `mcp.do_not_retry`. When the
 server reports a getter failure, `keep_result_local` preserves the
 [reviewed codes](../development/single-name-outputs.md#diagnostics)

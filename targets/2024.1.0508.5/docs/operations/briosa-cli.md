@@ -657,19 +657,27 @@ holds for every operation:
   own outputs, so genuine replies always pass; a test checks the genuine replies of
   all 987 operations, and the 26 whose results nest one field name under several
   top-level fields each get a single-row case that must fail.
+- A top-level field that holds one value, not a message or a list, has exactly one
+  row with its name. Otherwise: `result-output-missing` on an OK result,
+  `operation-error-inconsistent` on an error.
+- Only a `FAILED` row carries a diagnostic code. A code on a `RETRIEVED` or
+  `NOT_ATTEMPTED` row makes an error `operation-error-inconsistent`. On an OK
+  result it is `result-execution-contract-violation`, or `result-output-missing`
+  for a single object or item reference.
 
 These rules cannot detect:
 
 - a missing row for a nested field when another row already names the same
   top-level field, for example four of the five status fields of
   `relationship_operations.get_relationship_status`;
-- extra, repeated, or reordered rows that name fields of this result, the wrong
-  number of rows for an operation that repeats a name, or which of two fields a
-  bare-named row belongs to (it is matched to one of them, never both);
+- reordered rows, extra or repeated rows that name a message or list field of
+  this result or a field inside one, the wrong number of rows for an operation that
+  repeats a name, or which of two fields a bare-named row belongs to (it is matched
+  to one of them, never both);
 - a reply that answers another call, or another operation with the same result
   message;
 - whether a retrieved value is the one SpatialAnalyzer returned. A value left
-  unset reads as its default.
+  unset inside a message field reads as its default.
 
 Requiring a row for every nested field of a field named only through nested names
 would be stronger, but it is false for `gdt_operations.get_gdt_options`, whose
@@ -681,7 +689,9 @@ it.
 An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
 `PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
-and cover the result. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
+and cover the result. A top-level field with presence that a row names exactly must
+be set: a zero, `false` or empty value is a value, and a missing one is
+`result-output-missing`. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
 
