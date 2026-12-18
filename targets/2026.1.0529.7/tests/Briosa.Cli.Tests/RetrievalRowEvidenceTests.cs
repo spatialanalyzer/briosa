@@ -259,6 +259,7 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
 
             var expected = AllOperationsGenuineResponseTests.Expected(reply);
             var checkedPaths = new HashSet<string>(StringComparer.Ordinal);
+            var dotted = false;
             foreach (var row in reply.Details!.OutputRetrievals)
             {
                 if (!row.FieldName.Contains('.', StringComparison.Ordinal) && result.Descriptor.FindFieldByName(row.FieldName) is null)
@@ -288,6 +289,7 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
                     if (checkedPaths.Add(path))
                     {
                         required++;
+                        dotted |= row.FieldName.Contains('.', StringComparison.Ordinal);
                         var value = field.Accessor.GetValue(message);
                         field.Accessor.Clear(message);
                         Assert.Equal((Rejected, "result-output-missing"), Classify(operation, reply));
@@ -304,10 +306,10 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
                 }
             }
 
-            operations += checkedPaths.Any(path => path.Contains('.', StringComparison.Ordinal)) ? 1 : 0;
+            operations += dotted ? 1 : 0;
         }
 
-        output.WriteLine($"presence fields required: {required}; operations with a nested one: {operations}; " +
+        output.WriteLine($"presence fields required: {required}; operations whose dotted rows require one: {operations}; " +
             $"rows ending at a field without presence: {noPresence}; bare rows: {bare}");
         Assert.True(operations > 0 && required > operations && noPresence > 0 && bare > 0);
     }

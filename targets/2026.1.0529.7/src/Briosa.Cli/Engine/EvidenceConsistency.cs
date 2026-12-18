@@ -151,10 +151,20 @@ internal static class EvidenceConsistency
     /// Null when the typed error is evidence about this call; otherwise the
     /// value-free code of the first conflict found.
     /// </summary>
-    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call)
+    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call) =>
+        CheckError(error, status, call, out _);
+
+    /// <summary>
+    /// As <see cref="CheckError(OperationError, StatusCode, MpCallContext)"/>.
+    /// <paramref name="outputsOnly"/> says that the error matched one of the mapper's
+    /// completed shapes in every other fact, MP state and code included, and only its
+    /// output rows conflict.
+    /// </summary>
+    public static string? CheckError(OperationError error, StatusCode status, MpCallContext call, out bool outputsOnly)
     {
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(call);
+        outputsOnly = false;
         if (!string.Equals(error.OperationId, call.OperationId, StringComparison.Ordinal))
         {
             return Unrelated;
@@ -189,9 +199,14 @@ internal static class EvidenceConsistency
             error.PolicyDenial is { } stated && !DenialFits(stated, call.CallerRestriction) ||
             error.RequestValidation is not null && (error.Kind != OperationFailureKind.Validation ||
                 !string.Equals(error.DiagnosticCode, RequestValidationFailed, StringComparison.Ordinal)) ||
-            !shapes.Any(shape => shape.Matches(error, status, call)) ||
-            error.MpExecution is { } reported && (!OutputsCovered(reported, call) || !CodesOnlyOnFailedRows(reported)))
+            !shapes.Any(shape => shape.Matches(error, status, call)))
         {
+            return Inconsistent;
+        }
+
+        if (error.MpExecution is { } reported && (!OutputsCovered(reported, call) || !CodesOnlyOnFailedRows(reported)))
+        {
+            outputsOnly = error.ExecutionDisposition == ExecutionDisposition.Completed;
             return Inconsistent;
         }
 
@@ -205,10 +220,21 @@ internal static class EvidenceConsistency
     /// rows that are not retrieved does not pass here:
     /// <see cref="ReviewedOutputGetterRefusals"/> decides it, with the result's values.
     /// </summary>
-    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response)
+    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response) =>
+        CheckResult(details, call, response, out _);
+
+    /// <summary>
+    /// As <see cref="CheckResult(MpExecutionDetails, MpCallContext, IMessage)"/>.
+    /// <paramref name="outputsOnly"/> says that the result reported MP code 2 or 4 in
+    /// its own state, with retrieved rows that each name something in it, and only an
+    /// output row or value conflicts.
+    /// </summary>
+    public static string? CheckResult(MpExecutionDetails details, MpCallContext call, IMessage response, out bool outputsOnly)
     {
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(call);
+        ArgumentNullException.ThrowIfNull(response);
+        outputsOnly = false;
         var result = call.ResultDescriptor;
         if (!IsCompleted(details) ||
             details.OutputRetrievals.Any(output => output.State != OutputRetrievalState.Retrieved))
@@ -221,9 +247,15 @@ internal static class EvidenceConsistency
             return ResultOutputUnrelated;
         }
 
-        if (!ReferenceEquals(response.Descriptor, result) || !OutputsCovered(details, call) ||
-            !SingleNameEvidence.Valid(response, call.Fixture) || !RetrievedFieldsPresent(details, response))
+        if (!ReferenceEquals(response.Descriptor, result))
         {
+            return ResultOutputMissing;
+        }
+
+        if (!OutputsCovered(details, call) || !SingleNameEvidence.Valid(response, call.Fixture) ||
+            !RetrievedFieldsPresent(details, response))
+        {
+            outputsOnly = true;
             return ResultOutputMissing;
         }
 
@@ -239,13 +271,36 @@ internal static class EvidenceConsistency
         details.OutputRetrievals.All(row => row.State == OutputRetrievalState.Failed || !row.HasDiagnosticCode);
 
     // Each result mapping assigns every retrieved output to the field its row names, so in
-    // an OK result a top-level field with presence that a row names exactly is present, even
-    // with a zero, false or empty value (#630). Fields named only through a nested name are
-    // not checked.
+    // an OK result each field with presence along a row's exact or dotted name is set, even
+    // to a zero, false or empty value (#630). A bare nested name is not resolved, because it
+    // can name fields in more than one place. Lists and fields without presence say nothing.
     private static bool RetrievedFieldsPresent(MpExecutionDetails details, IMessage response) =>
-        details.OutputRetrievals.All(row =>
-            response.Descriptor.FindFieldByName(row.FieldName) is not { HasPresence: true } field ||
-            field.Accessor.HasValue(response));
+        details.OutputRetrievals.All(row => PathPresent(response, row.FieldName));
+
+    private static bool PathPresent(IMessage message, string name)
+    {
+        foreach (var segment in name.Split('.'))
+        {
+            if (message.Descriptor.FindFieldByName(segment) is not { HasPresence: true } field)
+            {
+                return true;
+            }
+
+            if (!field.Accessor.HasValue(message))
+            {
+                return false;
+            }
+
+            if (field.FieldType != FieldType.Message)
+            {
+                return true;
+            }
+
+            message = (IMessage)field.Accessor.GetValue(message);
+        }
+
+        return true;
+    }
 
     // A denial's detail carries exactly the fields its rule names, as the server's
     // OperationPolicyDenial writes them. A caller rule names what this CLI's own
@@ -334,9 +389,9 @@ internal static class EvidenceConsistency
     {
         var result = call.ResultDescriptor;
         var rows = details.OutputRetrievals;
-        // A scalar field holds the value of one output, so exactly one row names it (#630).
-        if (OutputFields(result).Any(field => !field.IsRepeated && field.FieldType != FieldType.Message &&
-            rows.Count(row => string.Equals(row.FieldName, field.Name, StringComparison.Ordinal)) > 1))
+        // The server writes one row per output contract, and no operation has two
+        // contracts with one name, so no two rows share a name (#630).
+        if (rows.Select(row => row.FieldName).Distinct(StringComparer.Ordinal).Count() != rows.Count)
         {
             return false;
         }

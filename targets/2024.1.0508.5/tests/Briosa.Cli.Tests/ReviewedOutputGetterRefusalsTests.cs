@@ -556,7 +556,9 @@ public sealed class ReviewedOutputGetterRefusalsTests
 
         Assert.Equal(0, await mcp.CloseAsync());
         Assert.Equal((10, "completion_evidence_unavailable"), (run.ExitCode, run.Outcome));
-        Assert.Equal("result-execution-contract-violation", run.DiagnosticCode);
+        // A second row with one name is refused for every operation before this read's own row rule (#630).
+        Assert.Equal(difference == "retrieved-with-duplicate-row" ? "result-output-missing" : "result-execution-contract-violation",
+            run.DiagnosticCode);
         Assert.Null(run.Execution["disposition"]);
         Assert.Equal("unavailable", run.Execution["completion_evidence"]!.GetValue<string>());
         Assert.DoesNotContain(WarningCode, CallOutcomeTests.Warnings(run));
