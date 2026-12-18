@@ -129,6 +129,15 @@ function Invoke-WithEvidence([scriptblock]$Change, [object[]]$ChangeArguments, [
     }
 }
 
+function Assert-EvidenceDigests([string]$Json) {
+    # Every digest the evidence records is a whole SHA-256 in lowercase hex.
+    foreach ($digest in [regex]::Matches($Json, '"(\w*sha256)"\s*:\s*"([^"]*)"', 'IgnoreCase')) {
+        if ($digest.Groups[2].Value -cnotmatch '^[0-9a-f]{64}$') {
+            throw "Evidence digest $($digest.Groups[1].Value) '$($digest.Groups[2].Value)' is not a SHA-256 value in lowercase hex."
+        }
+    }
+}
+
 function Test-IndexMutation($Name, [scriptblock]$Mutate) {
     $index = [Text.Encoding]::UTF8.GetString($originalIndex) | ConvertFrom-Json -AsHashtable
     try {
@@ -152,7 +161,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $fixture $native) -Destination (Join-Path $fixture 'publish')
     $assets = Join-Path $fixture 'project.assets.json'
     [IO.File]::WriteAllText($assets, '{"packageFolders":{}}')
-    $appHost = Join-Path $fixture 'microsoft.netcore.app.host.win-x64/10.0.15'
+    $evidenceJson = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw
+    $evidence = $evidenceJson | ConvertFrom-Json
+    $appHost = Join-Path $fixture "microsoft.netcore.app.host.win-x64/$($evidence.runtimeVersion)"
     $publish = @{
         Prefix = ''; Output = (Join-Path $fixture 'publish')
         Receipt = @{
@@ -179,7 +190,6 @@ try {
     $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
     if ($control.licenseFiles.Count -ne 1) { throw 'The declared-file license control failed.' }
 
-    $evidence = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw | ConvertFrom-Json
     $identity = "Microsoft.WindowsDesktop.App.Runtime.win-x64/$($evidence.runtimeVersion)"
     $desktopFiles = @{
         'LICENSE.TXT' = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/dotnet-foundation-MIT.txt') -Raw
@@ -205,6 +215,57 @@ try {
     }
     Assert-Rejected 'unreviewed runtime version' 'Unreviewed Windows runtime pack*' {
         & $module { Get-RestoredPackageNotices $args[0] 'Microsoft.WindowsDesktop.App.Runtime.win-x64/999.0.0' $args[1] @() } $fixture $directory
+    }
+    # A runtime update (#633). Evidence reviewed for the preceding servicing version
+    # refuses each runtime pack and the SDK apphost at the version now reviewed. The
+    # version is checked before any archive is opened, so no pack is needed here.
+    $reviewedRuntime = [version]$evidence.runtimeVersion
+    if ($reviewedRuntime.Build -lt 1) { throw 'The reviewed runtime version has no preceding servicing version.' }
+    $precedingRuntime = "$($reviewedRuntime.Major).$($reviewedRuntime.Minor).$($reviewedRuntime.Build - 1)"
+    foreach ($runtimeId in @($evidence.runtimeNativeFiles.PSObject.Properties.Name) + 'Microsoft.NETCore.App.Host.win-x64') {
+        $runtimeIdentity = "$runtimeId/$($evidence.runtimeVersion)"
+        Assert-Rejected "$runtimeIdentity under the evidence for $precedingRuntime" 'Unreviewed Windows runtime pack*' {
+            Invoke-WithEvidence { $evidence.runtimeVersion = $args[0] } @($precedingRuntime) {
+                & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $runtimeIdentity $fixture
+            }
+        }
+    }
+    # The four Microsoft texts the evidence supplies for these packs are inputs of every
+    # package. One whose bytes differ from the evidence digest, or that is missing at its
+    # evidence path, stops packaging. The two license texts are reached through a native
+    # file under their terms.
+    $reviewedTexts = [ordered]@{
+        'wpf' = @()
+        'winforms' = @()
+        '.NET Library License' = @('wpfgfx_cor3.dll')
+        'Windows SDK License' = @('D3DCompiler_47_cor3.dll')
+    }
+    foreach ($textName in $reviewedTexts.Keys) {
+        $nativeFiles = $reviewedTexts[$textName]
+        $nativeNames = @{}
+        foreach ($file in $nativeFiles) {
+            $nativeNames[$file] = $file
+            Copy-Item -LiteralPath (Join-Path $fixture $native) -Destination (Join-Path $fixture $file)
+        }
+        foreach ($case in @(
+                @{ Name = 'differs from its evidence digest'; Pattern = "Reviewed text '$textName' differs from its evidence digest*"
+                    Change = { $evidence.texts[$args[0]].sha256 = '0' * 64 } },
+                @{ Name = 'is missing at its evidence path'; Pattern = '*not-reviewed*'
+                    Change = { $evidence.texts[$args[0]].file = "not-reviewed/$($evidence.texts[$args[0]].file)" } })) {
+            $textCase = $case
+            Assert-Rejected "reviewed text '$textName' that $($textCase.Name)" $textCase.Pattern {
+                Invoke-WithEvidence $textCase.Change @($textName) {
+                    & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] $args[4] } $fixture $identity $directory $nativeFiles $nativeNames
+                }
+            }
+        }
+    }
+    # No gate recomputes a source digest (rawSha256), so one that is not a whole SHA-256
+    # would pass unnoticed: the Windows SDK License source digest reviewed for 10.0.15
+    # had 63 digits.
+    Assert-EvidenceDigests $evidenceJson
+    Assert-Rejected 'evidence source digest of 63 digits' 'Evidence digest rawSha256*' {
+        Assert-EvidenceDigests ($evidenceJson -replace '("rawSha256"\s*:\s*")[0-9a-f]', '$1')
     }
 
     # The CLI's two packages carry neither license nor notice text, so the reviewed
