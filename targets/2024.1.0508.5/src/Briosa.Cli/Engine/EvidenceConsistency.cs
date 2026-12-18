@@ -190,7 +190,7 @@ internal static class EvidenceConsistency
             error.RequestValidation is not null && (error.Kind != OperationFailureKind.Validation ||
                 !string.Equals(error.DiagnosticCode, RequestValidationFailed, StringComparison.Ordinal)) ||
             !shapes.Any(shape => shape.Matches(error, status, call)) ||
-            error.MpExecution is { } reported && !OutputsCovered(reported, call))
+            error.MpExecution is { } reported && (!OutputsCovered(reported, call) || !CodesOnlyOnFailedRows(reported)))
         {
             return Inconsistent;
         }
@@ -222,16 +222,30 @@ internal static class EvidenceConsistency
         }
 
         if (!ReferenceEquals(response.Descriptor, result) || !OutputsCovered(details, call) ||
-            !SingleNameEvidence.Valid(response, call.Fixture))
+            !SingleNameEvidence.Valid(response, call.Fixture) || !RetrievedFieldsPresent(details, response))
         {
             return ResultOutputMissing;
         }
 
-        return ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+        return !CodesOnlyOnFailedRows(details) ||
+            ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
             !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
             ? ResultExecutionContractViolation
             : null;
     }
+
+    // The server writes a diagnostic code only on a FAILED row (#630).
+    private static bool CodesOnlyOnFailedRows(MpExecutionDetails details) =>
+        details.OutputRetrievals.All(row => row.State == OutputRetrievalState.Failed || !row.HasDiagnosticCode);
+
+    // Each result mapping assigns every retrieved output to the field its row names, so in
+    // an OK result a top-level field with presence that a row names exactly is present, even
+    // with a zero, false or empty value (#630). Fields named only through a nested name are
+    // not checked.
+    private static bool RetrievedFieldsPresent(MpExecutionDetails details, IMessage response) =>
+        details.OutputRetrievals.All(row =>
+            response.Descriptor.FindFieldByName(row.FieldName) is not { HasPresence: true } field ||
+            field.Accessor.HasValue(response));
 
     // A denial's detail carries exactly the fields its rule names, as the server's
     // OperationPolicyDenial writes them. A caller rule names what this CLI's own
@@ -320,6 +334,13 @@ internal static class EvidenceConsistency
     {
         var result = call.ResultDescriptor;
         var rows = details.OutputRetrievals;
+        // A scalar field holds the value of one output, so exactly one row names it (#630).
+        if (OutputFields(result).Any(field => !field.IsRepeated && field.FieldType != FieldType.Message &&
+            rows.Count(row => string.Equals(row.FieldName, field.Name, StringComparison.Ordinal)) > 1))
+        {
+            return false;
+        }
+
         // An error carries no result value. Both revisions still report one
         // getter, with the exact field name of the caller's encoding.
         if (ReferenceEquals(result, ConstructTcpFixtureResult.Descriptor))

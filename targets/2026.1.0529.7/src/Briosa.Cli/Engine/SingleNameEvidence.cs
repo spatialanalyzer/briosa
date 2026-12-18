@@ -26,14 +26,13 @@ internal static class SingleNameEvidence
 
     // A successful reply and a failure trailer must identify the same getters.
     // In particular, a component of a reference cannot stand in for the whole getter.
-    // The server writes a diagnostic code only on a FAILED row.
     public static bool CoversExactly(MpExecutionDetails details, IEnumerable<string> expected)
     {
         var missing = new HashSet<string>(expected, StringComparer.Ordinal);
         foreach (var row in details.OutputRetrievals)
         {
             if (!missing.Remove(row.FieldName) ||
-                (row.State != OutputRetrievalState.Failed && row.HasDiagnosticCode))
+                (row.State == OutputRetrievalState.Retrieved && row.HasDiagnosticCode))
             {
                 return false;
             }
@@ -63,25 +62,9 @@ internal static class SingleNameEvidence
                 ValidItem(trapping.Status.FocusedItem);
         }
 
-        var fields = response.Descriptor.Fields.InFieldNumberOrder()
-            .Where(static field => field.FieldNumber != ProtocolCatalog.ExecutionFieldNumber).ToArray();
-        if (!fields.Any(IsSingleName))
+        foreach (var field in response.Descriptor.Fields.InFieldNumberOrder().Where(IsSingleName))
         {
-            return true;
-        }
-
-        foreach (var field in fields)
-        {
-            if (!IsSingleName(field))
-            {
-                // The server assigns every other output of these results from its
-                // retrieved value, so zero, false and "" are present and absence is not.
-                if (field.HasPresence && !field.Accessor.HasValue(response))
-                {
-                    return false;
-                }
-            }
-            else if (field.MessageType == CollectionItemName.Descriptor)
+            if (field.MessageType == CollectionItemName.Descriptor)
             {
                 if (!ValidItem(field.Accessor.GetValue(response) as CollectionItemName))
                 {

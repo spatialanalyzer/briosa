@@ -61,6 +61,28 @@ internal static class GenuineResponses
         Map(operation, new WorkerMpResultAvailable(code, 1,
             WorkerMpResultCodes.PermitsOutputRetrieval(code) ? Retrieved(operation) : [], null));
 
+    /// <summary>
+    /// A completed MP sequence with the given code and every output retrieved, where each
+    /// number is zero, each flag false, each text and list empty, and each vector zero.
+    /// </summary>
+    public static GenuineReply CompleteWithZeros(GenuineOperation operation, int code) =>
+        Map(operation, new WorkerMpResultAvailable(code, 1, [.. Retrieved(operation).Select(output => output.Kind switch
+        {
+            WorkerMpValueKind.FloatingPoint => Zero(output, new WorkerDoubleValue(0)),
+            WorkerMpValueKind.WholeNumber => Zero(output, new WorkerIntegerValue(0)),
+            WorkerMpValueKind.Logical => Zero(output, new WorkerBooleanValue(false)),
+            WorkerMpValueKind.Text or WorkerMpValueKind.ChartName or WorkerMpValueKind.CloudName or
+                WorkerMpValueKind.CollectionName or WorkerMpValueKind.FrameName or WorkerMpValueKind.VectorGroupName or
+                WorkerMpValueKind.ViewName => Zero(output, new WorkerTextValue("")),
+            WorkerMpValueKind.Vector => Zero(output, new WorkerVectorValue(0, 0, 0)),
+            WorkerMpValueKind.DoubleArray => Zero(output, new WorkerDoubleArrayValue([])),
+            WorkerMpValueKind.EditText or WorkerMpValueKind.StringList => Zero(output, new WorkerStringListValue([])),
+            _ => output
+        })], null));
+
+    private static WorkerRetrievedOutput Zero(WorkerMpOutputValue output, WorkerMpValue value) =>
+        new(output.Name, output.Kind, value);
+
     /// <summary>MP code 2 with the first output's getter returning no usable value.</summary>
     public static GenuineReply FirstOutputFailed(GenuineOperation operation) =>
         Map(operation, new WorkerMpResultAvailable(2, 1,
@@ -170,6 +192,13 @@ internal static class GenuineResponses
     public static WorkerMpOutputValue Unavailable(GenuineContract contract,
         WorkerUnavailableOutputReason reason = WorkerUnavailableOutputReason.None) =>
         new WorkerUnavailableOutput(contract.ArgumentName, contract.Kind, "sdk-output-retrieval-failed", reason);
+
+    /// <summary>The gRPC status and typed error of a reply that is an error.</summary>
+    public static (StatusCode Status, OperationError Error) Trailer(GenuineReply reply)
+    {
+        var exception = Assert.IsType<RpcException>(reply.Error);
+        return (exception.StatusCode, OperationError.Parser.ParseFrom(Assert.Single(exception.Trailers).ValueBytes));
+    }
 
     /// <summary>What the CLI makes of a reply to this operation, whose replay safety discovery reported.</summary>
     public static BridgeEnvelope Classify(GenuineOperation operation, GenuineReply reply, ReplaySafety? replaySafety = null)

@@ -46,27 +46,6 @@ public sealed class SingleNameEvidenceTests
         operation.Result == GetCurrentTrappingStatusResult.Descriptor ||
         operation.Result.Fields.InFieldNumberOrder().Any(SingleNameEvidence.IsSingleName));
 
-    // The server's own mapping of a clean reply whose scalar outputs are zero, false or empty.
-    private static GenuineReply ZeroReply(GenuineOperation operation, int code) =>
-        GenuineResponses.Map(operation, new WorkerMpResultAvailable(code, 1,
-            [.. GenuineResponses.Retrieved(operation).Select(output => output.Kind switch
-            {
-                WorkerMpValueKind.FloatingPoint => Retrieved(output, new WorkerDoubleValue(0)),
-                WorkerMpValueKind.Logical => Retrieved(output, new WorkerBooleanValue(false)),
-                WorkerMpValueKind.Text => Retrieved(output, new WorkerTextValue("")),
-                WorkerMpValueKind.Vector => Retrieved(output, new WorkerVectorValue(0, 0, 0)),
-                _ => output
-            })], null));
-
-    private static WorkerRetrievedOutput Retrieved(WorkerMpOutputValue output, WorkerMpValue value) =>
-        new WorkerRetrievedOutput(output.Name, output.Kind, value);
-
-    private static (Grpc.Core.StatusCode Status, OperationError Error) Trailer(GenuineReply reply)
-    {
-        var exception = Assert.IsType<Grpc.Core.RpcException>(reply.Error);
-        return (exception.StatusCode, OperationError.Parser.ParseFrom(Assert.Single(exception.Trailers).ValueBytes));
-    }
-
     [Theory]
     [InlineData(2)]
     [InlineData(4)]
@@ -76,7 +55,7 @@ public sealed class SingleNameEvidenceTests
         var checkedFields = new List<string>();
         foreach (var operation in SingleNameOperations.Where(operation => operation.Result != GetCurrentTrappingStatusResult.Descriptor))
         {
-            var reply = ZeroReply(operation, code);
+            var reply = GenuineResponses.CompleteWithZeros(operation, code);
             var result = Assert.IsAssignableFrom<IMessage>(reply.Result);
             BridgeEnvelope Classify() => GenuineResponses.Classify(operation, reply);
             Assert.Equal(expected, Classify().Outcome);
@@ -99,7 +78,7 @@ public sealed class SingleNameEvidenceTests
 
         // Trapping's active flag has no presence, so false is the retrieved value itself.
         var trapping = GenuineResponses.Operation("instrument_operations.get_current_trapping_status");
-        var status = ZeroReply(trapping, code);
+        var status = GenuineResponses.CompleteWithZeros(trapping, code);
         Assert.False(Assert.IsType<GetCurrentTrappingStatusResult>(status.Result).Status.Active);
         Assert.Equal(expected, GenuineResponses.Classify(trapping, status).Outcome);
     }
@@ -124,7 +103,7 @@ public sealed class SingleNameEvidenceTests
         foreach (var operation in SingleNameOperations)
         {
             operations++;
-            var (status, error) = Trailer(GenuineResponses.Map(operation, execution));
+            var (status, error) = GenuineResponses.Trailer(GenuineResponses.Map(operation, execution));
             BridgeEnvelope Classify() => GenuineResponses.Classify(operation, status, error);
             var rows = error.MpExecution.OutputRetrievals;
             Assert.Equal(operation.Contracts.Select(contract => contract.FieldName), rows.Select(row => row.FieldName));
@@ -156,7 +135,7 @@ public sealed class SingleNameEvidenceTests
     public void BoundedDeliveryNamesBothPipesAndTheirEightScalarsExactlyOnce(int code)
     {
         var operation = GenuineResponses.Operation(Pipes);
-        var (status, error) = Trailer(GenuineResponses.Map(operation, new WorkerMpOutputsUnavailable(code, 1, null)));
+        var (status, error) = GenuineResponses.Trailer(GenuineResponses.Map(operation, new WorkerMpOutputsUnavailable(code, 1, null)));
         Assert.Equal(Grpc.Core.StatusCode.DataLoss, status);
         Assert.Equal((OperationFailureKind.OutputRetrievalFailure, "worker-output-encoding-rejected", code),
             (error.Kind, error.DiagnosticCode, error.MpExecution.MpResultCode));
@@ -183,7 +162,7 @@ public sealed class SingleNameEvidenceTests
     public async Task BothToolsReportAPresentZeroAndRefuseAResultWithoutIt()
     {
         var operation = GenuineResponses.Operation(Query);
-        var result = Assert.IsType<QueryPointToObjectsResult>(ZeroReply(operation, 2).Result);
+        var result = Assert.IsType<QueryPointToObjectsResult>(GenuineResponses.CompleteWithZeros(operation, 2).Result);
         const string request = """
             {"point_name":{"collection_name":"A","group_name":"G","target_name":"P"},"objects":[{"collection_name":"A","object_name":"O","object_type":"OBJECT_TYPE_PLANE"}]}
             """;
@@ -230,7 +209,7 @@ public sealed class SingleNameEvidenceTests
     public async Task BothToolsRefuseAGetterCodeOnAVariableRowThatWasNotAttempted()
     {
         var operation = GenuineResponses.Operation(Variable);
-        var (status, error) = Trailer(GenuineResponses.Complete(operation, 3));
+        var (status, error) = GenuineResponses.Trailer(GenuineResponses.Complete(operation, 3));
         await using var server = await FakeBriosaServer.StartAsync();
         server.Reply = _ => FakeReply.Error(status, error);
         await using var mcp = McpRun.Start(server.Endpoint);
