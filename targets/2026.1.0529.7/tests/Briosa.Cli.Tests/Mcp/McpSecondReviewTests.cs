@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using Briosa.Cli.Mcp;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -9,8 +10,8 @@ namespace Briosa.Cli.Tests.Mcp;
 /// <summary>
 /// Regression tests for the second review of the MCP server: a verified first attachment
 /// is never lost after a send, the handshake exception needs a handshake-free revision,
-/// method names on a refused local-result query are verified, and an empty diagnostic is
-/// withheld and replaced like any other unreviewed code.
+/// method names on a refused local-result query are verified, and an empty diagnostic
+/// stays out of the tool response whether or not a local result file is available.
 /// </summary>
 public sealed class McpSecondReviewTests
 {
@@ -196,8 +197,31 @@ public sealed class McpSecondReviewTests
         Assert.Equal("/briosa.DiscoveryService/ListCapabilities", result.Structured["transport"]!["method"]!.GetValue<string>());
     }
 
-    // Only a FAILED row carries a code (#630), so an empty one arrives with a reply that
-    // has no result to keep it with; it is withheld and replaced all the same.
+    [Fact]
+    public async Task AnEmptyDiagnosticOnARetrievedRowIsKeptLocallyButCannotEstablishSuccess()
+    {
+        using var environment = TestEnvironment.Create();
+        await using var server = await FakeBriosaServer.StartAsync();
+        var reply = CallOutcomeTests.Result(MpExecutionState.Succeeded, 2);
+        reply.Execution.OutputRetrievals[1].DiagnosticCode = "";
+        server.Reply = _ => FakeReply.Ok(reply);
+        await using var run = McpRun.Start(server.Endpoint, environment.Environment);
+        await run.InitializeAsync();
+
+        var result = await run.ToolAsync(168, "briosa_query", McpQueryOutcomeTests.Arguments[..^1] + ""","keep_result_local":true}""");
+
+        Assert.Equal(0, await run.CloseAsync());
+        Assert.Single(server.MpCalls);
+        McpQueryOutcomeTests.AssertResult(result, "completion_evidence_unavailable", isError: false, doNotRetry: true);
+        Assert.Equal("result-execution-contract-violation", result.DiagnosticCode);
+        Assert.Contains("operation-evidence-conflict", result.Warnings);
+        var row = result.Execution["mp_execution"]!["output_retrievals"]![1]!;
+        Assert.Equal("server-diagnostic", row["diagnostic_code"]!.GetValue<string>());
+        var stored = JsonNode.Parse(await File.ReadAllBytesAsync(result.Data["result_file"]!["path"]!.GetValue<string>()))!;
+        Assert.Equal("", stored["server_text"]!["execution.mp_execution.output_retrievals[1].diagnostic_code"]!.GetValue<string>());
+        Assert.Contains(McpWire.ServerTextKept, result.Warnings);
+    }
+
     [Fact]
     public async Task AnEmptyServerDiagnosticIsWithheldAndReplacedLikeAnyOtherUnreviewedCode()
     {
@@ -222,7 +246,8 @@ public sealed class McpSecondReviewTests
         var result = await run.ToolAsync(169, "briosa_query", McpQueryOutcomeTests.Arguments[..^1] + ""","keep_result_local":true}""");
 
         Assert.Equal(0, await run.CloseAsync());
-        Assert.Equal("outputs_incomplete", result.Outcome);
+        Assert.Single(server.MpCalls);
+        McpQueryOutcomeTests.AssertResult(result, "outputs_incomplete", isError: false, doNotRetry: true);
         var row = result.Execution["mp_execution"]!["output_retrievals"]![1]!;
         Assert.Equal("server-diagnostic", row["diagnostic_code"]!.GetValue<string>());
         Assert.Contains(McpWire.ServerTextWithheld, result.Warnings);

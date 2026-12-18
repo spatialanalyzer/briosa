@@ -624,8 +624,8 @@ holds for every operation:
   own outputs, so genuine replies always pass; a test checks the genuine replies of
   all 1,018 operations, and the 26 whose results nest one field name under several
   top-level fields each get a single-row case that must fail.
-- A top-level field that holds one value, not a message or a list, has exactly one
-  row with its name. Otherwise: `result-output-missing` on an OK result,
+- Each top-level scalar output has exactly one row with its name. A duplicate
+  yields `result-output-missing` on an OK result or
   `operation-error-inconsistent` on an error.
 - Only a `FAILED` row carries a diagnostic code. A code on a `RETRIEVED` or
   `NOT_ATTEMPTED` row makes an error `operation-error-inconsistent`. On an OK
@@ -656,9 +656,11 @@ it.
 An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
 `PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
-and cover the result. A top-level field with presence that a row names exactly must
-be set: a zero, `false` or empty value is a value, and a missing one is
-`result-output-missing`. Otherwise: `ok-with-operation-error`, `result-execution-missing`,
+and cover the result. If a row names a top-level field exactly and the protocol
+tracks its presence, the server must set it. An explicit zero, `false` or empty
+value counts as present. A missing field yields `result-output-missing`.
+
+The diagnostics for inconsistent OK replies are `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
 `result-output-missing`.
 
