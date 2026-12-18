@@ -746,12 +746,13 @@ it, the same as the CLI's first `Ctrl+C`:
   leaves no request to abandon. The session and the known outcome stand.
   Briosa sends each request once.
 
-The reason is observed behaviour of the server's runtime, not a guarantee in either
-direction: in ASP.NET Core 10.0.15, which the Briosa server ships, the next response on
-an HTTP/2 connection can be left unsent after a response on it was aborted
+The reason is behaviour observed in a server runtime, not a guarantee in either
+direction: in ASP.NET Core 10.0.15, which earlier Briosa servers shipped, the next
+response on an HTTP/2 connection could be left unsent after a response on it was aborted
 ([dotnet/aspnetcore#70124](https://github.com/dotnet/aspnetcore/issues/70124)), and an MP
 call, which has no deadline, would then wait until it is cancelled or the connection
-ends. A new connection avoids it. Any other way a request is abandoned after it was
+ends. A new connection avoids it. The rule holds whichever runtime the server ships.
+Any other way a request is abandoned after it was
 sent makes the session invalid for the same reason; see
 [session and attachment](#session-and-attachment).
 
