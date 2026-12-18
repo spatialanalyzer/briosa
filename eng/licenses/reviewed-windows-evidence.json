@@ -19,6 +19,27 @@
       "Windows SDK License": ["D3DCompiler_47_cor3.dll"]
     }
   },
+  "runtimePacks": {
+    "Microsoft.AspNetCore.App.Runtime.win-x64": {
+      "archiveSha256": "063a62b6b69c8c7bcbaf06cb3fdd3679a804724d00745c57dc624637ee88d97c",
+      "licenses": { "LICENSE.txt": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": { "THIRD-PARTY-NOTICES.TXT": "52af3d603b6d069e635f8afd08ec44ec01559255b5f3afd161ae9e6fe7e7aa54" }
+    },
+    "Microsoft.NETCore.App.Runtime.win-x64": {
+      "archiveSha256": "e5ecd16b22cc7e7268a7974845e343f893749e17d60a0c5af3913401c534bcfc",
+      "licenses": { "LICENSE.TXT": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": { "THIRD-PARTY-NOTICES.TXT": "5ed09a1ca2a44d77d205c5d0a07dced30ca4fb95bd1874760ba646e8c3c7daff" }
+    },
+    "Microsoft.WindowsDesktop.App.Runtime.win-x64": {
+      "archiveSha256": "78f2004aa778cd044cdcb0250b4d389ff12c5263eb3be856dd2db9991bd4ecb2",
+      "licenses": { "LICENSE": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": {}
+    }
+  },
+  "appHost": {
+    "templateSha256": "ae8f9f4deaf8ccbcac32d7513062d3847d14a7b46cbd883bd2edd6afa5d49796",
+    "codeSha256": "0268b1011057c783acb003a54d61af8f3db469a2d1b161a52c939ed4a38b3c37"
+  },
   "desktopSourceCommit": "70751fcf866e05a69b085a8d9e233b5da81aef80",
   "projectApacheSha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
   "texts": {
