@@ -619,10 +619,11 @@ list of each operation's outputs, so it checks what holds for every operation:
   name is nested inside both, as `collection_name` is inside each of the three datum
   fields of `gdt_operations.get_feature_check_datum_references`. Otherwise:
   `result-output-missing` on an OK result, `operation-error-inconsistent` on an
-  error. Every result field of every operation on this target is written from its
-  own outputs, so genuine replies always pass; a test checks the genuine replies of
-  all 1,018 operations, and the 26 whose results nest one field name under several
-  top-level fields each get a single-row case that must fail.
+  error. The tests cover mapped replies for all 1,018 operations. For the 27
+  results with a name shared across nested fields, a separate test replaces
+  the relevant rows with one row and checks that the tools reject it. This
+  includes the two alternative TCP fixture fields. Only the field selected by
+  the request can supply the fixture result.
 - No two rows share a name, whether it names a scalar, a message, a list, a
   dotted path, or a nested field by its bare name. A duplicate normally yields
   `result-output-missing` on an OK result or `operation-error-inconsistent`
