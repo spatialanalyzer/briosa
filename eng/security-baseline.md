@@ -16,14 +16,12 @@ NuGet Audit also checks resolved direct and transitive dependencies
 at restore time, with warnings treated as errors. Repository settings live in
 GitHub rather than this checkout.
 
-`global.json` pins SDK 10.0.402, including runtime 10.0.13 from Microsoft's
-October 2026 .NET 10 servicing release
-([release notes](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.13/10.0.13.md)).
-This replaces SDK 10.0.401 and its 10.0.12 runtime, which the dependency graph
-reported as affected by that release's .NET, ASP.NET Core and Windows Desktop
-runtime advisories. Self-contained publishing bundles the runtime packs of the
-pinned SDK, so the SDK pin decides the shipped runtime. Dependabot proposes
-later SDK servicing releases as `global.json` update PRs.
+`global.json` pins SDK 10.0.405. Both self-contained Windows packages bundle
+the .NET, ASP.NET Core and Windows Desktop 10.0.16 runtime packs from the
+[December 2026 servicing release](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.16/10.0.16.md).
+Dependabot proposes SDK updates in `global.json`. Before packaging with a new
+runtime, [review the Windows files and notices](../docs/maintainers/release-signing.md)
+and update the [evidence](licenses/reviewed-windows-evidence.json).
 Install the pinned SDK when updating a development or licensed-validation host.
 Previously published self-contained packages need rebuilding and republishing
 before they contain the patched runtime; changing this repository does not patch

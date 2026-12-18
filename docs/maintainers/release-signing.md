@@ -474,9 +474,11 @@ conditions; a maintainer must review those conditions before release.
 A runtime update stops packaging until its Windows packs and apphost version
 have been reviewed. Inspect the actual restored native files, recheck the
 Microsoft map and operative license terms, and update the version, native
-classifications and copies of the applicable terms together. Check the
-Windows Desktop nuspec repository commit and both WPF and Windows Forms
-upstream notices, even if the pack adds its own notice. Update the commit,
+classifications and copies of the applicable terms together. Compare each
+pack's own notices with the previous version and verify that the package
+includes the new text. Check the Windows Desktop nuspec repository commit
+and both WPF and Windows Forms upstream notices, even if the pack adds its
+own notice. Update the commit,
 source URLs, raw SHA-256 values and packaged SHA-256 values together. The two
 desktop notices are normalized to UTF-8 without BOM, LF with a single final
 newline, and no trailing spaces or tabs per line. The evidence distinguishes

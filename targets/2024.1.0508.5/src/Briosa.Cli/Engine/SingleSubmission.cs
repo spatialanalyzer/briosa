@@ -27,9 +27,9 @@ namespace Briosa.Cli.Engine;
 /// this connection was abandoned: its stream was opened, and the client stopped before
 /// it had read the response to its end. That happens when the caller cancels, a
 /// deadline passes, the response is larger than the receive limit or cannot be read,
-/// or the stream is reset. The server's runtime can then fail to answer the next call
-/// on the same connection (dotnet/aspnetcore#70124), so a connection that carried an
-/// abandoned call is not used again by a session that keeps it. Three places record it,
+/// or the stream is reset. With ASP.NET Core 10.0.15, the server could then leave the
+/// next call on the same connection unanswered (dotnet/aspnetcore#70124). On every
+/// runtime, the session retires that connection. Three places record the abandonment,
 /// so that no call site has to: a call that fails after its stream opened and before
 /// its response was read to the end (<see cref="AbandonmentInterceptor"/>, for every
 /// RPC on the channel), a request that fails after its stream opened, and an RST_STREAM

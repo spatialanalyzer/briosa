@@ -130,10 +130,17 @@ function Invoke-WithEvidence([scriptblock]$Change, [object[]]$ChangeArguments, [
 }
 
 function Assert-EvidenceDigests([string]$Json) {
-    # Every digest the evidence records is a whole SHA-256 in lowercase hex.
-    foreach ($digest in [regex]::Matches($Json, '"(\w*sha256)"\s*:\s*"([^"]*)"', 'IgnoreCase')) {
-        if ($digest.Groups[2].Value -cnotmatch '^[0-9a-f]{64}$') {
-            throw "Evidence digest $($digest.Groups[1].Value) '$($digest.Groups[2].Value)' is not a SHA-256 value in lowercase hex."
+    $record = $Json | ConvertFrom-Json -AsHashtable
+    # These upstream digests cannot be recomputed from the packaged texts.
+    foreach ($source in @($record.runtimeMap, $record.texts.wpf, $record.texts.winforms,
+            $record.texts['.NET Library License'], $record.texts['Windows SDK License'])) {
+        if (!$source.Contains('rawSha256')) { throw 'Missing runtime source digest rawSha256.' }
+    }
+    foreach ($entry in @($record, $record.runtimeMap, $record.icon) + $record.texts.Values + $record.apacheSources.Values) {
+        foreach ($key in $entry.Keys -like '*sha256') {
+            if ($entry[$key] -isnot [string] -or $entry[$key] -cnotmatch '\A[0-9a-f]{64}\z') {
+                throw "Evidence digest $key must be a whole SHA-256 in lowercase hex."
+            }
         }
     }
 }
@@ -264,8 +271,18 @@ try {
     # would pass unnoticed: the Windows SDK License source digest reviewed for 10.0.15
     # had 63 digits.
     Assert-EvidenceDigests $evidenceJson
-    Assert-Rejected 'evidence source digest of 63 digits' 'Evidence digest rawSha256*' {
-        Assert-EvidenceDigests ($evidenceJson -replace '("rawSha256"\s*:\s*")[0-9a-f]', '$1')
+    $changed = $evidenceJson | ConvertFrom-Json -AsHashtable
+    $sdkTerms = $changed.texts['Windows SDK License']
+    foreach ($invalid in @($sdkTerms.rawSha256.Substring(1), $null)) {
+        $sdkTerms.rawSha256 = $invalid
+        $kind = if ($null -eq $invalid) { 'null' } else { '63 digits' }
+        Assert-Rejected "Windows SDK source digest of $kind" 'Evidence digest rawSha256*' {
+            Assert-EvidenceDigests ($changed | ConvertTo-Json -Depth 20)
+        }
+    }
+    $sdkTerms.Remove('rawSha256')
+    Assert-Rejected 'missing Windows SDK source digest' 'Missing runtime source digest rawSha256*' {
+        Assert-EvidenceDigests ($changed | ConvertTo-Json -Depth 20)
     }
 
     # The CLI's two packages carry neither license nor notice text, so the reviewed
