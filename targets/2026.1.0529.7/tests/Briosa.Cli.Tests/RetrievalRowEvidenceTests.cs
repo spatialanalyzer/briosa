@@ -18,6 +18,9 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
     private const string AlongCurve = "analysis_operations.query_point_to_point_along_curve";
     private const string Distance = "distance_along_curve";
     private const string Getter = "sdk-output-getter-rejected";
+    private const string Average = "construction_operations.average_set_of_groups";
+    private const string Origin = "construction_operations.construct_point_at_object_origin";
+    private const string RuntimeSelect = "construction_operations.make_point_name_runtime_select";
     private const BridgeOutcome Rejected = BridgeOutcome.CompletionEvidenceUnavailable;
     private static readonly string[] ConflictCodes = ["result-output-missing", "operation-error-inconsistent"];
     private static readonly int[] CompletedCodes = [2, 4];
@@ -203,6 +206,170 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
         Assert.Equal(["instrument_operations.construct_tcp_fixture.resulting_tcp_fixture"], unnamedUnset);
         Assert.True(required > 0, $"{required} required fields");
     }
+
+    // A row that names a nested output by its dotted path vouches for every field along the
+    // path that tracks presence (#630). Zero values stay values.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void ANestedOutputNamedByItsPathMustBePresent(int code)
+    {
+        var expected = (code == 2 ? BridgeOutcome.Succeeded : BridgeOutcome.PartialSuccess, (string?)null);
+        var average = GenuineResponses.Operation(Average);
+        var reply = GenuineResponses.CompleteWithZeros(average, code);
+        var result = Assert.IsType<AverageSetOfGroupsResult>(reply.Result);
+        Assert.Equal(["statistics.rms_deviation", "statistics.max_absolute_deviation", "statistics.average_deviation"],
+            result.Execution.OutputRetrievals.Select(row => row.FieldName));
+        Assert.Equal(expected, Classify(average, reply));
+        var statistics = result.Statistics;
+        result.Statistics = null;
+        Assert.Equal((Rejected, "result-output-missing"), Classify(average, reply));
+        result.Statistics = statistics;
+        Assert.Equal(expected, Classify(average, reply));
+
+        var construct = GenuineResponses.Operation(Origin);
+        reply = GenuineResponses.CompleteWithZeros(construct, code);
+        var origin = Assert.IsType<ConstructPointAtObjectOriginResult>(reply.Result).Origin;
+        Assert.Equal(new Vector(), origin.VectorRepresentation);
+        Assert.Equal(expected, Classify(construct, reply));
+        var vector = origin.VectorRepresentation;
+        origin.VectorRepresentation = null;
+        Assert.Equal((Rejected, "result-output-missing"), Classify(construct, reply));
+        origin.VectorRepresentation = vector;
+        Assert.Equal(expected, Classify(construct, reply));
+    }
+
+    // Over every operation's clean reply with zero, false and empty values, each field that
+    // tracks presence along a row's exact or dotted name is set, and clearing it alone refuses
+    // the reply. A bare nested name is not resolved, because it can name fields in more than
+    // one place; fields without presence and lists are not checked.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void EveryPresenceFieldAlongANamedPathIsRequired(int code)
+    {
+        int required = 0, operations = 0, noPresence = 0, bare = 0;
+        foreach (var operation in GenuineResponses.Operations)
+        {
+            var reply = GenuineResponses.CompleteWithZeros(operation, code);
+            if (reply.Result is not { } result)
+            {
+                continue;
+            }
+
+            var expected = AllOperationsGenuineResponseTests.Expected(reply);
+            var checkedPaths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in reply.Details!.OutputRetrievals)
+            {
+                if (!row.FieldName.Contains('.', StringComparison.Ordinal) && result.Descriptor.FindFieldByName(row.FieldName) is null)
+                {
+                    bare++;
+                    continue;
+                }
+
+                IMessage message = result;
+                var path = "";
+                foreach (var segment in row.FieldName.Split('.'))
+                {
+                    var field = message.Descriptor.FindFieldByName(segment)!;
+                    path = path.Length == 0 ? segment : path + "." + segment;
+                    if (field.IsRepeated)
+                    {
+                        break;
+                    }
+
+                    if (!field.HasPresence)
+                    {
+                        noPresence++;
+                        break;
+                    }
+
+                    Assert.True(field.Accessor.HasValue(message), $"{operation.OperationId}: {path}");
+                    if (checkedPaths.Add(path))
+                    {
+                        required++;
+                        var value = field.Accessor.GetValue(message);
+                        field.Accessor.Clear(message);
+                        Assert.Equal((Rejected, "result-output-missing"), Classify(operation, reply));
+                        field.Accessor.SetValue(message, value);
+                        Assert.Equal(expected, GenuineResponses.Classify(operation, reply).Outcome);
+                    }
+
+                    if (field.FieldType != FieldType.Message)
+                    {
+                        break;
+                    }
+
+                    message = (IMessage)field.Accessor.GetValue(message);
+                }
+            }
+
+            operations += checkedPaths.Any(path => path.Contains('.', StringComparison.Ordinal)) ? 1 : 0;
+        }
+
+        output.WriteLine($"presence fields required: {required}; operations with a nested one: {operations}; " +
+            $"rows ending at a field without presence: {noPresence}; bare rows: {bare}");
+        Assert.True(operations > 0 && required > operations && noPresence > 0 && bare > 0);
+    }
+
+    // The server writes one row per output contract, and no operation has two contracts
+    // with one name, so a second row with a name, for a scalar, message, list or nested
+    // output, is not the server's (#630).
+    [Fact]
+    public void NoGenuineReplyRepeatsARowNameAndASecondRowForAnyOutputIsRefused()
+    {
+        var kinds = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var operation in GenuineResponses.Operations)
+        {
+            var replies = AllOperationsGenuineResponseTests.Replies(operation)
+                .Concat(CompletedCodes.Select(code => ("zeros", GenuineResponses.CompleteWithZeros(operation, code))));
+            foreach (var (_, reply) in replies)
+            {
+                var (status, error) = reply.Result is null ? GenuineResponses.Trailer(reply) : (StatusCode.OK, null);
+                var rows = (error is null ? reply.Details : error.MpExecution)?.OutputRetrievals;
+                if (rows is not { Count: > 0 })
+                {
+                    continue;
+                }
+
+                Assert.Equal(rows.Count, rows.Select(row => row.FieldName).Distinct(StringComparer.Ordinal).Count());
+                var expected = AllOperationsGenuineResponseTests.Expected(reply);
+                BridgeOutcome Outcome() => error is null
+                    ? GenuineResponses.Classify(operation, reply).Outcome
+                    : GenuineResponses.Classify(operation, status, error).Outcome;
+                Assert.Equal(expected, Outcome());
+                foreach (var row in new[] { rows[0], rows[^1] }.Distinct())
+                {
+                    rows.Add(row.Clone());
+                    Assert.Equal(Rejected, Outcome());
+                    rows.RemoveAt(rows.Count - 1);
+                    var kind = Kind(operation.Result, row.FieldName);
+                    kinds[kind] = kinds.GetValueOrDefault(kind) + 1;
+                }
+
+                Assert.Equal(expected, Outcome());
+            }
+        }
+
+        output.WriteLine(string.Join("; ", kinds.Select(entry => $"{entry.Key}: {entry.Value}")));
+        Assert.Equal(["bare", "dotted", "list", "message", "scalar"], kinds.Keys);
+
+        // The case found in review: a failed getter for a message output, and a retrieved row beside it.
+        var select = GenuineResponses.Operation(RuntimeSelect);
+        var (lossStatus, loss) = GenuineResponses.Trailer(GenuineResponses.FirstOutputFailed(select));
+        var failed = Assert.Single(loss.MpExecution.OutputRetrievals);
+        Assert.Equal(("resultant_point_name", OutputRetrievalState.Failed), (failed.FieldName, failed.State));
+        Assert.Equal(BridgeOutcome.OutputsIncomplete, GenuineResponses.Classify(select, lossStatus, loss).Outcome);
+        loss.MpExecution.OutputRetrievals.Add(new OutputRetrievalDetails { FieldName = failed.FieldName, State = OutputRetrievalState.Retrieved });
+        Assert.Equal((Rejected, "operation-error-inconsistent"), Classify(select, lossStatus, loss));
+    }
+
+    private static string Kind(MessageDescriptor result, string name) =>
+        name.Contains('.', StringComparison.Ordinal) ? "dotted"
+        : result.FindFieldByName(name) is not { } field ? "bare"
+        : field.IsRepeated ? "list"
+        : field.FieldType == FieldType.Message ? "message"
+        : "scalar";
 
     // Composite outputs can share leaf names with each other or with a top-level scalar,
     // rows can name nested fields by their bare names, and a list can repeat a value. None

@@ -234,12 +234,12 @@ public sealed class SingleNameEvidenceTests
 
         EvidenceConsistencyTests.AssertConflict(cli, "operation-error-inconsistent");
         Assert.Contains("operation-evidence-conflict", CallOutcomeTests.Warnings(cli));
-        Assert.Null(cli.Execution["mp_execution"]);
+        Assert.Equal(OutputOnlyConflictTests.Summary("FAILED", 3), cli.Execution["mp_execution"]!.ToJsonString());
         McpQueryOutcomeTests.AssertResult(query, "completion_evidence_unavailable", isError: false, doNotRetry: true);
         Assert.Equal("operation-error-inconsistent", query.DiagnosticCode);
         Assert.Null(query.Execution["disposition"]);
         Assert.Null(query.Execution["replay_guidance"]);
-        Assert.Null(query.Execution["mp_execution"]);
+        Assert.Equal(OutputOnlyConflictTests.Summary("FAILED", 3), query.Execution["mp_execution"]!.ToJsonString());
         Assert.Contains("operation-evidence-conflict", query.Warnings);
         Assert.Equal(4, server.MpCalls.Count);
     }
