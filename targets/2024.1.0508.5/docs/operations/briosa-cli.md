@@ -488,7 +488,7 @@ members in this order:
 | `disposition_source` | `operation_error` (the server's typed error), `grpc_ok` (a gRPC OK with consistent MP details, which the server documents as completed), `cli` (the CLI never sent the request), or null. |
 | `completion_evidence` | `available`, or `unavailable` when nothing trustworthy says how the call ended. |
 | `recovery_guidance`, `replay_guidance`, `replay_safety`, `worker_generation` | From the server's typed error. Null on gRPC OK, which carries none. |
-| `mp_execution` | The `MpExecutionDetails`: `state`, `mp_result_code`, and each output's retrieval state. |
+| `mp_execution` | The `MpExecutionDetails`: `state`, `mp_result_code`, and each output's retrieval state. After a conflict found only in the outputs, only the reported `state` and `mp_result_code`; see [when a rule fails](#when-a-rule-fails). |
 
 `data` for `call` has, in this order: `operation` (the discovery row and its
 tier), `result_delivery` (`none`, `inline`, `file`, `file_unconfirmed`,
@@ -638,9 +638,8 @@ In every MP details it sends, the server writes one row per output of the
 operation, named by that output's field name, all `NOT_ATTEMPTED` until an MP
 result permits outputs, then `RETRIEVED` or `FAILED`. A field name is a field of
 the result message, a dotted path into one, or the bare name of a field nested
-inside one, and an operation that collects several outputs into one field repeats
-its name. The CLI keeps no list of each operation's outputs, so it checks what
-holds for every operation:
+inside one, and no two outputs of an operation share a name. The CLI keeps no
+list of each operation's outputs, so it checks what holds for every operation:
 
 - Each row names something in this result: a top-level field other than
   `execution`, a dotted path that resolves through it, or the bare name of a field
@@ -657,7 +656,8 @@ holds for every operation:
   own outputs, so genuine replies always pass; a test checks the genuine replies of
   all 987 operations, and the 26 whose results nest one field name under several
   top-level fields each get a single-row case that must fail.
-- Each top-level scalar output has exactly one row with its name. A duplicate
+- No two rows share a name, whether it names a scalar, a message, a list, a
+  dotted path, or a nested field by its bare name. A second row with a name
   yields `result-output-missing` on an OK result or
   `operation-error-inconsistent` on an error.
 - Only a `FAILED` row carries a diagnostic code. A code on a `RETRIEVED` or
@@ -670,14 +670,14 @@ These rules cannot detect:
 - a missing row for a nested field when another row already names the same
   top-level field, for example four of the five status fields of
   `relationship_operations.get_relationship_status`;
-- reordered rows, extra or repeated rows that name a message or list field of
-  this result or a field inside one, the wrong number of rows for an operation that
-  repeats a name, or which of two fields a bare-named row belongs to (it is matched
-  to one of them, never both);
+- reordered rows, an extra row with a name of its own for a message or list
+  field of this result or a field inside one, or which of two fields a
+  bare-named row belongs to (it is matched to one of them, never both);
 - a reply that answers another call, or another operation with the same result
   message;
-- whether a retrieved value is the one SpatialAnalyzer returned. A value left
-  unset inside a message field reads as its default.
+- whether a retrieved value is the one SpatialAnalyzer returned. A field
+  without presence, or one that only a bare nested name reaches, reads as its
+  default when it is unset.
 
 Requiring a row for every nested field of a field named only through nested names
 would be stronger, but it is false for `gdt_operations.get_gdt_options`, whose
@@ -689,9 +689,13 @@ it.
 An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
 `PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
-and cover the result. If a row names a top-level field exactly and the protocol
-tracks its presence, the server must set it. An explicit zero, `false` or empty
-value counts as present. A missing field yields `result-output-missing`.
+and cover the result. Each field along a row's exact or dotted name whose
+presence the protocol tracks must be set: for the row
+`statistics.rms_deviation`, the `statistics` message. An explicit zero, `false`
+or empty value counts as present. A missing field yields
+`result-output-missing`. Lists and fields without presence are not checked, and
+a bare nested name is not resolved, because it can name fields in more than one
+place.
 
 The diagnostics for inconsistent OK replies are `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
@@ -778,6 +782,17 @@ The CLI relies on none of what came back: the outcome is
 recovery or replay guidance, the warning `operation-evidence-conflict`, and
 guidance to check SpatialAnalyzer's state. The diagnostic code says which rule
 failed. A conflicting answer never leads to advice to send the request again.
+
+Sometimes the only conflict is in the output rows or values. Everything else
+agrees with what the server sends for a completed call: an OK result with MP
+code 2 or 4 and `RETRIEVED` rows that name its fields, or a typed error that
+matches a completed failure in its operation, kind, status, disposition,
+guidance, replay, worker generation, MP state and code. Then
+`execution.mp_execution` keeps only the reported `state` and `mp_result_code`,
+without rows. They are shown for inspection only: the outcome is still
+`completion_evidence_unavailable`, and nothing is decided from them. After any
+other conflict `mp_execution` is null, except that an OK result refused with
+`result-execution-contract-violation` shows its MP details as received.
 
 A completed failure other than `MP_FAILURE` follows a terminal MP result whose
 outputs, or whole result, the server could not deliver, for example

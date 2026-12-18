@@ -432,7 +432,9 @@ when the reply includes the field. If the row says the distance was
 retrieved but the field is absent, the query fails those checks. A
 retrieved single object or item also requires its name and type.
 If a check fails, treat any returned value as unverified and follow
-`mcp.do_not_retry`. When the
+`mcp.do_not_retry`. When only the outputs conflict, `execution.mp_execution`
+keeps just the reported MP state and code, as in the
+[CLI](briosa-cli.md#when-a-rule-fails); the outcome and notice do not change. When the
 server reports a getter failure, `keep_result_local` preserves the
 [reviewed codes](../development/single-name-outputs.md#diagnostics)
 and withholds unfamiliar diagnostic text.
