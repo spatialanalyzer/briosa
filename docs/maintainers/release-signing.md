@@ -465,6 +465,26 @@ License rather than MIT. The in-box SDK apphost uses the matching .NET runtime
 pack's text when there is no apphost `.nupkg`. The reviewed runtime version,
 native-file classifications, and sources and digests for both Microsoft
 license texts are in [the evidence file](../../eng/licenses/reviewed-windows-evidence.json).
+
+A version does not identify these inputs. A package cache or an SDK pack
+folder can hold other content under the reviewed version. The evidence
+therefore also records, and the publisher compares before it writes the index:
+
+- `runtimePacks`: the SHA-256 of each restored pack `.nupkg`, and the license
+  and notice entries the pack carries, each with the SHA-256 of its text as
+  packaged. An archive with other bytes stops packaging. So does a pack that
+  lacks one of these texts, changes one or adds one. The Windows Desktop pack
+  carries no notice of its own; the WPF and Windows Forms notices from the
+  evidence stay required for it.
+- Every shipped file of these packs must have the bytes of its entry in the
+  reviewed archive.
+- `appHost`: the SHA-256 of the apphost template that publish selected, and of
+  the code (`.text` section) of the template. Publish writes the application
+  name, subsystem and resources into a copy of the template and leaves the
+  code unchanged, so each product executable must carry that code. This also
+  refuses an executable that an incremental build kept from another template.
+  After such a refusal, rebuild the executable from the reviewed template.
+
 The packaged `licenses/README.md` states Microsoft's terms for using or
 redistributing those files and explains that Briosa's Apache-2.0 license does
 not cover them.
@@ -476,7 +496,11 @@ have been reviewed. Inspect the actual restored native files, recheck the
 Microsoft map and operative license terms, and update the version, native
 classifications and copies of the applicable terms together. Compare each
 pack's own notices with the previous version and verify that the package
-includes the new text. Check the Windows Desktop nuspec repository commit
+includes the new text. Take the pack archive digests from archives whose
+publisher signature you verified, and the apphost digests from the SDK
+archive whose digest the official release metadata lists. Update
+`runtimePacks` and `appHost` with the version, never from a refused build's
+output alone. Check the Windows Desktop nuspec repository commit
 and both WPF and Windows Forms upstream notices, even if the pack adds its
 own notice. Update the commit,
 source URLs, raw SHA-256 values and packaged SHA-256 values together. The two
