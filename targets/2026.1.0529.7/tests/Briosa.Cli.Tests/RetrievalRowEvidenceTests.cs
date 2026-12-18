@@ -152,8 +152,8 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
     }
 
     // Every operation's clean reply with zero, false and empty values keeps its real outcome.
-    // Each top-level field with presence that a row names is then required: clearing it alone
-    // refuses the reply, and restoring it accepts it again. A field no row names may be unset.
+    // Each top-level output with presence must be set, even when its getters name only
+    // nested fields. The unused TCP fixture encoding is the only exception.
     [Theory]
     [InlineData(2)]
     [InlineData(4)]
@@ -174,16 +174,11 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
                 continue;
             }
 
-            var named = reply.Details!.OutputRetrievals.Select(row => row.FieldName).ToHashSet(StringComparer.Ordinal);
             foreach (var field in OutputFields(result.Descriptor).Where(field => field.HasPresence))
             {
-                if (!named.Contains(field.Name))
+                if (!field.Accessor.HasValue(result))
                 {
-                    if (!field.Accessor.HasValue(result))
-                    {
-                        unnamedUnset.Add(operation.OperationId + "." + field.Name);
-                    }
-
+                    unnamedUnset.Add(operation.OperationId + "." + field.Name);
                     continue;
                 }
 
@@ -205,6 +200,57 @@ public sealed class RetrievalRowEvidenceTests(ITestOutputHelper output)
         // The one legitimate omission: the TCP fixture encoding the request did not use.
         Assert.Equal(["instrument_operations.construct_tcp_fixture.resulting_tcp_fixture"], unnamedUnset);
         Assert.True(required > 0, $"{required} required fields");
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void BareStatusRowsNeedTheirContainingMessageEvenWhenEveryFlagIsFalse(int code)
+    {
+        var operation = GenuineResponses.Operation("relationship_operations.get_relationship_status");
+        var reply = GenuineResponses.CompleteWithZeros(operation, code);
+        var result = Assert.IsType<GetRelationshipStatusResult>(reply.Result);
+        Assert.Equal(["dormant", "success", "measured", "failed", "unmeasured"],
+            result.Execution.OutputRetrievals.Select(row => row.FieldName));
+        var expected = (code == 2 ? BridgeOutcome.Succeeded : BridgeOutcome.PartialSuccess, (string?)null);
+        var status = result.Status;
+        Assert.NotNull(status);
+        Assert.Equal(expected, Classify(operation, reply));
+        result.Status = null;
+        Assert.Equal((Rejected, "result-output-missing"), Classify(operation, reply));
+        result.Status = status;
+        Assert.Equal(expected, Classify(operation, reply));
+    }
+
+    // The generic text sample is not a valid link type. Supply valid answers from both
+    // getters so the mapper builds a real success instead of a result-mapping failure.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void RobotLinkOutputsIncludeEveryFieldWithPresence(int code)
+    {
+        var operation = GenuineResponses.Operation("robot_operations.get_robot_machine_model_link_parameters");
+        var outputs = GenuineResponses.Retrieved(operation).Select(value => value.Name switch
+        {
+            "Link Type" => new WorkerRetrievedOutput(value.Name, value.Kind, new WorkerTextValue("DH")),
+            "Active Joint Component" => new WorkerRetrievedOutput(value.Name, value.Kind, new WorkerTextValue("NONE")),
+            _ => value
+        }).ToArray();
+        var reply = GenuineResponses.Map(operation, new WorkerMpResultAvailable(code, 1, outputs, null));
+        var result = Assert.IsType<GetRobotMachineModelLinkParametersResult>(reply.Result);
+        var expected = (code == 2 ? BridgeOutcome.Succeeded : BridgeOutcome.PartialSuccess, (string?)null);
+        Assert.Equal(expected, Classify(operation, reply));
+        var fields = OutputFields(operation.Result).Where(field => field.HasPresence).ToArray();
+        Assert.NotEmpty(fields);
+        foreach (var field in fields)
+        {
+            Assert.True(field.Accessor.HasValue(result), field.Name);
+            var value = field.Accessor.GetValue(result);
+            field.Accessor.Clear(result);
+            Assert.Equal((Rejected, "result-output-missing"), Classify(operation, reply));
+            field.Accessor.SetValue(result, value);
+            Assert.Equal(expected, Classify(operation, reply));
+        }
     }
 
     // A row that names a nested output by its dotted path vouches for every field along the

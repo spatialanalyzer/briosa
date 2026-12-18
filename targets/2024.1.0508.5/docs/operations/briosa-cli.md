@@ -657,9 +657,10 @@ list of each operation's outputs, so it checks what holds for every operation:
   all 987 operations, and the 26 whose results nest one field name under several
   top-level fields each get a single-row case that must fail.
 - No two rows share a name, whether it names a scalar, a message, a list, a
-  dotted path, or a nested field by its bare name. A second row with a name
-  yields `result-output-missing` on an OK result or
-  `operation-error-inconsistent` on an error.
+  dotted path, or a nested field by its bare name. A duplicate normally yields
+  `result-output-missing` on an OK result or `operation-error-inconsistent`
+  on an error. The five-row check for `GetRelationshipAssociatedData` reports
+  a duplicate on an OK result as `result-execution-contract-violation`.
 - Only a `FAILED` row carries a diagnostic code. A code on a `RETRIEVED` or
   `NOT_ATTEMPTED` row makes an error `operation-error-inconsistent`. On an OK
   result it is `result-execution-contract-violation`, or `result-output-missing`
@@ -689,13 +690,17 @@ it.
 An ordinary gRPC OK result is evidence of success only when it carries no
 `briosa-operation-error-bin` trailer, its `execution` is `SUCCEEDED` with code 2 or
 `PARTIAL_SUCCESS` with code 4, every output row is `RETRIEVED`, and its rows name
-and cover the result. Each field along a row's exact or dotted name whose
-presence the protocol tracks must be set: for the row
-`statistics.rms_deviation`, the `statistics` message. An explicit zero, `false`
-or empty value counts as present. A missing field yields
-`result-output-missing`. Lists and fields without presence are not checked, and
-a bare nested name is not resolved, because it can name fields in more than one
-place.
+and cover the result. The server must set every top-level output whose
+presence the protocol tracks. For example, `GetRelationshipStatus` must
+include `status` even when all five flags are false and the rows name only
+the flags. For `ConstructTcpFixture`, only the encoding selected by the
+request may appear.
+
+The same check applies to each field along a dotted path, so a row for
+`statistics.rms_deviation` requires the `statistics` message. A missing field
+yields `result-output-missing`. Explicit zero, `false` and empty values count
+as present. The check skips lists and fields without presence. A bare name
+does not identify a particular nested field when several share the name.
 
 The diagnostics for inconsistent OK replies are `ok-with-operation-error`, `result-execution-missing`,
 `result-execution-contract-violation`, `result-output-unrelated`, or
@@ -783,16 +788,19 @@ recovery or replay guidance, the warning `operation-evidence-conflict`, and
 guidance to check SpatialAnalyzer's state. The diagnostic code says which rule
 failed. A conflicting answer never leads to advice to send the request again.
 
-Sometimes the only conflict is in the output rows or values. Everything else
-agrees with what the server sends for a completed call: an OK result with MP
-code 2 or 4 and `RETRIEVED` rows that name its fields, or a typed error that
-matches a completed failure in its operation, kind, status, disposition,
-guidance, replay, worker generation, MP state and code. Then
-`execution.mp_execution` keeps only the reported `state` and `mp_result_code`,
-without rows. They are shown for inspection only: the outcome is still
-`completion_evidence_unavailable`, and nothing is decided from them. After any
-other conflict `mp_execution` is null, except that an OK result refused with
-`result-execution-contract-violation` shows its MP details as received.
+The CLI can still show the reported MP state and result code for inspection.
+It leaves the disposition and replay guidance unset. The outcome remains
+`completion_evidence_unavailable`.
+
+- An OK reply with `result-output-missing` keeps just `state` and
+  `mp_result_code` in `execution.mp_execution` when the result type matches,
+  the state agrees with MP code 2 or 4, and every row says `RETRIEVED` and
+  names a field of this result.
+- A typed error keeps that same summary if only its output rows conflict.
+  Its operation, kind, status, disposition, guidance, replay safety,
+  worker generation, MP state and code must match a completed failure.
+- An OK reply refused with `result-execution-contract-violation` shows
+  the MP details as received. For other conflicts `mp_execution` is null.
 
 A completed failure other than `MP_FAILURE` follows a terminal MP result whose
 outputs, or whole result, the server could not deliver, for example

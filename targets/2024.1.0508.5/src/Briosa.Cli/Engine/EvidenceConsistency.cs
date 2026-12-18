@@ -252,6 +252,14 @@ internal static class EvidenceConsistency
             return ResultOutputMissing;
         }
 
+        // This read has a dedicated five-row contract. Preserve its diagnostic and raw
+        // evidence for a malformed set of rows. No rows at all is still missing coverage.
+        if (ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
+            details.OutputRetrievals.Count != 0 && !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details))
+        {
+            return ResultExecutionContractViolation;
+        }
+
         if (!OutputsCovered(details, call) || !SingleNameEvidence.Valid(response, call.Fixture) ||
             !RetrievedFieldsPresent(details, response))
         {
@@ -259,23 +267,27 @@ internal static class EvidenceConsistency
             return ResultOutputMissing;
         }
 
-        return !CodesOnlyOnFailedRows(details) ||
-            ReferenceEquals(result, GetRelationshipAssociatedDataResult.Descriptor) &&
-            !ReviewedOutputGetterRefusals.HasAllRetrievedRows(details)
-            ? ResultExecutionContractViolation
-            : null;
+        return CodesOnlyOnFailedRows(details) ? null : ResultExecutionContractViolation;
     }
 
     // The server writes a diagnostic code only on a FAILED row (#630).
     private static bool CodesOnlyOnFailedRows(MpExecutionDetails details) =>
         details.OutputRetrievals.All(row => row.State == OutputRetrievalState.Failed || !row.HasDiagnosticCode);
 
-    // Each result mapping assigns every retrieved output to the field its row names, so in
-    // an OK result each field with presence along a row's exact or dotted name is set, even
-    // to a zero, false or empty value (#630). A bare nested name is not resolved, because it
-    // can name fields in more than one place. Lists and fields without presence say nothing.
-    private static bool RetrievedFieldsPresent(MpExecutionDetails details, IMessage response) =>
-        details.OutputRetrievals.All(row => PathPresent(response, row.FieldName));
+    // Even when rows use bare nested names, the mapper must supply the containing
+    // output. Only the TCP fixture has alternative encodings, checked by SingleNameEvidence.
+    private static bool RetrievedFieldsPresent(MpExecutionDetails details, IMessage response)
+    {
+        if (response is not ConstructTcpFixtureResult && OutputFields(response.Descriptor)
+            .Any(field => field.HasPresence && !field.Accessor.HasValue(response)))
+        {
+            return false;
+        }
+
+        // A dotted path identifies the nested fields as well. A bare leaf can be ambiguous.
+        return details.OutputRetrievals.All(row =>
+            !row.FieldName.Contains('.', StringComparison.Ordinal) || PathPresent(response, row.FieldName));
+    }
 
     private static bool PathPresent(IMessage message, string name)
     {
