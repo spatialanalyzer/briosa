@@ -1,7 +1,7 @@
 # Upgrading to Server 0.14.0
 
-Server 0.14.0 changes request validation and recovery advice. The matching
-clients are published for both SpatialAnalyzer releases. If you use
+Server 0.14.0 changes request validation and recovery advice. The table
+lists published and planned clients for both SpatialAnalyzer releases. If you use
 **Server 0.13.1**, keep the client versions in its row until you can upgrade
 the server and client together.
 
@@ -9,12 +9,20 @@ the server and client together.
 | --- | --- | --- | --- | --- |
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
 | 0.14.0-dev.2 | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
-| 0.14.0, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0 with object inputs, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0 with typed item inputs, in development | 4.1 | 0.8.0, planned | 0.8.0, planned | 0.7.0, planned |
 
-The table lists published clients. Their object fields cannot express
-item-only types such as Event or TCP Fixture. Clients built with the
-new item fields require revision 1. Use the CLI and MCP tools from
-the corresponding build. The updated tools also require 4.1.
+The published .NET 0.7.0, JavaScript and TypeScript 0.7.0 and Python 0.6.0
+clients accept compatibility 4.0 or a later revision of 4. With Server
+0.14.0 they can use every value their object fields can express. Their
+object fields cannot express item-only types such as Event or TCP Fixture.
+
+The planned .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0
+clients add the item fields and require compatibility 4.1. Their package
+versions are set. They check the server at installation selection and
+again at live discovery. They refuse a server that declares compatibility
+4.0, such as `0.14.0-dev.2`, before launch. Use the CLI and MCP tools from
+the corresponding build. The updated tools also require compatibility 4.1.
 
 For source builds, use the complete `0.14.0-dev.4` protocol checkpoint
 or its successor. An intermediate local `0.14.0-dev.3` checkpoint also
@@ -47,7 +55,8 @@ unattached.
 ## Revision 1
 
 A collection item can represent a dimension, event, relationship,
-report, calibration appliance node or scale bar. For 91 inputs on
+report, calibration appliance node or scale bar. The 95 inputs on 90
+operations include four TCP fixture inputs. For the other 91 inputs on
 86 operations, replace the object field with its item alternative.
 A reference to a relationship, for example, now uses
 `relationship_item` with `item_name` and `ITEM_TYPE_RELATIONSHIP`.
@@ -168,7 +177,8 @@ and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#call
 ## Evidence and release status
 
 The [retained client inventory](../../compatibility/README.md#development-checks-for-server-0140)
-pins the six matching registry packages. Their development checks used
-the simulated SDK. Release validation requires separate checks against
+pins the six published packages for the object input row. Their development
+checks used the simulated SDK. The planned clients have no entry there.
+Release validation requires separate checks against
 each final server package. The [compatibility matrix](../../compatibility/matrix.json)
 records tested pairs only when they have their own evidence.

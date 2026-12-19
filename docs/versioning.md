@@ -9,12 +9,17 @@ are available for both targets. See the
 [major 4 upgrade guide](development/contract-major-4.md) before installing them.
 Major 4 requires explicit values in nested fields and changes the recovery
 instructions for worker refusals. Those published clients accept revision 0
-and later within major 4. Their object fields cannot express every item type.
+and later within major 4. With Server 0.14.0 they can use every value their
+object fields can express. Their object fields cannot express every item type.
 
-The development clients and tools with [typed item inputs](development/contract-major-4.md#revision-1)
-require major 4, revision 1 or later. Check the version at installation
-selection and again at live discovery. Choose the same exact SpatialAnalyzer
-release on both sides.
+Server 0.14.0 declares compatibility 4.1. The planned .NET and
+JavaScript/TypeScript 0.8.0 and Python 0.7.0 clients add
+[typed item inputs](development/contract-major-4.md#revision-1) and require
+compatibility 4.1. Their package versions are set. They refuse a server that
+declares compatibility 4.0, such as `0.14.0-dev.2`, before launch. The CLI and
+MCP tools in the Server 0.14.0 package also require compatibility 4.1. Check
+the version at installation selection and again at live discovery. Choose the
+same exact SpatialAnalyzer release on both sides.
 
 ## Compatible server and client versions
 

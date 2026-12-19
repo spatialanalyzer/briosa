@@ -1,7 +1,7 @@
 # Argument defaults migration
 
-For the additional presence checks in the Server 0.14.0 development
-build, see [required members in contract 4.0](contract-major-4.md#send-every-required-member).
+For the additional presence checks in Server 0.14.0, see
+[required request members](contract-major-4.md#send-every-required-member).
 
 Contract major 3 changes what the server does when certain request fields are
 absent or explicitly empty

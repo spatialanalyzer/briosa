@@ -3,9 +3,17 @@
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2026.1.0529.7.
 
-For Server 0.14.0, use .NET 0.7.0, JavaScript/TypeScript 0.7.0 or Python 0.6.0
-for this SpatialAnalyzer release. Enable prerelease selection for development
-builds, including when pinning a server.
+For Server 0.14.0, use .NET 0.8.0, JavaScript/TypeScript 0.8.0 or Python 0.7.0
+for typed item references once those packages are available. Choose the
+package for this SpatialAnalyzer release. These clients require compatibility
+4.1. For development builds, enable prerelease selection even when pinning
+a server.
+
+The published .NET and JavaScript 0.7.0 and Python 0.6.0 clients also work
+with Server 0.14.0 for values their object fields can express. They cannot
+represent an item-only type such as TCP Fixture. If construction reports a
+completed failure, inspect the job before continuing. Do not repeat the call
+after changing client versions.
 
 For Briosa Server 0.13.x, pin a client for this SpatialAnalyzer release.
 Use [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060),
@@ -14,7 +22,7 @@ or [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5
 Earlier 0.5.x clients remain supported. Rebuild .NET applications when moving
 to 0.6.0 and check the supported Node.js versions before upgrading JavaScript.
 CommonJS callers on JavaScript 0.5.3 must use dynamic `import()`.
-The .NET and JavaScript 0.7.0 and Python 0.6.0 clients reject Server 0.13.x.
+Both client generations listed for Server 0.14.0 reject Server 0.13.x.
 
 **Upgrade the Python client from 0.5.0 or 0.5.1 to 0.5.3.**
 The earlier clients could silently send the wrong value for [eight enum choices](https://github.com/spatialanalyzer/briosa-py/blob/v0.5.3/targets/2026.1.0529.7/README.md#enum-corrections),
