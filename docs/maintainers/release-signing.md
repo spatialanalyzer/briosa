@@ -457,6 +457,24 @@ text is shared for the reviewed gRPC and Serilog declarations; the gRPC rows
 that embed `NonCapturingTimer` also reference the .NET Foundation MIT text.
 The Serilog rows without copyright metadata say so.
 
+Before the publisher reads a text from an ordinary NuGet package, it compares
+the restored archive with the locked restore. The `packages.lock.json` beside
+each published project records a content hash for every package of that
+project. The publisher computes that hash from the archive itself and stops
+when the two differ, when the lock file has no entry for the package, or when
+two published projects record different hashes for it. The message names the
+package. The computation is NuGet's own
+(`PackageArchiveReader.GetContentHash`), loaded from the .NET SDK that
+restores and publishes, because NuGet hashes a signed package without its
+signature and the SHA-512 of the file is then another value. The publisher
+does not read the hash files that a package cache keeps beside the archive
+(`.nupkg.sha512` and `.nupkg.metadata`). They keep their values when the
+archive changes, so they cannot show that a notice was removed or altered.
+The comparison shows that the archive is the one the lock file names. It does
+not review a license: the rules above still decide which texts a package
+needs. The Microsoft runtime packs are in no lock file and are compared with
+the evidence, as described below.
+
 The self-contained .NET, ASP.NET Core and Windows Desktop packs report their
 NuGet declaration and the applicable paths under `perFileLicenses` separately.
 Microsoft's [Windows per-file license map](https://github.com/dotnet/core/blob/main/license-information-windows.md)
@@ -542,3 +560,86 @@ are byte-identical. If notices fail, inspect the resolved archive, source
 revision or publish input and request review for ambiguous or restricted
 terms; do not bypass the gate. Signing still selects the same first-party
 binaries and the notices are covered by the package checksums and ZIP digest.
+
+`eng/Test-WindowsPackageNoticeGates.ps1`, which the smoke test runs, also
+checks the archive comparison. It reads each content hash from the lock files
+of the published projects, computes the hash of every ordinary restored
+archive that the package ships from, and prints how many it compared. For
+each of those archives that carries a third-party notice it then makes two
+copies in a temporary folder under the target's `artifacts`, one without the
+notice and one with a changed notice, each beside copies of the original hash
+files, and requires the publisher to refuse both. It never writes to the
+package cache. For a refusal on a real restore, inspect the package cache
+and restore the package again from the reviewed source; do not edit a lock
+file to match an archive.
+
+## Notices of the fake worker in client conformance packages
+
+Each target's client conformance ZIP holds the Windows Server package under
+`server/`, unchanged and with its own `licenses/` and `files.sha256`, and the
+fake worker under `fake-worker/`. The fake worker is a second self-contained
+publish with its own copy of the .NET runtime, so the server's index says
+nothing about its files. `licenses/index.json` at the root of the conformance
+ZIP lists every file under `fake-worker/` in three rows:
+
+- `Briosa`: the outputs of the fake worker's own projects, under the
+  Apache-2.0 text in `server/LICENSE.txt`.
+- `Microsoft.NETCore.App.Host.win-x64`: `Briosa.SmokeWorker.exe`, made from
+  the in-box SDK apphost, with the texts of the matching runtime pack.
+- `Microsoft.NETCore.App.Runtime.win-x64`: the runtime files, with the pack's
+  license and third-party notices. `coreclr.dll` and
+  `Microsoft.DiaSymReader.Native.amd64.dll` are under the .NET Library License
+  and are listed under `perFileLicenses`.
+
+The package script takes each owner from the fake worker's own publish
+record, with the code and the evidence that build the server's index. The
+runtime pack archive digest, the comparison of each shipped file with its
+entry in that archive, the reviewed texts and the apphost checks therefore
+apply to the fake worker as well. An owner is never taken from a file name or
+from the server's index: the server ships
+`System.Diagnostics.DiagnosticSource.dll` from its NuGet package, and the fake
+worker ships the file of that name from the runtime pack. A text that the
+server package already holds is referenced under `server/` and not stored a
+second time. `licenses/README.md` at the root states Microsoft's terms for
+the two files under the .NET Library License. Before the script writes the
+ZIP it refuses every file that is none of these: a fake worker file with an
+owner, a text that an index row names, a file of the server package with the
+digest in `server/files.sha256`, or one of the files the script itself writes
+(the runner, the contract, the README, the manifest and the checksum list).
+
+Run `./eng/Test-ClientConformancePackage.ps1` in each target after changing
+the fake worker, the runtime version or the notice code. It builds the
+package twice, requires byte-identical ZIPs, and compares the extracted
+first ZIP with the files, digests and index text that the second build
+states. It then runs `eng/Test-ConformancePackageNoticeGates.ps1`. That
+script checks the owners again without the records of the package build:
+
+- It takes the origin of each file from the fake worker's `.deps.json`, which
+  the .NET SDK writes: a runtime pack file, an output of a Briosa project in
+  this target, or the apphost.
+- It compares each runtime file with the entry of that name in the reviewed
+  runtime pack archive, which it identifies by the archive digest in the
+  evidence, and it checks the apphost's code and assembly name against the
+  evidence.
+- It requires per-file terms, with the reviewed text, for exactly the native
+  files that the evidence places under other terms than MIT.
+- It requires the pack's reviewed license and notices on the runtime and
+  apphost rows, and the reviewed Apache-2.0 text on the Briosa row.
+- A file counts as owned only when an index row lists it. A line in
+  `files.sha256` gives it no owner.
+
+The script then changes the extracted package, or the index in both the
+package and the expectation, and requires a refusal for each case: an
+unowned or hidden file, a missing or altered text, a changed file of the
+fake worker or of the server package, a file mapped to the wrong component,
+missing or wrong per-file terms, and a file or apphost staged from the server
+package. It prints one `Notice regression rejected:` line for each case and
+restores the package before the runner tests use it.
+
+The script fails closed. A fake worker that gains a NuGet package, a native
+file from another source or any component other than these three stops it,
+even when the package script could build an index for it. Review the new
+component, then extend the script with its reviewed origin and texts. A
+runtime update follows the procedure above: the fake worker uses the same
+`runtimeVersion`, `runtimePacks`, `runtimeNativeFiles` and `appHost` evidence
+as the server package.
