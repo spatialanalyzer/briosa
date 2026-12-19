@@ -310,14 +310,25 @@ try {
     }
     # Keep the scenario requirements of every fixture that previously ran large-result.
     $replacedFixtureReleases = [ordered]@{
-        dotnet = @('0.5.1', '0.5.2', '0.6.0')
-        js = @('0.5.1', '0.5.2', '0.5.3', '0.6.0')
-        py = @('0.5.1', '0.5.2', '0.5.3')
+        dotnet = @('0.5.1', '0.5.2', '0.6.0', '0.7.0')
+        js = @('0.5.1', '0.5.2', '0.5.3', '0.6.0', '0.7.0')
+        py = @('0.5.1', '0.5.2', '0.5.3', '0.6.0')
     }
+    # Keep the first major 4 clients on their own fixtures. The newest release of each
+    # language uses its current fixture and needs revision 1 for the item fields.
     $majorFour = @{
-        dotnet = @{ Version = '0.7.0'; Revision = 'f86d5e603e82669313c80ec588b4273b7927cf54' }
-        js = @{ Version = '0.7.0'; Revision = 'cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e' }
-        py = @{ Version = '0.6.0'; Revision = '82d3746dcf2838b94d0a00dcbb8edcfa78eba73a' }
+        dotnet = @(
+            @{ Version = '0.7.0'; Revision = 'f86d5e603e82669313c80ec588b4273b7927cf54'; Minimum = '4.0' }
+            @{ Version = '0.8.0'; Revision = '3426e6da7375b2e4f86589fc024fb7a4249a8869'; Minimum = '4.1' }
+        )
+        js = @(
+            @{ Version = '0.7.0'; Revision = 'cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e'; Minimum = '4.0' }
+            @{ Version = '0.8.0'; Revision = 'c48177846a5ec07eb559d2f5d53d8567de04ee6b'; Minimum = '4.1' }
+        )
+        py = @(
+            @{ Version = '0.6.0'; Revision = '82d3746dcf2838b94d0a00dcbb8edcfa78eba73a'; Minimum = '4.0' }
+            @{ Version = '0.7.0'; Revision = 'e3ea43f4def6ffa010ceeed99aa78ab9f68588e3'; Minimum = '4.1' }
+        )
     }
     $repositoryRoot = Split-Path -Parent $PSScriptRoot
     $inventoryPath = Join-Path $repositoryRoot 'compatibility/retained-clients.json'
@@ -341,37 +352,75 @@ try {
                     $jobFormat -f $language, $target, $version, $releases[$language][$version], $newestRelease, '3.0', $true, 'rejected', '[]'
                 }
             }
-            $currentRelease = $majorFour[$language]
-            foreach ($target in $targets) {
-                $jobFormat -f $language, $target, $currentRelease.Version, $currentRelease.Revision, $currentRelease.Revision, '4.0', $true, 'accepted', '["large-result"]'
+            foreach ($release in $majorFour[$language]) {
+                foreach ($target in $targets) {
+                    $jobFormat -f $language, $target, $release.Version, $release.Revision, $release.Revision, $release.Minimum, $true, 'accepted', '["large-result"]'
+                }
             }
         })
-    # Substitute one source build at a time. Development still has all six compatible pairs,
-    # but the release must stop for any missing published package, even with the same revision.
+    # Exercise the current inventory against the 4.1 contract. The original 0.14.0
+    # release evidence in matrix.json predates the six item reference packages.
+    $planVersion = '0.14.0'
     if ($inventory.candidates.Count -ne 0) { throw 'The committed plan must use only registry packages.' }
-    foreach ($entry in @($inventory.clients | Where-Object { $_.requiredContract.major -eq 4 })) {
+    function Get-TrialPlan([object[]]$Without, [object[]]$Candidates = @(), [switch]$Development) {
         $trial = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json -AsHashtable
-        $trial.clients = @($trial.clients | Where-Object {
-                $_.language -cne $entry.language -or $_.target -cne $entry.target -or $_.version -cne $entry.version
-            })
-        $trial.candidates = @(@{
-                language = $entry.language; repository = $entry.repository; target = $entry.target
-                version = $entry.version; sourceRevision = $entry.sourceRevision; requiredContract = $entry.requiredContract
-            })
+        $removed = @($Without | ForEach-Object { "$($_.language)/$($_.target)/$($_.version)" })
+        $trial.clients = @($trial.clients | Where-Object { $removed -cnotcontains "$($_.language)/$($_.target)/$($_.version)" })
+        $trial.candidates = @($Candidates)
         Write-Policy $trial
-        $trialPlan = Get-RetainedClientMatrix -Path $policyPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
-        if (@($trialPlan.include | Where-Object { -not $_.published -and -not $_.expectIncompatible }).Count -ne 1) {
-            throw "Expected one compatible source build for $($entry.language) on $($entry.target)."
-        }
+        return Get-RetainedClientMatrix -Path $policyPath -ServerVersion $planVersion -RepositoryRoot $repositoryRoot -AllowSourceCandidates:$Development
+    }
+    function Assert-TrialRejected([string]$Message, [string]$Case, [hashtable]$Trial) {
         $failure = $null
-        try { Get-RetainedClientMatrix -Path $policyPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot | Out-Null }
+        try { Get-TrialPlan @Trial | Out-Null }
         catch { $failure = $_.Exception.Message }
-        if ($failure -cne 'Server 0.14.0 cannot release until compatible clients are published for every language and target. Source candidates prove development compatibility only.') {
-            throw "Expected the release gate to block without $($entry.language) on $($entry.target). Observed '$failure'."
+        if ($failure -cne $Message) { throw "Expected '$Message' $Case. Observed '$failure'." }
+    }
+    # Either compatible release of a language and target keeps a server release possible. Without
+    # both, the release must stop. A source build of the newest one, even from the same revision,
+    # restores only the development plan.
+    foreach ($language in $majorFour.Keys) {
+        foreach ($target in $targets) {
+            $pair = @($inventory.clients | Where-Object { $_.requiredContract.major -eq 4 -and $_.language -ceq $language -and $_.target -ceq $target })
+            $versions = @($pair | ForEach-Object { $_.version }) -join ', '
+            $expectedVersions = @($majorFour[$language] | ForEach-Object { $_.Version }) -join ', '
+            if ($versions -cne $expectedVersions) { throw "Keep compatible $language clients $expectedVersions on $target, oldest first. Observed '$versions'." }
+            foreach ($kept in $pair) {
+                $left = @((Get-TrialPlan -Without @($pair | Where-Object { $_.version -cne $kept.version })).include |
+                        Where-Object { -not $_.expectIncompatible -and $_.language -ceq $language -and $_.target -ceq $target })
+                if ($left.Count -ne 1 -or $left[0].version -cne $kept.version -or -not $left[0].published) {
+                    throw "Published $language $($kept.version) alone must keep the release possible on $target."
+                }
+            }
+            $newest = $pair[-1]
+            $source = @{
+                language = $language; repository = $newest.repository; target = $target
+                version = $newest.version; sourceRevision = $newest.sourceRevision; requiredContract = $newest.requiredContract
+            }
+            $built = @((Get-TrialPlan -Without $pair -Candidates @($source) -Development).include | Where-Object { -not $_.published })
+            if ($built.Count -ne 1 -or $built[0].expectIncompatible) { throw "Expected one compatible source build for $language on $target." }
+            Assert-TrialRejected ("Server $planVersion cannot release until compatible clients are published for every language and target. " +
+                'Source candidates prove development compatibility only.') "with only a source build for $language on $target" @{ Without = $pair; Candidates = @($source) }
+            foreach ($development in @($true, $false)) {
+                Assert-TrialRejected 'Test a compatible client for every language and exact target.' "with no compatible client for $language on $target" @{
+                    Without = $pair; Development = $development }
+            }
         }
     }
-    $releasePlan = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0' -RepositoryRoot $repositoryRoot
-    $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0-dev.2' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
+    # matrix.json declares the same releases. Each one states its own minimum, because the common
+    # requiredServerContract stays at the 4.0 of the first major 4 clients.
+    $declared = (Get-Content -LiteralPath (Join-Path $repositoryRoot 'compatibility/matrix.json') -Raw | ConvertFrom-Json).declaredCompatibility
+    $contractText = { param($contract) "$($contract.major).$($contract.minimumRevision)" }
+    $declaredReleases = @($declared.clients | ForEach-Object {
+            $own = if ($_.PSObject.Properties.Name -ccontains 'requiredServerContract') { & $contractText $_.requiredServerContract } else { 'none' }
+            "$($_.language) $($_.version) $own"
+        } | Sort-Object)
+    $keptReleases = @(foreach ($language in $majorFour.Keys) { foreach ($release in $majorFour[$language]) { "$language $($release.Version) $($release.Minimum)" } }) | Sort-Object
+    if (($declaredReleases -join '; ') -cne ($keptReleases -join '; ') -or (& $contractText $declared.requiredServerContract) -cne '4.0') {
+        throw "The matrix must declare each compatible release with its own minimum, and 4.0 as the common one. Expected: $($keptReleases -join '; '). Observed: $($declaredReleases -join '; ')."
+    }
+    $releasePlan = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion $planVersion -RepositoryRoot $repositoryRoot
+    $committed = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.14.0-dev.4' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
     $pullRequest = Get-RetainedClientMatrix -Path $inventoryPath -ServerVersion '0.2.0-ci' -RepositoryRoot $repositoryRoot -AllowSourceCandidates
     foreach ($plan in @($committed, $pullRequest, $releasePlan)) {
         $plannedJobs = @($plan.include | ForEach-Object {
@@ -400,10 +449,12 @@ try {
     }
     foreach ($language in $replacedFixtureReleases.Keys) {
         foreach ($version in $replacedFixtureReleases[$language]) {
-            $kept = @($inventory.historicalFixtureSources | Where-Object { $_.language -ceq $language -and $_.sourceRevision -ceq $releases[$language][$version] })
+            $revision = if ($releases[$language].Contains($version)) { $releases[$language][$version] }
+            else { @($majorFour[$language] | Where-Object { $_.Version -ceq $version })[0].Revision }
+            $kept = @($inventory.historicalFixtureSources | Where-Object { $_.language -ceq $language -and $_.sourceRevision -ceq $revision })
             if ($kept.Count -ne 1 -or $kept[0].PSObject.Properties.Name -cnotcontains 'optionalScenarios' -or
                 (ConvertTo-Json -InputObject @($kept[0].optionalScenarios) -Compress) -cne '["large-result"]') {
-                throw "The committed inventory must keep the $language $version fixture $($releases[$language][$version]) in historicalFixtureSources with large-result."
+                throw "The committed inventory must keep the $language $version fixture $revision in historicalFixtureSources with large-result."
             }
         }
     }

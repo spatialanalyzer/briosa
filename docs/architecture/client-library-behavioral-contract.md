@@ -675,14 +675,15 @@ A client for Server 0.13.1 must skip 0.14.0 during automatic selection.
 A client for 0.14.0 must reject an explicit pin to 0.13.1 before launch,
 even when a compatible installation is also present.
 
-Clients that expose the [revision 1 item fields](../development/contract-major-4.md#revision-1)
-require major 4 and minimum revision 1 at both checks. Use the client’s
-collection item type for every migrated reference. Carry the collection,
-name and item type through the new field. Keep list order and each entry’s
-own type. Omit an absent optional report template. Preserve the distinction
-between an omitted type and an invalid explicit type. Do not also populate
-the legacy object fields. A release with these signatures requires
-application code using the old object types to migrate.
+.NET and JavaScript 0.8.0 and Python 0.7.0 expose the
+[revision 1 item fields](../development/contract-major-4.md#revision-1).
+Clients that expose these fields require major 4 and minimum revision 1
+at both checks. Use the client’s collection item type for every migrated
+reference. Carry the collection, name and item type through the new field.
+Keep list order and each entry’s own type. Omit an absent optional report
+template. Preserve the distinction between an omitted type and an invalid
+explicit type. Do not also populate the legacy object fields. Applications
+using the old object types must migrate when they adopt these signatures.
 
 On a successful reply, each single object or item reference must
 have a nonblank collection and name, an explicit type defined for

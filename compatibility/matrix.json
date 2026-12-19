@@ -6808,15 +6808,51 @@
     "clients": [
       {
         "version": "0.7.0",
-        "language": "dotnet"
+        "language": "dotnet",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 0
+        }
       },
       {
         "version": "0.7.0",
-        "language": "js"
+        "language": "js",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 0
+        }
       },
       {
         "version": "0.6.0",
-        "language": "py"
+        "language": "py",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 0
+        }
+      },
+      {
+        "version": "0.8.0",
+        "language": "dotnet",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 1
+        }
+      },
+      {
+        "version": "0.8.0",
+        "language": "js",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 1
+        }
+      },
+      {
+        "version": "0.7.0",
+        "language": "py",
+        "requiredServerContract": {
+          "major": 4,
+          "minimumRevision": 1
+        }
       }
     ],
     "exactTargets": [

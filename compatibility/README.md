@@ -8,6 +8,9 @@ does not turn untested future releases into tested releases.
 range, exact targets, architecture, default server-version limits, prerelease
 policy, exclusions, and legacy exceptions. Empty exclusions mean no additional
 known build exclusions are declared; applications can still narrow selection.
+For each release, use its own `clients[].requiredServerContract` entry.
+The shared `requiredServerContract` of 4.0 is the lowest minimum across
+the listed clients. The clients with typed item inputs require 4.1.
 Only `testedPairs` entries carry execution evidence for exact package combinations.
 Published pairs must match exactly one registry artifact in
 `retained-clients.json`, either in `clients` or in `retiredClients`, by URL,
@@ -424,8 +427,9 @@ JavaScript/TypeScript 0.6.0 clients in `declaredCompatibility` without a
 
 ## Development checks for Server 0.14.0
 
-The [current inventory](retained-clients.json) uses 32 registry packages
-for both pull requests and releases, 16 per exact target. On each target,
+The inventory for the Server 0.14.0 release used 32 registry packages
+for both pull requests and releases, 16 per exact target. The
+[current inventory](#current-inventory-after-server-0140) is larger. On each target,
 [.NET 0.7.0](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/49605738794),
 [JavaScript and TypeScript 0.7.0](https://github.com/spatialanalyzer/briosa-js/actions/runs/49605740972)
 and [Python 0.6.0](https://github.com/spatialanalyzer/briosa-py/actions/runs/49605739884)
@@ -448,9 +452,9 @@ with a simulated SDK and add no `testedPairs` entry. The
 for Server 0.14.0.
 
 The release gate requires a compatible published package for every
-language on both targets. The policy test replaces each of the six
-packages in turn with a source build and checks that the release stays
-blocked. See the [upgrade guide](../docs/development/contract-major-4.md)
+language on both targets. The policy test checks that the release stays
+blocked when a source build is the only compatible client for one language
+and target. See the [upgrade guide](../docs/development/contract-major-4.md)
 for the changes in Server 0.14.0.
 
 ## Server 0.14.0 release checks
@@ -479,11 +483,46 @@ compatibility 4.1 in `contract` and contains 300 evidence-backed pairs,
 including 258 released-package pairs with 2,242 accepted scenario runs and
 42 development-candidate pairs.
 
-`declaredCompatibility` lists the .NET and JavaScript/TypeScript `0.7.0`
-and Python `0.6.0` clients. The planned .NET and JavaScript/TypeScript
-`0.8.0` and Python `0.7.0` clients have no entry. No licensed-SA coverage
+These reports do not cover the .NET and JavaScript/TypeScript `0.8.0` and
+Python `0.7.0` clients. No licensed-SA coverage
 is implied by these reports. [Issue 619](https://github.com/spatialanalyzer/briosa/issues/619)
 records the separate licensed checks.
+
+## Current inventory after Server 0.14.0
+
+The [current inventory](retained-clients.json) has 38 registry packages,
+19 per exact target. Pull requests and releases use the same packages. The
+table shows the jobs for each target.
+
+| Jobs | Clients | Compatibility required | Expected result |
+| --- | --- | --- | --- |
+| 13 | .NET `0.5.0` through `0.5.2` and `0.6.0`. JavaScript/TypeScript `0.5.0` through `0.5.3` and `0.6.0`. Python `0.5.0` through `0.5.3` | 3.0 or a later 3.x revision | Refuse the server before launch |
+| 3 | .NET and JavaScript/TypeScript `0.7.0`. Python `0.6.0` | 4.0 or a later 4.x revision | Pass every required scenario |
+| 3 | .NET and JavaScript/TypeScript `0.8.0`. Python `0.7.0` | 4.1 or a later 4.x revision | Pass every required scenario |
+
+Each accepted job must pass the 15 required fake-SDK scenarios and
+`large-result` once each. This applies to 12 jobs across both targets.
+
+The newest packages come from three client builds.
+
+| Client | Source and fixture |
+| --- | --- |
+| [.NET 0.8.0](https://github.com/spatialanalyzer/briosa-dotnet/actions/runs/50540403398) | `3426e6da` |
+| [JavaScript/TypeScript 0.8.0](https://github.com/spatialanalyzer/briosa-js/actions/runs/50540407424) | `c4817784` |
+| [Python 0.7.0](https://github.com/spatialanalyzer/briosa-py/actions/runs/50540411730) | `e3ea43f4` |
+
+`fixtureSources` names these three revisions. The .NET and
+JavaScript/TypeScript `0.7.0` and Python `0.6.0` entries pin their earlier
+fixtures `f86d5e60`, `cddb2dbb` and `82d3746d` in `fixtureSourceRevision`.
+Those revisions are in `historicalFixtureSources` and still list
+`large-result`.
+
+In the [matrix](matrix.json), `declaredCompatibility` records a minimum of
+4.0 for .NET and JavaScript/TypeScript `0.7.0` and Python `0.6.0`. It
+records 4.1 for .NET and JavaScript/TypeScript `0.8.0` and Python `0.7.0`.
+These entries add no tested pairs. The matrix still contains the 300 pairs
+recorded across server releases, including the 32 from the
+[Server 0.14.0 release run](https://github.com/spatialanalyzer/briosa/actions/runs/50468042107).
 
 ## Reading the evidence
 
@@ -567,7 +606,7 @@ Inputs:
 | --- | --- | --- |
 | `language` | `js` | `js`, `dotnet` or `py` |
 | `target` | `2024.1.0508.5` | the exact SpatialAnalyzer target |
-| `client-version` | `0.7.0` | Use `0.6.0` for Python. The default works for JavaScript and .NET on both targets. |
+| `client-version` | `0.7.0` | The default selects an accepted client for every language on both targets. Use `0.8.0` for the item reference clients in JavaScript and .NET. Use `0.6.0` for the object reference client in Python. |
 | `iterations` | `20` | a whole number from 1 to 50 |
 | `scenario` | empty | one scenario the job runs, such as `capability-denied`; empty runs every scenario of the job |
 

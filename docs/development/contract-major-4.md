@@ -2,7 +2,7 @@
 
 Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0)
 was published on 2026-12-19. It changes request validation and recovery
-advice. The table lists published and planned clients for both
+advice. The table lists the matching clients for both
 SpatialAnalyzer releases. If you use **Server 0.13.1**, keep the client
 versions in its row until you can upgrade the server and client together.
 
@@ -11,12 +11,15 @@ versions in its row until you can upgrade the server and client together.
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
 | 0.14.0-dev.2 | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
 | 0.14.0 with object inputs, published | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
-| 0.14.0 with typed item inputs | 4.1 | 0.8.0, planned | 0.8.0, planned | 0.7.0, planned |
+| 0.14.0 with typed item inputs, published | 4.1 | 0.8.0 | 0.8.0 | 0.7.0 |
 
+For Server 0.14.0, prefer the clients with typed item inputs.
 Install the published packages for your exact SpatialAnalyzer release.
 Verify each server ZIP against its checksum on the
 [release page](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0).
-If Briosa Installer does not list Server 0.14.0, extract the complete ZIP.
+Briosa Installer 0.4.2 offers both Server 0.14.0 and 0.13.1 through the
+[signed download catalog](https://briosa.dev/downloads/). For a portable
+installation, extract the complete ZIP.
 A version pin alone will not make a folder such as `C:\Briosa` discoverable.
 If your client starts the server, set the absolute path to the extracted
 `Briosa.Server.exe` in its server selection. Use `ExecutablePath` in .NET,
@@ -27,19 +30,28 @@ same package.
 If you start the server separately, point the matching CLI at the running
 server's loopback address with `--endpoint`.
 
+These clients send item references.
+
+| SpatialAnalyzer | Server 0.14.0 | .NET 0.8.0 | JavaScript and TypeScript 0.8.0 | Python 0.7.0 |
+| --- | --- | --- | --- | --- |
+| 2024.1.0508.5 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2024.1.0508.5-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2024.1.0508.5/0.8.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2024.1.0508.5/v/0.8.0) | [PyPI](https://pypi.org/project/briosa-2024-1-0508-5/0.7.0/) |
+| 2026.1.0529.7 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2026.1.0529.7-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2026.1.0529.7/0.8.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2026.1.0529.7/v/0.8.0) | [PyPI](https://pypi.org/project/briosa-2026-1-0529-7/0.7.0/) |
+
+These clients send object references.
+
 | SpatialAnalyzer | Server 0.14.0 | .NET 0.7.0 | JavaScript and TypeScript 0.7.0 | Python 0.6.0 |
 | --- | --- | --- | --- | --- |
 | 2024.1.0508.5 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2024.1.0508.5-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2024.1.0508.5/0.7.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2024.1.0508.5/v/0.7.0) | [PyPI](https://pypi.org/project/briosa-2024-1-0508-5/0.6.0/) |
 | 2026.1.0529.7 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2026.1.0529.7-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2026.1.0529.7/0.7.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2026.1.0529.7/v/0.7.0) | [PyPI](https://pypi.org/project/briosa-2026-1-0529-7/0.6.0/) |
 
-The published .NET 0.7.0, JavaScript and TypeScript 0.7.0 and Python 0.6.0
+The .NET 0.7.0, JavaScript and TypeScript 0.7.0 and Python 0.6.0
 clients accept compatibility 4.0 or a later revision of 4. With Server
 0.14.0 they can use every value their object fields can express. Their
 object fields cannot express item-only types such as Event or TCP Fixture.
 
-The planned .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0
-clients add the item fields and require compatibility 4.1. These packages
-are not available yet. They check the server at installation selection and
+The .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0
+clients add the item fields and require compatibility 4.1 or a later
+revision of 4. They check the server at installation selection and
 again at live discovery. They refuse a server that declares compatibility
 4.0, such as `0.14.0-dev.2`, before launch. Use the CLI and MCP tools from
 the server package. The Server 0.14.0 tools also require compatibility 4.1.
@@ -104,6 +116,39 @@ limits for [SA 2024](../../targets/2024.1.0508.5/docs/development/single-name-ou
 and [SA 2026](../../targets/2026.1.0529.7/docs/development/single-name-outputs.md).
 On 2026-12-19 this read returned the stored plane with its type from each
 signed Server 0.14.0 package ([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+
+## Move to the item reference clients
+
+In .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0, 95 inputs
+on 90 methods take an item reference. Method and parameter names stay the
+same. Update these calls and rebuild compiled applications. Choose each
+item type by name.
+
+- `AppendItemsToSaReport` and `LocateInstrumentBestFitNominalGeometry` take
+  lists of items and keep your order.
+- The report template of `MakeNewSaReport` remains optional.
+- `DefineReportTemplate` still takes object references, including its list
+  of report items.
+- `ConstructTcpFixture` also returns an item reference. Pass it to later
+  calls, because its name can differ from the one you requested.
+
+Each guide lists the changed methods.
+
+| Client | Item references | TCP fixtures |
+| --- | --- | --- |
+| .NET 0.8.0 | [Both releases](https://github.com/spatialanalyzer/briosa-dotnet/blob/3426e6da7375b2e4f86589fc024fb7a4249a8869/docs/item-reference-migration.md) | [Both releases](https://github.com/spatialanalyzer/briosa-dotnet/blob/3426e6da7375b2e4f86589fc024fb7a4249a8869/docs/tcp-fixture-item-migration.md) |
+| JavaScript and TypeScript 0.8.0 | [Both releases](https://github.com/spatialanalyzer/briosa-js/blob/c48177846a5ec07eb559d2f5d53d8567de04ee6b/docs/item-reference-migration.md) | [Both releases](https://github.com/spatialanalyzer/briosa-js/blob/c48177846a5ec07eb559d2f5d53d8567de04ee6b/docs/tcp-fixture-item-migration.md) |
+| Python 0.7.0 | [SA 2024](https://github.com/spatialanalyzer/briosa-py/blob/e3ea43f4def6ffa010ceeed99aa78ab9f68588e3/targets/2024.1.0508.5/README.md#item-references-after-client-060) and [SA 2026](https://github.com/spatialanalyzer/briosa-py/blob/e3ea43f4def6ffa010ceeed99aa78ab9f68588e3/targets/2026.1.0529.7/README.md#item-references-after-client-060) | [SA 2024](https://github.com/spatialanalyzer/briosa-py/blob/e3ea43f4def6ffa010ceeed99aa78ab9f68588e3/targets/2024.1.0508.5/README.md#tcp-fixtures) and [SA 2026](https://github.com/spatialanalyzer/briosa-py/blob/e3ea43f4def6ffa010ceeed99aa78ab9f68588e3/targets/2026.1.0529.7/README.md#tcp-fixtures) |
+
+`ConstructTcpFixture` can still fail in these clients after the command
+completes. This happens when SpatialAnalyzer returns no fixture type or
+when the reply is incomplete. The fixture may already exist. Inspect the
+job and never repeat the construction, even after changing versions. The
+client does not retry it.
+
+To return to object references, reinstall .NET 0.7.0, JavaScript and
+TypeScript 0.7.0 or Python 0.6.0 with the application build made for it.
+Keep Server 0.14.0. Earlier calls keep their effects in the job.
 
 ## Send every required member
 
@@ -215,9 +260,12 @@ completed with `DataLoss`.
 The [release checks](../../compatibility/README.md#server-0140-release-checks)
 ran the six published packages of the object input row against the
 Server 0.14.0 simulator for their SpatialAnalyzer release. All six passed.
-The 26 earlier packages refused the server before launch. The planned
-clients have no entry in the [compatibility matrix](../../compatibility/matrix.json),
-which records tested pairs only when they have their own evidence.
+The 26 earlier packages refused the server before launch. That run
+predates .NET 0.8.0, JavaScript 0.8.0 and Python 0.7.0. These clients have
+no tested pair in the [compatibility matrix](../../compatibility/matrix.json),
+which records tested pairs only when they have their own evidence. The
+[current inventory](../../compatibility/README.md#current-inventory-after-server-0140)
+lists them for later checks.
 The [development checks](../../compatibility/README.md#development-checks-for-server-0140)
 used the earlier `0.14.0-dev.2` simulator.
 
@@ -227,5 +275,6 @@ published .NET 0.7.0, JavaScript 0.7.0 and Python 0.6.0 clients and the
 bundled CLI and MCP server passed point workflow checks. The activated SDK
 and the connected application matched the exact release each time
 ([record](https://github.com/spatialanalyzer/briosa/issues/619)).
-These results do not cover the planned clients, the corrected radial
-projection call, every item input or every typed output.
+These results do not cover .NET 0.8.0, JavaScript 0.8.0, Python 0.7.0,
+the corrected radial projection call, every item input or every typed
+output.

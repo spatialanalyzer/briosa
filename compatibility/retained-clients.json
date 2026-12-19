@@ -403,7 +403,8 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
-      }
+      },
+      "fixtureSourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54"
     },
     {
       "language": "dotnet",
@@ -417,7 +418,8 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
-      }
+      },
+      "fixtureSourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54"
     },
     {
       "language": "js",
@@ -431,7 +433,8 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
-      }
+      },
+      "fixtureSourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e"
     },
     {
       "language": "js",
@@ -445,7 +448,8 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
-      }
+      },
+      "fixtureSourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e"
     },
     {
       "language": "py",
@@ -459,7 +463,8 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
-      }
+      },
+      "fixtureSourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a"
     },
     {
       "language": "py",
@@ -473,6 +478,91 @@
       "requiredContract": {
         "major": 4,
         "minimumRevision": 0
+      },
+      "fixtureSourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a"
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2024.1.0508.5",
+      "version": "0.8.0",
+      "sourceRevision": "3426e6da7375b2e4f86589fc024fb7a4249a8869",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2024.1.0508.5/0.8.0/briosa.2024.1.0508.5.0.8.0.nupkg",
+      "fileName": "briosa.2024.1.0508.5.0.8.0.nupkg",
+      "sha256": "020478ca53dc68dba83c2493e5515593e4a8f6a95acd08d7dd3830f5a4a3e8ec",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
+      }
+    },
+    {
+      "language": "dotnet",
+      "repository": "spatialanalyzer/briosa-dotnet",
+      "target": "2026.1.0529.7",
+      "version": "0.8.0",
+      "sourceRevision": "3426e6da7375b2e4f86589fc024fb7a4249a8869",
+      "url": "https://api.nuget.org/v3-flatcontainer/briosa.2026.1.0529.7/0.8.0/briosa.2026.1.0529.7.0.8.0.nupkg",
+      "fileName": "briosa.2026.1.0529.7.0.8.0.nupkg",
+      "sha256": "8336e1185dd79a0d476b6a5b83dd327630f96cfbcbda7e02d15989a016e0f38b",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2024.1.0508.5",
+      "version": "0.8.0",
+      "sourceRevision": "c48177846a5ec07eb559d2f5d53d8567de04ee6b",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2024.1.0508.5/-/briosa-2024.1.0508.5-0.8.0.tgz",
+      "fileName": "briosa-2024.1.0508.5-0.8.0.tgz",
+      "sha256": "a84d449bce80f4326a9fc7c52e5933069c5b43388c351bb070df03ddb4e7b9a5",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
+      }
+    },
+    {
+      "language": "js",
+      "repository": "spatialanalyzer/briosa-js",
+      "target": "2026.1.0529.7",
+      "version": "0.8.0",
+      "sourceRevision": "c48177846a5ec07eb559d2f5d53d8567de04ee6b",
+      "url": "https://registry.npmjs.org/@spatialanalyzer/briosa-2026.1.0529.7/-/briosa-2026.1.0529.7-0.8.0.tgz",
+      "fileName": "briosa-2026.1.0529.7-0.8.0.tgz",
+      "sha256": "f6c675e22978564ca6837af2d8aad7de763e40da7c83bcd674ae6c640f2e2bfc",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
+      }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2024.1.0508.5",
+      "version": "0.7.0",
+      "sourceRevision": "e3ea43f4def6ffa010ceeed99aa78ab9f68588e3",
+      "url": "https://files.pythonhosted.org/packages/fc/28/3278fe839dc20d44c657fdc3e9c9943c55fc72b098fa361c548ed8041b3c/briosa_2024_1_0508_5-0.7.0-py3-none-any.whl",
+      "fileName": "briosa_2024_1_0508_5-0.7.0-py3-none-any.whl",
+      "sha256": "0d8da8dc13a1019b1936f4e2e24cdd7f8a0e15ec295d08af94addc0e32329cc1",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
+      }
+    },
+    {
+      "language": "py",
+      "repository": "spatialanalyzer/briosa-py",
+      "target": "2026.1.0529.7",
+      "version": "0.7.0",
+      "sourceRevision": "e3ea43f4def6ffa010ceeed99aa78ab9f68588e3",
+      "url": "https://files.pythonhosted.org/packages/fb/1d/7ab3f456208d438cb0c257692223bf4e2ae48b01e7364b220e18b864852d/briosa_2026_1_0529_7-0.7.0-py3-none-any.whl",
+      "fileName": "briosa_2026_1_0529_7-0.7.0-py3-none-any.whl",
+      "sha256": "632166b0b0e10acd3e3914257c798f59fa5b626660d3eaf4d8685258d3dc61bf",
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 1
       }
     }
   ],
@@ -739,21 +829,21 @@
   "fixtureSources": [
     {
       "language": "dotnet",
-      "sourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "sourceRevision": "3426e6da7375b2e4f86589fc024fb7a4249a8869",
       "optionalScenarios": [
         "large-result"
       ]
     },
     {
       "language": "js",
-      "sourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "sourceRevision": "c48177846a5ec07eb559d2f5d53d8567de04ee6b",
       "optionalScenarios": [
         "large-result"
       ]
     },
     {
       "language": "py",
-      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "sourceRevision": "e3ea43f4def6ffa010ceeed99aa78ab9f68588e3",
       "optionalScenarios": [
         "large-result"
       ]
@@ -862,6 +952,27 @@
     {
       "language": "py",
       "sourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "dotnet",
+      "sourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "js",
+      "sourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "optionalScenarios": [
+        "large-result"
+      ]
+    },
+    {
+      "language": "py",
+      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
       "optionalScenarios": [
         "large-result"
       ]
