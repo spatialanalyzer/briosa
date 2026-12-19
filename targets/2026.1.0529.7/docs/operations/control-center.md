@@ -3,19 +3,25 @@
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2026.1.0529.7.
 
-For Server 0.14.0, use .NET 0.8.0, JavaScript/TypeScript 0.8.0 or Python 0.7.0
-for typed item references once those packages are available. Choose the
-package for this SpatialAnalyzer release. These clients require compatibility
-4.1. For development builds, enable prerelease selection even when pinning
+For Server 0.14.0, use the published .NET 0.7.0, JavaScript/TypeScript 0.7.0
+or Python 0.6.0 client for this SpatialAnalyzer release. These clients can use
+every value their object fields can express. See the
+[upgrade guide](https://github.com/spatialanalyzer/briosa/blob/main/docs/development/contract-major-4.md)
+for downloads, required inputs and rollback.
+
+**Never repeat `ConstructTcpFixture` to recover its answer.** Object fields
+cannot represent an item-only type such as TCP Fixture. With these clients
+the call can complete in SpatialAnalyzer and still end with `DataLoss`. The
+fixture may already exist. Inspect the job before continuing. Do not repeat
+the call after changing client or server versions.
+
+Use .NET 0.8.0, JavaScript/TypeScript 0.8.0 or Python 0.7.0 for typed item
+references once those packages are available. They require compatibility 4.1.
+For development builds, enable prerelease selection even when pinning
 a server.
 
-The published .NET and JavaScript 0.7.0 and Python 0.6.0 clients also work
-with Server 0.14.0 for values their object fields can express. They cannot
-represent an item-only type such as TCP Fixture. If construction reports a
-completed failure, inspect the job before continuing. Do not repeat the call
-after changing client versions.
-
-For Briosa Server 0.13.x, pin a client for this SpatialAnalyzer release.
+If you stay on Server 0.13.x or roll back to it, pin a client for this
+SpatialAnalyzer release. Restore the server, worker and tools from one package.
 Use [.NET 0.6.0](https://github.com/spatialanalyzer/briosa-dotnet/blob/c9235668a67d69c56d00354a42ef2e5ba141b0ce/README.md#breaking-changes-in-060),
 [JavaScript/TypeScript 0.6.0](https://github.com/spatialanalyzer/briosa-js/blob/9a261b2402d01fb58a9428cf3aa016b6bedb95cb/README.md#changes-in-client-060)
 or [Python 0.5.3](https://github.com/spatialanalyzer/briosa-py/releases/tag/v0.5.3).
@@ -41,7 +47,7 @@ Server 0.13.0, keep supplying all four lists to
 JavaScript/TypeScript 0.5.3 still requires all four lists and, for geometry
 extraction, the bounding points.
 
-Server 0.13.1 needs the worker from its own package. After an upgrade, enter
+Each server needs the worker from its own package. After an upgrade, enter
 any fallback values again in **Connection setup**, which stores them
 separately for each package directory.
 
@@ -208,9 +214,15 @@ carries a value they do not recognize, they show **Status not recognized** and
 offer no action.
 
 Keep the complete package together. Use the existing Briosa installer to acquire,
-verify, repair, update, or remove it. Installation is inert. Each update remains
-a separate exact-target product, and a running server is never replaced by an
-automatic update. Close the controller and stop its owned server before removal.
+verify, repair, update, or remove it. If the installer does not list a release
+yet, download and verify the ZIP from its release page. If a client starts
+the server from that ZIP, select the extracted `Briosa.Server.exe` by
+absolute path and allow `portable` scope. Clear any installation ID from the
+client configuration when using an executable path.
+
+Installation is inert. Each update remains a separate exact-target product,
+and a running server is never replaced by an automatic update. Close the
+controller and stop its owned server before removal.
 Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2026.1.0529.7`; package removal preserves them.
 

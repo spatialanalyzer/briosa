@@ -84,8 +84,9 @@ the type and a nonempty list of named points. The checks did not compare
 the list’s membership or length with the fit inputs. The same three getters
 refused retrieval. Both tools warned about the missing data.
 
-This result applies to the development package. Validation of the final
-package is separate. Portable tests cover the generated client, worker
+This result applies to the development package. The licensed checks of the
+signed Server 0.14.0 package on 2026-12-19 did not include this read.
+Portable tests cover the generated client, worker
 and SDK adapter with a managed fake, both tools and the other failure
 patterns above.
 

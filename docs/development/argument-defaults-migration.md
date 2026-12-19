@@ -2,6 +2,9 @@
 
 For the additional presence checks in Server 0.14.0, see
 [required request members](contract-major-4.md#send-every-required-member).
+For Server 0.14.0, use the clients in the [upgrade guide](contract-major-4.md).
+The .NET and JavaScript/TypeScript 0.5.x and 0.6.0 and Python 0.5.x clients
+named below work with Servers through 0.13.1.
 
 Contract major 3 changes what the server does when certain request fields are
 absent or explicitly empty
@@ -86,17 +89,17 @@ See probe 47 for [SA 2024](../../targets/2024.1.0508.5/docs/testing/evidence/pro
 
 ## Optional scalars and the report template
 
-On both targets, Servers 0.10.0 through 0.13.1 skip the SDK setter for
+On both targets, Servers 0.10.0 through 0.14.0 skip the SDK setter for
 each absent field below. The client release determines which fields you
 can omit. Python 0.5.2 and 0.5.3 support all six omissions.
 
 | Operation | Field | Server versions | .NET and JavaScript/TypeScript changes |
 | --- | --- | --- | --- |
-| `MakeNewSaReport` | `sa_report_template` | 0.10.0 through 0.13.1 | .NET from 0.5.2. JavaScript/TypeScript from 0.6.0 |
-| `ConstructPointGroupsFromVectorGroups` | `optional_group_name_suffix` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` |
-| `ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfaces` | `point_suffix` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` |
-| `CreatePictureCallout` | `scale_image_percent` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `100` |
-| `LrApdisActivateMcmCalibration` | `calibration_name`, `calibration_id` | 0.10.0 through 0.13.1 | .NET from 0.6.0. Client 0.5.2 sent `""` and `-1` |
+| `MakeNewSaReport` | `sa_report_template` | 0.10.0 through 0.14.0 | .NET from 0.5.2. JavaScript/TypeScript from 0.6.0 |
+| `ConstructPointGroupsFromVectorGroups` | `optional_group_name_suffix` | 0.10.0 through 0.14.0 | .NET from 0.6.0. Client 0.5.2 sent `""` |
+| `ConstructPointsAtIntersectionOfPrincipalObjectAxesAndSurfaces` | `point_suffix` | 0.10.0 through 0.14.0 | .NET from 0.6.0. Client 0.5.2 sent `""` |
+| `CreatePictureCallout` | `scale_image_percent` | 0.10.0 through 0.14.0 | .NET from 0.6.0. Client 0.5.2 sent `100` |
+| `LrApdisActivateMcmCalibration` | `calibration_name`, `calibration_id` | 0.10.0 through 0.14.0 | .NET from 0.6.0. Client 0.5.2 sent `""` and `-1` |
 
 For the five scalar fields, the server sends a supplied value as given,
 including an empty string, 0 and -1. JavaScript/TypeScript 0.5.3 and

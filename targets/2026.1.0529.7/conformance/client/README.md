@@ -375,8 +375,9 @@ echo the contract's values, and with malformed reports. It therefore proves
 the runner's check, not a client's receipt. Receipt is shown today by the
 packaged client scenarios (`eng/Test-ClientScenarios.ps1`), where this
 repository's generated .NET client computes the length and digest from the
-value it received. The retained-client checks for the .NET, JavaScript and
-Python candidates also require `large-result`. Each fixture computes the
+value it received. The Server 0.14.0 release checks also required
+`large-result` from the published .NET and JavaScript 0.7.0 and Python
+0.6.0 packages. Each fixture computes the
 length and digest from the value its client returned.
 
 The `capability-denied` scenario runs the packaged `standard` profile with one

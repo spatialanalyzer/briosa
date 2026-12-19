@@ -254,7 +254,7 @@ may still be omitted when its operation permits that.
 
 ### Opting in to incomplete relationship data
 
-The proposed Server 0.14.0 contract keeps `GetRelationshipAssociatedData`
+Server 0.14.0 keeps `GetRelationshipAssociatedData`
 strict by default. The released 0.5.x clients and the .NET and JavaScript 0.6.0
 clients cannot distinguish three refused getters from three retrieved empty lists.
 Existing calls keep their signatures, result types and failure behavior.
@@ -665,8 +665,8 @@ Server 0.10.1 declares revision 1,
 and Servers 0.10.2 and 0.11.0 declare revision 2. Servers 0.12.0, 0.13.0 and
 0.13.1 declare [revision 3](../development/contract-major-3.md#revision-3).
 
-The Server 0.14.0 development line starts at compatibility 4.0. The
-published .NET and JavaScript 0.7.0 and Python 0.6.0 clients
+Server 0.14.0 declares compatibility 4.1. Its development line started at
+compatibility 4.0. The published .NET and JavaScript 0.7.0 and Python 0.6.0 clients
 require major 4 with minimum revision 0 for both installation selection and
 live discovery. Revisions are compared only within the same major. Revision
 zero on this line includes caller restrictions, typed denial detail, request

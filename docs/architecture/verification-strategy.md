@@ -1,7 +1,6 @@
 # Software verification strategy
 
-- Status: The fixed `Silent` sweep has portable checks. Licensed verification is pending on each release. The live-observation ledger and per-PR SDK call-sequence diff remain planned.
-- Last reviewed: 2026-12-15
+- Both [signed Server 0.14.0 packages](https://github.com/spatialanalyzer/briosa/issues/619) passed the 57-step `Silent` sweep on their matching licensed installations on 2026-12-19. The live-observation ledger and per-PR SDK call-sequence diff remain planned.
 
 This document defines how changes across Briosa and its companion repositories
 are verified during early `v0.x` development with a solo maintainer, a small

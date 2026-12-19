@@ -149,6 +149,11 @@ and a single plane fit. CLI and MCP lifecycle changes have portable
 coverage with fake workers and applications. Their
 [licensed checks](../testing/licensed-cli-lifecycle.md) remain pending.
 
+On 2026-12-19 the [signed Server 0.14.0 package](https://github.com/spatialanalyzer/briosa/issues/619)
+passed the [Silent sweep](../testing/silent-regression.md) on this release.
+In a separate job, .NET and JavaScript 0.7.0 and Python 0.6.0 passed the
+point checks. Python also checked the distance through the CLI and MCP.
+
 A single licensed call on 2026-11-29 recorded what this release returns for
 `Make a System String` with `String Content` = `SA Version` and the format
 string omitted: `SA 2024.1.0508.5 ( x64 )` (24 characters, MP code `2`, output

@@ -112,7 +112,7 @@ own state.
 ### Refused list getters on one reviewed read
 
 A getter that returns false does not say why. Briosa records a failed output.
-Under the proposed Server 0.14.0 contract for
+On Server 0.14.0, for
 [`GetRelationshipAssociatedData`](https://github.com/spatialanalyzer/briosa/issues/556),
 omitting `allow_partial_results` or setting it to `false` keeps the strict
 response for the three refusals below. The caller receives `DataLoss` with
@@ -362,9 +362,8 @@ for it. See each target's Windows package guide.
 
 ### Calls refused on a retired generation
 
-> **Proposed for Server 0.14.0.** This subsection describes a change that is
-> not in a published release. Server 0.13.1 behavior is stated in its last
-> paragraph.
+> **Applies from Server 0.14.0.** The last paragraph of this subsection
+> states the Server 0.13.1 behavior.
 
 A watchdog expiry, a worker failure, or a failed start can retire a generation.
 The supervisor refuses any later admitted MP call on that generation before
