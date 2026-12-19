@@ -3,20 +3,23 @@
 The Windows package includes a notification-area companion and an on-demand
 status window for SpatialAnalyzer 2024.1.0508.5.
 
-For Server 0.14.0, use the published .NET 0.7.0, JavaScript/TypeScript 0.7.0
-or Python 0.6.0 client for this SpatialAnalyzer release. These clients can use
+For Server 0.14.0, prefer the .NET 0.8.0, JavaScript/TypeScript 0.8.0 or
+Python 0.7.0 client for this SpatialAnalyzer release. These clients send
+typed item references and require compatibility 4.1 or a later 4.x revision.
+The .NET 0.7.0, JavaScript/TypeScript 0.7.0 and Python 0.6.0 clients also
+work. They accept compatibility 4.0 or a later 4.x revision and can use
 every value their object fields can express. See the
 [upgrade guide](https://github.com/spatialanalyzer/briosa/blob/main/docs/development/contract-major-4.md)
 for downloads, required inputs and rollback.
 
 **Never repeat `ConstructTcpFixture` to recover its answer.** Object fields
-cannot represent an item-only type such as TCP Fixture. With these clients
-the call can complete in SpatialAnalyzer and still end with `DataLoss`. The
+cannot represent an item-only type such as TCP Fixture. With .NET 0.7.0,
+JavaScript/TypeScript 0.7.0 or Python 0.6.0, the call can complete in
+SpatialAnalyzer and still end with `DataLoss`. The newer clients can also
+report a failure after the call completes. In every case the
 fixture may already exist. Inspect the job before continuing. Do not repeat
 the call after changing client or server versions.
 
-Use .NET 0.8.0, JavaScript/TypeScript 0.8.0 or Python 0.7.0 for typed item
-references once those packages are available. They require compatibility 4.1.
 For development builds, enable prerelease selection even when pinning
 a server.
 
