@@ -218,9 +218,12 @@ Keep the complete package together. Use the existing Briosa installer to acquire
 verify, repair, update, or remove it. If the installer does not list a release
 yet, download and verify the ZIP from its release page. If a client starts
 the server from that ZIP, select the extracted `Briosa.Server.exe` by
-absolute path and allow `portable` scope. Installation is inert. Each
-update remains a separate exact-target product, and a running server is never replaced by an
-automatic update. Close the controller and stop its owned server before removal.
+absolute path and allow `portable` scope. Clear any installation ID from the
+client configuration when using an executable path.
+
+Installation is inert. Each update remains a separate exact-target product,
+and a running server is never replaced by an automatic update. Close the
+controller and stop its owned server before removal.
 Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2024.1.0508.5`; package removal preserves them.
 

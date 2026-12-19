@@ -22,7 +22,7 @@ Download the ZIP and its `.sha256` file from the [release page](https://github.c
 
 Verify the downloaded ZIP against its adjacent `.sha256` file before extraction. The archive also includes `files.sha256`, which covers every packaged file except that checksum list itself.
 
-If a client starts the server, select the extracted `Briosa.Server.exe` by absolute path and allow `portable` scope. A version pin alone does not tell the client where you extracted the ZIP.
+If a client starts the server, select the extracted `Briosa.Server.exe` by absolute path and allow `portable` scope. Clear any installation ID from the client configuration when using an executable path. A version pin alone does not tell the client where you extracted the ZIP.
 
 The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
 
