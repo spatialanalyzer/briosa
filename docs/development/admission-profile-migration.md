@@ -1,7 +1,7 @@
 # Admission profile migration
 
-Status: on `main` for the Wave 2b behavioral release; not yet released. Tracked
-by [#293](https://github.com/spatialanalyzer/briosa/issues/293). The design was
+Server 0.10.0 introduced these changes in [Wave 2b](contract-major-3.md). See
+[#293](https://github.com/spatialanalyzer/briosa/issues/293). The design was
 decided on [#242](https://github.com/spatialanalyzer/briosa/issues/242).
 
 The indexed `Briosa:Security:Operations:Allow` and `Deny` arrays are gone.

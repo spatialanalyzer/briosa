@@ -111,6 +111,11 @@ The typed getter returned the same identity with `Vector Group`.
 That comparison did not exercise the variable read or the other
 operations in the tables.
 
+On 2026-12-19 the [signed Server 0.14.0 package](https://github.com/spatialanalyzer/briosa/issues/619)
+passed all 57 steps of the Silent sweep on this release. The final
+variable read returned the expected collection, name and `Plane` type.
+This observation applies to the plane in that job.
+
 The [binding test](../../tests/Briosa.Server.Tests/ExactTargetEvidenceCrossCheckTests.TypedObjectGetter.cs)
 checks both sets of getters, including the separately corrected selector.
 [Generated-client cases](../../tests/Briosa.Server.Tests/SingleNameOutputGrpcTests.cs)

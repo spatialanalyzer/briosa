@@ -155,20 +155,16 @@ assert an ordering. The fit supplies no RMS value.
 observed coordinate and active collection reads.
 [Session 6](evidence/probe-session-6-2024.1.0508.5-2026-12-13.md)
 covered frame construction and retrieval. Neither record validates this
-sweep or the translated frame comparison. Treat the variable checks
-as first observations on this release. Results recorded for a different
-SpatialAnalyzer release do not count here.
-
-The exact-criteria wildcard queries, mixed references and typed object
-variable require fresh evidence. An unexpected result on a first
-observation needs investigation before it can be called a regression.
-There is no signed-package result for this version of the sweep on
-this release. The variable failure on SA 2026 is not a 2024 observation.
+sweep or the translated frame comparison. The first licensed sweep on
+the [signed Server 0.14.0 package](https://github.com/spatialanalyzer/briosa/issues/619)
+passed all 57 steps on 2026-12-19. The variable checks, exact-criteria
+wildcard queries and mixed references were verified in that scratch job.
+The variable failure on SA 2026 is not a 2024 observation.
 
 Step 57 now uses `GetObjectNameArg` for `Value`. It must return the
 stored plane's collection, name and type together. A missing or
-unrecognized type still stops the run. The [binding correction](../development/single-name-outputs.md)
-requires a new approved check with a matching package and a fresh job.
+unrecognized type still stops the run. The passing run confirmed the
+[binding correction](../development/single-name-outputs.md) for that plane.
 
 The 41 methods use 15 distinct SDK setter names and 13 getter names.
 They cover Boolean, integer, double, string, collection, vector, plain

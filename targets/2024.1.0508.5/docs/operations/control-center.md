@@ -216,9 +216,8 @@ offer no action.
 
 Keep the complete package together. Use the existing Briosa installer to acquire,
 verify, repair, update, or remove it. If the installer does not list a release
-yet, download the ZIP from its release page. Installation is inert. Each update
-remains
-a separate exact-target product, and a running server is never replaced by an
+yet, download the ZIP from its release page. Installation is inert. Each
+update remains a separate exact-target product, and a running server is never replaced by an
 automatic update. Close the controller and stop its owned server before removal.
 Per-user preferences live outside the package under
 `%LOCALAPPDATA%\Briosa\ControlCenter\2024.1.0508.5`; package removal preserves them.
