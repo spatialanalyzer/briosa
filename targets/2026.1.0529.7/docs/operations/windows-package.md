@@ -229,7 +229,7 @@ over the CLI, passed a licensed SpatialAnalyzer check on 2026-12-04
 the remaining lifecycle cases are tested against fakes only. On 2026-12-19 the CLI and MCP server
 from the signed Server 0.14.0 package also passed point workflow checks on this release
 ([record](https://github.com/spatialanalyzer/briosa/issues/619)).
-Its `version` and
+The CLI's `version` and
 `help` work offline, and the MCP server starts and lists its tools without a Briosa
 server. Status, lifecycle status and discovery need a running Briosa server, not
 SpatialAnalyzer. Running an MP operation needs a separately installed and licensed
