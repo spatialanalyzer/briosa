@@ -563,16 +563,16 @@ terms; do not bypass the gate. Signing still selects the same first-party
 binaries and the notices are covered by the package checksums and ZIP digest.
 
 `eng/Test-WindowsPackageNoticeGates.ps1`, which the smoke test runs, also
-checks the archive comparison. It reads each content hash from the lock files
-of the published projects, computes the hash of every ordinary restored
-archive that the package ships from, and prints how many it compared. For
-each of those archives that carries a third-party notice it then makes two
-copies in a temporary folder under the target's `artifacts`, one without the
-notice and one with a changed notice, each beside copies of the original hash
-files, and requires the publisher to refuse both. It never writes to the
-package cache. For a refusal on a real restore, inspect the package cache
-and restore the package again from the reviewed source; do not edit a lock
-file to match an archive.
+checks the archive comparison. It reads the lock files under `src/` for the
+selected target, including library projects. It compares the content hash of
+each ordinary archive that supplied files to the package with the locked
+hash and reports how many it checked. For each archive that carries a
+third-party notice, the test makes two copies in a temporary folder under
+the target's `artifacts`. One copy omits the notice and the other changes it.
+Both keep copies of the original hash files. The publisher must refuse both.
+The test leaves the package cache untouched. For a refusal on a real restore,
+inspect the cache and restore the package again from the reviewed source.
+Keep the locked hash unchanged.
 
 ## Notices of the fake worker in client conformance packages
 

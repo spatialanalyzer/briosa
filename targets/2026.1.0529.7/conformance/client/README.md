@@ -261,7 +261,7 @@ once the target's compatibility contract reaches that major, and it removes the
 field from the packaged contract. Retained clients for the current major never
 receive a scenario their fixture cannot know. `sdk-call-faulted` (#294),
 `mp-partial-success` (#351), and `lifecycle-cancellation` (#305) are defined
-with `minimum_contract_major: 3`. Server 0.14.0 declares compatibility 4.0
+with `minimum_contract_major: 3`. Server 0.14.0 declares compatibility 4.1
 and includes all three scenarios for compatible clients.
 
 In `mp-partial-success`, the fake worker returns MP code 4 (PARTIAL SUCCESS)

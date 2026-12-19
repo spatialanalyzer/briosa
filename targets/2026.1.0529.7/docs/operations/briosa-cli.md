@@ -1,11 +1,11 @@
 # Briosa CLI
 
-> This guide covers the Server 0.14.0 development build. Use the CLI and
+> This guide covers Server 0.14.0. Use the CLI and
 > MCP server bundled with your [server release](https://github.com/spatialanalyzer/briosa/releases).
 > See the [upgrade guide](../../../../docs/development/contract-major-4.md)
-> before changing versions. This build requires contract 4.1 for
+> before changing versions. These tools require compatibility 4.1 for
 > [typed item inputs](typed-item-inputs.md) and [TCP fixtures](tcp-fixtures.md).
-> A 4.0 development build stops at discovery.
+> The tools stop at discovery if the server reports compatibility 4.0.
 
 `Briosa.Cli.exe` lets an AI agent or a script inspect a live SpatialAnalyzer
 session through a Briosa server that is already running on the same machine,

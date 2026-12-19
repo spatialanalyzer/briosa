@@ -1,7 +1,7 @@
 # Upgrading to Server 0.14.0
 
-Server 0.14.0 changes request validation and recovery advice. The matching
-clients are published for both SpatialAnalyzer releases. If you use
+Server 0.14.0 changes request validation and recovery advice. The table
+lists published and planned clients for both SpatialAnalyzer releases. If you use
 **Server 0.13.1**, keep the client versions in its row until you can upgrade
 the server and client together.
 
@@ -9,12 +9,20 @@ the server and client together.
 | --- | --- | --- | --- | --- |
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
 | 0.14.0-dev.2 | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
-| 0.14.0, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0 with object inputs, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0 with typed item inputs, in development | 4.1 | 0.8.0, planned | 0.8.0, planned | 0.7.0, planned |
 
-The table lists published clients. Their object fields cannot express
-item-only types such as Event or TCP Fixture. Clients built with the
-new item fields require revision 1. Use the CLI and MCP tools from
-the corresponding build. The updated tools also require 4.1.
+The published .NET 0.7.0, JavaScript and TypeScript 0.7.0 and Python 0.6.0
+clients accept compatibility 4.0 or a later revision of 4. With Server
+0.14.0 they can use every value their object fields can express. Their
+object fields cannot express item-only types such as Event or TCP Fixture.
+
+The planned .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0
+clients add the item fields and require compatibility 4.1. Their package
+versions are set. They check the server at installation selection and
+again at live discovery. They refuse a server that declares compatibility
+4.0, such as `0.14.0-dev.2`, before launch. Use the CLI and MCP tools from
+the corresponding build. The updated tools also require compatibility 4.1.
 
 For source builds, use the complete `0.14.0-dev.4` protocol checkpoint
 or its successor. An intermediate local `0.14.0-dev.3` checkpoint also
@@ -46,9 +54,10 @@ unattached.
 
 ## Revision 1
 
-A collection item can represent a dimension, event, relationship,
-report, calibration appliance node or scale bar. For 91 inputs on
-86 operations, replace the object field with its item alternative.
+In each product, 95 inputs on 90 operations now accept item references.
+Four of those operations take a TCP fixture. For the other 91 inputs on
+86 operations, use the corresponding item fields. Examples include
+reports, events, relationships, calibration appliance nodes and scale bars.
 A reference to a relationship, for example, now uses
 `relationship_item` with `item_name` and `ITEM_TYPE_RELATIONSHIP`.
 The field map for [SA 2024](../../targets/2024.1.0508.5/docs/operations/typed-item-inputs.md)
@@ -56,8 +65,8 @@ or [SA 2026](../../targets/2026.1.0529.7/docs/operations/typed-item-inputs.md)
 also covers lists and optional report templates. Earlier callers can
 keep sending their object fields. Send one encoding per input.
 
-Use item references for TCP fixtures. Send only the item field and
-read the item result. Do not cast object type numbers to item type
+For TCP fixtures, send only the item field. Read the item returned
+by `ConstructTcpFixture`. Do not cast object type numbers to item type
 numbers. For each target see the field table and example for
 [SA 2024](../../targets/2024.1.0508.5/docs/operations/tcp-fixtures.md)
 or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
@@ -65,8 +74,9 @@ or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
 Revision 1 retains the original fields for existing callers. If a
 construct call using the old field completes and the SDK returns
 `TCP Fixture`, the object field cannot carry that answer. Expect
-`DataLoss` with completion evidence. Inspect the job. Never replay
-the construction to recover the answer.
+`DataLoss` with completion evidence. A missing fixture type can also
+produce `DataLoss` with either client generation. Inspect the job before
+continuing. Never repeat construction to recover the answer.
 
 Several single-name reads now use one typed getter. This includes
 `GetCollectionObjectNameVariable`, which lost the type during a
@@ -168,7 +178,8 @@ and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#call
 ## Evidence and release status
 
 The [retained client inventory](../../compatibility/README.md#development-checks-for-server-0140)
-pins the six matching registry packages. Their development checks used
-the simulated SDK. Release validation requires separate checks against
+pins the six published packages for the object input row. Their development
+checks used the simulated SDK. The planned clients have no entry there.
+Release validation requires separate checks against
 each final server package. The [compatibility matrix](../../compatibility/matrix.json)
 records tested pairs only when they have their own evidence.
