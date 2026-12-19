@@ -1159,6 +1159,11 @@ also covers one licensed relationship read each through the CLI and MCP
 with the 0.14.0-dev.2 package. The relationship read did not exercise
 CLI or MCP lifecycle controls.
 
+On 2026-12-19 the CLI and MCP server from the signed Server 0.14.0 package
+each completed one read in a point workflow check on this release
+([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+That check is separate from the lifecycle runs below.
+
 The [licensed check](../testing/licensed-cli-lifecycle.md) defines two runs on a
 licensed SpatialAnalyzer `2024.1.0508.5` station. Run A covers `lifecycle
 status`, Start, Connect, Stop, and one read-only query

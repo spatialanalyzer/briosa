@@ -18,6 +18,8 @@ SpatialAnalyzer, its installer, SDK executable, original type library, license m
 
 ## Verify and extract
 
+Download the ZIP and its `.sha256` file from the [release page](https://github.com/spatialanalyzer/briosa/releases). Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0) was published for this target on 2026-12-19. If Briosa Installer does not list the release you need, use the ZIP from its release page. The [upgrade guide](https://github.com/spatialanalyzer/briosa/blob/main/docs/development/contract-major-4.md) lists the matching clients and the rollback steps.
+
 Verify the downloaded ZIP against its adjacent `.sha256` file before extraction. The archive also includes `files.sha256`, which covers every packaged file except that checksum list itself.
 
 The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
@@ -224,7 +226,10 @@ server with a fake worker and application. On the signed Server 0.12.0 build, st
 Start, Connect, Stop, and one read-only query over the CLI and MCP, and Launch and Close
 over the CLI, passed a licensed SpatialAnalyzer check on 2026-12-04
 ([record](https://github.com/spatialanalyzer/briosa/blob/main/targets/2026.1.0529.7/docs/testing/evidence/cli-lifecycle-licensed-2026-12-04.md));
-the remaining lifecycle cases are tested against fakes only. Its `version` and
+the remaining lifecycle cases are tested against fakes only. On 2026-12-19 the CLI and MCP server
+from the signed Server 0.14.0 package also passed point workflow checks on this release
+([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+Its `version` and
 `help` work offline, and the MCP server starts and lists its tools without a Briosa
 server. Status, lifecycle status and discovery need a running Briosa server, not
 SpatialAnalyzer. Running an MP operation needs a separately installed and licensed

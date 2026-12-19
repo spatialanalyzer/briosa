@@ -18,6 +18,8 @@ SpatialAnalyzer, its installer, SDK executable, original type library, license m
 
 ## Verify and extract
 
+Download the ZIP and its `.sha256` file from the [release page](https://github.com/spatialanalyzer/briosa/releases). Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0) was published for this target on 2026-12-19. If Briosa Installer does not list the release you need, use the ZIP from its release page. The [upgrade guide](https://github.com/spatialanalyzer/briosa/blob/main/docs/development/contract-major-4.md) lists the matching clients and the rollback steps.
+
 Verify the downloaded ZIP against its adjacent `.sha256` file before extraction. The archive also includes `files.sha256`, which covers every packaged file except that checksum list itself.
 
 The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
@@ -222,7 +224,10 @@ launch SpatialAnalyzer or close the instance that server launched. It never star
 Briosa server. It first ships in the Server 0.13.0 package for this target.
 On SpatialAnalyzer 2024.1.0508.5, a [licensed check](https://github.com/spatialanalyzer/briosa/issues/616)
 with the 0.14.0-dev.2 package covered one relationship read through each
-tool. CLI and MCP lifecycle changes still have only portable coverage.
+tool. On 2026-12-19 the CLI and MCP server
+from the signed Server 0.14.0 package also passed point workflow checks on this release
+([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+CLI and MCP lifecycle changes still have only portable coverage.
 The CLI's `version` and
 `help` work offline, and the MCP server starts and lists its tools without a Briosa
 server. Status, lifecycle status and discovery need a running Briosa server, not

@@ -4,9 +4,13 @@ Briosa is an open-source gRPC bridge around the Hexagon SpatialAnalyzer SDK. It 
 
 Briosa does not include SpatialAnalyzer, its SDK, or a license. Install and license the matching SpatialAnalyzer separately. SpatialAnalyzer must be running before the SDK connects.
 
-The current branch builds Server 0.14.0 with compatibility 4.1. The
-[upgrade guide](../../docs/development/contract-major-4.md) lists published and planned clients for this
-exact target. Keep the client versions below for Server 0.13.1.
+Briosa Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0) (published on 2026-12-19) declares compatibility 4.1. Use .NET 0.7.0 ([`Briosa.2024.1.0508.5`](https://www.nuget.org/packages/Briosa.2024.1.0508.5/0.7.0)), JavaScript/TypeScript 0.7.0 ([`@spatialanalyzer/briosa-2024.1.0508.5`](https://www.npmjs.com/package/@spatialanalyzer/briosa-2024.1.0508.5/v/0.7.0)) or Python 0.6.0 ([`briosa-2024-1-0508-5`](https://pypi.org/project/briosa-2024-1-0508-5/0.6.0/)) with it. These clients send object references. The planned .NET and JavaScript/TypeScript 0.8.0 and Python 0.7.0 clients add item references and require compatibility 4.1. Upgrade the server and client together. The [upgrade guide](../../docs/development/contract-major-4.md) covers required inputs, recovery and rollback.
+
+With the published clients, `ConstructTcpFixture` can complete and still end with `DataLoss`. The fixture may already exist. Inspect the job and never repeat the construction.
+
+On 2026-12-19 the signed package passed the 57-step Silent sweep on this release, including the final read of a plane variable. In a separate scratch job, the published clients above and the bundled CLI and MCP server passed point workflow checks ([record](https://github.com/spatialanalyzer/briosa/issues/619)). The corrected radial projection call still needs a licensed check.
+
+Keep the client versions below for Server 0.13.1.
 
 Briosa Server [0.13.1](https://github.com/spatialanalyzer/briosa/releases/tag/v0.13.1) (published on 2026-12-14) works with the same 0.5.x clients and gRPC bindings as Server 0.13.0. It accepts `SetRelationshipAssociatedData` requests with one to four nonempty lists, corrects several values sent for omitted inputs, rejects ambiguous references before dispatch, and reports clearer startup and recovery diagnostics. Upgrade the server and worker together from the same package. The licensed checks for these changes used a pre-release build ([record](docs/testing/evidence/probe-session-6-2024.1.0508.5-2026-12-13.md)), and the release notes list what remains unverified.
 

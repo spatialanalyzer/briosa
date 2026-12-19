@@ -1127,6 +1127,11 @@ one the server launched, Launch and Close over MCP, a server restart between a
 state read and change,
 and servers older than the one selected for the licensed check.
 
+On 2026-12-19 the CLI and MCP server from the signed Server 0.14.0 package
+each completed one read in a point workflow check on this release
+([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+That check is separate from the lifecycle runs above.
+
 ## What is not here yet
 
 - Mutating operations; the `mutating` tier is reserved for a later release.
