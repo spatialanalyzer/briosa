@@ -16,7 +16,16 @@ versions in its row until you can upgrade the server and client together.
 Install the published packages for your exact SpatialAnalyzer release.
 Verify each server ZIP against its checksum on the
 [release page](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0).
-If Briosa Installer does not list Server 0.14.0, use the ZIP.
+If Briosa Installer does not list Server 0.14.0, extract the complete ZIP.
+A version pin alone will not make a folder such as `C:\Briosa` discoverable.
+If your client starts the server, set the absolute path to the extracted
+`Briosa.Server.exe` in its server selection. Use `ExecutablePath` in .NET,
+`executablePath` in JavaScript or TypeScript, or `executable_path` in Python.
+Clear any installation ID. If you restrict allowed scopes, include
+`portable`. Check that version pins match and any worker path points to the
+same package.
+If you start the server separately, point the matching CLI at the running
+server's loopback address with `--endpoint`.
 
 | SpatialAnalyzer | Server 0.14.0 | .NET 0.7.0 | JavaScript and TypeScript 0.7.0 | Python 0.6.0 |
 | --- | --- | --- | --- | --- |

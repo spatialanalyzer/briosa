@@ -22,6 +22,8 @@ Download the ZIP and its `.sha256` file from the [release page](https://github.c
 
 Verify the downloaded ZIP against its adjacent `.sha256` file before extraction. The archive also includes `files.sha256`, which covers every packaged file except that checksum list itself.
 
+If a client starts the server, select the extracted `Briosa.Server.exe` by absolute path and allow `portable` scope. A version pin alone does not tell the client where you extracted the ZIP.
+
 The archive contains one top-level directory. Extract that complete directory; do not move `Briosa.Server.exe`, `Briosa.Worker.exe`, `Briosa.Cli.exe`, or `Briosa.SpatialAnalyzer.Interop.dll` away from one another or from the runtime files beside them.
 
 Keep the full path of the extracted directory, the one that holds `Briosa.Server.exe`, at 175 characters or fewer; `C:\Briosa\briosa-<briosa-version>-sa-2026.1.0529.7-win-x64` is well within it. Every packaged file then stays within the 260-character Windows path limit. Deeper directories are not supported: Windows, and the .NET process start that Briosa uses for its worker and the Control Center app, can fail there. Starting with Server 0.13.0, the Briosa server, worker, CLI, Control Center launcher, and Control Center app declare long-path awareness. With Windows long paths enabled (`LongPathsEnabled` set to 1), this keeps the .NET host from writing lines of its own to standard error when the CLI's `.deps.json` path reaches that 260-character limit.
