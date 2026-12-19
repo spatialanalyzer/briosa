@@ -12,6 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $targetRoot = Split-Path -Parent $PSScriptRoot
+$monorepoRoot = [IO.Path]::GetFullPath((Join-Path $targetRoot "..\.."))
 $packageScript = Join-Path $PSScriptRoot "New-ClientConformancePackage.ps1"
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $temporaryRoot = Join-Path $temporaryBase "briosa-client-conformance-test-$([Guid]::NewGuid().ToString('N'))"
@@ -66,12 +67,19 @@ try {
         -SourceRevision $sourceRevision `
         -OutputDirectory $firstOutput `
         -BufPath $BufPath
-    & $packageScript `
+    # The second build also states what it expects in the package: every file with its
+    # digest, and the fake worker's notice index (#635).
+    $noticeExpectation = & $packageScript `
         -Version $Version `
         -SourceRevision $sourceRevision `
         -OutputDirectory $secondOutput `
         -BufPath $BufPath `
-        -NoRestore
+        -NoRestore `
+        -PassNoticeExpectation
+    Assert-Condition ($noticeExpectation -is [hashtable] -and
+        $noticeExpectation["Files"] -is [hashtable] -and
+        $noticeExpectation["IndexText"] -is [string]) `
+        "The second conformance package build did not state its notice expectation."
 
     $firstHash = (Get-FileHash -LiteralPath $firstZip -Algorithm SHA256).Hash
     $secondHash = (Get-FileHash -LiteralPath $secondZip -Algorithm SHA256).Hash
@@ -238,6 +246,18 @@ try {
         Assert-Condition ($actualHash -eq $match.Groups[1].Value) `
             "An internal conformance package checksum does not match."
     }
+
+    # Every file of the first archive is one that the second build accounts for, with the
+    # same bytes, and the fake worker's notice index is the one that build resolved (#635).
+    # The gates then check that index against the fake worker's own composition record and
+    # the reviewed runtime pack, and show that each kind of regression is refused. They run
+    # before the runner tests below, which write into the extracted package.
+    Import-Module (Join-Path $monorepoRoot "eng\WindowsPackageNotices.psm1") -Force
+    Assert-ConformancePackageNotices $packageRoot $noticeExpectation
+    & (Join-Path $monorepoRoot "eng\Test-ConformancePackageNoticeGates.ps1") `
+        -PackageRoot $packageRoot `
+        -TargetDirectory $targetRoot `
+        -Expected $noticeExpectation
 
     $fixturePath = Join-Path $temporaryRoot "fixture.ps1"
     $fixtureSource = @'

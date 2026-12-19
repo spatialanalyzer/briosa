@@ -1,6 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $evidence = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw | ConvertFrom-Json -AsHashtable
+# NuGet's package archive reader, loaded on first use by Get-NuGetContentHash.
+$packageArchiveReader = $null
 
 function Set-PublishedOwner {
     param($Owners, [string]$Path, [string]$Owner)
@@ -12,16 +14,18 @@ function Set-PublishedOwner {
 }
 
 function Add-PublishedComponent {
-    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$Source, [string]$NativeName)
+    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$Source, [string]$NativeName, [string]$ContentHash)
 
     $key = "$Id/$Version"
     Set-PublishedOwner $Owners $Path $key
     if (-not $Components.ContainsKey($key)) {
         # Origins: the file each path was published from. For a product executable, the
-        # apphost template it was made from.
-        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{}; Origins = @{} }
+        # apphost template it was made from. ContentHash: the package's content hash in the
+        # locked restore of the project that published it, empty when its lock file has none.
+        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{}; Origins = @{}; ContentHash = $ContentHash }
     }
     elseif ($Components[$key].Directory -ine $Directory) { throw "Conflicting restore locations for $key." }
+    elseif ($Components[$key].ContentHash -cne $ContentHash) { throw "The locked restores of the published projects disagree on the content hash of $key." }
     [void]$Components[$key].Files.Add($Path)
     $Components[$key].Origins[$Path] = $Source
     if ($NativeName) { $Components[$key].Native[$Path] = $NativeName }
@@ -55,12 +59,76 @@ function Test-ProductOutput {
         [IO.Path]::GetFileName($Source) -ceq $RelativePath
 }
 
+function Get-LockedContentHashes {
+    param([string]$ProjectPath)
+
+    # The content hash of every package in one project's locked restore, by 'id/version':
+    # the packages.lock.json beside the project, which a restore in locked mode holds the
+    # resolved graph to. A project without a lock file has none.
+    $hashes = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $lockPath = if ($ProjectPath) { Join-Path (Split-Path -Parent $ProjectPath) 'packages.lock.json' }
+    if (-not $lockPath -or -not [IO.File]::Exists($lockPath)) { return $hashes }
+    $dependencies = (Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json -AsHashtable)['dependencies']
+    if (-not $dependencies) { return $hashes }
+    foreach ($framework in $dependencies.Values) {
+        foreach ($id in $framework.Keys) {
+            # A project reference has neither a resolved version nor a content hash.
+            $resolved = $framework[$id]['resolved']
+            $contentHash = $framework[$id]['contentHash']
+            if (-not $resolved -or -not $contentHash) { continue }
+            $key = "$id/$resolved"
+            if ($hashes.ContainsKey($key) -and $hashes[$key] -cne $contentHash) {
+                throw "The locked restore '$lockPath' lists two content hashes for $key."
+            }
+            $hashes[$key] = [string]$contentHash
+        }
+    }
+    $hashes
+}
+
+function Get-NuGetContentHash {
+    param([IO.Stream]$Archive)
+
+    # The value a locked restore records for a package archive. For a signed package NuGet
+    # hashes the archive without its signature, so the SHA-512 of the file is another value.
+    # The NuGet.Packaging of the SDK that restores and publishes computes it here, in a load
+    # context of its own, so an assembly this session already holds cannot take its place.
+    if (-not $script:packageArchiveReader) {
+        $version = [string](@(& dotnet --version) | Select-Object -Last 1)
+        $sdkRoots = @(& dotnet --list-sdks | ForEach-Object {
+            if ($_ -match '^(?<version>\S+) \[(?<root>.+)\]$' -and $Matches['version'] -ceq $version) { $Matches['root'] }
+        })
+        if ($LASTEXITCODE -ne 0 -or $sdkRoots.Count -ne 1) {
+            throw "Cannot find the .NET SDK '$version' that restores and publishes. Restored package archives cannot be compared with the locked restore."
+        }
+        $sdk = Join-Path $sdkRoots[0] $version
+        $name = "Briosa.NuGetContentHash $sdk"
+        $context = [Runtime.Loader.AssemblyLoadContext]::All | Where-Object Name -CEQ $name | Select-Object -First 1
+        if (-not $context) {
+            $context = [Runtime.Loader.AssemblyLoadContext]::new($name, $false)
+            # NuGet.Packaging last: a context of this kind finds only what it already holds.
+            foreach ($assembly in 'NuGet.Common', 'NuGet.Versioning', 'NuGet.Frameworks', 'NuGet.Configuration', 'NuGet.Packaging') {
+                [void]$context.LoadFromAssemblyPath((Join-Path $sdk "$assembly.dll"))
+            }
+        }
+        $packaging = $context.Assemblies | Where-Object { $_.GetName().Name -ceq 'NuGet.Packaging' }
+        $script:packageArchiveReader = $packaging.GetType('NuGet.Packaging.PackageArchiveReader', $true)
+    }
+    $Archive.Position = 0
+    # The reader leaves the caller's stream open.
+    $reader = $script:packageArchiveReader::new($Archive, $true)
+    try { $reader.GetContentHash([Threading.CancellationToken]::None, $null) }
+    finally { $reader.Dispose() }
+}
+
 function Get-PublishedComponents {
     param($Publishes, [string]$TargetDirectory, $Owners = @{})
 
     $components = @{}
     foreach ($publish in $Publishes) {
         $receipt = $publish.Receipt
+        # The publishing project's locked restore, read when a package first needs it.
+        $lockedHashes = $null
         $assets = Get-Content -LiteralPath $receipt.Properties.ProjectAssetsFile -Raw | ConvertFrom-Json -AsHashtable
         $packageFolders = @($assets.packageFolders.Keys | ForEach-Object {
             [IO.Path]::GetFullPath($_).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
@@ -95,7 +163,10 @@ function Get-PublishedComponents {
                 $nativeName = if ($item['AssetType'] -eq 'native' -or $parts[2] -match '^runtimes[\\/]win-x64[\\/]native[\\/]') {
                     [IO.Path]::GetFileName($source)
                 }
-                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $source $nativeName
+                $lockedHashes ??= Get-LockedContentHashes $receipt.Properties['MSBuildProjectFullPath']
+                $contentHash = ''
+                [void]$lockedHashes.TryGetValue("$id/$version", [ref]$contentHash)
+                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $source $nativeName $contentHash
             }
             elseif ($item['IsKeyOutput'] -eq 'True' -and $source -ieq $receipt.Properties['AppHostIntermediatePath'] -and
                 $relativePath -ceq "$($receipt.Properties.TargetName).exe") {
@@ -126,14 +197,14 @@ function Get-PublishedComponents {
 }
 
 function Add-ReviewedText {
-    param([string]$PackageRoot, [string]$Name)
+    param([string]$PackageRoot, [string]$Name, [string]$SharedPrefix = '')
 
     $review = $evidence.texts[$Name]
     $source = Join-Path $PSScriptRoot 'licenses' $review.file
     if ((Get-FileHash -LiteralPath $source).Hash -ine $review.sha256) {
         throw "Reviewed text '$Name' differs from its evidence digest."
     }
-    Add-PackageText $PackageRoot ([IO.File]::ReadAllText($source, [Text.UTF8Encoding]::new($false, $true)))
+    Add-PackageText $PackageRoot ([IO.File]::ReadAllText($source, [Text.UTF8Encoding]::new($false, $true))) $SharedPrefix
 }
 
 function Read-PackageText {
@@ -155,15 +226,32 @@ function Get-PackageTextHash {
 }
 
 function Add-PackageText {
-    param([string]$PackageRoot, [string]$Text)
+    param([string]$PackageRoot, [string]$Text,
+        # The folder, inside the package, of a nested package whose LICENSE.txt and
+        # licenses/texts this package uses in place of copies of its own. Empty for a
+        # package that holds its own texts.
+        [string]$SharedPrefix = '')
 
     $text = ConvertTo-PackageText $Text
     $bytes = [Text.Encoding]::UTF8.GetBytes($text)
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-    if ($hash -ieq (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'LICENSE.txt')).Hash) { return 'LICENSE.txt' }
+    if ($hash -ieq (Get-FileHash -LiteralPath (Join-Path $PackageRoot "${SharedPrefix}LICENSE.txt")).Hash) { return "${SharedPrefix}LICENSE.txt" }
+    if ($SharedPrefix) {
+        $shared = "${SharedPrefix}licenses/texts/$hash.txt"
+        $sharedPath = Join-Path $PackageRoot $shared
+        if ([IO.File]::Exists($sharedPath)) {
+            if ((Get-FileHash -LiteralPath $sharedPath).Hash -ine $hash) {
+                throw "Shared rights text '$shared' differs from its content-addressed name."
+            }
+            return $shared
+        }
+    }
     $relativePath = "licenses/texts/$hash.txt"
     $path = Join-Path $PackageRoot $relativePath
-    if (-not (Test-Path -LiteralPath $path)) { [IO.File]::WriteAllBytes($path, $bytes) }
+    if (-not (Test-Path -LiteralPath $path)) {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+        [IO.File]::WriteAllBytes($path, $bytes)
+    }
     $relativePath
 }
 
@@ -269,7 +357,12 @@ function Assert-ReviewedAppHost {
 }
 
 function Get-RestoredPackageNotices {
-    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, $Origins = @{}, [switch]$AppHost)
+    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, $Origins = @{}, [switch]$AppHost,
+        # The package's content hash in the locked restore. Required for every archive that
+        # the evidence does not review by its own digest.
+        [string]$ContentHash,
+        # See Add-PackageText.
+        [string]$SharedPrefix = '')
 
     $id, $version = $Identity.Split('/', 2)
     $runtimeReview = $evidence.runtimeNativeFiles[$id]
@@ -281,14 +374,42 @@ function Get-RestoredPackageNotices {
     }
     $archivePath = Join-Path $Directory ("$id.$version.nupkg".ToLowerInvariant())
     if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw "No restored package archive for $Identity." }
-    # The version alone does not identify a runtime pack: the restored archive must be the
-    # reviewed one, whatever a package cache holds under that version.
     $packReview = if ($runtimeReview -and $evidence['runtimePacks']) { $evidence.runtimePacks[$id] }
-    if ($runtimeReview -and (-not $packReview -or
-            (Get-FileHash -LiteralPath $archivePath).Hash -ine $packReview['archiveSha256'])) {
-        throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
+    # One handle, held against writers from the comparison below until the last text is
+    # read: the archive that is compared is the archive the notices come from.
+    $archiveStream = [IO.File]::Open($archivePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($runtimeReview) {
+            # The version alone does not identify a runtime pack: the restored archive must be
+            # the reviewed one, whatever a package cache holds under that version.
+            if (-not $packReview -or
+                [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($archiveStream)) -ine $packReview['archiveSha256']) {
+                throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
+            }
+        }
+        elseif ($id -ieq 'Microsoft.NETCore.App.Host.win-x64') {
+            # The SDK template is reviewed, but no separately restored host archive is.
+            throw "No reviewed apphost archive for $Identity. Use the apphost included in the reviewed .NET SDK."
+        }
+        else {
+            # An ordinary package: the archive itself must have the content hash that the
+            # locked restore records. The package cache keeps hash files beside the archive,
+            # and they keep their values when the archive changes, for example when it loses
+            # or changes a notice, so they are not read here.
+            if ([string]::IsNullOrWhiteSpace($ContentHash)) {
+                throw "No content hash for $Identity in the locked restore of the project that ships it. Commit its packages.lock.json and restore in locked mode before packaging."
+            }
+            if ((Get-NuGetContentHash $archiveStream) -cne $ContentHash) {
+                throw "Restored package archive for $Identity differs from the content hash in the locked restore. Its license and notices are not the reviewed package's: inspect the package cache, restore the package again and review any difference before packaging."
+            }
+        }
+        $archiveStream.Position = 0
+        $archive = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Read)
     }
-    $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
+    catch {
+        $archiveStream.Dispose()
+        throw
+    }
     try {
         $nuspec = $archive.Entries | Where-Object FullName -IEQ "$id.nuspec" | Select-Object -First 1
         if (-not $nuspec) { throw "Missing nuspec for $Identity." }
@@ -332,7 +453,7 @@ function Get-RestoredPackageNotices {
             'file' {
                 $declaredFile = $archive.GetEntry($declaration.Replace('\', '/'))
                 if (-not $declaredFile) { throw "Declared license '$declaration' is missing from $Identity." }
-                $primary = Add-PackageText $PackageRoot (Read-PackageText $declaredFile)
+                $primary = Add-PackageText $PackageRoot (Read-PackageText $declaredFile) $SharedPrefix
                 $declaration = "file: $declaration"
             }
             'expression' {
@@ -341,14 +462,14 @@ function Get-RestoredPackageNotices {
                     if ($declaration -cne $review.expression -or $sourceUrl -cne $review.repository -or $commit -cne $review.commit) {
                         throw "Reviewed license provenance differs from the resolved nuspec for $Identity."
                     }
-                    $primary = Add-ReviewedText $PackageRoot $review.text
+                    $primary = Add-ReviewedText $PackageRoot $review.text $SharedPrefix
                     $sources += $evidence.texts[$review.text].url
                     $noticePaths = @{}
                     foreach ($noticeName in @($review['notices'] ?? @())) {
                         if (-not $evidence.texts.ContainsKey($noticeName)) {
                             throw "Reviewed notice '$noticeName' named for $Identity has no reviewed text."
                         }
-                        $noticePaths[$noticeName] = Add-ReviewedText $PackageRoot $noticeName
+                        $noticePaths[$noticeName] = Add-ReviewedText $PackageRoot $noticeName $SharedPrefix
                         $sourceNotices += $noticePaths[$noticeName]
                         $sources += $evidence.texts[$noticeName].url
                     }
@@ -374,14 +495,14 @@ function Get-RestoredPackageNotices {
                     foreach ($entry in $licenseEntries | Where-Object { $_.FullName -notmatch '[/\\]' }) {
                         $text = Read-PackageText $entry
                         if ((Get-PackageTextHash $text) -ceq $hash) {
-                            $primary = Add-PackageText $PackageRoot $text
+                            $primary = Add-PackageText $PackageRoot $text $SharedPrefix
                             break
                         }
                     }
                     if (-not $primary -and $declaration -ceq 'Apache-2.0' -and $sourceUrl) {
                         $review = $evidence.apacheSources[$sourceUrl]
                         if ($review -and $commit -ceq $review.commit) {
-                            $primary = 'LICENSE.txt'
+                            $primary = "${SharedPrefix}LICENSE.txt"
                             $sources += "$($sourceUrl -creplace '\.git$')/blob/$commit/LICENSE"
                         }
                     }
@@ -393,11 +514,11 @@ function Get-RestoredPackageNotices {
             }
             default { throw "Unrecognized license metadata for $Identity. Review the resolved package before packaging." }
         }
-        $licenseFiles = @($primary) + @($licenseEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) })
-        $noticeFiles = @($sourceNotices) + @($noticeEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) })
+        $licenseFiles = @($primary) + @($licenseEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) $SharedPrefix })
+        $noticeFiles = @($sourceNotices) + @($noticeEntries | ForEach-Object { Add-PackageText $PackageRoot (Read-PackageText $_) $SharedPrefix })
         if ($id -ieq 'Microsoft.WindowsDesktop.App.Runtime.win-x64') {
             foreach ($framework in 'wpf', 'winforms') {
-                $noticeFiles += Add-ReviewedText $PackageRoot $framework
+                $noticeFiles += Add-ReviewedText $PackageRoot $framework $SharedPrefix
                 $sources += $evidence.texts[$framework].url
             }
         }
@@ -405,7 +526,7 @@ function Get-RestoredPackageNotices {
             if ($sourceUrl -cne $evidence.grpcShared.repository -or $commit -cne $evidence.grpcShared.commit) {
                 throw "Unreviewed shared-code license provenance for $Identity. Review NonCapturingTimer and other bundled sources."
             }
-            $licenseFiles += Add-ReviewedText $PackageRoot '.NET Foundation MIT'
+            $licenseFiles += Add-ReviewedText $PackageRoot '.NET Foundation MIT' $SharedPrefix
             $sources += $evidence.grpcShared.url
         }
         $perFile = [ordered]@{}
@@ -420,7 +541,7 @@ function Get-RestoredPackageNotices {
                 $terms = @($runtimeReview.Keys | Where-Object { $nativeName -iin $runtimeReview[$_] })
                 if ($terms.Count -ne 1) { throw "Unreviewed native runtime file '$path' ($nativeName) in $Identity." }
                 if ($terms[0] -ceq 'MIT') { continue }
-                $textPath = Add-ReviewedText $PackageRoot $terms[0]
+                $textPath = Add-ReviewedText $PackageRoot $terms[0] $SharedPrefix
                 $licenseFiles += $textPath
                 $perFile[$path] = [ordered]@{ license = $terms[0]; licenseFile = $textPath; source = $evidence.texts[$terms[0]].url }
             }
@@ -458,6 +579,28 @@ function Get-RestoredPackageNotices {
     finally { $archive.Dispose() }
 }
 
+function Get-ComponentNoticeRows {
+    param([string]$PackageRoot, $Components, [string]$SharedPrefix = '')
+
+    # One index row for each third-party component that Get-PublishedComponents found, in a
+    # fixed order, after its restored archive and its shipped files passed their comparisons.
+    foreach ($key in ($Components.Keys | Sort-Object -CaseSensitive -Culture 'en-US')) {
+        $component = $Components[$key]
+        $files = @($component.Files | Sort-Object -CaseSensitive -Culture 'en-US')
+        if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*' -and -not (Get-ChildItem -LiteralPath $component.Directory -Filter '*.nupkg' -File)) {
+            $version = $key.Split('/')[1]
+            $runtimeKey = "Microsoft.NETCore.App.Runtime.win-x64/$version"
+            if (-not $Components.ContainsKey($runtimeKey)) { throw "No matching .NET runtime pack for SDK apphost $key." }
+            $row = Get-RestoredPackageNotices $PackageRoot $runtimeKey $Components[$runtimeKey].Directory $files -AppHost -SharedPrefix $SharedPrefix
+            $row.component = $key
+            $row['textSource'] = $runtimeKey
+        }
+        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native $component.Origins -ContentHash $component.ContentHash -SharedPrefix $SharedPrefix }
+        if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*') { Assert-ReviewedAppHost $PackageRoot $key $files $component.Origins }
+        $row
+    }
+}
+
 function Write-WindowsPackageNotices {
     param([string]$PackageRoot, [string]$TargetDirectory, $Publishes)
 
@@ -468,21 +611,7 @@ function Write-WindowsPackageNotices {
     }
     $owners = @{}
     $components = Get-PublishedComponents $Publishes $TargetDirectory $owners
-    $index = @(foreach ($key in ($components.Keys | Sort-Object -CaseSensitive -Culture 'en-US')) {
-        $component = $components[$key]
-        $files = @($component.Files | Sort-Object -CaseSensitive -Culture 'en-US')
-        if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*' -and -not (Get-ChildItem -LiteralPath $component.Directory -Filter '*.nupkg' -File)) {
-            $version = $key.Split('/')[1]
-            $runtimeKey = "Microsoft.NETCore.App.Runtime.win-x64/$version"
-            if (-not $components.ContainsKey($runtimeKey)) { throw "No matching .NET runtime pack for SDK apphost $key." }
-            $row = Get-RestoredPackageNotices $PackageRoot $runtimeKey $components[$runtimeKey].Directory $files -AppHost
-            $row.component = $key
-            $row['textSource'] = $runtimeKey
-        }
-        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native $component.Origins }
-        if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*') { Assert-ReviewedAppHost $PackageRoot $key $files $component.Origins }
-        $row
-    })
+    $index = @(Get-ComponentNoticeRows $PackageRoot $components)
     $assets = Join-Path $TargetDirectory 'src/Briosa.ControlCenter/Assets'
     $brand = Join-Path $assets 'Brand'
     $metadataDirectory = Join-Path $PackageRoot 'metadata/desktop-brand'
@@ -617,8 +746,16 @@ function Assert-WindowsPackageNotices {
     foreach ($path in $Expected.Files.Keys) {
         if (-not $seen.Contains($path)) { throw "Packaged file inventory differs: missing '$path'." }
     }
-    $guidePath = Join-Path $PackageRoot 'licenses/README.md'
-    $guide = [IO.File]::ReadAllText($guidePath)
+    Assert-MicrosoftComponentsGuide (Join-Path $PackageRoot 'licenses/README.md')
+    if (-not $Quiet) { Write-Host 'Verified third-party owners, packaged files and rights texts against the independent publish.' }
+}
+
+function Assert-MicrosoftComponentsGuide {
+    param([string]$GuidePath)
+
+    # The statement that a package makes about the Microsoft files under other terms than
+    # MIT. A guide without its section, or without one of these sentences, stops the build.
+    $guide = [IO.File]::ReadAllText($GuidePath)
     $section = [regex]::Match($guide, '(?ms)^## Microsoft components\r?\n(?<body>.*?)(?=^#{1,2} |\z)')
     $body = $section.Groups['body'].Value -replace '\s+', ' '
     foreach ($sentence in @(
@@ -629,7 +766,129 @@ function Assert-WindowsPackageNotices {
             throw 'Packaged notice guide lacks the Microsoft components section or its required terms.'
         }
     }
-    if (-not $Quiet) { Write-Host 'Verified third-party owners, packaged files and rights texts against the independent publish.' }
 }
 
-Export-ModuleMember -Function Write-WindowsPackageNotices, Get-WindowsPackageNoticeExpectation, Assert-WindowsPackageNotices
+function Write-ConformanceWorkerNotices {
+    param([string]$PackageRoot, [string]$TargetDirectory, $Publish)
+
+    # The notice index of the fake worker in a client conformance package: licenses/index.json
+    # at the package root. Every file that the fake worker's publish wrote is owned by one
+    # row, found from that file's own publish record as for a Windows package: a restored
+    # pack, the apphost, or a product output. A file of the same name in the nested server
+    # package says nothing about it: the server takes System.Diagnostics.DiagnosticSource.dll
+    # from a NuGet package, the fake worker from the .NET runtime pack. The nested server
+    # package is left as it is. Its LICENSE.txt and licenses/texts supply every text they
+    # already hold, so the archive stores each text once.
+    $shared = 'server/'
+    if ($Publish.Prefix -cne 'fake-worker/') { throw "The fake worker's publish must have the prefix 'fake-worker/', its folder in the conformance package." }
+    if ((Get-FileHash -LiteralPath (Join-Path $PackageRoot "${shared}LICENSE.txt")).Hash -ine $evidence.projectApacheSha256) {
+        throw 'The Apache-2.0 text of the nested server package differs from its reviewed digest.'
+    }
+    $owners = @{}
+    $components = Get-PublishedComponents @($Publish) $TargetDirectory $owners
+    $rows = @(Get-ComponentNoticeRows $PackageRoot $components $shared)
+    $index = @([ordered]@{
+        component = 'Briosa'
+        declaredLicense = 'Apache-2.0'
+        licenseFiles = @("${shared}LICENSE.txt")
+        noticeFiles = @()
+        files = @($owners.Keys | Where-Object { $owners[$_] -ceq 'Briosa' } | Sort-Object -CaseSensitive -Culture 'en-US')
+    }) + $rows
+    $document = [ordered]@{ schemaVersion = 1; scope = $Publish.Prefix; components = $index }
+    $indexText = ($document | ConvertTo-Json -Depth 12).Replace("`r`n", "`n") + "`n"
+    $root = Join-Path $PackageRoot 'licenses'
+    [void][IO.Directory]::CreateDirectory($root)
+    [IO.File]::WriteAllText((Join-Path $root 'index.json'), $indexText)
+    [IO.File]::WriteAllText((Join-Path $root 'README.md'), @'
+# Licenses and notices of the fake worker
+
+`index.json` lists every file under `fake-worker/` in this archive with the
+component it comes from, that component's license declaration, available
+copyright attributions, and its license and notice texts. Paths in the index
+are relative to the archive's product directory. A text that the server
+package in `server/` already holds is referenced there and not stored twice:
+`server/LICENSE.txt` is the Apache 2.0 text, and the other texts are under
+`server/licenses/texts/`. `server/licenses/index.json` lists the files under
+`server/` in the same way.
+For the Microsoft runtime pack, `declaredLicense` describes NuGet metadata
+only. The entries under `perFileLicenses` give the terms for those specific
+paths instead of the pack's MIT declaration.
+
+## Microsoft components
+
+The fake worker includes files from Microsoft's .NET runtime. Most are under
+the MIT license. The files listed under `perFileLicenses` in `index.json` are
+not: Microsoft licenses them under the terms that each entry names, and that
+text is in this archive. Those files are not covered by
+Briosa's Apache-2.0 license. By using or redistributing them, you agree to
+Microsoft's terms for those files. They are included for use with Briosa and
+must not be distributed on their own.
+'@.Replace("`r`n", "`n") + "`n")
+    @{
+        IndexText = $indexText
+        PayloadPaths = @($owners.Keys)
+        TextPaths = @($index | ForEach-Object { $_.licenseFiles + $_.noticeFiles } | Sort-Object -Unique)
+    }
+}
+
+function Get-ConformancePackageNoticeExpectation {
+    param([string]$PackageRoot, $Notice,
+        # The files that the package script itself wrote from this repository's sources.
+        [string[]]$FirstPartyFiles)
+
+    # Every file of the package with the reason it is there: a fake worker file that the
+    # index owns, a text the index names, one of the script's own files, or a file of the
+    # nested server package. The last are taken with the digests in that package's own
+    # files.sha256, so the server package in a conformance package is the one that was built.
+    $files = @{}
+    foreach ($path in $Notice.PayloadPaths + $Notice.TextPaths + $FirstPartyFiles + 'licenses/README.md' + 'server/files.sha256' | Sort-Object -Unique) {
+        $files[$path] = (Get-FileHash -LiteralPath (Join-Path $PackageRoot $path)).Hash
+    }
+    foreach ($line in Get-Content -LiteralPath (Join-Path $PackageRoot 'server/files.sha256')) {
+        if ($line -cnotmatch '\A(?<digest>[0-9A-Fa-f]{64})  (?<path>.+)\z') { throw "Malformed entry in the nested server package's files.sha256." }
+        $path = "server/$($Matches['path'])"
+        $digest = $Matches['digest'].ToUpperInvariant()
+        if ($files.ContainsKey($path) -and $files[$path] -cne $digest) {
+            throw "The nested server package's files.sha256 and the conformance package disagree on '$path'."
+        }
+        $files[$path] = $digest
+    }
+    @{ Files = $files; IndexText = $Notice.IndexText }
+}
+
+function Assert-ConformancePackageNotices {
+    param(
+        [Parameter(Mandatory)][string]$PackageRoot,
+        [Parameter(Mandatory)]$Expected,
+        [switch]$Quiet
+    )
+
+    $indexPath = Join-Path $PackageRoot 'licenses/index.json'
+    if (-not [IO.File]::Exists($indexPath) -or [IO.File]::ReadAllText($indexPath) -cne $Expected.IndexText) {
+        throw 'Fake worker notice index differs from the owners, paths, and required texts resolved by the independent publish.'
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Hidden and system files count: a file that no owner accounts for must not ship unseen.
+    foreach ($file in Get-ChildItem -LiteralPath $PackageRoot -File -Recurse -Force) {
+        $path = [IO.Path]::GetRelativePath($PackageRoot, $file.FullName).Replace('\', '/')
+        if ($path -ceq 'licenses/index.json') { continue }
+        if (-not $Expected.Files.ContainsKey($path) -or -not $seen.Add($path)) {
+            throw "Conformance package inventory differs: unexpected '$path'."
+        }
+        $actualHash = (Get-FileHash -LiteralPath $file.FullName).Hash
+        if ($path -cmatch '\A(?:server/)?licenses/texts/([0-9a-f]{64})\.txt\z' -and $actualHash -ine $Matches[1]) {
+            throw "Packaged rights text differs from its content-addressed name: '$path'."
+        }
+        if ($actualHash -cne $Expected.Files[$path]) {
+            throw "Conformance package file digest differs from its independently assembled source: '$path'."
+        }
+    }
+    foreach ($path in $Expected.Files.Keys) {
+        if (-not $seen.Contains($path)) { throw "Conformance package inventory differs: missing '$path'." }
+    }
+    Assert-MicrosoftComponentsGuide (Join-Path $PackageRoot 'licenses/README.md')
+    if (-not $Quiet) { Write-Host "Verified the fake worker's owners, the packaged files and the rights texts against the independent publish." }
+}
+
+Export-ModuleMember -Function Write-WindowsPackageNotices, Get-WindowsPackageNoticeExpectation, Assert-WindowsPackageNotices,
+    Write-ConformanceWorkerNotices, Get-ConformancePackageNoticeExpectation, Assert-ConformancePackageNotices

@@ -400,3 +400,44 @@ returns from its scripted hang, so a longer budget only lengthens the scenario,
 while a tight one can expire on a legitimate first execution (#302).
 The fixture remains responsible for asserting its language-specific public
 states, results, and exception types before it returns `success: true`.
+
+## Licenses and notices
+
+The conformance ZIP holds two self-contained applications, each with its own
+copy of the .NET runtime. Each application has a separate file index.
+
+- `server/` is the Windows Server package, unchanged. Its own
+  `licenses/index.json` lists the files under `server/`, and its own
+  `files.sha256` lists their digests.
+- `licenses/index.json` at the root of the ZIP lists every file under
+  `fake-worker/`. It identifies the files from Briosa's projects, the .NET
+  apphost used for `Briosa.SmokeWorker.exe` and the .NET runtime pack.
+
+Paths in the root index are relative to the root of the ZIP. A text that the
+server package already holds is referenced under `server/` and not stored a
+second time. `server/LICENSE.txt` is the Apache 2.0 text for Briosa's own
+files. The runtime's license, its third-party notices and the .NET Library
+License are under `server/licenses/texts/`.
+
+Most runtime files are under the MIT license. Microsoft licenses
+`fake-worker/coreclr.dll` and `fake-worker/Microsoft.DiaSymReader.Native.amd64.dll`
+under the .NET Library License. The root index lists both files
+under `perFileLicenses`. Briosa's Apache-2.0 license does not cover them.
+`licenses/README.md` states the terms that apply when you use or redistribute
+them.
+
+An owner comes from the record of the publish that produced the file, never
+from the file's name. The server's
+`System.Diagnostics.DiagnosticSource.dll` comes from a NuGet package and the
+fake worker's from the runtime pack, and each index says so for its own copy.
+
+`eng/New-ClientConformancePackage.ps1` refuses to write a ZIP that holds a
+file with no owner. `eng/Test-ClientConformancePackage.ps1` compares the
+extracted ZIP with the files, digests and index that a second build states.
+It then runs `eng/Test-ConformancePackageNoticeGates.ps1` from the repository
+root. That script checks each owner again from the fake worker's `.deps.json`
+and from the reviewed runtime pack archive, without the records of the
+package build. It also shows that an unowned file, a missing or altered text
+and a mapping to the wrong component are each refused. The maintainer guide
+`docs/maintainers/release-signing.md` at the repository root describes these
+checks and their supporting evidence.
