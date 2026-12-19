@@ -387,12 +387,15 @@ function Get-RestoredPackageNotices {
                 throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
             }
         }
-        elseif ($id -ine 'Microsoft.NETCore.App.Host.win-x64') {
+        elseif ($id -ieq 'Microsoft.NETCore.App.Host.win-x64') {
+            # The SDK template is reviewed, but no separately restored host archive is.
+            throw "No reviewed apphost archive for $Identity. Use the apphost included in the reviewed .NET SDK."
+        }
+        else {
             # An ordinary package: the archive itself must have the content hash that the
             # locked restore records. The package cache keeps hash files beside the archive,
             # and they keep their values when the archive changes, for example when it loses
-            # or changes a notice, so they are not read here. The apphost pack is in no lock
-            # file; Assert-ReviewedAppHost compares its template.
+            # or changes a notice, so they are not read here.
             if ([string]::IsNullOrWhiteSpace($ContentHash)) {
                 throw "No content hash for $Identity in the locked restore of the project that ships it. Commit its packages.lock.json and restore in locked mode before packaging."
             }

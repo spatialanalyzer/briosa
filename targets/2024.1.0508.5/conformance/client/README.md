@@ -404,15 +404,14 @@ states, results, and exception types before it returns `success: true`.
 ## Licenses and notices
 
 The conformance ZIP holds two self-contained applications, each with its own
-copy of the .NET runtime:
+copy of the .NET runtime. Each application has a separate file index.
 
 - `server/` is the Windows Server package, unchanged. Its own
   `licenses/index.json` lists the files under `server/`, and its own
   `files.sha256` lists their digests.
-- `fake-worker/` is the fake worker. `licenses/index.json` at the root of the
-  ZIP lists every file under `fake-worker/` with the component it comes from:
-  the outputs of Briosa's own projects, the .NET apphost that became
-  `Briosa.SmokeWorker.exe`, and the .NET runtime pack.
+- `licenses/index.json` at the root of the ZIP lists every file under
+  `fake-worker/`. It identifies the files from Briosa's projects, the .NET
+  apphost used for `Briosa.SmokeWorker.exe` and the .NET runtime pack.
 
 Paths in the root index are relative to the root of the ZIP. A text that the
 server package already holds is referenced under `server/` and not stored a
@@ -420,9 +419,9 @@ second time. `server/LICENSE.txt` is the Apache 2.0 text for Briosa's own
 files. The runtime's license, its third-party notices and the .NET Library
 License are under `server/licenses/texts/`.
 
-Most runtime files are under the MIT license. `fake-worker/coreclr.dll` and
-`fake-worker/Microsoft.DiaSymReader.Native.amd64.dll` are not: Microsoft
-licenses them under the .NET Library License, and the root index lists them
+Most runtime files are under the MIT license. Microsoft licenses
+`fake-worker/coreclr.dll` and `fake-worker/Microsoft.DiaSymReader.Native.amd64.dll`
+under the .NET Library License. The root index lists both files
 under `perFileLicenses`. Briosa's Apache-2.0 license does not cover them.
 `licenses/README.md` states the terms that apply when you use or redistribute
 them.
@@ -441,4 +440,4 @@ and from the reviewed runtime pack archive, without the records of the
 package build. It also shows that an unowned file, a missing or altered text
 and a mapping to the wrong component are each refused. The maintainer guide
 `docs/maintainers/release-signing.md` at the repository root describes these
-checks and the evidence they use.
+checks and their supporting evidence.

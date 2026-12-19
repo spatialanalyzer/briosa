@@ -479,8 +479,9 @@ The self-contained .NET, ASP.NET Core and Windows Desktop packs report their
 NuGet declaration and the applicable paths under `perFileLicenses` separately.
 Microsoft's [Windows per-file license map](https://github.com/dotnet/core/blob/main/license-information-windows.md)
 identifies files governed by the .NET Library License and the Windows SDK
-License rather than MIT. The in-box SDK apphost uses the matching .NET runtime
-pack's text when there is no apphost `.nupkg`. The reviewed runtime version,
+License. The apphost included with the SDK uses the matching .NET runtime
+pack's texts. The publisher refuses a separate apphost `.nupkg` because
+the evidence covers only the SDK template. The reviewed runtime version,
 native-file classifications, and sources and digests for both Microsoft
 license texts are in [the evidence file](../../eng/licenses/reviewed-windows-evidence.json).
 

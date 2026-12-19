@@ -533,6 +533,13 @@ try {
     Assert-RuntimeRowTexts $runtimeRows[$aspNetCoreId] $reviewed.runtimePacks[$aspNetCoreId]
     Assert-RuntimeRowTexts $runtimeRows[$coreId] $reviewed.runtimePacks[$coreId]
     Assert-RuntimeRowTexts $hostRow $reviewed.runtimePacks[$coreId]
+    $hostIdentity = $hostRow['component']
+    $hostArchive = New-FixturePackage $hostIdentity '<license type="file">terms/main.txt</license>' @{
+        'terms/main.txt' = 'Fixture text for a separate host package.'
+    }
+    Assert-Rejected 'separate apphost archive without reviewed texts' 'No reviewed apphost archive for *' {
+        Get-FixtureRow $hostIdentity $hostArchive
+    }
     Assert-RuntimeRowTexts $runtimeRows[$desktopId] $reviewed.runtimePacks[$desktopId] $desktopSupplements
     $withoutNotice = $runtimeRows[$aspNetCoreId].Clone()
     $withoutNotice['noticeFiles'] = @()
