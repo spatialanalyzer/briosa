@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-19T09:32:26.5540037+00:00",
+  "validationKind": "client-server-compatibility-rejection",
+  "expectedCompatibility": "rejected",
+  "passed": true,
+  "licensedSpatialAnalyzer": false,
+  "client": {
+    "fixtureUncommittedChanges": false,
+    "fixtureSourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+    "sourceRevision": "f101fcdf51224c26a0d0f45624b1c895a663cbae",
+    "version": "0.5.1",
+    "protocolArtifact": null,
+    "repository": "https://github.com/spatialanalyzer/briosa-py",
+    "requiredContract": {
+      "major": 3,
+      "minimumRevision": 0
+    },
+    "uncommittedChanges": null,
+    "fixtureProtocolArtifact": {
+      "name": "briosa-protocol-0.10.1-dev.1-sa-2024.1.0508.5",
+      "file_name": "briosa-protocol-0.10.1-dev.1-sa-2024.1.0508.5.zip",
+      "sha256": "39a13f82544f2b62486df1357bc3104f7cab710f59704b26c640627fce1baecf",
+      "briosa_version": "0.10.1-dev.1",
+      "source_revision": "d405779027085b3dc26dc09c62a669820db5c164",
+      "source_repository": "https://github.com/spatialanalyzer/briosa",
+      "source_channel": "source_commit_bootstrap"
+    },
+    "package": {
+      "name": "briosa-2024-1-0508-5",
+      "sourceRevision": "f101fcdf51224c26a0d0f45624b1c895a663cbae",
+      "publishedUrl": "https://files.pythonhosted.org/packages/05/3d/4c2d8ee33eb7a053e90eb9667e92cdc9770ccc799d2d93bb31ecdfa2602f/briosa_2024_1_0508_5-0.5.1-py3-none-any.whl",
+      "sha256": "63b9ed517a59dde8ebb0e736c9d17a53f2684b3b15fd33b59b0f945fb8b56728",
+      "version": "0.5.1"
+    }
+  },
+  "server": {
+    "sha256": "57cb57257b41474876ab8259c53cdf9f6671f671ca3c1c482b675f14b3818e27",
+    "file_name": "briosa-client-conformance-0.14.0-sa-2024.1.0508.5-win-x64.zip",
+    "source_revision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+    "source_repository": "https://github.com/spatialanalyzer/briosa",
+    "source_channel": "release_candidate",
+    "briosa_version": "0.14.0",
+    "name": "briosa-client-conformance-0.14.0-sa-2024.1.0508.5-win-x64"
+  },
+  "target": {
+    "runtime_identifier": "win-x64",
+    "spatial_analyzer": "2024.1.0508.5"
+  },
+  "scenarioContract": {
+    "schema_version": 1,
+    "id": "briosa.first-party-client.v1"
+  },
+  "scenarios": "installation-contract-rejected",
+  "optionalScenarios": [],
+  "fixtureTimeoutSeconds": 240
+}

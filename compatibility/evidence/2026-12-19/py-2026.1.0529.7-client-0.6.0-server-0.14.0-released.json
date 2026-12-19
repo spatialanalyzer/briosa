@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-19T09:33:59.4414115+00:00",
+  "validationKind": "packaged-client-and-server-fake-sdk",
+  "expectedCompatibility": "accepted",
+  "passed": true,
+  "licensedSpatialAnalyzer": false,
+  "client": {
+    "requiredContract": {
+      "minimumRevision": 0,
+      "major": 4
+    },
+    "uncommittedChanges": null,
+    "fixtureUncommittedChanges": false,
+    "package": {
+      "name": "briosa-2026-1-0529-7",
+      "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "version": "0.6.0",
+      "sha256": "847353474f653a8024cb9058a1905307866a3b84c3dd6134ab4744838e7d1285",
+      "publishedUrl": "https://files.pythonhosted.org/packages/a3/32/df7a79f79037a7c51e7b9bc9ddc30b23299edbeb19af6c5918660a9e5e17/briosa_2026_1_0529_7-0.6.0-py3-none-any.whl"
+    },
+    "sourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+    "version": "0.6.0",
+    "repository": "https://github.com/spatialanalyzer/briosa-py",
+    "fixtureProtocolArtifact": {
+      "name": "briosa-protocol-0.14.0-dev.2-sa-2026.1.0529.7",
+      "file_name": "briosa-protocol-0.14.0-dev.2-sa-2026.1.0529.7.zip",
+      "sha256": "926f17ad20251c1ecb72f8d7d40772e78ada4b103268862172d728d424100621",
+      "briosa_version": "0.14.0-dev.2",
+      "source_revision": "52fa80ae90d438445c5a9d9b1d7e988d4055ec97",
+      "source_repository": "https://github.com/spatialanalyzer/briosa",
+      "source_channel": "source_commit_bootstrap"
+    },
+    "protocolArtifact": null,
+    "fixtureSourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a"
+  },
+  "server": {
+    "briosa_version": "0.14.0",
+    "name": "briosa-client-conformance-0.14.0-sa-2026.1.0529.7-win-x64",
+    "source_revision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+    "source_repository": "https://github.com/spatialanalyzer/briosa",
+    "sha256": "1427de6c52488e91dfc82895945b3b65ae8f8abc3e5bcd17805ca1ffb4fdb316",
+    "source_channel": "release_candidate",
+    "file_name": "briosa-client-conformance-0.14.0-sa-2026.1.0529.7-win-x64.zip"
+  },
+  "target": {
+    "spatial_analyzer": "2026.1.0529.7",
+    "runtime_identifier": "win-x64"
+  },
+  "scenarioContract": {
+    "id": "briosa.first-party-client.v1",
+    "schema_version": 1
+  },
+  "scenarios": [
+    "control-plane-only",
+    "default-ready",
+    "attach-existing",
+    "identity-mismatch",
+    "capability-denied",
+    "mp-failure",
+    "output-failure",
+    "sdk-call-faulted",
+    "mp-partial-success",
+    "deadline",
+    "cancellation",
+    "lifecycle-cancellation",
+    "watchdog-recovery",
+    "sdk-loss-recovery",
+    "owned-cleanup",
+    "large-result"
+  ],
+  "optionalScenarios": [
+    "large-result"
+  ],
+  "fixtureTimeoutSeconds": 240
+}

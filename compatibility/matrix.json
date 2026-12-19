@@ -1,7 +1,7 @@
 {
   "contract": {
-    "revision": 3,
-    "major": 3
+    "major": 4,
+    "revision": 1
   },
   "licensedValidation": "not-run-for-this-change",
   "targets": [
@@ -6064,63 +6064,759 @@
       "scenariosPassed": 16,
       "evidence": "evidence/2026-12-14/js-2026.1.0529.7-client-0.5.3-server-0.13.1-released.json",
       "evidenceSha256": "80a03c1026151c3dc0d601a03112883d535f04805507be7631410ece96bd6b6e"
+    },
+    {
+      "language": "dotnet",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "bc72244454c436441cabbaad1ae4e8ca519a5a9e",
+      "clientPackageSha256": "9b036c3e3702dc804756716ce5b7f63533747bde3acb141017f471a5fa30cee3",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2024.1.0508.5-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "b032910b661bf6622942409346cd4b0f1a8b679e4d8b0c674032536723f85863"
+    },
+    {
+      "language": "dotnet",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "bc72244454c436441cabbaad1ae4e8ca519a5a9e",
+      "clientPackageSha256": "adc0de5a274034d7bf393502095ed620a49e0e1a467b1263a86d192f47a38d29",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2026.1.0529.7-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "eddb7350dea753281dc67ddf020793ec30f4b0f6784f7262daaf975c54ac18ea"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "b94fce3f6e95b3e15f99f9d65f1710cc8c8d3119",
+      "clientPackageSha256": "4e1389726d5135cfb2f815de3e5d8220513bc145ccd976089a18a0fd70297f7a",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "e590d4fe17071f0e4957e8371fdc0657865f6c2a51198a5d445c4840dc31c7d2"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "b94fce3f6e95b3e15f99f9d65f1710cc8c8d3119",
+      "clientPackageSha256": "7d0583ed9b6ec489d3f93af74df877a01856138913952e7e0ca098a3344105cd",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "6dd753979af587c4cfcc3ea192977cd7bc0824b03c9c75c71cf7aa931768bd29"
+    },
+    {
+      "language": "py",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "cae6e535ebfd89fd6c4ba280c741ec5f7fd04a0d",
+      "clientPackageSha256": "f6a75434b9f57cd99f7a4d5f2dd359b9ff0ee06a94e04bbec3f6e86ed63e9c28",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2024.1.0508.5-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "5510a9e57d1b80d19de95576afb82a4d1cf6e17d37a6188c87b0e8be2e27fdbb"
+    },
+    {
+      "language": "py",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.0",
+      "clientSourceRevision": "cae6e535ebfd89fd6c4ba280c741ec5f7fd04a0d",
+      "clientPackageSha256": "f2ecb2aaaf4d0b5de24910986f9d778453c982f5a82ae2031213b0d62edc6064",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2026.1.0529.7-client-0.5.0-server-0.14.0-released.json",
+      "evidenceSha256": "08dc49d5e82acb0fa4f3a97a5f3f2a4bbfb4c72fc24719a74490f3a77b614d3c"
+    },
+    {
+      "language": "dotnet",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "f03d2c8c5da9f434acb0001ef841a1ade6c9b924",
+      "clientPackageSha256": "02da4341a3f3a7a089840e292e000a78a36f7182342459170c9f93827896edb4",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2024.1.0508.5-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "d2b7791928fe9df2d0eb451d5fc64c8a645c25fc534bf487a4b439d7562cd3e4"
+    },
+    {
+      "language": "dotnet",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "f03d2c8c5da9f434acb0001ef841a1ade6c9b924",
+      "clientPackageSha256": "80f654268906a0d2a8d23c340efb73eeb0f7f269d3dd52d8db6ea537362ce08a",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2026.1.0529.7-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "72914d989c7cb8a59d32dd0dd72438e5d5c02f8a318a5c0f0dc12b878ce349f6"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "4e5ab1ce03d3f5de77fc88e165e3f57a17d93e8e",
+      "clientPackageSha256": "83a98adcee99004d735875c85b24073c636c993b5c8b0a1eb9c772a4c42a85cc",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "1ef0664a2e9655d876ffc8a4a29171c7a8865efbe145be5a195f61f2ccb94567"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "4e5ab1ce03d3f5de77fc88e165e3f57a17d93e8e",
+      "clientPackageSha256": "a10be39e025432d572f6a80c871f30a67c4ec3d4ae266312ca56d3534a84b687",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "371b374337c13a55ae27679bb944dc94ca89fdbabd6b1a9903855b45810360cb"
+    },
+    {
+      "language": "py",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "f101fcdf51224c26a0d0f45624b1c895a663cbae",
+      "clientPackageSha256": "63b9ed517a59dde8ebb0e736c9d17a53f2684b3b15fd33b59b0f945fb8b56728",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2024.1.0508.5-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "089a7a305b158678c213a38cfd8362a0f68fdb262bee7cd0aceed5d07a15a319"
+    },
+    {
+      "language": "py",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.1",
+      "clientSourceRevision": "f101fcdf51224c26a0d0f45624b1c895a663cbae",
+      "clientPackageSha256": "ac5e597273ce1e1ed0907047e7cb23d38637a2458531c208cdc26379ee4697bd",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2026.1.0529.7-client-0.5.1-server-0.14.0-released.json",
+      "evidenceSha256": "ff83e1b9c660cf8cbdc70fffce344c2ef2c1f1f7277416b7fff494d418ed015e"
+    },
+    {
+      "language": "dotnet",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "aa206056fd192cde52ed9459007539af653c9a01",
+      "clientPackageSha256": "da8d5775ccb03db23bbb2547160b9a1fd535b9b986a5a9cb592a1e190e876a57",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2024.1.0508.5-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "a0e097971ae076bfd2bd229a7c3d1407ec6db04e2e335455b3473b8c1934633f"
+    },
+    {
+      "language": "dotnet",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "aa206056fd192cde52ed9459007539af653c9a01",
+      "clientPackageSha256": "3cbe75a7a754dc77da62111aa0038c609c2350de97ed8e5a6c098e0e22f604be",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2026.1.0529.7-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "ab9a66f47145ecc1261fa5b4b626c33ff413bb4f2f418864867b14005f167b85"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "a4c3af8928db200f1912459362f6cfa6c0e67a96",
+      "clientPackageSha256": "457b7592027d613c2d28657bdbcf33b51352a3d8d7e528034c7d364b4551a848",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "cec6bbdcd5f6ca97bf2be94e71d9d64d17d8ae06f28993a656e0972c9da4b2f5"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "a4c3af8928db200f1912459362f6cfa6c0e67a96",
+      "clientPackageSha256": "263e5c541aa8b55903cbde81368d6001ee3dc08df367c71632db917ad704b8e9",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "63e6b0c8e85c94a4a71f87fbbf12f525813413c971a23e4290110b877f2a258e"
+    },
+    {
+      "language": "py",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3",
+      "clientPackageSha256": "3478521b386666bc3e24d9d5634f065f88f1773edf7318ee1f5f3a2af1af0a76",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2024.1.0508.5-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "b0bdf962b621860e1d6f9c5e182ae1e33d60865232ffb6d7108731f055adb420"
+    },
+    {
+      "language": "py",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.2",
+      "clientSourceRevision": "c6d4a7ee46b5e95b97b2c9256531fb76f6df1bb3",
+      "clientPackageSha256": "c81e27fc8b28a7945fb036adb778cc52ee6999237b87b2ff1456b983ddab998f",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2026.1.0529.7-client-0.5.2-server-0.14.0-released.json",
+      "evidenceSha256": "fc4cb944ddf5f7771b77ad0dbfb9caa2c0e54b9992a988c8f816b11d2e16a82c"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.3",
+      "clientSourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
+      "clientPackageSha256": "18e7674bf039d888b14956e1182473f5be3afdfad09fa2d5a410268fc32809aa",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.5.3-server-0.14.0-released.json",
+      "evidenceSha256": "e58bce955f71d22a02e0a19c6efd0e2e552af5f8723333c8fcc8450d5b1ec01d"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.3",
+      "clientSourceRevision": "092f73349a9090d38fef9a5b0bf9ffbf3f3cd74a",
+      "clientPackageSha256": "739d8ba0d2b371bcd6cb37f81d5df5cfc1423f0e3f1d38ed37b1edee57f401df",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.5.3-server-0.14.0-released.json",
+      "evidenceSha256": "409f906c5bf1447c035a2be8ceac1643ea1afd00df6d404e19a1d8340c1cf998"
+    },
+    {
+      "language": "py",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.5.3",
+      "clientSourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+      "clientPackageSha256": "6c4b029ed4be95923da50c4b888c22b5987624e693b65380258d84a399b8b2c5",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2024.1.0508.5-client-0.5.3-server-0.14.0-released.json",
+      "evidenceSha256": "83faa2d6134d9ffc09f017f8d3d98c9289d0677068625d36609794f45c7fdf18"
+    },
+    {
+      "language": "py",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.5.3",
+      "clientSourceRevision": "0c7a1c296fd9a9bd4d3909dd3f029ac8f7e75de6",
+      "clientPackageSha256": "ad54ed6717dcd2273d3df19923b3a1d51b5e05ca988e9e5ec099f9a314678afe",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/py-2026.1.0529.7-client-0.5.3-server-0.14.0-released.json",
+      "evidenceSha256": "abca1e84d29904bb6ec5f589802189859773ed9a7b4f32c28f389f1833642f01"
+    },
+    {
+      "language": "dotnet",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "c9235668a67d69c56d00354a42ef2e5ba141b0ce",
+      "clientPackageSha256": "4ff79339612c047f76eae58a76c7a00065f0a51bd090fc83c0a0feb0e9af8b0d",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2024.1.0508.5-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "bc338c213b32d6df351d0c4a58685612785085902f4eab02f3648d4eabe404b9"
+    },
+    {
+      "language": "dotnet",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "c9235668a67d69c56d00354a42ef2e5ba141b0ce",
+      "clientPackageSha256": "137a11ebca294cece696fe695636e4dd8700cd652681037db5a14d596bc67470",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/dotnet-2026.1.0529.7-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "27ac5a8a0fdca4429015b077200bc4fa86bd4449c09137f11c6d2e13262f54df"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb",
+      "clientPackageSha256": "b6a7a46a37285d042279f9d246da51f784e5842da52086024e570d8f34397f47",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "54158c349b4434b452f8857d84e0ccab625e8a05b77897cfe2c08558dfa5db59"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "9a261b2402d01fb58a9428cf3aa016b6bedb95cb",
+      "clientPackageSha256": "1b8d1786ca3f2a4c6452126a8e2bec45ee82f6ddc5595e3a4a95b326295767f1",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 3,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "rejected",
+      "validationKind": "client-server-compatibility-rejection",
+      "scenariosPassed": 1,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "257d3f81ecafb236ea82146823518a55ce6ca27ae1f8dcf6a875a4fbb68406e8"
+    },
+    {
+      "language": "py",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "clientPackageSha256": "5f96b3a22ca36fac462fc58d87223af4416d86d619b4e77e90f49e4adc56c100",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/py-2024.1.0508.5-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "a0fcb08c6998fab5502c7ec32c0321a09c39f546b378ce833fefb221c6ba6f05"
+    },
+    {
+      "language": "py",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.6.0",
+      "clientSourceRevision": "82d3746dcf2838b94d0a00dcbb8edcfa78eba73a",
+      "clientPackageSha256": "847353474f653a8024cb9058a1905307866a3b84c3dd6134ab4744838e7d1285",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/py-2026.1.0529.7-client-0.6.0-server-0.14.0-released.json",
+      "evidenceSha256": "ec8a6df6bbb843217531956d1b4d3c65f1c6d32288a55f3ef22b8450672ecd7e"
+    },
+    {
+      "language": "dotnet",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.7.0",
+      "clientSourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "clientPackageSha256": "967086a22d61f77b594d9f9a8df521a02d5dce61fc59181f05e71295cc2d308f",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/dotnet-2024.1.0508.5-client-0.7.0-server-0.14.0-released.json",
+      "evidenceSha256": "60f836a419b61d334b2114cf2d8f52b3aa26001953ddba32e857fa6fcb68b1bc"
+    },
+    {
+      "language": "dotnet",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.7.0",
+      "clientSourceRevision": "f86d5e603e82669313c80ec588b4273b7927cf54",
+      "clientPackageSha256": "8b137a017b74f07ca57977f980a214d774d875cf83305769125056a13340ae2a",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/dotnet-2026.1.0529.7-client-0.7.0-server-0.14.0-released.json",
+      "evidenceSha256": "741151613fc7dcbbd2b8b881d6dc5a98a1b2dab0e4f0fd9b81202310539cf6b4"
+    },
+    {
+      "language": "js",
+      "target": "2024.1.0508.5",
+      "clientVersion": "0.7.0",
+      "clientSourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "clientPackageSha256": "a51ef37991b540659fdbf3d6351bdeadb721210a50360bf6cba401c8147a2de6",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/js-2024.1.0508.5-client-0.7.0-server-0.14.0-released.json",
+      "evidenceSha256": "7bf7769534aa70f96f8568b008b08f2c2750a7ca2b4fb19903cb02bdb33dc6ef"
+    },
+    {
+      "language": "js",
+      "target": "2026.1.0529.7",
+      "clientVersion": "0.7.0",
+      "clientSourceRevision": "cddb2dbb1d863084a16eeafbc41bc4e2e9380c9e",
+      "clientPackageSha256": "26547562d3bc2690a6491c1e9cfcfbce9e581c3d6e10922ce7f5c474cee8d37e",
+      "clientPublished": true,
+      "requiredContract": {
+        "major": 4,
+        "minimumRevision": 0
+      },
+      "serverVersion": "0.14.0",
+      "serverSourceRevision": "b1b99a7835192b8275a18aebd2aacc720b54e45a",
+      "serverContract": {
+        "major": 4,
+        "revision": 1
+      },
+      "expectedCompatibility": "accepted",
+      "validationKind": "packaged-client-and-server-fake-sdk",
+      "scenariosPassed": 16,
+      "evidence": "evidence/2026-12-19/js-2026.1.0529.7-client-0.7.0-server-0.14.0-released.json",
+      "evidenceSha256": "a5d9d66639b083e1c453d1baa277374b2c98b61b89ccdf95d9c6f634a0a8e5e6"
     }
   ],
   "schemaVersion": 1,
-  "releaseValidation": "The Server 0.13.1 release gate checked 26 published packages across both SpatialAnalyzer releases. Twenty 0.5.x packages passed all 15 required scenarios and large-result against the matching conformance bundle, for 320 fake-SDK scenario runs. The six 0.4.0 packages rejected the server before launch. Those checks cover installation selection only. Each report identifies the published conformance ZIP by its SHA-256 digest. The matrix retains the earlier evidence and now records 226 released-package pairs, 2,146 accepted scenario runs and 42 development pairs. These checks used no licensed SpatialAnalyzer installation. The Python 0.5.3 wheels are included in declared compatibility. Their separate simulator checks add no tested pairs.",
+  "releaseValidation": "The Server 0.14.0 release workflow checked 32 registry packages across both SpatialAnalyzer releases. For each target, .NET and JavaScript 0.7.0 and Python 0.6.0 passed all 15 required scenarios and large-result with the simulated SDK. The 13 earlier packages per target rejected the server before launch. Each rejection verifies installation selection only. These reports contain 96 successful operation scenarios across the two targets. They supply no licensed evidence.",
   "declaredCompatibility": {
     "clients": [
       {
-        "version": "0.5.0",
+        "version": "0.7.0",
         "language": "dotnet"
       },
       {
-        "version": "0.5.0",
+        "version": "0.7.0",
         "language": "js"
-      },
-      {
-        "version": "0.5.0",
-        "language": "py"
-      },
-      {
-        "version": "0.5.1",
-        "language": "dotnet"
-      },
-      {
-        "version": "0.5.1",
-        "language": "js"
-      },
-      {
-        "version": "0.5.1",
-        "language": "py"
-      },
-      {
-        "version": "0.5.2",
-        "language": "dotnet"
-      },
-      {
-        "version": "0.5.2",
-        "language": "js"
-      },
-      {
-        "version": "0.5.2",
-        "language": "py"
-      },
-      {
-        "version": "0.5.3",
-        "language": "js"
-      },
-      {
-        "version": "0.5.3",
-        "language": "py"
       },
       {
         "version": "0.6.0",
-        "language": "dotnet"
-      },
-      {
-        "version": "0.6.0",
-        "language": "js"
+        "language": "py"
       }
     ],
     "exactTargets": [
@@ -6129,7 +6825,7 @@
     ],
     "runtimeIdentifier": "win-x64",
     "requiredServerContract": {
-      "major": 3,
+      "major": 4,
       "minimumRevision": 0
     },
     "serverVersions": {
