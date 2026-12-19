@@ -54,10 +54,10 @@ unattached.
 
 ## Revision 1
 
-In each product, 95 inputs on 90 operations now accept item references.
-Four of those operations take a TCP fixture. For the other 91 inputs on
-86 operations, use the corresponding item fields. Examples include
-reports, events, relationships, calibration appliance nodes and scale bars.
+A collection item can represent a dimension, event, relationship,
+report, calibration appliance node or scale bar. The 95 inputs on 90
+operations include four TCP fixture inputs. For the other 91 inputs on
+86 operations, replace the object field with its item alternative.
 A reference to a relationship, for example, now uses
 `relationship_item` with `item_name` and `ITEM_TYPE_RELATIONSHIP`.
 The field map for [SA 2024](../../targets/2024.1.0508.5/docs/operations/typed-item-inputs.md)
@@ -65,8 +65,8 @@ or [SA 2026](../../targets/2026.1.0529.7/docs/operations/typed-item-inputs.md)
 also covers lists and optional report templates. Earlier callers can
 keep sending their object fields. Send one encoding per input.
 
-For TCP fixtures, send only the item field. Read the item returned
-by `ConstructTcpFixture`. Do not cast object type numbers to item type
+Use item references for TCP fixtures. Send only the item field and
+read the item result. Do not cast object type numbers to item type
 numbers. For each target see the field table and example for
 [SA 2024](../../targets/2024.1.0508.5/docs/operations/tcp-fixtures.md)
 or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
@@ -74,9 +74,8 @@ or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
 Revision 1 retains the original fields for existing callers. If a
 construct call using the old field completes and the SDK returns
 `TCP Fixture`, the object field cannot carry that answer. Expect
-`DataLoss` with completion evidence. A missing fixture type can also
-produce `DataLoss` with either client generation. Inspect the job before
-continuing. Never repeat construction to recover the answer.
+`DataLoss` with completion evidence. Inspect the job. Never replay
+the construction to recover the answer.
 
 Several single-name reads now use one typed getter. This includes
 `GetCollectionObjectNameVariable`, which lost the type during a
