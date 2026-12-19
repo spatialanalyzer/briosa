@@ -465,6 +465,29 @@ License rather than MIT. The in-box SDK apphost uses the matching .NET runtime
 pack's text when there is no apphost `.nupkg`. The reviewed runtime version,
 native-file classifications, and sources and digests for both Microsoft
 license texts are in [the evidence file](../../eng/licenses/reviewed-windows-evidence.json).
+
+A version does not identify these inputs. A package cache or an SDK pack
+folder can hold other content under the reviewed version. The evidence
+therefore also records, and the publisher compares before it writes the index:
+
+- `runtimePacks`: the SHA-256 of each restored pack `.nupkg`, and the license
+  and notice entries the pack carries, each with the SHA-256 of its text as
+  packaged. An archive with other bytes stops packaging. So does a pack that
+  lacks one of these texts, changes one or adds one. The Windows Desktop pack
+  carries no notice of its own; the WPF and Windows Forms notices from the
+  evidence stay required for it.
+- Every shipped file of these packs must have the bytes of its entry in the
+  reviewed archive.
+- `appHost`: the SHA-256 of the apphost template that publish selected, and of
+  the code (`.text` section) of the template. Publish writes the application
+  name, subsystem and resources into a copy of the template and leaves the
+  code unchanged, so each product executable must carry that code.
+- `entryAssemblyOffset` in `appHost` gives the byte offset of the application
+  path in the reviewed template. The publisher checks the exact DLL name and
+  its terminating zero byte there against the project's target name. This
+  catches a launcher from another project built with the same SDK. After a
+  refusal, rebuild the affected project from the reviewed template.
+
 The packaged `licenses/README.md` states Microsoft's terms for using or
 redistributing those files and explains that Briosa's Apache-2.0 license does
 not cover them.
@@ -474,9 +497,17 @@ conditions; a maintainer must review those conditions before release.
 A runtime update stops packaging until its Windows packs and apphost version
 have been reviewed. Inspect the actual restored native files, recheck the
 Microsoft map and operative license terms, and update the version, native
-classifications and copies of the applicable terms together. Check the
-Windows Desktop nuspec repository commit and both WPF and Windows Forms
-upstream notices, even if the pack adds its own notice. Update the commit,
+classifications and copies of the applicable terms together. Compare each
+pack's own notices with the previous version and verify that the package
+includes the new text. Take the pack archive digests from archives whose
+publisher signature you verified, and the apphost digests from the SDK
+archive whose digest the official release metadata lists. Verify the offset
+of the application path placeholder in that template and check the DLL name
+at that offset in each project's published executable. Update
+`runtimePacks` and `appHost` with the version, never from a refused build's
+output alone. Check the Windows Desktop nuspec repository commit
+and both WPF and Windows Forms upstream notices, even if the pack adds its
+own notice. Update the commit,
 source URLs, raw SHA-256 values and packaged SHA-256 values together. The two
 desktop notices are normalized to UTF-8 without BOM, LF with a single final
 newline, and no trailing spaces or tabs per line. The evidence distinguishes

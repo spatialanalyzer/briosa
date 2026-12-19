@@ -852,11 +852,13 @@ What it prints is bounded instead:
 
 The CLI also grants each response an HTTP/2 stream window larger than the 4 MiB
 receive allowance, so the server never has to wait for that window in the middle
-of a unary response the CLI accepts. In the ASP.NET Core 10.0.15 runtime the
-server ships, such a wait can leave the next response on the connection unsent
+of a unary response the CLI accepts. With the ASP.NET Core 10.0.15 runtime that
+earlier Briosa servers shipped, such a wait was observed to leave the next response
+on the connection unsent
 ([dotnet/aspnetcore#70124](https://github.com/dotnet/aspnetcore/issues/70124)).
 An MP call, which `call` sends right after the capability listing and which has no
 default deadline, would then wait until it is interrupted or the connection ends.
+The CLI grants this window whichever runtime the server ships.
 
 The spill directory is `%LOCALAPPDATA%\Briosa\cli\2024.1.0508.5\results`. The
 CLI manages every directory below `%LOCALAPPDATA%`:

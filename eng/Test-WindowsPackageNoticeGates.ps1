@@ -129,6 +129,60 @@ function Invoke-WithEvidence([scriptblock]$Change, [object[]]$ChangeArguments, [
     }
 }
 
+function Get-TextDigest([string]$Text) {
+    # The digest of a text as the package stores it.
+    & $module { Get-PackageTextHash $args[0] } $Text
+}
+
+function Invoke-WithFixturePack([string]$Identity, [string]$Directory, [scriptblock]$Action, $Licenses, $Notices) {
+    # Runs Action while the evidence names the fixture pack in Directory as the reviewed
+    # archive of its runtime pack. A fixture is not the archive that the committed evidence
+    # reviews, so without this a control stops at the archive digest, before the gate it
+    # exercises. Licenses and Notices, when given, replace the reviewed texts of the pack:
+    # entry name and digest.
+    $id, $version = $Identity.Split('/')
+    $digest = (Get-FileHash -LiteralPath (Join-Path $Directory "$id.$version.nupkg".ToLowerInvariant())).Hash.ToLowerInvariant()
+    Invoke-WithEvidence {
+        $evidence.runtimePacks[$args[0]].archiveSha256 = $args[1]
+        if ($null -ne $args[2]) { $evidence.runtimePacks[$args[0]].licenses = $args[2] }
+        if ($null -ne $args[3]) { $evidence.runtimePacks[$args[0]].notices = $args[3] }
+    } @($id, $digest, $Licenses, $Notices) $Action
+}
+
+function Assert-RuntimeRowTexts($Row, $Review, [string[]]$Supplements = @()) {
+    # One runtime pack row of a package index against the reviewed texts of the pack: its
+    # license among the row's license texts, and exactly its notices and the supplements.
+    $licenses = @($Review.licenses.Values | ForEach-Object { "licenses/texts/$_.txt" })
+    $notices = @(@($Review.notices.Values) + @($Supplements) | Where-Object { $_ } | ForEach-Object { "licenses/texts/$_.txt" } | Sort-Object)
+    if (@($licenses | Where-Object { $_ -cnotin @($Row['licenseFiles']) }).Count -or
+        (@($Row['noticeFiles'] | Sort-Object) -join '|') -cne ($notices -join '|')) {
+        throw "Reviewed runtime pack texts differ for $($Row['component'])."
+    }
+}
+
+function Assert-EvidenceDigests([string]$Json) {
+    $record = $Json | ConvertFrom-Json -AsHashtable
+    # These upstream digests cannot be recomputed from the packaged texts.
+    foreach ($source in @($record.runtimeMap, $record.texts.wpf, $record.texts.winforms,
+            $record.texts['.NET Library License'], $record.texts['Windows SDK License'])) {
+        if (!$source.Contains('rawSha256')) { throw 'Missing runtime source digest rawSha256.' }
+    }
+    $digests = [Collections.Generic.List[object]]::new()
+    foreach ($entry in @($record, $record.runtimeMap, $record.icon, $record.appHost) + $record.texts.Values +
+            $record.apacheSources.Values + $record.runtimePacks.Values) {
+        foreach ($key in $entry.Keys -like '*sha256') { $digests.Add(@($key, $entry[$key])) }
+    }
+    # The texts of each runtime pack: entry name and digest.
+    foreach ($texts in $record.runtimePacks.Values | ForEach-Object { $_.licenses, $_.notices }) {
+        foreach ($name in $texts.Keys) { $digests.Add(@($name, $texts[$name])) }
+    }
+    foreach ($digest in $digests) {
+        if ($digest[1] -isnot [string] -or $digest[1] -cnotmatch '\A[0-9a-f]{64}\z') {
+            throw "Evidence digest $($digest[0]) must be a whole SHA-256 in lowercase hex."
+        }
+    }
+}
+
 function Test-IndexMutation($Name, [scriptblock]$Mutate) {
     $index = [Text.Encoding]::UTF8.GetString($originalIndex) | ConvertFrom-Json -AsHashtable
     try {
@@ -152,7 +206,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $fixture $native) -Destination (Join-Path $fixture 'publish')
     $assets = Join-Path $fixture 'project.assets.json'
     [IO.File]::WriteAllText($assets, '{"packageFolders":{}}')
-    $appHost = Join-Path $fixture 'microsoft.netcore.app.host.win-x64/10.0.15'
+    $evidenceJson = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw
+    $evidence = $evidenceJson | ConvertFrom-Json
+    $appHost = Join-Path $fixture "microsoft.netcore.app.host.win-x64/$($evidence.runtimeVersion)"
     $publish = @{
         Prefix = ''; Output = (Join-Path $fixture 'publish')
         Receipt = @{
@@ -179,19 +235,26 @@ try {
     $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
     if ($control.licenseFiles.Count -ne 1) { throw 'The declared-file license control failed.' }
 
-    $evidence = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw | ConvertFrom-Json
     $identity = "Microsoft.WindowsDesktop.App.Runtime.win-x64/$($evidence.runtimeVersion)"
     $desktopFiles = @{
         'LICENSE.TXT' = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/dotnet-foundation-MIT.txt') -Raw
         'NOTICE.txt' = 'Unrelated notice, not the WPF or WinForms notice.'
     }
     $directory = New-FixturePackage $identity '<license type="expression">MIT</license>' $desktopFiles '<repository url="https://github.com/dotnet/dotnet" commit="0000000000000000000000000000000000000000"/>'
+    # The desktop fixture packs are not the archive that the evidence reviews. Each control
+    # that uses one names it in the evidence, with the two texts it carries, to reach its gate.
+    $desktopLicenses = @{ 'LICENSE.TXT' = Get-TextDigest $desktopFiles['LICENSE.TXT'] }
+    $desktopNotices = @{ 'NOTICE.txt' = Get-TextDigest $desktopFiles['NOTICE.txt'] }
     Assert-Rejected 'unreviewed desktop commit with unrelated notice' 'Unreviewed Windows Desktop runtime source*' {
-        & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+        Invoke-WithFixturePack $identity $directory {
+            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+        } $desktopLicenses $desktopNotices
     }
     $reviewedRepository = '<repository url="https://github.com/dotnet/dotnet" commit="' + $evidence.desktopSourceCommit + '"/>'
     $directory = New-FixturePackage $identity '<license type="expression">MIT</license>' $desktopFiles $reviewedRepository '-reviewed'
-    $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+    $control = Invoke-WithFixturePack $identity $directory {
+        & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+    } $desktopLicenses $desktopNotices
     foreach ($framework in 'wpf', 'winforms') {
         if ("licenses/texts/$($evidence.texts.$framework.sha256).txt" -cnotin $control.noticeFiles) {
             throw "Reviewed desktop supplement missing despite an in-pack notice: $framework."
@@ -199,12 +262,91 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $fixture $native) -Destination (Join-Path $fixture 'review.dll')
     Assert-Rejected 'unexpected native runtime file' 'Unreviewed native runtime file*' {
-        & $module {
-            Get-RestoredPackageNotices $args[0] $args[1] $args[2] @('review.dll') @{ 'review.dll' = 'review.dll' }
-        } $fixture $identity $directory
+        Invoke-WithFixturePack $identity $directory {
+            & $module {
+                Get-RestoredPackageNotices $args[0] $args[1] $args[2] @('review.dll') @{ 'review.dll' = 'review.dll' }
+            } $fixture $identity $directory
+        } $desktopLicenses $desktopNotices
     }
     Assert-Rejected 'unreviewed runtime version' 'Unreviewed Windows runtime pack*' {
         & $module { Get-RestoredPackageNotices $args[0] 'Microsoft.WindowsDesktop.App.Runtime.win-x64/999.0.0' $args[1] @() } $fixture $directory
+    }
+    # A runtime update (#633). Evidence reviewed for the preceding servicing version
+    # refuses each runtime pack and the SDK apphost at the version now reviewed. The
+    # version is checked before any archive is opened, so no pack is needed here.
+    $reviewedRuntime = [version]$evidence.runtimeVersion
+    if ($reviewedRuntime.Build -lt 1) { throw 'The reviewed runtime version has no preceding servicing version.' }
+    $precedingRuntime = "$($reviewedRuntime.Major).$($reviewedRuntime.Minor).$($reviewedRuntime.Build - 1)"
+    foreach ($runtimeId in @($evidence.runtimeNativeFiles.PSObject.Properties.Name) + 'Microsoft.NETCore.App.Host.win-x64') {
+        $runtimeIdentity = "$runtimeId/$($evidence.runtimeVersion)"
+        Assert-Rejected "$runtimeIdentity under the evidence for $precedingRuntime" 'Unreviewed Windows runtime pack*' {
+            Invoke-WithEvidence { $evidence.runtimeVersion = $args[0] } @($precedingRuntime) {
+                & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $runtimeIdentity $fixture
+            }
+        }
+    }
+    # The four Microsoft texts the evidence supplies for these packs are inputs of every
+    # package. One whose bytes differ from the evidence digest, or that is missing at its
+    # evidence path, stops packaging. The two license texts are reached through a native
+    # file under their terms.
+    $reviewedTexts = [ordered]@{
+        'wpf' = @()
+        'winforms' = @()
+        '.NET Library License' = @('wpfgfx_cor3.dll')
+        'Windows SDK License' = @('D3DCompiler_47_cor3.dll')
+    }
+    foreach ($textName in $reviewedTexts.Keys) {
+        $nativeFiles = $reviewedTexts[$textName]
+        $nativeNames = @{}
+        foreach ($file in $nativeFiles) {
+            $nativeNames[$file] = $file
+            Copy-Item -LiteralPath (Join-Path $fixture $native) -Destination (Join-Path $fixture $file)
+        }
+        foreach ($case in @(
+                @{ Name = 'differs from its evidence digest'; Pattern = "Reviewed text '$textName' differs from its evidence digest*"
+                    Change = { $evidence.texts[$args[0]].sha256 = '0' * 64 } },
+                @{ Name = 'is missing at its evidence path'; Pattern = '*not-reviewed*'
+                    Change = { $evidence.texts[$args[0]].file = "not-reviewed/$($evidence.texts[$args[0]].file)" } })) {
+            $textCase = $case
+            Assert-Rejected "reviewed text '$textName' that $($textCase.Name)" $textCase.Pattern {
+                Invoke-WithFixturePack $identity $directory {
+                    Invoke-WithEvidence $textCase.Change @($textName) {
+                        & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] $args[4] } $fixture $identity $directory $nativeFiles $nativeNames
+                    }
+                } $desktopLicenses $desktopNotices
+            }
+        }
+    }
+    # No gate recomputes a source digest (rawSha256), so one that is not a whole SHA-256
+    # would pass unnoticed: the Windows SDK License source digest reviewed for 10.0.15
+    # had 63 digits.
+    Assert-EvidenceDigests $evidenceJson
+    $changed = $evidenceJson | ConvertFrom-Json -AsHashtable
+    $sdkTerms = $changed.texts['Windows SDK License']
+    foreach ($invalid in @($sdkTerms.rawSha256.Substring(1), $null)) {
+        $sdkTerms.rawSha256 = $invalid
+        $kind = if ($null -eq $invalid) { 'null' } else { '63 digits' }
+        Assert-Rejected "Windows SDK source digest of $kind" 'Evidence digest rawSha256*' {
+            Assert-EvidenceDigests ($changed | ConvertTo-Json -Depth 20)
+        }
+    }
+    $sdkTerms.Remove('rawSha256')
+    Assert-Rejected 'missing Windows SDK source digest' 'Missing runtime source digest rawSha256*' {
+        Assert-EvidenceDigests ($changed | ConvertTo-Json -Depth 20)
+    }
+    $aspNetCoreId = 'Microsoft.AspNetCore.App.Runtime.win-x64'
+    foreach ($case in @(
+            @{ Name = 'runtime pack archive digest of 63 digits'; Pattern = 'Evidence digest archiveSha256*'
+                Change = { param($Pack, $AppHost) $Pack.archiveSha256 = $Pack.archiveSha256.Substring(1) } },
+            @{ Name = 'runtime pack notice digest in upper case'; Pattern = 'Evidence digest THIRD-PARTY-NOTICES.TXT*'
+                Change = { param($Pack, $AppHost) $Pack.notices['THIRD-PARTY-NOTICES.TXT'] = $Pack.notices['THIRD-PARTY-NOTICES.TXT'].ToUpperInvariant() } },
+            @{ Name = 'apphost code digest of 63 digits'; Pattern = 'Evidence digest codeSha256*'
+                Change = { param($Pack, $AppHost) $AppHost.codeSha256 = $AppHost.codeSha256.Substring(1) } })) {
+        $changed = $evidenceJson | ConvertFrom-Json -AsHashtable
+        & $case.Change $changed.runtimePacks[$aspNetCoreId] $changed.appHost
+        Assert-Rejected $case.Name $case.Pattern {
+            Assert-EvidenceDigests ($changed | ConvertTo-Json -Depth 20)
+        }
     }
 
     # The CLI's two packages carry neither license nor notice text, so the reviewed
@@ -289,6 +431,161 @@ try {
     elseif ($cliRows.Count) {
         throw "The package index lists CLI packages that this package must not ship: $(@($cliRows | ForEach-Object { $_['component'] }) -join ', ')."
     }
+    $reviewed = $evidenceJson | ConvertFrom-Json -AsHashtable
+    $coreId = 'Microsoft.NETCore.App.Runtime.win-x64'
+    $desktopId = 'Microsoft.WindowsDesktop.App.Runtime.win-x64'
+    # The Windows Desktop pack carries no notice of its own; the evidence supplies these two.
+    $desktopSupplements = @($reviewed.texts.wpf.sha256, $reviewed.texts.winforms.sha256)
+    # The package's own runtime rows (#633 review): each lists exactly the reviewed texts of
+    # its pack, and the apphost row those of the .NET runtime pack. A pack archive that had
+    # lost its notice produced an ASP.NET Core row without one.
+    $runtimeRows = @{}
+    foreach ($packId in @($reviewed.runtimePacks.Keys) + 'Microsoft.NETCore.App.Host.win-x64') {
+        $rows = @($indexComponents | Where-Object { $_['component'] -ceq "$packId/$($reviewed.runtimeVersion)" })
+        if ($rows.Count -ne 1) { throw "The package index does not list $packId once at the reviewed version." }
+        $runtimeRows[$packId] = $rows[0]
+    }
+    $hostRow = $runtimeRows['Microsoft.NETCore.App.Host.win-x64']
+    Assert-RuntimeRowTexts $runtimeRows[$aspNetCoreId] $reviewed.runtimePacks[$aspNetCoreId]
+    Assert-RuntimeRowTexts $runtimeRows[$coreId] $reviewed.runtimePacks[$coreId]
+    Assert-RuntimeRowTexts $hostRow $reviewed.runtimePacks[$coreId]
+    Assert-RuntimeRowTexts $runtimeRows[$desktopId] $reviewed.runtimePacks[$desktopId] $desktopSupplements
+    $withoutNotice = $runtimeRows[$aspNetCoreId].Clone()
+    $withoutNotice['noticeFiles'] = @()
+    Assert-Rejected 'ASP.NET Core row without its reviewed notice' 'Reviewed runtime pack texts differ*' {
+        Assert-RuntimeRowTexts $withoutNotice $reviewed.runtimePacks[$aspNetCoreId]
+    }
+    Write-Host 'Verified the reviewed texts of the runtime packs and the apphost in the package index.'
+    # A runtime pack is reviewed as an archive: its bytes, the license and notices it
+    # carries and the files it ships (#633 review). A package cache can hold other content
+    # under the reviewed version. Each fixture pack carries the reviewed texts, taken from
+    # the package under test, and one shipped file.
+    $mitDeclaration = '<license type="expression">MIT</license>'
+    $shippedBytes = 'The bytes of a shipped runtime file.'
+    foreach ($packId in $reviewed.runtimePacks.Keys) {
+        $packReview = $reviewed.runtimePacks[$packId]
+        $packIdentity = "$packId/$($reviewed.runtimeVersion)"
+        $shippedName = $reviewed.runtimeNativeFiles[$packId].MIT[0]
+        $shippedEntry = "runtimes/win-x64/native/$shippedName"
+        $shippedNative = @{ $shippedName = $shippedName }
+        $packFiles = @{ $shippedEntry = $shippedBytes }
+        foreach ($kind in 'licenses', 'notices') {
+            foreach ($name in $packReview[$kind].Keys) {
+                $packFiles[$name] = [IO.File]::ReadAllText((Join-Path $PackageRoot "licenses/texts/$($packReview[$kind][$name]).txt"))
+            }
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture $shippedName), $shippedBytes)
+        $getRow = {
+            param($Directory, $Origins = @{ $shippedName = (Join-Path $Directory $shippedEntry) })
+            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] $args[4] $args[5] } $fixture $packIdentity $Directory @($shippedName) $shippedNative $Origins
+        }
+        $pack = New-FixturePackage $packIdentity $mitDeclaration $packFiles $reviewedRepository '-pack'
+        Assert-Rejected "$packId archive that is not the reviewed archive" 'Restored package archive*differs from its reviewed digest*' {
+            & $getRow $pack
+        }
+        $control = Invoke-WithFixturePack $packIdentity $pack { & $getRow $pack }
+        if ($packId -ceq $desktopId) { Assert-RuntimeRowTexts $control $packReview $desktopSupplements }
+        else { Assert-RuntimeRowTexts $control $packReview }
+        if (($control.files -join '|') -cne $shippedName) { throw "The reviewed runtime pack control failed for $packId." }
+        foreach ($kind in 'licenses', 'notices') {
+            $label = if ($kind -ceq 'licenses') { 'license' } else { 'third-party notice' }
+            foreach ($name in $packReview[$kind].Keys) {
+                $without = $packFiles.Clone()
+                $without.Remove($name)
+                $altered = $packFiles.Clone()
+                $altered[$name] = $packFiles[$name] + "Added after the review.`n"
+                foreach ($case in @(
+                        @{ Name = 'without its'; Suffix = '-without'; Files = $without; Pattern = "Missing reviewed $label '$name'*" },
+                        @{ Name = 'with a changed'; Suffix = '-changed'; Files = $altered; Pattern = "The $label '$name'*differs from its reviewed digest*" })) {
+                    $variant = New-FixturePackage $packIdentity $mitDeclaration $case.Files $reviewedRepository "$($case.Suffix)-$name"
+                    Assert-Rejected "$packId $($case.Name) $label $name" $case.Pattern {
+                        Invoke-WithFixturePack $packIdentity $variant { & $getRow $variant }
+                    }
+                }
+            }
+        }
+        $added = $packFiles.Clone()
+        $added['NOTICE.txt'] = 'A notice that the review does not name.'
+        $variant = New-FixturePackage $packIdentity $mitDeclaration $added $reviewedRepository '-added'
+        Assert-Rejected "$packId with a notice that the review does not name" "Unreviewed third-party notice 'NOTICE.txt'*" {
+            Invoke-WithFixturePack $packIdentity $variant { & $getRow $variant }
+        }
+        Assert-Rejected "$packId file without an archive entry" "Published runtime file '$shippedName' has no entry*" {
+            Invoke-WithFixturePack $packIdentity $pack { & $getRow $pack @{} }
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture $shippedName), 'Other bytes than the archive entry.')
+        Assert-Rejected "$packId file that differs from its archive entry" "Published runtime file '$shippedName' differs from its entry*" {
+            Invoke-WithFixturePack $packIdentity $pack { & $getRow $pack }
+        }
+    }
+    # The .NET runtime pack needs a notice of its own even under evidence that names none.
+    $coreIdentity = "$coreId/$($reviewed.runtimeVersion)"
+    $coreFiles = @{}
+    foreach ($name in $reviewed.runtimePacks[$coreId].licenses.Keys) {
+        $coreFiles[$name] = [IO.File]::ReadAllText((Join-Path $PackageRoot "licenses/texts/$($reviewed.runtimePacks[$coreId].licenses[$name]).txt"))
+    }
+    $variant = New-FixturePackage $coreIdentity $mitDeclaration $coreFiles $reviewedRepository '-no-notice'
+    Assert-Rejected "$coreId without a notice under evidence that names none" 'Missing .NET runtime license or third-party notices*' {
+        Invoke-WithFixturePack $coreIdentity $variant {
+            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $coreIdentity $variant
+        } $null @{}
+    }
+    # The apphost (#633 review). The pack directory states only a version, so the template
+    # and the code of each product executable are compared with the reviewed apphost. The
+    # other apphost here is a shipped one with a single byte of its code changed.
+    $hostFiles = @($hostRow['files'])
+    $expectedHosts = @('Briosa.Server.exe', 'Briosa.Worker.exe', 'Briosa.ControlCenter.exe',
+        'desktop/Briosa.ControlCenter.App.exe')
+    if ($ExpectCli) { $expectedHosts += 'Briosa.Cli.exe' }
+    if (Compare-Object $expectedHosts $hostFiles -CaseSensitive) {
+        throw 'The apphost notice row must list exactly the published application launchers.'
+    }
+    $otherHost = [IO.File]::ReadAllBytes((Join-Path $PackageRoot $hostFiles[0]))
+    $image = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($otherHost))
+    try { $codeStart = @($image.PEHeaders.SectionHeaders | Where-Object Name -CEQ '.text')[0].PointerToRawData }
+    finally { $image.Dispose() }
+    $otherHost[$codeStart] = $otherHost[$codeStart] -bxor 1
+    $template = Join-Path $appHost 'runtimes/win-x64/native/apphost.exe'
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $template))
+    [IO.File]::WriteAllBytes($template, $otherHost)
+    $hostOrigins = @{}
+    foreach ($file in $hostFiles) { $hostOrigins[$file] = $template }
+    $assertHost = {
+        param($Root, $Files)
+        & $module { Assert-ReviewedAppHost $args[0] $args[1] $args[2] $args[3] } $Root $hostRow['component'] $Files $hostOrigins
+    }
+    Assert-Rejected 'apphost template with other bytes at the reviewed version' 'Unreviewed apphost template*' {
+        & $assertHost $PackageRoot $hostFiles
+    }
+    # The fixture template is not the reviewed one. The controls below name it in the
+    # evidence to reach the code of the product executables.
+    $nameTemplate = { $evidence.appHost.templateSha256 = $args[0]; if ($args[1]) { $evidence.appHost.codeSha256 = $args[1] } }
+    $templateDigest = (Get-FileHash -LiteralPath $template).Hash.ToLowerInvariant()
+    Invoke-WithEvidence $nameTemplate @($templateDigest, $null) { & $assertHost $PackageRoot $hostFiles }
+    Write-Host "Verified the reviewed apphost code in the package's $($hostFiles.Count) product executables."
+    # The code digest of the apphost reviewed for runtime 10.0.15, the version before #633.
+    Assert-Rejected 'product executables under the apphost code reviewed for 10.0.15' 'Published apphost*differs from the reviewed code*' {
+        Invoke-WithEvidence $nameTemplate @($templateDigest, 'a5e4add7208141ecb8e7b48e651aa308c0c4ebb902b69354daf79444d492b119') {
+            & $assertHost $PackageRoot $hostFiles
+        }
+    }
+    $stagedHost = Join-Path $fixture $hostFiles[0]
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $stagedHost))
+    [IO.File]::WriteAllBytes($stagedHost, $otherHost)
+    Assert-Rejected 'product executable with other apphost code' 'Published apphost*differs from the reviewed code*' {
+        Invoke-WithEvidence $nameTemplate @($templateDigest, $null) { & $assertHost $fixture @($hostFiles[0]) }
+    }
+    # Another project can use exactly the same SDK template and host code. Reuse a
+    # real published launcher to check which managed application it would start.
+    foreach ($file in $hostFiles) {
+        $other = $hostFiles | Where-Object { $_ -cne $file } | Select-Object -First 1
+        $stagedHost = Join-Path $fixture $file
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $stagedHost))
+        Copy-Item -LiteralPath (Join-Path $PackageRoot $other) -Destination $stagedHost -Force
+        Assert-Rejected "apphost for $other staged as $file" 'Published apphost*does not name the expected assembly*' {
+            Invoke-WithEvidence $nameTemplate @($templateDigest, $null) { & $assertHost $fixture @($file) }
+        }
+    }
     Test-IndexMutation 'invented component' {
         param($Index)
         $Index.components += @{ component = 'Invented/1.0.0'; declaredLicense = 'Apache-2.0'; licenseFiles = @('LICENSE.txt'); noticeFiles = @(); files = @() }
@@ -300,6 +597,10 @@ try {
     Test-IndexMutation 'missing OpenTelemetry notice reference' {
         param($Index)
         ($Index.components | Where-Object component -Like 'OpenTelemetry.Api/*').noticeFiles = @()
+    }
+    Test-IndexMutation 'missing ASP.NET Core notice reference' {
+        param($Index)
+        ($Index.components | Where-Object component -Like 'Microsoft.AspNetCore.App.Runtime.win-x64/*').noticeFiles = @()
     }
     if ($ExpectCli) {
         Test-IndexMutation 'missing reviewed MCP notice reference' {

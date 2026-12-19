@@ -8,10 +8,12 @@ namespace Briosa.Cli.Tests;
 /// <summary>
 /// The CLI grants every response an HTTP/2 stream window larger than the largest
 /// unary response it accepts, so the server never waits on that window in the middle of
-/// such a response. In the server's ASP.NET Core 10.0.15 runtime such a wait can leave
-/// the next response on the connection unsent (dotnet/aspnetcore#70124). In local runs
-/// that left the MP call <c>call</c> sends right after the capability listing without an
-/// answer; the hang in #467 is attributed to it by its symptoms, not by a trace.
+/// such a response. With the ASP.NET Core 10.0.15 runtime that earlier servers shipped,
+/// such a wait could leave the next response on the connection unsent
+/// (dotnet/aspnetcore#70124). In local runs that left the MP call <c>call</c> sends right
+/// after the capability listing without an answer; the hang in #467 is attributed to it
+/// by its symptoms, not by a trace. The CLI keeps the window, and this test holds,
+/// whichever runtime the server ships.
 /// </summary>
 public sealed class StreamWindowTests
 {

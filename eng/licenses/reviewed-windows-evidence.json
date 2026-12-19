@@ -1,8 +1,8 @@
 {
-  "runtimeVersion": "10.0.15",
+  "runtimeVersion": "10.0.16",
   "runtimeMap": {
     "url": "https://github.com/dotnet/core/blob/main/license-information-windows.md",
-    "retrieved": "2026-11-24",
+    "retrieved": "2026-12-18",
     "rawSha256": "3bdf7142d570f11780d1a5fcb6cbe47f5cf4a15bc634acf8db93fe3be8837119"
   },
   "runtimeNativeFiles": {
@@ -10,7 +10,7 @@
       "MIT": ["aspnetcorev2_inprocess.dll"]
     },
     "Microsoft.NETCore.App.Runtime.win-x64": {
-      "MIT": ["clretwrc.dll", "clrgc.dll", "clrgcexp.dll", "clrjit.dll", "createdump.exe", "hostfxr.dll", "hostpolicy.dll", "mscordaccore_amd64_amd64_10.0.1526.53008.dll", "mscordaccore.dll", "mscordbi.dll", "mscorrc.dll", "msquic.dll", "System.IO.Compression.Native.dll"],
+      "MIT": ["clretwrc.dll", "clrgc.dll", "clrgcexp.dll", "clrjit.dll", "createdump.exe", "hostfxr.dll", "hostpolicy.dll", "mscordaccore_amd64_amd64_10.0.1626.57010.dll", "mscordaccore.dll", "mscordbi.dll", "mscorrc.dll", "msquic.dll", "System.IO.Compression.Native.dll"],
       ".NET Library License": ["coreclr.dll", "Microsoft.DiaSymReader.Native.amd64.dll"]
     },
     "Microsoft.WindowsDesktop.App.Runtime.win-x64": {
@@ -19,32 +19,54 @@
       "Windows SDK License": ["D3DCompiler_47_cor3.dll"]
     }
   },
-  "desktopSourceCommit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7",
+  "runtimePacks": {
+    "Microsoft.AspNetCore.App.Runtime.win-x64": {
+      "archiveSha256": "063a62b6b69c8c7bcbaf06cb3fdd3679a804724d00745c57dc624637ee88d97c",
+      "licenses": { "LICENSE.txt": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": { "THIRD-PARTY-NOTICES.TXT": "52af3d603b6d069e635f8afd08ec44ec01559255b5f3afd161ae9e6fe7e7aa54" }
+    },
+    "Microsoft.NETCore.App.Runtime.win-x64": {
+      "archiveSha256": "e5ecd16b22cc7e7268a7974845e343f893749e17d60a0c5af3913401c534bcfc",
+      "licenses": { "LICENSE.TXT": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": { "THIRD-PARTY-NOTICES.TXT": "5ed09a1ca2a44d77d205c5d0a07dced30ca4fb95bd1874760ba646e8c3c7daff" }
+    },
+    "Microsoft.WindowsDesktop.App.Runtime.win-x64": {
+      "archiveSha256": "78f2004aa778cd044cdcb0250b4d389ff12c5263eb3be856dd2db9991bd4ecb2",
+      "licenses": { "LICENSE": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310" },
+      "notices": {}
+    }
+  },
+  "appHost": {
+    "entryAssemblyOffset": 151904,
+    "templateSha256": "ae8f9f4deaf8ccbcac32d7513062d3847d14a7b46cbd883bd2edd6afa5d49796",
+    "codeSha256": "0268b1011057c783acb003a54d61af8f3db469a2d1b161a52c939ed4a38b3c37"
+  },
+  "desktopSourceCommit": "70751fcf866e05a69b085a8d9e233b5da81aef80",
   "projectApacheSha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
   "texts": {
     ".NET Library License": {
-      "file": "dotnet-library-10.0.15.txt",
+      "file": "dotnet-library-10.0.16.txt",
       "url": "https://dotnet.microsoft.com/en-us/dotnet_library_license.htm",
-      "retrieved": "2026-11-24",
+      "retrieved": "2026-12-18",
       "rawSha256": "0f69be2c8ac44c3980047664c3347ff22cba5842dc9d8b0a88a4f0914645a780",
       "sha256": "d2ebfe723dd9051da5ac0e130889d13550e7b3166cdaa509bb45aca058fad2d0"
     },
     "Windows SDK License": {
-      "file": "windows-sdk-10.0.15.txt",
+      "file": "windows-sdk-10.0.16.txt",
       "url": "https://learn.microsoft.com/en-us/legal/windows-sdk/license",
-      "retrieved": "2026-11-24",
-      "rawSha256": "32b15c0b65d5ba1fdc240bec8bcdc4fc3ebc47be31df59198e4884e73939c8f",
+      "retrieved": "2026-12-18",
+      "rawSha256": "16062f4095b4468f7c57f32a390dfacec0097d93fc1c30d204e7ab153e711e91",
       "sha256": "d293459c6ff34fea9654f6c767d6938108fce496032205e8e3469a11730d288e"
     },
     "wpf": {
-      "file": "dotnet-windowsdesktop/8e0f8ed2312954727f8919d7d1c2f78b483b4ee7/wpf-THIRD-PARTY-NOTICES.txt",
-      "url": "https://raw.githubusercontent.com/dotnet/dotnet/8e0f8ed2312954727f8919d7d1c2f78b483b4ee7/src/wpf/THIRD-PARTY-NOTICES.TXT",
+      "file": "dotnet-windowsdesktop/70751fcf866e05a69b085a8d9e233b5da81aef80/wpf-THIRD-PARTY-NOTICES.txt",
+      "url": "https://raw.githubusercontent.com/dotnet/dotnet/70751fcf866e05a69b085a8d9e233b5da81aef80/src/wpf/THIRD-PARTY-NOTICES.TXT",
       "rawSha256": "d23dba2fee20c6b59d8f7088ee9ed372459c952a319b7ca90f3eec370cc76eb9",
       "sha256": "55fcac28c047e0d453d91d091501929349566262901566d222590b6986386f57"
     },
     "winforms": {
-      "file": "dotnet-windowsdesktop/8e0f8ed2312954727f8919d7d1c2f78b483b4ee7/winforms-THIRD-PARTY-NOTICES.txt",
-      "url": "https://raw.githubusercontent.com/dotnet/dotnet/8e0f8ed2312954727f8919d7d1c2f78b483b4ee7/src/winforms/THIRD-PARTY-NOTICES.TXT",
+      "file": "dotnet-windowsdesktop/70751fcf866e05a69b085a8d9e233b5da81aef80/winforms-THIRD-PARTY-NOTICES.txt",
+      "url": "https://raw.githubusercontent.com/dotnet/dotnet/70751fcf866e05a69b085a8d9e233b5da81aef80/src/winforms/THIRD-PARTY-NOTICES.TXT",
       "rawSha256": "5a412b38efae0b162dc0893b319023f4cd14a8985a0f9f9ae01ac052b37a36eb",
       "sha256": "8750e8af0d782cc1c7e387ad18a7480f8f6adbf3b6e889edfe0b6231d9cdb77a"
     },

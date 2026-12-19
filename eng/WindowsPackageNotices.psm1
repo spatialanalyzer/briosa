@@ -12,15 +12,18 @@ function Set-PublishedOwner {
 }
 
 function Add-PublishedComponent {
-    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$NativeName)
+    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$Source, [string]$NativeName)
 
     $key = "$Id/$Version"
     Set-PublishedOwner $Owners $Path $key
     if (-not $Components.ContainsKey($key)) {
-        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{} }
+        # Origins: the file each path was published from. For a product executable, the
+        # apphost template it was made from.
+        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{}; Origins = @{} }
     }
     elseif ($Components[$key].Directory -ine $Directory) { throw "Conflicting restore locations for $key." }
     [void]$Components[$key].Files.Add($Path)
+    $Components[$key].Origins[$Path] = $Source
     if ($NativeName) { $Components[$key].Native[$Path] = $NativeName }
 }
 
@@ -92,11 +95,11 @@ function Get-PublishedComponents {
                 $nativeName = if ($item['AssetType'] -eq 'native' -or $parts[2] -match '^runtimes[\\/]win-x64[\\/]native[\\/]') {
                     [IO.Path]::GetFileName($source)
                 }
-                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $nativeName
+                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $source $nativeName
             }
             elseif ($item['IsKeyOutput'] -eq 'True' -and $source -ieq $receipt.Properties['AppHostIntermediatePath'] -and
                 $relativePath -ceq "$($receipt.Properties.TargetName).exe") {
-                Add-PublishedComponent $components $owners 'Microsoft.NETCore.App.Host.win-x64' $appHostVersion $appHost.PackageDirectory $path
+                Add-PublishedComponent $components $owners 'Microsoft.NETCore.App.Host.win-x64' $appHostVersion $appHost.PackageDirectory $path $appHost.Path
             }
             elseif (Test-ProductOutput $item $receipt $source $relativePath $TargetDirectory) {
                 Set-PublishedOwner $owners $path 'Briosa'
@@ -197,8 +200,76 @@ function Assert-BrandResourceHash {
     finally { $pe.Dispose() }
 }
 
+function Assert-ReviewedPackTexts {
+    param([string]$Identity, [string]$Kind, $Entries, $Reviewed)
+
+    # The evidence names each text a reviewed pack carries, with the digest of the text as
+    # packaged. A restored archive that lacks one, changes one or adds one stops packaging.
+    if ($null -eq $Reviewed) { throw "No reviewed $Kind record for $Identity." }
+    $found = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in $Entries) { $found[$entry.FullName] = Get-PackageTextHash (Read-PackageText $entry) }
+    foreach ($name in $Reviewed.Keys) {
+        if (-not $found.ContainsKey($name)) { throw "Missing reviewed $Kind '$name' in $Identity." }
+        if ($found[$name] -cne $Reviewed[$name]) { throw "The $Kind '$name' in $Identity differs from its reviewed digest." }
+    }
+    foreach ($name in $found.Keys) {
+        if (@($Reviewed.Keys) -cnotcontains $name) { throw "Unreviewed $Kind '$name' in $Identity." }
+    }
+}
+
+function Get-AppHostCodeHash {
+    param([string]$Path, [byte[]]$Bytes)
+
+    # The SHA-256 of the raw .text section. Publish writes the application's name,
+    # subsystem and resources into a copy of the SDK's apphost and leaves its code as it is.
+    $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($Bytes))
+    try {
+        $code = @($pe.PEHeaders.SectionHeaders | Where-Object Name -CEQ '.text')
+        if ($code.Count -ne 1 -or $code[0].SizeOfRawData -le 0 -or
+            $code[0].PointerToRawData + $code[0].SizeOfRawData -gt $Bytes.Length) {
+            throw "Cannot read the code section of '$Path'."
+        }
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try { [Convert]::ToHexString($sha256.ComputeHash($Bytes, $code[0].PointerToRawData, $code[0].SizeOfRawData)) }
+        finally { $sha256.Dispose() }
+    }
+    finally { $pe.Dispose() }
+}
+
+function Assert-ReviewedAppHost {
+    param([string]$PackageRoot, [string]$Identity, [string[]]$Files, $Origins)
+
+    # The pack directory states a version only. The template that publish selected and the
+    # code of every product executable must be the reviewed apphost. The second check also
+    # holds when an incremental build reused an executable made from another template.
+    $review = $evidence['appHost']
+    foreach ($path in $Files) {
+        $template = $Origins[$path]
+        if (-not $review -or -not $template -or
+            (Get-FileHash -LiteralPath $template).Hash -ine $review['templateSha256']) {
+            throw "Unreviewed apphost template for '$path' in $Identity. Review the SDK's apphost before packaging."
+        }
+        $executable = Join-Path $PackageRoot $path
+        $bytes = [IO.File]::ReadAllBytes($executable)
+        if ((Get-AppHostCodeHash $executable $bytes) -ine $review['codeSha256']) {
+            throw "Published apphost '$path' differs from the reviewed code of $Identity. Rebuild it from the reviewed template."
+        }
+        # Get-PublishedComponents matched the filename to the project's TargetName.
+        # All projects share the same host code. Check the exact, NUL-terminated DLL
+        # name at the reviewed template's application path slot, including in desktop/.
+        $assembly = [IO.Path]::GetFileNameWithoutExtension($path) + '.dll'
+        $expected = $assembly + [char]0
+        $length = [Text.Encoding]::UTF8.GetByteCount($expected)
+        $offset = $review['entryAssemblyOffset']
+        if ($offset -isnot [long] -or $offset -lt 0 -or $offset -gt $bytes.Length - $length -or
+            -not [Text.Encoding]::UTF8.GetString($bytes, $offset, $length).Equals($expected, [StringComparison]::Ordinal)) {
+            throw "Published apphost '$path' does not name the expected assembly '$assembly'. Rebuild the application."
+        }
+    }
+}
+
 function Get-RestoredPackageNotices {
-    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, [switch]$AppHost)
+    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, $Origins = @{}, [switch]$AppHost)
 
     $id, $version = $Identity.Split('/', 2)
     $runtimeReview = $evidence.runtimeNativeFiles[$id]
@@ -210,6 +281,13 @@ function Get-RestoredPackageNotices {
     }
     $archivePath = Join-Path $Directory ("$id.$version.nupkg".ToLowerInvariant())
     if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw "No restored package archive for $Identity." }
+    # The version alone does not identify a runtime pack: the restored archive must be the
+    # reviewed one, whatever a package cache holds under that version.
+    $packReview = if ($runtimeReview -and $evidence['runtimePacks']) { $evidence.runtimePacks[$id] }
+    if ($runtimeReview -and (-not $packReview -or
+            (Get-FileHash -LiteralPath $archivePath).Hash -ine $packReview['archiveSha256'])) {
+        throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
+    }
     $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
         $nuspec = $archive.Entries | Where-Object FullName -IEQ "$id.nuspec" | Select-Object -First 1
@@ -231,6 +309,10 @@ function Get-RestoredPackageNotices {
         }
         $licenseEntries = @($archive.Entries | Where-Object Name -Match '^(licen[cs]e|copying)([._-][^.]+)*$')
         $noticeEntries = @($archive.Entries | Where-Object Name -Match '^(copyright|notices?|third[ _-]?party[ _-]?notices?)([._-][^.]+)*$')
+        if ($runtimeReview) {
+            Assert-ReviewedPackTexts $Identity 'license' $licenseEntries $packReview['licenses']
+            Assert-ReviewedPackTexts $Identity 'third-party notice' $noticeEntries $packReview['notices']
+        }
         if ($id -ieq 'Microsoft.NETCore.App.Runtime.win-x64' -and (-not $licenseEntries -or -not $noticeEntries)) {
             throw "Missing .NET runtime license or third-party notices for $Identity."
         }
@@ -342,6 +424,20 @@ function Get-RestoredPackageNotices {
                 $licenseFiles += $textPath
                 $perFile[$path] = [ordered]@{ license = $terms[0]; licenseFile = $textPath; source = $evidence.texts[$terms[0]].url }
             }
+            # Every shipped file of a reviewed pack is the file in the reviewed archive, so
+            # an extracted copy that drifted from its archive cannot ship.
+            foreach ($path in $Files) {
+                $entry = if ($Origins[$path]) {
+                    $archive.GetEntry([IO.Path]::GetRelativePath($Directory, $Origins[$path]).Replace('\', '/'))
+                }
+                if (-not $entry) { throw "Published runtime file '$path' has no entry in the restored archive for $Identity." }
+                $stream = $entry.Open()
+                try { $entryHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+                finally { $stream.Dispose() }
+                if ($entryHash -ine (Get-FileHash -LiteralPath (Join-Path $PackageRoot $path)).Hash) {
+                    throw "Published runtime file '$path' differs from its entry in the restored archive for $Identity."
+                }
+            }
         }
         $row = [ordered]@{
             component = $Identity
@@ -383,7 +479,8 @@ function Write-WindowsPackageNotices {
             $row.component = $key
             $row['textSource'] = $runtimeKey
         }
-        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native }
+        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native $component.Origins }
+        if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*') { Assert-ReviewedAppHost $PackageRoot $key $files $component.Origins }
         $row
     })
     $assets = Join-Path $TargetDirectory 'src/Briosa.ControlCenter/Assets'
