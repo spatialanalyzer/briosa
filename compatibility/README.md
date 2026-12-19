@@ -444,12 +444,12 @@ three fixture revisions keep their scenario lists in
 `historicalFixtureSources`. The six 0.4.0 packages now belong to
 `retiredClients` because they require major 2.
 
-Each of the six new registry packages passed a clean installation and
-all 16 scenarios against its matching Server `0.14.0-dev.2` simulator.
-Each rejected Server 0.13.1 before launch. These were development checks
-with a simulated SDK and add no `testedPairs` entry. The
-[release checks](#server-0140-release-checks) below supplied the reports
-for Server 0.14.0.
+On each target, .NET and JavaScript/TypeScript `0.7.0` and Python `0.6.0`
+passed a clean installation and all 16 scenarios with the matching Server
+`0.14.0-dev.2` simulator. Each rejected Server 0.13.1 before launch.
+These development checks used a simulated SDK. Only the
+[release checks](#server-0140-release-checks) supplied the `testedPairs`
+entries for Server 0.14.0.
 
 The release gate requires a compatible published package for every
 language on both targets. The policy test checks that the release stays
