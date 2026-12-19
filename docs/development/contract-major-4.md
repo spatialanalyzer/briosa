@@ -1,16 +1,27 @@
 # Upgrading to Server 0.14.0
 
-Server 0.14.0 changes request validation and recovery advice. The table
-lists published and planned clients for both SpatialAnalyzer releases. If you use
-**Server 0.13.1**, keep the client versions in its row until you can upgrade
+Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0)
+was published on 2026-12-19. It changes request validation and recovery
+advice. The table lists published and planned clients for both
+SpatialAnalyzer releases. If you use **Server 0.13.1**, keep the client versions in its row until you can upgrade
 the server and client together.
 
 | Server | Compatibility | .NET | JavaScript and TypeScript | Python |
 | --- | --- | --- | --- | --- |
 | 0.13.1, published | 3.3 | 0.6.0 | 0.6.0 | 0.5.3 |
 | 0.14.0-dev.2 | 4.0 | 0.7.0 | 0.7.0 | 0.6.0 |
-| 0.14.0 with object inputs, in development | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
-| 0.14.0 with typed item inputs, in development | 4.1 | 0.8.0, planned | 0.8.0, planned | 0.7.0, planned |
+| 0.14.0 with object inputs, published | 4.1 | 0.7.0 | 0.7.0 | 0.6.0 |
+| 0.14.0 with typed item inputs | 4.1 | 0.8.0, planned | 0.8.0, planned | 0.7.0, planned |
+
+Install the published packages for your exact SpatialAnalyzer release.
+Verify each server ZIP against its checksum on the
+[release page](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0).
+If Briosa Installer does not list Server 0.14.0, use the ZIP.
+
+| SpatialAnalyzer | Server 0.14.0 | .NET 0.7.0 | JavaScript and TypeScript 0.7.0 | Python 0.6.0 |
+| --- | --- | --- | --- | --- |
+| 2024.1.0508.5 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2024.1.0508.5-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2024.1.0508.5/0.7.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2024.1.0508.5/v/0.7.0) | [PyPI](https://pypi.org/project/briosa-2024-1-0508-5/0.6.0/) |
+| 2026.1.0529.7 | [ZIP](https://github.com/spatialanalyzer/briosa/releases/download/v0.14.0/briosa-0.14.0-sa-2026.1.0529.7-win-x64.zip) | [NuGet](https://www.nuget.org/packages/Briosa.2026.1.0529.7/0.7.0) | [npm](https://www.npmjs.com/package/@spatialanalyzer/briosa-2026.1.0529.7/v/0.7.0) | [PyPI](https://pypi.org/project/briosa-2026-1-0529-7/0.6.0/) |
 
 The published .NET 0.7.0, JavaScript and TypeScript 0.7.0 and Python 0.6.0
 clients accept compatibility 4.0 or a later revision of 4. With Server
@@ -18,11 +29,11 @@ clients accept compatibility 4.0 or a later revision of 4. With Server
 object fields cannot express item-only types such as Event or TCP Fixture.
 
 The planned .NET 0.8.0, JavaScript and TypeScript 0.8.0 and Python 0.7.0
-clients add the item fields and require compatibility 4.1. Their package
-versions are set. They check the server at installation selection and
+clients add the item fields and require compatibility 4.1. These packages
+are not available yet. They check the server at installation selection and
 again at live discovery. They refuse a server that declares compatibility
 4.0, such as `0.14.0-dev.2`, before launch. Use the CLI and MCP tools from
-the corresponding build. The updated tools also require compatibility 4.1.
+the server package. The Server 0.14.0 tools also require compatibility 4.1.
 
 For source builds, use the complete `0.14.0-dev.4` protocol checkpoint
 or its successor. An intermediate local `0.14.0-dev.3` checkpoint also
@@ -72,7 +83,7 @@ numbers. For each target see the field table and example for
 or [SA 2026](../../targets/2026.1.0529.7/docs/operations/tcp-fixtures.md).
 
 Revision 1 retains the original fields for existing callers. If a
-construct call using the old field completes and the SDK returns
+`ConstructTcpFixture` call using the old field completes and the SDK returns
 `TCP Fixture`, the object field cannot carry that answer. Expect
 `DataLoss` with completion evidence. Inspect the job. Never replay
 the construction to recover the answer.
@@ -82,6 +93,8 @@ Several single-name reads now use one typed getter. This includes
 licensed SA 2026 check. See the separate coverage and verification
 limits for [SA 2024](../../targets/2024.1.0508.5/docs/development/single-name-outputs.md)
 and [SA 2026](../../targets/2026.1.0529.7/docs/development/single-name-outputs.md).
+On 2026-12-19 this read returned the stored plane with its type from each
+signed Server 0.14.0 package ([record](https://github.com/spatialanalyzer/briosa/issues/619)).
 
 ## Send every required member
 
@@ -130,7 +143,8 @@ worker before its reply can leave completion unknown.
 On each target, [probe 60](https://github.com/spatialanalyzer/briosa/issues/616)
 confirmed this incomplete result through generated gRPC, CLI and MCP
 with one new plane fit on Server 0.14.0-dev.2. That development check
-leaves other fixtures and final package verification open. Server 0.14.0 reports
+leaves other fixtures open. The licensed checks of the signed packages
+on 2026-12-19 did not include this read. Server 0.14.0 reports
 `OPERATION_VALIDATION_STATUS_FIXTURE_PENDING` for the whole operation.
 Validated-only searches omit both modes. Admission is unchanged. See the examples
 for [SA 2024](../../targets/2024.1.0508.5/docs/operations/relationship-associated-data.md)
@@ -174,11 +188,35 @@ or `RecoverSpatialAnalyzerSdk` RPC using the observed generation. See
 [process ownership](../architecture/runtime-boundary-and-lifecycle.md#process-and-com-ownership)
 and [the recovery rules](../architecture/execution-outcomes-and-recovery.md#calls-refused-on-a-retired-generation).
 
+## Roll back to Server 0.13.1
+
+Restore the 0.13.1 server together with its worker, CLI and MCP tools.
+Use .NET or JavaScript and TypeScript 0.6.0 or Python 0.5.3 and the
+application build made for that client. Update every pinned version and
+path to match. Direct gRPC callers must restore the earlier request
+fields. Stop any workflow that needs an item-only type such as Event or
+TCP Fixture.
+
+A rollback leaves the effects of earlier calls in the job. Never repeat a
+call to recover its result. This includes a `ConstructTcpFixture` call that
+completed with `DataLoss`.
+
 ## Evidence and release status
 
-The [retained client inventory](../../compatibility/README.md#development-checks-for-server-0140)
-pins the six published packages for the object input row. Their development
-checks used the simulated SDK. The planned clients have no entry there.
-Release validation requires separate checks against
-each final server package. The [compatibility matrix](../../compatibility/matrix.json)
-records tested pairs only when they have their own evidence.
+The [release checks](../../compatibility/README.md#server-0140-release-checks)
+ran the six published packages of the object input row against the
+Server 0.14.0 simulator for their SpatialAnalyzer release. All six passed.
+The 26 earlier packages refused the server before launch. The planned
+clients have no entry in the [compatibility matrix](../../compatibility/matrix.json),
+which records tested pairs only when they have their own evidence.
+The [development checks](../../compatibility/README.md#development-checks-for-server-0140)
+used the earlier `0.14.0-dev.2` simulator.
+
+On 2026-12-19 each signed Windows package passed the 57-step Silent sweep
+on its exact SpatialAnalyzer release. In a separate scratch job, the
+published .NET 0.7.0, JavaScript 0.7.0 and Python 0.6.0 clients and the
+bundled CLI and MCP server passed point workflow checks. The activated SDK
+and the connected application matched the exact release each time
+([record](https://github.com/spatialanalyzer/briosa/issues/619)).
+These results do not cover the planned clients, the corrected radial
+projection call, every item input or every typed output.

@@ -370,8 +370,8 @@ accepted jobs on the fixtures (`aa206056`, `092f7334`, and
 `c6d4a7ee`) and kept the explicit pins of the `0.4.0` jobs (`e6df2cab`,
 `d67ba80f`, and `6ee825e4`).
 
-The [2026-12-14 reports](evidence/2026-12-14/) record those 26 results. The
-matrix continues to record 3.3 in `contract` and now contains 268
+The [2026-12-14 reports](evidence/2026-12-14/) record those 26 results. After
+Server 0.13.1, the matrix continued to record 3.3 in `contract` and contained 268
 evidence-backed pairs, including 226 released-package pairs with 2,146
 accepted scenario runs and 42 development-candidate pairs. The 26 new reports
 cover fake-SDK conformance and pre-launch rejection. No licensed-SA coverage
@@ -385,8 +385,8 @@ match the publishing artifacts byte for byte. The PyPI attestations identify
 Each passed all 16 scenarios against the matching Server 0.13.0 and 0.13.1
 simulators in [separate checks](https://github.com/spatialanalyzer/briosa/issues/609#issuecomment-7703932052).
 Those 64 results are separate from the 26 jobs in the Server 0.13.1 workflow.
-The [matrix](matrix.json) includes the 26 release reports. It has no
-Python 0.5.3 pair.
+The [matrix](matrix.json) includes the 26 release reports. Its only
+Python 0.5.3 pairs are the refusals of [Server 0.14.0](#server-0140-release-checks).
 
 The Python 0.5.3 update brought the plan to 28 jobs. The Python `0.5.x`
 jobs use the fixture at `0c7a1c29`. Its conformance scripts, tools and lock
@@ -417,8 +417,10 @@ Each rejected Server 0.9.2 before launch.
 
 The 224 passes with earlier clients, 128 passes with the new clients and
 four expected rejections add no tested pairs. The 26 release reports for
-Server 0.13.1 remain unchanged. The matrix lists both 0.6.0 clients in
-`declaredCompatibility` and has no `testedPairs` entry for either version.
+Server 0.13.1 remain unchanged. The matrix then listed the .NET and
+JavaScript/TypeScript 0.6.0 clients in `declaredCompatibility` without a
+`testedPairs` entry. Their only pairs are the refusals of
+[Server 0.14.0](#server-0140-release-checks).
 
 ## Development checks for Server 0.14.0
 
@@ -440,15 +442,48 @@ three fixture revisions keep their scenario lists in
 
 Each of the six new registry packages passed a clean installation and
 all 16 scenarios against its matching Server `0.14.0-dev.2` simulator.
-Each rejected Server 0.13.1 before launch. These are development checks
-with a simulated SDK. The final server packages need their own reports
-before they can appear in `testedPairs`.
+Each rejected Server 0.13.1 before launch. These were development checks
+with a simulated SDK and add no `testedPairs` entry. The
+[release checks](#server-0140-release-checks) below supplied the reports
+for Server 0.14.0.
 
 The release gate requires a compatible published package for every
 language on both targets. The policy test replaces each of the six
 packages in turn with a source build and checks that the release stays
 blocked. See the [upgrade guide](../docs/development/contract-major-4.md)
 for the changes in Server 0.14.0.
+
+## Server 0.14.0 release checks
+
+Server `0.14.0` was published on 2026-12-19 from
+`b1b99a7835192b8275a18aebd2aacc720b54e45a`. Both exact targets record
+`major` 4 and `revision` 1 in `compatibility.json`.
+
+The [release run](https://github.com/spatialanalyzer/briosa/actions/runs/50468042107)
+checked all 32 registry packages. On each target the published .NET and
+JavaScript/TypeScript `0.7.0` and Python `0.6.0` packages passed all 15
+required fake-SDK scenarios and `large-result`, for 96 scenario runs
+across both targets. These jobs used the fixtures `f86d5e60`, `cddb2dbb`
+and `82d3746d`.
+
+The other 13 packages on each target refused Server 0.14.0 before launch.
+They are .NET `0.5.0`, `0.5.1`, `0.5.2` and `0.6.0`, JavaScript/TypeScript
+`0.5.0` through `0.5.3` and `0.6.0`, and Python `0.5.0` through `0.5.3`.
+Each refusal verifies installation selection only. These jobs kept the
+fixtures `c9235668`, `9a261b24` and `0c7a1c29`.
+
+The [2026-12-19 reports](evidence/2026-12-19/) record those 32 results.
+Their server hashes match the published conformance ZIPs. The repository
+stores the reports with LF line endings. The matrix now records
+compatibility 4.1 in `contract` and contains 300 evidence-backed pairs,
+including 258 released-package pairs with 2,242 accepted scenario runs and
+42 development-candidate pairs.
+
+`declaredCompatibility` lists the .NET and JavaScript/TypeScript `0.7.0`
+and Python `0.6.0` clients. The planned .NET and JavaScript/TypeScript
+`0.8.0` and Python `0.7.0` clients have no entry. No licensed-SA coverage
+is implied by these reports. [Issue 619](https://github.com/spatialanalyzer/briosa/issues/619)
+records the separate licensed checks.
 
 ## Reading the evidence
 
