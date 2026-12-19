@@ -3,8 +3,8 @@
 Server [0.14.0](https://github.com/spatialanalyzer/briosa/releases/tag/v0.14.0)
 was published on 2026-12-19. It changes request validation and recovery
 advice. The table lists published and planned clients for both
-SpatialAnalyzer releases. If you use **Server 0.13.1**, keep the client versions in its row until you can upgrade
-the server and client together.
+SpatialAnalyzer releases. If you use **Server 0.13.1**, keep the client
+versions in its row until you can upgrade the server and client together.
 
 | Server | Compatibility | .NET | JavaScript and TypeScript | Python |
 | --- | --- | --- | --- | --- |
