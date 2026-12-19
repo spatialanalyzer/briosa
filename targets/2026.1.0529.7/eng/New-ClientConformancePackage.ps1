@@ -19,6 +19,11 @@ param(
     [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')]
     [string]$SoakScenario,
 
+    # Returns what this build expects in the package: every file with its digest, and the
+    # fake worker's notice index. Test-ClientConformancePackage.ps1 compares the archive of
+    # another build with it.
+    [switch]$PassNoticeExpectation,
+
     # The Buf executable the server package build uses for its bundled descriptor set.
     [string]$BufPath = "buf"
 )
@@ -27,6 +32,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $targetRoot = Split-Path -Parent $PSScriptRoot
+$monorepoRoot = [IO.Path]::GetFullPath((Join-Path $targetRoot "..\.."))
+$noticesModule = Join-Path $monorepoRoot "eng\WindowsPackageNotices.psm1"
 $targetVersion = "2026.1.0529.7"
 $contractRoot = Join-Path $targetRoot "conformance\client\v1"
 $workerProject = Join-Path $targetRoot "tests\Briosa.SmokeWorker\Briosa.SmokeWorker.csproj"
@@ -39,10 +46,23 @@ $outputRoot = [IO.Path]::GetFullPath($OutputDirectory, $targetRoot)
 function Invoke-DotNet {
     param([Parameter(Mandatory)][string[]]$Arguments)
 
-    & dotnet @Arguments
+    # To the host: this script's output is its notice expectation, when asked for one.
+    & dotnet @Arguments | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
     }
+}
+
+function Invoke-PublishWithReceipt {
+    param([string[]]$Arguments, [string]$Output, [string]$Prefix = '')
+
+    # The same record as New-WindowsPackage.ps1 takes: where publish took each file from.
+    Write-Host "Publishing $($Arguments[1]) and resolving shipped components."
+    $result = & dotnet @Arguments '-getItem:ResolvedFileToPublish,ResolvedAppHostPack,IntermediateAssembly' '-getProperty:ProjectAssetsFile,AppHostSourcePath,AppHostIntermediatePath,TargetName,MSBuildProjectFullPath,ProjectDepsFilePath,ProjectRuntimeConfigFilePath,StaticWebAssetEndpointsPublishManifestPath,ApplicationIcon'
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet $($Arguments -join ' ') failed with exit code ${LASTEXITCODE}: $($result -join "`n")"
+    }
+    @{ Output = $Output; Prefix = $Prefix; Receipt = ($result -join "`n" | ConvertFrom-Json -AsHashtable) }
 }
 
 function Write-Utf8File {
@@ -141,9 +161,20 @@ try {
         "-p:DebugType=None",
         "-p:PublishSingleFile=false",
         "-p:PublishTrimmed=false")
-    Invoke-DotNet $workerPublishArguments
+    # The publish record says where each fake worker file came from; the notice index
+    # below is built from it.
+    $workerPublish = Invoke-PublishWithReceipt $workerPublishArguments $workerOutput "fake-worker/"
     Copy-Tree -Source $workerOutput -Destination $packagedWorkerRoot
 
+    # The files this script writes from the repository's own sources, by package path.
+    $firstPartyFiles = @(
+        "README.md",
+        "manifest.json",
+        "files.sha256",
+        "contract/scenarios.json",
+        "contract/scenarios.schema.json",
+        "runner/Invoke-BriosaClientConformance.ps1",
+        "runner/digest-vocabulary.json")
     Copy-Item -LiteralPath (Join-Path $contractRoot "Invoke-BriosaClientConformance.ps1") `
         -Destination $runnerRoot
     # The server log digest's reviewed closed lists, read beside the runner.
@@ -153,6 +184,7 @@ try {
     if (-not [string]::IsNullOrEmpty($SoakScenario)) {
         Write-Utf8File -Path (Join-Path $runnerRoot "soak-scenario.json") `
             -Content ((([ordered]@{ schema_version = 1; scenario = $SoakScenario }) | ConvertTo-Json -Compress) + "`n")
+        $firstPartyFiles += "runner/soak-scenario.json"
     }
     # A scenario may declare minimum_contract_major. It ships only when this
     # target's compatibility contract has reached that major, and the gate field
@@ -186,6 +218,11 @@ try {
         -Destination $packagedContractRoot
     Copy-Item -LiteralPath (Join-Path $targetRoot "conformance\client\README.md") `
         -Destination (Join-Path $packageRoot "README.md")
+
+    # licenses/index.json: the owner, license and notices of every fake worker file. The
+    # server package build above wrote the same for server/, which stays as built.
+    Import-Module $noticesModule -Force
+    $notice = Write-ConformanceWorkerNotices $packageRoot $targetRoot $workerPublish
 
     $manifest = [ordered]@{
         schemaVersion = 1
@@ -221,6 +258,10 @@ try {
             Remove-Item -LiteralPath $outputPath -Force
         }
     }
+    # Nothing ships that no owner accounts for: a fake worker file outside the index, a
+    # server file outside that package's own list, or any other file this script did not write.
+    $noticeExpectation = Get-ConformancePackageNoticeExpectation $packageRoot $notice $firstPartyFiles
+    Assert-ConformancePackageNotices $packageRoot $noticeExpectation -Quiet
     & $zipScript -Source $packageRoot -Destination $zipPath -RootName $artifactBase
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
     Write-Utf8File $zipChecksumPath "$zipHash  $([IO.Path]::GetFileName($zipPath))`n"
@@ -229,6 +270,7 @@ try {
     Write-Host "Created $zipPath"
     Write-Host "Created $zipChecksumPath"
     Write-Host "Created $externalProvenancePath"
+    if ($PassNoticeExpectation) { $noticeExpectation }
 }
 finally {
     $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
