@@ -534,6 +534,12 @@ try {
     # and the code of each product executable are compared with the reviewed apphost. The
     # other apphost here is a shipped one with a single byte of its code changed.
     $hostFiles = @($hostRow['files'])
+    $expectedHosts = @('Briosa.Server.exe', 'Briosa.Worker.exe', 'Briosa.ControlCenter.exe',
+        'desktop/Briosa.ControlCenter.App.exe')
+    if ($ExpectCli) { $expectedHosts += 'Briosa.Cli.exe' }
+    if (Compare-Object $expectedHosts $hostFiles -CaseSensitive) {
+        throw 'The apphost notice row must list exactly the published application launchers.'
+    }
     $otherHost = [IO.File]::ReadAllBytes((Join-Path $PackageRoot $hostFiles[0]))
     $image = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($otherHost))
     try { $codeStart = @($image.PEHeaders.SectionHeaders | Where-Object Name -CEQ '.text')[0].PointerToRawData }
@@ -568,6 +574,17 @@ try {
     [IO.File]::WriteAllBytes($stagedHost, $otherHost)
     Assert-Rejected 'product executable with other apphost code' 'Published apphost*differs from the reviewed code*' {
         Invoke-WithEvidence $nameTemplate @($templateDigest, $null) { & $assertHost $fixture @($hostFiles[0]) }
+    }
+    # Another project can use exactly the same SDK template and host code. Reuse a
+    # real published launcher to check which managed application it would start.
+    foreach ($file in $hostFiles) {
+        $other = $hostFiles | Where-Object { $_ -cne $file } | Select-Object -First 1
+        $stagedHost = Join-Path $fixture $file
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $stagedHost))
+        Copy-Item -LiteralPath (Join-Path $PackageRoot $other) -Destination $stagedHost -Force
+        Assert-Rejected "apphost for $other staged as $file" 'Published apphost*does not name the expected assembly*' {
+            Invoke-WithEvidence $nameTemplate @($templateDigest, $null) { & $assertHost $fixture @($file) }
+        }
     }
     Test-IndexMutation 'invented component' {
         param($Index)

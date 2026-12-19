@@ -481,9 +481,12 @@ therefore also records, and the publisher compares before it writes the index:
 - `appHost`: the SHA-256 of the apphost template that publish selected, and of
   the code (`.text` section) of the template. Publish writes the application
   name, subsystem and resources into a copy of the template and leaves the
-  code unchanged, so each product executable must carry that code. This also
-  refuses an executable that an incremental build kept from another template.
-  After such a refusal, rebuild the executable from the reviewed template.
+  code unchanged, so each product executable must carry that code.
+- `entryAssemblyOffset` in `appHost` gives the byte offset of the application
+  path in the reviewed template. The publisher checks the exact DLL name and
+  its terminating zero byte there against the project's target name. This
+  catches a launcher from another project built with the same SDK. After a
+  refusal, rebuild the affected project from the reviewed template.
 
 The packaged `licenses/README.md` states Microsoft's terms for using or
 redistributing those files and explains that Briosa's Apache-2.0 license does
@@ -498,7 +501,9 @@ classifications and copies of the applicable terms together. Compare each
 pack's own notices with the previous version and verify that the package
 includes the new text. Take the pack archive digests from archives whose
 publisher signature you verified, and the apphost digests from the SDK
-archive whose digest the official release metadata lists. Update
+archive whose digest the official release metadata lists. Verify the offset
+of the application path placeholder in that template and check the DLL name
+at that offset in each project's published executable. Update
 `runtimePacks` and `appHost` with the version, never from a refused build's
 output alone. Check the Windows Desktop nuspec repository commit
 and both WPF and Windows Forms upstream notices, even if the pack adds its

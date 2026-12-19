@@ -37,6 +37,7 @@
     }
   },
   "appHost": {
+    "entryAssemblyOffset": 151904,
     "templateSha256": "ae8f9f4deaf8ccbcac32d7513062d3847d14a7b46cbd883bd2edd6afa5d49796",
     "codeSha256": "0268b1011057c783acb003a54d61af8f3db469a2d1b161a52c939ed4a38b3c37"
   },

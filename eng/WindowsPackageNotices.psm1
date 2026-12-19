@@ -218,20 +218,19 @@ function Assert-ReviewedPackTexts {
 }
 
 function Get-AppHostCodeHash {
-    param([string]$Path)
+    param([string]$Path, [byte[]]$Bytes)
 
     # The SHA-256 of the raw .text section. Publish writes the application's name,
     # subsystem and resources into a copy of the SDK's apphost and leaves its code as it is.
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($bytes))
+    $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($Bytes))
     try {
         $code = @($pe.PEHeaders.SectionHeaders | Where-Object Name -CEQ '.text')
         if ($code.Count -ne 1 -or $code[0].SizeOfRawData -le 0 -or
-            $code[0].PointerToRawData + $code[0].SizeOfRawData -gt $bytes.Length) {
+            $code[0].PointerToRawData + $code[0].SizeOfRawData -gt $Bytes.Length) {
             throw "Cannot read the code section of '$Path'."
         }
         $sha256 = [Security.Cryptography.SHA256]::Create()
-        try { [Convert]::ToHexString($sha256.ComputeHash($bytes, $code[0].PointerToRawData, $code[0].SizeOfRawData)) }
+        try { [Convert]::ToHexString($sha256.ComputeHash($Bytes, $code[0].PointerToRawData, $code[0].SizeOfRawData)) }
         finally { $sha256.Dispose() }
     }
     finally { $pe.Dispose() }
@@ -250,8 +249,21 @@ function Assert-ReviewedAppHost {
             (Get-FileHash -LiteralPath $template).Hash -ine $review['templateSha256']) {
             throw "Unreviewed apphost template for '$path' in $Identity. Review the SDK's apphost before packaging."
         }
-        if ((Get-AppHostCodeHash (Join-Path $PackageRoot $path)) -ine $review['codeSha256']) {
+        $executable = Join-Path $PackageRoot $path
+        $bytes = [IO.File]::ReadAllBytes($executable)
+        if ((Get-AppHostCodeHash $executable $bytes) -ine $review['codeSha256']) {
             throw "Published apphost '$path' differs from the reviewed code of $Identity. Rebuild it from the reviewed template."
+        }
+        # Get-PublishedComponents matched the filename to the project's TargetName.
+        # All projects share the same host code. Check the exact, NUL-terminated DLL
+        # name at the reviewed template's application path slot, including in desktop/.
+        $assembly = [IO.Path]::GetFileNameWithoutExtension($path) + '.dll'
+        $expected = $assembly + [char]0
+        $length = [Text.Encoding]::UTF8.GetByteCount($expected)
+        $offset = $review['entryAssemblyOffset']
+        if ($offset -isnot [long] -or $offset -lt 0 -or $offset -gt $bytes.Length - $length -or
+            -not [Text.Encoding]::UTF8.GetString($bytes, $offset, $length).Equals($expected, [StringComparison]::Ordinal)) {
+            throw "Published apphost '$path' does not name the expected assembly '$assembly'. Rebuild the application."
         }
     }
 }
