@@ -1,6 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $evidence = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'licenses/reviewed-windows-evidence.json') -Raw | ConvertFrom-Json -AsHashtable
+# NuGet's package archive reader, loaded on first use by Get-NuGetContentHash.
+$packageArchiveReader = $null
 
 function Set-PublishedOwner {
     param($Owners, [string]$Path, [string]$Owner)
@@ -12,16 +14,18 @@ function Set-PublishedOwner {
 }
 
 function Add-PublishedComponent {
-    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$Source, [string]$NativeName)
+    param($Components, $Owners, [string]$Id, [string]$Version, [string]$Directory, [string]$Path, [string]$Source, [string]$NativeName, [string]$ContentHash)
 
     $key = "$Id/$Version"
     Set-PublishedOwner $Owners $Path $key
     if (-not $Components.ContainsKey($key)) {
         # Origins: the file each path was published from. For a product executable, the
-        # apphost template it was made from.
-        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{}; Origins = @{} }
+        # apphost template it was made from. ContentHash: the package's content hash in the
+        # locked restore of the project that published it, empty when its lock file has none.
+        $Components[$key] = @{ Directory = $Directory; Files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); Native = @{}; Origins = @{}; ContentHash = $ContentHash }
     }
     elseif ($Components[$key].Directory -ine $Directory) { throw "Conflicting restore locations for $key." }
+    elseif ($Components[$key].ContentHash -cne $ContentHash) { throw "The locked restores of the published projects disagree on the content hash of $key." }
     [void]$Components[$key].Files.Add($Path)
     $Components[$key].Origins[$Path] = $Source
     if ($NativeName) { $Components[$key].Native[$Path] = $NativeName }
@@ -55,12 +59,76 @@ function Test-ProductOutput {
         [IO.Path]::GetFileName($Source) -ceq $RelativePath
 }
 
+function Get-LockedContentHashes {
+    param([string]$ProjectPath)
+
+    # The content hash of every package in one project's locked restore, by 'id/version':
+    # the packages.lock.json beside the project, which a restore in locked mode holds the
+    # resolved graph to. A project without a lock file has none.
+    $hashes = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $lockPath = if ($ProjectPath) { Join-Path (Split-Path -Parent $ProjectPath) 'packages.lock.json' }
+    if (-not $lockPath -or -not [IO.File]::Exists($lockPath)) { return $hashes }
+    $dependencies = (Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json -AsHashtable)['dependencies']
+    if (-not $dependencies) { return $hashes }
+    foreach ($framework in $dependencies.Values) {
+        foreach ($id in $framework.Keys) {
+            # A project reference has neither a resolved version nor a content hash.
+            $resolved = $framework[$id]['resolved']
+            $contentHash = $framework[$id]['contentHash']
+            if (-not $resolved -or -not $contentHash) { continue }
+            $key = "$id/$resolved"
+            if ($hashes.ContainsKey($key) -and $hashes[$key] -cne $contentHash) {
+                throw "The locked restore '$lockPath' lists two content hashes for $key."
+            }
+            $hashes[$key] = [string]$contentHash
+        }
+    }
+    $hashes
+}
+
+function Get-NuGetContentHash {
+    param([IO.Stream]$Archive)
+
+    # The value a locked restore records for a package archive. For a signed package NuGet
+    # hashes the archive without its signature, so the SHA-512 of the file is another value.
+    # The NuGet.Packaging of the SDK that restores and publishes computes it here, in a load
+    # context of its own, so an assembly this session already holds cannot take its place.
+    if (-not $script:packageArchiveReader) {
+        $version = [string](@(& dotnet --version) | Select-Object -Last 1)
+        $sdkRoots = @(& dotnet --list-sdks | ForEach-Object {
+            if ($_ -match '^(?<version>\S+) \[(?<root>.+)\]$' -and $Matches['version'] -ceq $version) { $Matches['root'] }
+        })
+        if ($LASTEXITCODE -ne 0 -or $sdkRoots.Count -ne 1) {
+            throw "Cannot find the .NET SDK '$version' that restores and publishes. Restored package archives cannot be compared with the locked restore."
+        }
+        $sdk = Join-Path $sdkRoots[0] $version
+        $name = "Briosa.NuGetContentHash $sdk"
+        $context = [Runtime.Loader.AssemblyLoadContext]::All | Where-Object Name -CEQ $name | Select-Object -First 1
+        if (-not $context) {
+            $context = [Runtime.Loader.AssemblyLoadContext]::new($name, $false)
+            # NuGet.Packaging last: a context of this kind finds only what it already holds.
+            foreach ($assembly in 'NuGet.Common', 'NuGet.Versioning', 'NuGet.Frameworks', 'NuGet.Configuration', 'NuGet.Packaging') {
+                [void]$context.LoadFromAssemblyPath((Join-Path $sdk "$assembly.dll"))
+            }
+        }
+        $packaging = $context.Assemblies | Where-Object { $_.GetName().Name -ceq 'NuGet.Packaging' }
+        $script:packageArchiveReader = $packaging.GetType('NuGet.Packaging.PackageArchiveReader', $true)
+    }
+    $Archive.Position = 0
+    # The reader leaves the caller's stream open.
+    $reader = $script:packageArchiveReader::new($Archive, $true)
+    try { $reader.GetContentHash([Threading.CancellationToken]::None, $null) }
+    finally { $reader.Dispose() }
+}
+
 function Get-PublishedComponents {
     param($Publishes, [string]$TargetDirectory, $Owners = @{})
 
     $components = @{}
     foreach ($publish in $Publishes) {
         $receipt = $publish.Receipt
+        # The publishing project's locked restore, read when a package first needs it.
+        $lockedHashes = $null
         $assets = Get-Content -LiteralPath $receipt.Properties.ProjectAssetsFile -Raw | ConvertFrom-Json -AsHashtable
         $packageFolders = @($assets.packageFolders.Keys | ForEach-Object {
             [IO.Path]::GetFullPath($_).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
@@ -95,7 +163,10 @@ function Get-PublishedComponents {
                 $nativeName = if ($item['AssetType'] -eq 'native' -or $parts[2] -match '^runtimes[\\/]win-x64[\\/]native[\\/]') {
                     [IO.Path]::GetFileName($source)
                 }
-                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $source $nativeName
+                $lockedHashes ??= Get-LockedContentHashes $receipt.Properties['MSBuildProjectFullPath']
+                $contentHash = ''
+                [void]$lockedHashes.TryGetValue("$id/$version", [ref]$contentHash)
+                Add-PublishedComponent $components $owners $id $version (Join-Path $packageFolder $parts[0] $parts[1]) $path $source $nativeName $contentHash
             }
             elseif ($item['IsKeyOutput'] -eq 'True' -and $source -ieq $receipt.Properties['AppHostIntermediatePath'] -and
                 $relativePath -ceq "$($receipt.Properties.TargetName).exe") {
@@ -269,7 +340,10 @@ function Assert-ReviewedAppHost {
 }
 
 function Get-RestoredPackageNotices {
-    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, $Origins = @{}, [switch]$AppHost)
+    param([string]$PackageRoot, [string]$Identity, [string]$Directory, [string[]]$Files, $Native = @{}, $Origins = @{}, [switch]$AppHost,
+        # The package's content hash in the locked restore. Required for every archive that
+        # the evidence does not review by its own digest.
+        [string]$ContentHash)
 
     $id, $version = $Identity.Split('/', 2)
     $runtimeReview = $evidence.runtimeNativeFiles[$id]
@@ -281,14 +355,39 @@ function Get-RestoredPackageNotices {
     }
     $archivePath = Join-Path $Directory ("$id.$version.nupkg".ToLowerInvariant())
     if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw "No restored package archive for $Identity." }
-    # The version alone does not identify a runtime pack: the restored archive must be the
-    # reviewed one, whatever a package cache holds under that version.
     $packReview = if ($runtimeReview -and $evidence['runtimePacks']) { $evidence.runtimePacks[$id] }
-    if ($runtimeReview -and (-not $packReview -or
-            (Get-FileHash -LiteralPath $archivePath).Hash -ine $packReview['archiveSha256'])) {
-        throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
+    # One handle, held against writers from the comparison below until the last text is
+    # read: the archive that is compared is the archive the notices come from.
+    $archiveStream = [IO.File]::Open($archivePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($runtimeReview) {
+            # The version alone does not identify a runtime pack: the restored archive must be
+            # the reviewed one, whatever a package cache holds under that version.
+            if (-not $packReview -or
+                [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($archiveStream)) -ine $packReview['archiveSha256']) {
+                throw "Restored package archive for $Identity differs from its reviewed digest. Review the pack, its own license and notices and its files before packaging."
+            }
+        }
+        elseif ($id -ine 'Microsoft.NETCore.App.Host.win-x64') {
+            # An ordinary package: the archive itself must have the content hash that the
+            # locked restore records. The package cache keeps hash files beside the archive,
+            # and they keep their values when the archive changes, for example when it loses
+            # or changes a notice, so they are not read here. The apphost pack is in no lock
+            # file; Assert-ReviewedAppHost compares its template.
+            if ([string]::IsNullOrWhiteSpace($ContentHash)) {
+                throw "No content hash for $Identity in the locked restore of the project that ships it. Commit its packages.lock.json and restore in locked mode before packaging."
+            }
+            if ((Get-NuGetContentHash $archiveStream) -cne $ContentHash) {
+                throw "Restored package archive for $Identity differs from the content hash in the locked restore. Its license and notices are not the reviewed package's: inspect the package cache, restore the package again and review any difference before packaging."
+            }
+        }
+        $archiveStream.Position = 0
+        $archive = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Read)
     }
-    $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
+    catch {
+        $archiveStream.Dispose()
+        throw
+    }
     try {
         $nuspec = $archive.Entries | Where-Object FullName -IEQ "$id.nuspec" | Select-Object -First 1
         if (-not $nuspec) { throw "Missing nuspec for $Identity." }
@@ -479,7 +578,7 @@ function Write-WindowsPackageNotices {
             $row.component = $key
             $row['textSource'] = $runtimeKey
         }
-        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native $component.Origins }
+        else { $row = Get-RestoredPackageNotices $PackageRoot $key $component.Directory $files $component.Native $component.Origins -ContentHash $component.ContentHash }
         if ($key -like 'Microsoft.NETCore.App.Host.win-x64/*') { Assert-ReviewedAppHost $PackageRoot $key $files $component.Origins }
         $row
     })

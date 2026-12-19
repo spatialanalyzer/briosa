@@ -40,6 +40,51 @@ function New-FixturePackage($Identity, $Declaration, $Files, $Repository = '', $
     $path
 }
 
+function Get-ArchiveSha512([string]$Identity, [string]$Directory) {
+    # NuGet's content hash of an unsigned archive is the SHA-512 of the file in Base64. The
+    # fixture packages are unsigned, so this is the value a lock file would hold for one,
+    # stated here without the module's own computation.
+    $id, $version = $Identity.Split('/')
+    $archive = Join-Path $Directory "$id.$version.nupkg".ToLowerInvariant()
+    [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($archive)))
+}
+
+function Get-FixtureRow([string]$Identity, [string]$Directory, [string[]]$Files = @(), $ContentHash, [string]$Root = $fixture) {
+    # The index row of an ordinary package under the content hash of its locked restore. For
+    # a fixture package that is, unless a case states another, the hash of the archive.
+    if ($null -eq $ContentHash) { $ContentHash = Get-ArchiveSha512 $Identity $Directory }
+    & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] -ContentHash $args[4] } $Root $Identity $Directory $Files $ContentHash
+}
+
+function New-LockedPublish([string]$Name, [string]$PackageVersion, $Frameworks) {
+    # A publish record of a project that ships NoticeGate.Locked.dll from the fixture package
+    # NoticeGate.Locked, and beside that project a packages.lock.json with the given
+    # dependency sections: framework, then package id, then its entry.
+    $project = Join-Path $fixture "locked/$Name"
+    $output = Join-Path $project 'publish'
+    $package = Join-Path $fixture "locked/packages/noticegate.locked/$PackageVersion"
+    foreach ($directory in $output, (Join-Path $package 'lib')) { [void][IO.Directory]::CreateDirectory($directory) }
+    $source = Join-Path $package 'lib/NoticeGate.Locked.dll'
+    [IO.File]::WriteAllText($source, 'The bytes of a shipped package file.')
+    Copy-Item -LiteralPath $source -Destination $output
+    [IO.File]::WriteAllText((Join-Path $project 'packages.lock.json'),
+        (@{ version = 2; dependencies = $Frameworks } | ConvertTo-Json -Depth 5))
+    $assets = Join-Path $project 'project.assets.json'
+    [IO.File]::WriteAllText($assets, (@{ packageFolders = @{ (Join-Path $fixture 'locked/packages') = @{} } } | ConvertTo-Json))
+    @{
+        Prefix = ''; Output = $output
+        Receipt = @{
+            Properties = @{ ProjectAssetsFile = $assets; AppHostSourcePath = (Join-Path $fixture $native); TargetName = $Name
+                MSBuildProjectFullPath = (Join-Path $project "$Name.csproj"); StaticWebAssetEndpointsPublishManifestPath = '' }
+            Items = @{
+                ResolvedAppHostPack = @(@{ Path = (Join-Path $fixture $native); PackageDirectory = $appHost })
+                ResolvedFileToPublish = @(@{ RelativePath = 'NoticeGate.Locked.dll'; FullPath = $source
+                        NuGetPackageId = 'NoticeGate.Locked'; NuGetPackageVersion = $PackageVersion })
+            }
+        }
+    }
+}
+
 # The attribution reviewed for the CLI's third-party packages (#445), held here apart from
 # eng/licenses/reviewed-windows-evidence.json, so that evidence naming another validly
 # hashed text, or a later version, cannot pass without a review of this gate as well.
@@ -228,12 +273,51 @@ try {
         'third_party/dependency/LICENSE.txt' = 'Unrelated terms for a different dependency.'
     }
     Assert-Rejected 'unsupported declaration with unrelated nested license' 'No committed license text*' {
-        & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+        Get-FixtureRow $identity $directory
     }
+    $otherContentHash = Get-ArchiveSha512 $identity $directory
     $identity = 'NoticeGate.File/1.0.0'
     $directory = New-FixturePackage $identity '<license type="file">terms/main.txt</license>' @{ 'terms/main.txt' = 'Declared license text.' }
-    $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] @() } $fixture $identity $directory
+    $control = Get-FixtureRow $identity $directory
     if ($control.licenseFiles.Count -ne 1) { throw 'The declared-file license control failed.' }
+    # An ordinary package archive is compared with the content hash in the locked restore
+    # before any of its texts is read (#635). The control above passed under the hash of
+    # its own archive; without a hash, or under another package's, packaging stops.
+    Assert-Rejected 'ordinary package without a content hash from the locked restore' 'No content hash for*in the locked restore*' {
+        Get-FixtureRow $identity $directory @() ''
+    }
+    Assert-Rejected 'ordinary package archive under another content hash' 'Restored package archive*differs from the content hash in the locked restore*' {
+        Get-FixtureRow $identity $directory @() $otherContentHash
+    }
+    # The hash comes from the packages.lock.json beside the project that publishes the file.
+    $lockedIdentity = 'NoticeGate.Locked/1.0.0'
+    $lockedHash = 'A' * 86 + '=='
+    $lockedEntry = @{ type = 'Direct'; requested = '[1.0.0, )'; resolved = '1.0.0'; contentHash = $lockedHash }
+    $lockedProject = @{ type = 'Project' }
+    $getLocked = {
+        param([object[]]$Publishes)
+        & $module { Get-PublishedComponents $args[0] $args[1] } $Publishes $TargetDirectory
+    }
+    $locked = New-LockedPublish 'Briosa.Locked' '1.0.0' @{ 'net10.0' = @{ 'NoticeGate.Locked' = $lockedEntry; 'briosa.other' = $lockedProject }; 'net10.0/win-x64' = @{} }
+    $control = & $getLocked @($locked)
+    if ($control[$lockedIdentity].ContentHash -cne $lockedHash) { throw 'The locked content hash control failed.' }
+    $unlisted = New-LockedPublish 'Briosa.Unlisted' '1.0.0' @{ 'net10.0' = @{ 'NoticeGate.Locked' = @{ type = 'Direct'; resolved = '2.0.0'; contentHash = $lockedHash } } }
+    $unlistedDirectory = New-FixturePackage $lockedIdentity '<license type="file">terms/main.txt</license>' @{ 'terms/main.txt' = 'Declared license text.' }
+    Assert-Rejected 'package version that its project lock file does not list' 'No content hash for*in the locked restore*' {
+        $component = (& $getLocked @($unlisted))[$lockedIdentity]
+        Get-FixtureRow $lockedIdentity $unlistedDirectory @() $component.ContentHash
+    }
+    $disagreeing = New-LockedPublish 'Briosa.Disagreeing' '1.0.0' @{ 'net10.0' = @{ 'NoticeGate.Locked' = @{ type = 'Direct'; resolved = '1.0.0'; contentHash = 'B' * 86 + '==' } } }
+    Assert-Rejected 'project lock files that disagree on a content hash' 'The locked restores of the published projects disagree*' {
+        & $getLocked @($locked, $disagreeing)
+    }
+    $twice = New-LockedPublish 'Briosa.Twice' '1.0.0' @{
+        'net10.0' = @{ 'NoticeGate.Locked' = $lockedEntry }
+        'net10.0/win-x64' = @{ 'noticegate.locked' = @{ type = 'Direct'; resolved = '1.0.0'; contentHash = 'B' * 86 + '==' } }
+    }
+    Assert-Rejected 'project lock file with two content hashes for one package' 'The locked restore*lists two content hashes*' {
+        & $getLocked @($twice)
+    }
 
     $identity = "Microsoft.WindowsDesktop.App.Runtime.win-x64/$($evidence.runtimeVersion)"
     $desktopFiles = @{
@@ -367,22 +451,22 @@ try {
         $package = $cliPackages[$identity]
         $files = $cliAttribution[$identity].Files
         $directory = New-FixturePackage $identity $package.Declaration @{} $package.Repository '-cli'
-        $control = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $directory $files
+        $control = Get-FixtureRow $identity $directory $files
         Assert-CliAttribution $identity $control $fixture
         Assert-Rejected "$identity without its reviewed evidence" 'No committed license text*' {
             Invoke-WithEvidence { $evidence.sourceLicenses.Remove($args[0]) } @($identity) {
-                & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $directory $files
+                Get-FixtureRow $identity $directory $files
             }
         }
         Assert-Rejected "$identity from another commit" 'Reviewed license provenance differs*' {
             $moved = New-FixturePackage $identity $package.Declaration @{} ($package.Repository -replace 'commit="[0-9a-f]{40}"', ('commit="' + ('0' * 40) + '"')) '-cli-moved'
-            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $identity $moved $files
+            Get-FixtureRow $identity $moved $files
         }
         $id = $identity.Split('/')[0]
         $later = "$id/99.0.0"
         $laterDirectory = New-FixturePackage $later $package.Declaration @{} $package.Repository '-cli-later'
         Assert-Rejected "$id at an unreviewed version" 'No committed license text*' {
-            & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $later $laterDirectory $files
+            Get-FixtureRow $later $laterDirectory $files
         }
     }
     $core = 'ModelContextProtocol.Core/2.4.0'
@@ -396,7 +480,7 @@ try {
         $current = $substitution
         Assert-Rejected "$core evidence with $($current.Name)" 'Reviewed attribution differs*' {
             Invoke-WithEvidence $current.Change @() {
-                $row = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $core $coreDirectory @('ModelContextProtocol.Core.dll')
+                $row = Get-FixtureRow $core $coreDirectory @('ModelContextProtocol.Core.dll')
                 Assert-CliAttribution $core $row $fixture
             }
         }
@@ -408,7 +492,7 @@ try {
     $reducedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($reduced))).ToLowerInvariant()
     $reducedPath = "licenses/texts/$reducedDigest.txt"
     [IO.File]::WriteAllText((Join-Path $fixture $reducedPath), $reduced, [Text.UTF8Encoding]::new($false))
-    $reducedRow = & $module { Get-RestoredPackageNotices $args[0] $args[1] $args[2] $args[3] } $fixture $core $coreDirectory @('ModelContextProtocol.Core.dll')
+    $reducedRow = Get-FixtureRow $core $coreDirectory @('ModelContextProtocol.Core.dll')
     $reducedRow['noticeFiles'] = @($reducedPath)
     $reducedRow['includedSources'][0]['noticeFile'] = $reducedPath
     Assert-Rejected "$core with a notice reduced to the checked lines" 'Reviewed attribution differs*' {
@@ -456,6 +540,126 @@ try {
         Assert-RuntimeRowTexts $withoutNotice $reviewed.runtimePacks[$aspNetCoreId]
     }
     Write-Host 'Verified the reviewed texts of the runtime packs and the apphost in the package index.'
+    # The reproduced cases (#635): every ordinary package of this package whose restored
+    # archive carries a notice of its own. A copy of such an archive that had lost its notice,
+    # or held a changed one, produced an index row without the reviewed notice while the hash
+    # files beside it still held the original values. The content hashes are read here from
+    # the target's lock files, and the archives found through its restore records.
+    $lockedHashes = @{}
+    $packageFolders = [Collections.Generic.List[string]]::new()
+    foreach ($project in Get-ChildItem -LiteralPath (Join-Path $TargetDirectory 'src') -Directory) {
+        $lockPath = Join-Path $project.FullName 'packages.lock.json'
+        if ([IO.File]::Exists($lockPath)) {
+            foreach ($framework in (Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json -AsHashtable).dependencies.Values) {
+                foreach ($name in $framework.Keys) {
+                    if (-not $framework[$name]['contentHash']) { continue }
+                    $key = "$name/$($framework[$name]['resolved'])".ToLowerInvariant()
+                    if ($lockedHashes.ContainsKey($key) -and $lockedHashes[$key] -cne $framework[$name]['contentHash']) {
+                        throw "The target's lock files disagree on the content hash of $key."
+                    }
+                    $lockedHashes[$key] = $framework[$name]['contentHash']
+                }
+            }
+        }
+        $assetsPath = Join-Path $project.FullName 'obj/project.assets.json'
+        if ([IO.File]::Exists($assetsPath)) {
+            foreach ($folder in (Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json -AsHashtable).packageFolders.Keys) {
+                if ($folder -notin $packageFolders) { $packageFolders.Add($folder) }
+            }
+        }
+    }
+    $noticePattern = '^(copyright|notices?|third[ _-]?party[ _-]?notices?)([._-][^.]+)*$'
+    $reviewedPackIds = @($reviewed.runtimePacks.Keys) + 'Microsoft.NETCore.App.Host.win-x64'
+    $ordinaryRows = @($indexComponents | Where-Object { $_.Contains('files') -and $_['component'].Split('/')[0] -cnotin $reviewedPackIds })
+    $archivesWithNotice = 0
+    foreach ($row in $ordinaryRows) {
+        $rowIdentity = [string]$row['component']
+        $lockedContentHash = $lockedHashes[$rowIdentity.ToLowerInvariant()]
+        if (-not $lockedContentHash) { throw "No lock file of this target lists $rowIdentity, which the package ships." }
+        $rowId, $rowVersion = $rowIdentity.ToLowerInvariant().Split('/')
+        $archiveName = "$rowId.$rowVersion.nupkg"
+        $restored = @($packageFolders | ForEach-Object { Join-Path $_ "$rowId/$rowVersion" } |
+            Where-Object { [IO.File]::Exists((Join-Path $_ $archiveName)) })
+        if ($restored.Count -ne 1) { throw "Expected one restored archive for $rowIdentity, found $($restored.Count)." }
+        $rowFiles = @($row['files'])
+        $stagedRoot = Join-Path $fixture 'restored'
+        [void][IO.Directory]::CreateDirectory((Join-Path $stagedRoot 'licenses/texts'))
+        Copy-Item -LiteralPath (Join-Path $PackageRoot 'LICENSE.txt') -Destination $stagedRoot -Force
+        foreach ($file in $rowFiles) {
+            $staged = Join-Path $stagedRoot $file
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $staged))
+            Copy-Item -LiteralPath (Join-Path $PackageRoot $file) -Destination $staged -Force
+        }
+        # The control: the restored archive itself, read without a change, has the locked
+        # content hash and gives the texts that the package index lists for it.
+        $control = Get-FixtureRow $rowIdentity $restored[0] $rowFiles $lockedContentHash $stagedRoot
+        foreach ($kind in 'licenseFiles', 'noticeFiles') {
+            if ((@($control[$kind]) -join '|') -cne (@($row[$kind]) -join '|')) {
+                throw "The restored archive of $rowIdentity does not give the $kind of its row in the package index."
+            }
+        }
+        $source = [IO.Compression.ZipFile]::OpenRead((Join-Path $restored[0] $archiveName))
+        try { $noticeEntries = @($source.Entries | Where-Object Name -Match $noticePattern | ForEach-Object FullName) }
+        finally { $source.Dispose() }
+        if (-not $noticeEntries) { continue }
+        $archivesWithNotice++
+        # The hash files that the package cache keeps beside the archive.
+        $sidecars = @("$archiveName.sha512", '.nupkg.metadata' | Where-Object { [IO.File]::Exists((Join-Path $restored[0] $_)) })
+        foreach ($entryName in $noticeEntries) {
+            foreach ($case in @(
+                    @{ Name = 'without its notice'; Suffix = 'without' },
+                    @{ Name = 'with a changed notice'; Suffix = 'changed' })) {
+                $copyDirectory = Join-Path $fixture "restored-archives/$rowId-$rowVersion-$($case.Suffix)-$($noticeEntries.IndexOf($entryName))"
+                [void][IO.Directory]::CreateDirectory($copyDirectory)
+                foreach ($name in @($archiveName) + $sidecars) {
+                    Copy-Item -LiteralPath (Join-Path $restored[0] $name) -Destination $copyDirectory
+                }
+                $copy = Join-Path $copyDirectory $archiveName
+                $altered = [IO.Compression.ZipFile]::Open($copy, [IO.Compression.ZipArchiveMode]::Update)
+                try {
+                    $entry = $altered.GetEntry($entryName)
+                    if ($case.Suffix -ceq 'without') { $entry.Delete() }
+                    else {
+                        # One letter of the notice, replaced by another letter.
+                        $stream = $entry.Open()
+                        try {
+                            if ($stream.Length -lt 32) { throw "The notice '$entryName' of $rowIdentity is too short to alter." }
+                            $stream.Position = 11
+                            $letter = if ($stream.ReadByte() -eq 65) { 66 } else { 65 }
+                            $stream.Position = 11
+                            $stream.WriteByte($letter)
+                        }
+                        finally { $stream.Dispose() }
+                    }
+                }
+                finally { $altered.Dispose() }
+                Assert-Rejected "$rowIdentity archive $($case.Name) $entryName beside its original hash files" 'Restored package archive*differs from the content hash in the locked restore*' {
+                    Get-FixtureRow $rowIdentity $copyDirectory $rowFiles $lockedContentHash $stagedRoot
+                }
+                # The archive is still a readable package, and the hash files beside it still
+                # hold the values of the original archive: only the archive itself shows the change.
+                $check = [IO.Compression.ZipFile]::OpenRead($copy)
+                try {
+                    $entry = $check.GetEntry($entryName)
+                    if (($case.Suffix -ceq 'without') -ne ($null -eq $entry) -or -not $check.GetEntry("$($rowIdentity.Split('/')[0]).nuspec")) {
+                        throw "The altered copy of $rowIdentity is not the intended archive."
+                    }
+                }
+                finally { $check.Dispose() }
+                foreach ($name in $sidecars) {
+                    if ((Get-FileHash -LiteralPath (Join-Path $copyDirectory $name)).Hash -cne (Get-FileHash -LiteralPath (Join-Path $restored[0] $name)).Hash) {
+                        throw "A hash file beside the altered copy of $rowIdentity changed."
+                    }
+                }
+                if ('.nupkg.metadata' -cin $sidecars -and
+                    (Get-Content -LiteralPath (Join-Path $copyDirectory '.nupkg.metadata') -Raw | ConvertFrom-Json).contentHash -cne $lockedContentHash) {
+                    throw "The hash file beside the altered copy of $rowIdentity does not hold the locked content hash."
+                }
+            }
+        }
+    }
+    if ($archivesWithNotice -lt 1) { throw 'No ordinary package of this package carries a notice of its own: the restored archive cases did not run.' }
+    Write-Host "Compared the restored archives of the package's $($ordinaryRows.Count) ordinary packages with the lock files, and refused a removed and a changed notice in the $archivesWithNotice that carry one."
     # A runtime pack is reviewed as an archive: its bytes, the license and notices it
     # carries and the files it ships (#633 review). A package cache can hold other content
     # under the reviewed version. Each fixture pack carries the reviewed texts, taken from
