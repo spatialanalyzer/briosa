@@ -721,6 +721,10 @@ internal sealed partial class WorkerProcessSupervisor :
         }
         finally
         {
+            // An OutOfMemoryException bypasses the consumer failure catch above.
+            // Close admission with the queue so readiness can never report ready
+            // for a closed queue (#413).
+            CloseAdmission(queue, "worker-execution-consumer-failed");
             await queue.CloseAsync().ConfigureAwait(false);
             while (queue.TryRead(out var item))
             {
