@@ -486,6 +486,99 @@ public sealed class RuntimeFailureRegressionTests
         Assert.Equal(0, replacement.ExecuteCount);
     }
 
+    // #413: an OutOfMemoryException bypasses the consumer failure catch, but the
+    // finally block still closes the queue. Readiness must close with it instead of
+    // continuing to report ready for a queue that rejects every call.
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The test disposes the supervisor in finally and also catches the expected OOM fault from disposal.")]
+    public async Task OutOfMemoryConsumerFailureReportsNotReadyWhenQueueCloses()
+    {
+        var worker = new CoordinatedWorker { HoldExecution = true, OutOfMemoryFailure = true };
+        await using var workerLifetime = worker.ConfigureAwait(true);
+        using var telemetry = new BriosaTelemetry(new BriosaLogHealth());
+        using var listener = new MeterListener();
+        int? readyGauge = null;
+        listener.InstrumentPublished = (instrument, observer) =>
+        {
+            if (ReferenceEquals(instrument.Meter, telemetry.Meter) && instrument.Name == "briosa.ready")
+                observer.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<int>((_, value, _, _) => readyGauge = value);
+        listener.Start();
+        int? MeasureReadyGauge()
+        {
+            readyGauge = null;
+            listener.RecordObservableInstruments();
+            return readyGauge;
+        }
+
+        WorkerProcessSupervisor? supervisor = null;
+        try
+        {
+            supervisor = new WorkerProcessSupervisor(new Factory(worker),
+                new WorkerLifecyclePolicy(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1)),
+                TestDurationClasses.SyntheticQuickPolicy(TimeSpan.FromSeconds(5), 2), new HeartbeatTestClock(),
+                telemetry: telemetry);
+            // Telemetry attaches only once the initial snapshot exists.
+            Assert.Equal(0, MeasureReadyGauge());
+            var health = new WorkerReadinessHealthCheck(supervisor);
+            var discovery = new ServerDiscoveryService(supervisor, new BuildIdentityProvider(),
+                OperationPolicyTests.CreatePolicy());
+            var status = new SpatialAnalyzerSdkLifecycleStateProjection(supervisor);
+            Assert.True((await supervisor.StartAsync()).Succeeded);
+            Assert.True(supervisor.Current.ReadyForExecution);
+            Assert.True(discovery.CreateServerInfo().ReadyForMp);
+            Assert.Equal(1, MeasureReadyGauge());
+
+            _ = supervisor.ExecuteAsync(Plain());
+            await worker.ExecutionEntered.Task.WaitAsync(HangGuard);
+            var queued = supervisor.ExecuteAsync(Plain());
+            worker.ReleaseExecution.TrySetResult();
+
+            var pending = await queued.WaitAsync(HangGuard);
+            Assert.Equal(WorkerExecutionStatus.Unavailable, pending.Status);
+            Assert.Equal(WorkerExecutionDisposition.NotStarted, pending.ExecutionDisposition);
+            Assert.Equal("worker-execution-queue-closed", pending.DiagnosticCode);
+
+            var closed = supervisor.Current;
+            Assert.False(closed.AdmissionOpen);
+            Assert.False(closed.ReadyForExecution);
+            Assert.False(WorkerReadinessHealthCheck.IsReady(closed));
+            Assert.Equal("worker-execution-consumer-failed", closed.DiagnosticCode);
+            Assert.Equal(HealthStatus.Unhealthy,
+                (await health.CheckHealthAsync(new HealthCheckContext())).Status);
+            Assert.False(discovery.CreateServerInfo().ReadyForMp);
+            var reported = status.Current;
+            Assert.False(reported.ReadyForMp);
+            Assert.Equal(global::Briosa.SpatialAnalyzerSdkState.Running, reported.SdkState);
+            Assert.Equal((ulong)closed.StateRevision, reported.StateRevision);
+            Assert.Equal(0, MeasureReadyGauge());
+
+            var rejected = await supervisor.ExecuteAsync(Plain()).WaitAsync(HangGuard);
+            Assert.Equal(WorkerExecutionStatus.Unavailable, rejected.Status);
+            Assert.Equal(WorkerExecutionDisposition.NotStarted, rejected.ExecutionDisposition);
+            Assert.Equal("worker-admission-closed", rejected.DiagnosticCode);
+            Assert.Equal(1, worker.ExecuteCount);
+        }
+        finally
+        {
+            worker.ReleaseExecution.TrySetResult();
+            if (supervisor is not null)
+            {
+                try
+                {
+                    await supervisor.DisposeAsync();
+                }
+                catch (OutOfMemoryException)
+                {
+                    // The consumer completion keeps the OOM fault; this test only owns reporting.
+                }
+            }
+        }
+    }
+
     // #405 review: a logger that fails on the consumer failure's transition cannot stop
     // the cleanup or the consumer's completion that follow it. The worker is terminated
     // and explicit recovery succeeds.
@@ -1154,6 +1247,7 @@ public sealed class RuntimeFailureRegressionTests
         public bool UndefinedStatus { get; init; }
         public bool OutputDeliveryLost { get; init; }
         public bool UnexpectedFailure { get; init; }
+        public bool OutOfMemoryFailure { get; init; }
         public int PingCount { get; private set; }
         public int ExecuteCount { get; private set; }
         public int StopCount { get; private set; }
@@ -1187,6 +1281,8 @@ public sealed class RuntimeFailureRegressionTests
             if (message.Kind == WorkerControlMessageKind.Execute) ExecuteCount++;
         }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2201:Do not raise reserved exception types",
+            Justification = "Regression test models an OutOfMemoryException escaping the consumer loop.")]
         public async ValueTask<WorkerControlMessage> ReceiveAsync(CancellationToken cancellationToken = default)
         {
             if (!_readySent)
@@ -1208,6 +1304,7 @@ public sealed class RuntimeFailureRegressionTests
                 case WorkerControlMessageKind.Execute:
                     ExecutionEntered.TrySetResult();
                     if (HoldExecution) await ReleaseExecution.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (OutOfMemoryFailure) throw new OutOfMemoryException("Consumer OOM regression");
                     if (UnexpectedFailure) throw new ArgumentException("Consumer regression");
                     return WorkerControlMessage.ExecutionResult(request.CorrelationId, new(
                         UndefinedStatus ? (WorkerExecutionResponseStatus)999 : WorkerExecutionResponseStatus.Completed,
